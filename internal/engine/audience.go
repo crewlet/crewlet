@@ -17,43 +17,59 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// Who a parked executor's question is put to. The harness names its audience
-// in its own words (`requester`, `manager`, `team`, or a colleague's name); the
-// park resolves that label once, against the chart, into the seats the question
-// waits on, and records whether they are what the run asked for or a FALLBACK
-// because the label named nobody this chart has. The fallback is the seat's
-// lead chain ([leadChain]), so a question never waits on nobody while somebody
-// is answerable for the seat, and says it fell back.
+// Whom a run's question is for. The harness names its audience in its own words
+// (`requester`, `manager`, `team`, or a colleague's name), and that label is
+// resolved against the chart WHENEVER SOMEBODY ASKS, never kept: the reply's
+// match, every list and the live panel ask the one function here, so a question
+// that waited for a seat's lead waits for its new lead from the moment the chart
+// names them. A label that names nobody the chart has FALLS BACK to the seat's
+// lead chain ([leadChain]) and says so, so a question never waits on nobody while
+// somebody is answerable for the seat.
 
-// audienceResolver resolves a run's audience against the live epoch, read per
-// park: the park may come hours after the launch, and a question is put to the
-// people the company has when it is asked.
+// audienceResolver resolves a run's audience against the live epoch.
 type audienceResolver struct{ engine *Engine }
+
+// Audience says whom a run's question is for, as this node's running company
+// has it ([sandbox.AudienceResolver]).
+func (e *Engine) Audience() sandbox.AudienceResolver { return audienceResolver{engine: e} }
 
 var _ sandbox.AudienceResolver = audienceResolver{}
 
-// ResolveAudience answers one park.
-func (r audienceResolver) ResolveAudience(run sandbox.PendingRun, label string) sandbox.Audience {
+// AudienceOf implements [sandbox.AudienceResolver].
+func (r audienceResolver) AudienceOf(run sandbox.PendingRun) (sandbox.Audience, error) {
 	if run.EngineAnswers() {
 		// A WAIT IS PUT TO NOBODY: the engine answers it once the run it waits
 		// for leaves (ADR-0176), or its own calls return, and a person carrying
 		// it on early answers it on the dashboard's route, by authority.
-		return sandbox.Audience{}
+		return sandbox.Audience{}, nil
 	}
 	company := r.engine.Company()
 	if company == nil || company.Org == nil {
-		return sandbox.Audience{Fallback: true}
+		return sandbox.Audience{}, errNoOrg
 	}
 	if run.HeldCall != nil {
 		// A HELD CALL IS PUT TO WHO MAY ANSWER IT, whatever the run named.
-		return heldAudience(company, run, r.engine.adminSeats())
+		return heldAudience(company, run), nil
 	}
-	named := resolveAudience(company.Org, r.engine.LookupSecret, r.engine.WithheldContacts(),
-		run, label)
+	named := resolveAudience(company.Org, r.engine.LookupSecret, r.engine.WithheldContacts(), run)
 	if run.AsksApproval() {
-		return approvalAudience(company.Org, run, named, r.engine.adminSeats)
+		return approvalAudience(company.Org, run, named), nil
 	}
-	return named
+	return named, nil
+}
+
+// Administers implements [sandbox.AudienceResolver], by the routed point read a
+// requester is composed from, whose cost doesn't grow with the directory.
+func (r audienceResolver) Administers(ctx context.Context, seat string) (bool, error) {
+	rows, ok := r.engine.callerRows(ctx)
+	if !ok || r.engine.router == nil {
+		return false, errNoDirectory
+	}
+	h, held, err := rows.requester(ctx, r.engine.router, seat)
+	if err != nil {
+		return false, err
+	}
+	return held && !h.Removed && h.Stage.MayAct() && slices.Contains(h.Grants, iam.GrantAdmin), nil
 }
 
 // MayAnswer reports whether whoever holds seat may answer run's question in the
@@ -108,9 +124,9 @@ var exactTiers = []colleague.Method{
 // suspended or departed holder is not put a question by name, as a seat's own
 // colleague lookup does not find them; nil withholds nobody.
 func resolveAudience(o *org.Organization, lookup org.EnvLookup, withheld func(handle string) bool,
-	run sandbox.PendingRun, label string) sandbox.Audience {
+	run sandbox.PendingRun) sandbox.Audience {
 	seat := o.SeatByHandle(run.AgentHandle)
-	named := namedAudience(o, lookup, withheld, seat, run, label)
+	named := namedAudience(o, lookup, withheld, seat, run)
 	if len(named) > 0 {
 		return sandbox.Audience{Handles: named}
 	}
@@ -119,10 +135,9 @@ func resolveAudience(o *org.Organization, lookup org.EnvLookup, withheld func(ha
 
 // approvalAudience is who a step or a plan run's harness asks about is put to: the
 // people among named, else the people who lead its seat, nearest first, else the
-// administrators, admins. PEOPLE ALONE, as a held call's is ([heldAudience]): no agent
-// may let a run go on, so one put to an agent reaches nobody who may.
-func approvalAudience(o *org.Organization, run sandbox.PendingRun, named sandbox.Audience,
-	admins func() []string) sandbox.Audience {
+// administrators. PEOPLE ALONE, as a held call's is ([heldAudience]): no agent may let
+// a run go on, so one put to an agent reaches nobody who may.
+func approvalAudience(o *org.Organization, run sandbox.PendingRun, named sandbox.Audience) sandbox.Audience {
 	people := slices.DeleteFunc(slices.Clone(named.Handles), func(handle string) bool {
 		seat := o.Role(handle)
 		return seat == nil || !seat.IsHuman()
@@ -130,17 +145,15 @@ func approvalAudience(o *org.Organization, run sandbox.PendingRun, named sandbox
 	if len(people) > 0 {
 		return sandbox.Audience{Handles: people, Fallback: named.Fallback}
 	}
-	if people = orgchart.PeopleLeading(o, run.AgentHandle); len(people) == 0 {
-		people = admins()
-	}
-	return sandbox.Audience{Handles: people, Fallback: true}
+	people = orgchart.PeopleLeading(o, run.AgentHandle)
+	return sandbox.Audience{Handles: people, Administrators: len(people) == 0, Fallback: true}
 }
 
-// namedAudience is the seats a label names, or nothing when it names nobody
-// this chart has.
+// namedAudience is the seats run's label ([sandbox.PendingRun.Audience]) names, or
+// nothing when it names nobody this chart has.
 func namedAudience(o *org.Organization, lookup org.EnvLookup, withheld func(handle string) bool,
-	seat *org.Role, run sandbox.PendingRun, label string) []string {
-	label = strings.TrimPrefix(strings.TrimSpace(label), "@")
+	seat *org.Role, run sandbox.PendingRun) []string {
+	label := strings.TrimPrefix(strings.TrimSpace(run.Audience), "@")
 	switch strings.ToLower(label) {
 	case "":
 		return nil

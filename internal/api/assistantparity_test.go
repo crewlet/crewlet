@@ -47,6 +47,7 @@ import (
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -433,7 +434,7 @@ func parityWorldOf(t *testing.T, source string) paritySources {
 		State: state, Events: eventfan.Solo("node-a", db.Events(), fleettime.New(nil, nil)), Usage: usage.Reader{Estate: db.Replicated()},
 		Company: companySource(t, company), Coord: coordmemory.New(), NodeStatuses: plane, Atlas: atlasDepsOf(company, nil),
 		Work: stubWorkReader{}, Pages: posturePages{}, WorkSearch: noWorkHits{},
-		Sandbox: noExecutors{}, Config: configs,
+		Audience: sandboxtest.Audiences{}, Sandbox: noExecutors{}, Config: configs,
 		Artifacts: &queries.ArtifactsSource{Gate: artifactsGate(estate), Reads: estate},
 		Chat:      parityChat{}, ChatSearch: parityChat{},
 	}}

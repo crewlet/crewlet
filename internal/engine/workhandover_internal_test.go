@@ -497,7 +497,7 @@ func TestARunMayHandBackWhatItsGiverHadRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	readBy(t, g.routerRig, "giver")
-	g.park(t, "giver", sandboxtest.Question("which region?", sandbox.AskToRequester), "boss")
+	g.park(t, "giver", sandboxtest.Question("which region?", "boss"))
 	g.recount(t, "giver")
 	g.ends(t, "giver", gaveTo("run-1"))
 	given := wakeIDsOf(g.out.landed())
@@ -560,7 +560,7 @@ func TestAMessageARunReadStaysItsOwnWhileItWaitsForAPerson(t *testing.T) {
 						t.Fatalf("handing them back: %v", err)
 					}
 				}
-				g.park(t, "run-1", sandboxtest.Question("which region?", sandbox.AskToRequester), "boss")
+				g.park(t, "run-1", sandboxtest.Question("which region?", "boss"))
 				g.recount(t, "run-1")
 				if !tc.read || tc.back {
 					g.ranOnce(t, "left by the run that waits", tc.told, ids...)
@@ -614,7 +614,7 @@ func TestAWaitingRunsMessageIsNotDroppedWithNoCopyKept(t *testing.T) {
 			g := newGaveRig(t, 1)
 			ids := givesAll(t, g)
 			readBy(t, g.routerRig, "run-1")
-			g.park(t, "run-1", sandboxtest.Question("which region?", sandbox.AskToRequester), "boss")
+			g.park(t, "run-1", sandboxtest.Question("which region?", "boss"))
 			d := g.dispatcher()
 			d.Dropped = uncopied{goneRun{g.runs}, tc.err}
 			kept, _, _, undecided := d.dropWorkedTelling(t.Context(), "swe", g.out.landed())
@@ -790,7 +790,7 @@ func TestARunIsToldWhyAnotherCannotTakeItsWork(t *testing.T) {
 		"no run of the seat": {start: message, set: none, to: "run-9",
 			why: []string{"not a run of your seat at work now", "that can: run-1"}},
 		"a run that waits for a person": {start: message, to: "run-1", set: func(t *testing.T, g *gaveRig) {
-			g.park(t, "run-1", sandboxtest.Question("which region?", sandbox.AskToRequester), "boss")
+			g.park(t, "run-1", sandboxtest.Question("which region?", "boss"))
 		}, why: []string{"it waits for a person's answer", "no other run of your seat can. It stays with this run"}},
 		"a run whose turn is over": {start: message, to: "run-1", set: func(t *testing.T, g *gaveRig) {
 			g.owes(t, "run-1", `{"outcome":"completed"}`)

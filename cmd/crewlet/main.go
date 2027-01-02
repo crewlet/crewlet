@@ -2249,6 +2249,9 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			// recovered by whichever node owns its seat and a per-node read
 			// drew a dashboard disagreeing with itself.
 			Sandbox: sandbox.NewCoordStore(e.Backends().Fleet, e.FleetTime),
+			// Whom each run's question is for, by the one function its reply is
+			// matched with.
+			Audience: e.Audience(),
 			// Each asking agent's pending access review (ADR-0111).
 			Access: e,
 			// Who gave a run's recorded answer, which only the answer's seal
@@ -2461,8 +2464,8 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	// read until it lands ([observe.Seeding]): in sequence a slow history seed
 	// starved the others. Read again whenever the feed below may have missed
 	// events.
-	runs := observe.NewSandboxReconciler(sandbox.NewCoordStore(e.Backends().Fleet, e.FleetTime), e.EndingsStuck,
-		app.Stream())
+	runs := observe.NewSandboxReconciler(sandbox.NewCoordStore(e.Backends().Fleet, e.FleetTime), e.Audience().AudienceOf,
+		e.EndingsStuck, app.Stream())
 	composedOrg := func() *org.Organization {
 		_, composed := companyConfig(e)
 		return composed
@@ -2586,6 +2589,8 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	// ([api.App.OperatorToolsMoved]).
 	e.SetOnCompanyPublished(func(ctx context.Context) {
 		app.Stream().CompanyPublished()
+		// And whom each waiting question is for, which the chart says.
+		runs.Soon()
 		app.OperatorToolsMoved(ctx)
 	})
 	// The tool catalogue alone when it moves between publishes (a shared MCP

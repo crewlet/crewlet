@@ -108,6 +108,7 @@ function fromLiveBox(box: ExecutorEntry): ExecutorRow {
     // THE PROJECTION HOLDS NO RESOLUTION: who the question is put to is on
     // the durable row alone, which replaces this entry once it is read.
     audience_handles: [],
+    audience_administrators: false,
     audience_fallback: false,
     branch: "",
     trace_id: "",

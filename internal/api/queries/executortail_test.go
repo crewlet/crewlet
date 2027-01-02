@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 )
 
 // recordingTails answers every request with the outcome it is told to, and
@@ -109,7 +110,7 @@ func TestAnExecutorTailIsReadByItsSeatsTrail(t *testing.T) {
 			t.Parallel()
 			tails := &recordingTails{answer: running}
 			r := queries.NewRegistry()
-			queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), ExecutorTail: tails, Sandbox: c.runs,
+			queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), ExecutorTail: tails, Audience: sandboxtest.Audiences{}, Sandbox: c.runs,
 				Chart: c.chart})
 			got, err := r.Answer(c.caller, "executor_tail", params)
 			switch {

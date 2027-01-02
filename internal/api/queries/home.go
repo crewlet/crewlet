@@ -815,7 +815,7 @@ func (w waitingRun) waits() bool { return w.put || w.waiting.NeedsYou() }
 
 // waitingRuns is every run put to handle that WAITS ON AN ANSWER
 // ([sandbox.Awaiting]), a reseeded run included, since its answer can still
-// arrive ([putTo] asks both, as the board's audience filter does); and, on the
+// arrive ([Sources.putTo] asks both, as the board's audience filter does); and, on the
 // caller's own record, every one they may answer though it is put to somebody
 // else.
 func (s Sources) waitingRuns(ctx context.Context, handle string, own bool) ([]waitingRun, error) {
@@ -826,10 +826,13 @@ func (s Sources) waitingRuns(ctx context.Context, handle string, own bool) ([]wa
 	if err != nil {
 		return nil, err
 	}
-	reach := s.runReach(ctx)
+	reach, who := s.runReach(ctx), s.askeeOf(ctx, handle)
 	var out []waitingRun
 	for _, run := range runs {
-		w := waitingRun{run: run, reach: reach(run), put: putTo(run, handle, s.delegating)}
+		w := waitingRun{run: run, reach: reach(run)}
+		if w.put, err = s.putTo(run, who); err != nil {
+			return nil, err
+		}
 		if w.waiting, err = s.waiting(ctx, run, w.reach.Record); err != nil {
 			return nil, err
 		}

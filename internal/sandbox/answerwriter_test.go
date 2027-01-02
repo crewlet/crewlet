@@ -2,6 +2,9 @@ package sandbox
 
 import (
 	"errors"
+	"fmt"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,8 +14,8 @@ import (
 
 // ONLY WHO A QUESTION WAS PUT TO ANSWERS IT IN THE CONVERSATION (ADR-0077).
 // One turn works for one writer (ADR-0109), so a reply in the run's thread
-// answers only where its writer is a seat of the question's audience
-// (resolved at the park) or the run's requester. A stranger, a credential and
+// answers only where its writer is a seat of the question's audience, as the
+// chart has it when the reply comes, or the run's requester. A stranger, a credential and
 // a seat outside the audience are not the answer, and a row naming nobody
 // admits nobody.
 //
@@ -27,7 +30,7 @@ func TestOnlyWhoAQuestionWasPutToAnswersItInTheConversation(t *testing.T) {
 	parked := func(requester string, audience ...string) PendingRun {
 		return PendingRun{TurnID: "t1", AgentHandle: "swe", Status: StatusAwaiting,
 			ConversationKey: answerOnTheDM.Identity, PartitionKey: answerOnTheDM.Partition,
-			AskedAt: asked, Requester: requester, AudienceHandles: audience}
+			AskedAt: asked, Requester: requester, Audience: strings.Join(audience, ",")}
 	}
 	prompted := func(kind PromptKind, requester string, audience ...string) PendingRun {
 		run := parked(requester, audience...)
@@ -54,7 +57,8 @@ func TestOnlyWhoAQuestionWasPutToAnswersItInTheConversation(t *testing.T) {
 		"the requester of a plan's run":      {prompted(PromptPlan, "qa", "cto"), "qa", false},
 		"the requester, asked by its agent":  {prompted(PromptQuestions, "qa", "cto"), "qa", true},
 	} {
-		if _, got := reply(tc.writer).Best([]PendingRun{tc.run}); got != tc.answers {
+		if _, got, err := reply(tc.writer).Best(t.Context(), []PendingRun{tc.run}, &labelled{}); err != nil ||
+			got != tc.answers {
 			t.Errorf("%s: a reply by %q answers = %v, want %v", name, tc.writer, got, tc.answers)
 		}
 	}
@@ -181,4 +185,62 @@ func TestAQuestionsSeatAnswersOnlyWhileItsHolderMayAct(t *testing.T) {
 			t.Fatalf("run = %q with answer %+v, want it still waiting on its question", got.Status, got.Answer)
 		}
 	})
+}
+
+// A QUESTION PUT TO THE ADMINISTRATORS IS ANSWERED BY ONE, whoever that is when
+// the reply comes, and by nobody else; a directory that can't say keeps the
+// reply's place. The directory is asked about the writer of a reply in the
+// question's own conversation alone.
+//
+// Mutations, each red: take anybody's reply once the administrators are asked;
+// read a directory that can't say as "no administrator"; ask it of a message in
+// another conversation.
+func TestAQuestionForTheAdministratorsIsAnsweredByOne(t *testing.T) {
+	t.Parallel()
+	asked := time.Unix(1_700_000_000, 0).UTC()
+	run := PendingRun{TurnID: "t1", AgentHandle: "swe", Status: StatusAwaiting, Question: "May swe publish?",
+		ConversationKey: answerOnTheDM.Identity, PartitionKey: answerOnTheDM.Partition, AskedAt: asked}
+	from := func(writer string, conv ConversationRef) Reply {
+		return Reply{Conv: conv, Events: []*events.Event{replyAt("yes", asked.Add(time.Second))}, Writer: writer, Says: true}
+	}
+	spy := &audienceSpy{answer: Audience{Administrators: true}, admins: map[string]bool{"root": true}}
+	for writer, want := range map[string]bool{"root": true, "sam": false, "": false} {
+		if _, got, err := from(writer, answerOnTheDM).Best(t.Context(), []PendingRun{run}, spy); err != nil || got != want {
+			t.Errorf("a reply by %q answers = %v, %v, want %v", writer, got, err, want)
+		}
+	}
+	untold := errors.New("it is behind")
+	for name, unread := range map[string]*audienceSpy{
+		"chart":     {answer: spy.answer, admins: spy.admins, untold: untold},
+		"directory": {answer: spy.answer, admins: spy.admins, unlisted: untold},
+	} {
+		if on, got, err := from("root", answerOnTheDM).Best(t.Context(), []PendingRun{run}, unread); !errors.Is(err, untold) ||
+			got || on.TurnID != "t1" {
+			t.Errorf("with a %s that can't say: %v, %v on run %q, want the error on t1", name, got, err, on.TurnID)
+		}
+	}
+	spy.unlisted = untold
+	elsewhere := ConversationRef{Identity: "chat:elsewhere", Partition: "chat:elsewhere"}
+	if _, got, err := from("root", elsewhere).Best(t.Context(), []PendingRun{run}, spy); err != nil || got {
+		t.Errorf("a message in another conversation answers = %v, %v, want it read as nothing of the question's", got, err)
+	}
+}
+
+// AN EVENT NAMES THE FIRST OF THOSE ASKED, in the order the chart names them: a
+// team is every person in the asking seat's unit, which nothing else bounds.
+//
+// Mutation: announce every seat.
+func TestAnEventNamesTheFirstOfThoseAsked(t *testing.T) {
+	t.Parallel()
+	whole := Audience{}
+	for i := range MaxAudienceHandles + 44 {
+		whole.Handles = append(whole.Handles, fmt.Sprintf("person-%04d", i))
+	}
+	got := whole.Announced()
+	if len(got) != MaxAudienceHandles || !slices.Equal(got, whole.Handles[:MaxAudienceHandles]) {
+		t.Errorf("the event names %d seats, want the first %d", len(got), MaxAudienceHandles)
+	}
+	if !whole.Includes(whole.Handles[len(whole.Handles)-1], false) {
+		t.Error("the last of a team isn't asked, want the bound on what an event names alone")
+	}
 }

@@ -35,6 +35,7 @@ import (
 	"github.com/crewlet/crewlet/internal/nodelog"
 	"github.com/crewlet/crewlet/internal/research"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/selfprofile"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -174,7 +175,7 @@ func everySeam(t *testing.T) queries.Sources {
 		Plane:    coordmemory.NewFleet(),
 		Meets:    meet.NewStore(coordmemory.NewFleet()),
 		Budget:   coordmemory.NewFleet(),
-		Sandbox:  memorySandbox{},
+		Audience: sandboxtest.Audiences{}, Sandbox: memorySandbox{},
 		Research: noResearch{},
 		Searcher: noResearch{},
 		// EACH NODE'S STATUS RECORD, counted against Coord's presence.

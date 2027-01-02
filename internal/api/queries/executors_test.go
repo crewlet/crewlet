@@ -52,7 +52,7 @@ func seedRuns(t *testing.T, runs ...sandbox.PendingRun) *sandbox.CoordStore {
 func askRuns(t *testing.T, store queries.PendingRuns) []map[string]any {
 	t.Helper()
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Sandbox: store})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Audience: sandboxtest.Audiences{}, Sandbox: store})
 	got, err := r.Answer(everyGrant(t), "executors", nil)
 	if err != nil {
 		t.Fatalf("executors: %v", err)
@@ -273,9 +273,9 @@ func TestARunWhoseEndingIsDecidedSaysSoAndItsBoxIsNotItsAnyMore(t *testing.T) {
 func TestAParkedRunWhoseEndingIsDecidedIsPutToNobody(t *testing.T) {
 	t.Parallel()
 	store := seedRuns(t, sandbox.PendingRun{TurnID: "t1", AgentHandle: "swe", CreatedAt: runBase})
-	sandboxtest.Ask(t, store, "t1", sandboxtest.Question("which branch?", sandbox.AskToTeam))
+	sandboxtest.Ask(t, store, "t1", sandboxtest.Question("which branch?", "ana"))
 	if err := store.MarkAwaiting(t.Context(), "t1", sandbox.Clarification{
-		Answerers: sandbox.Audience{Handles: []string{"ana"}}, AskedAt: time.Now().UTC(),
+		AskedAt: time.Now().UTC(),
 	}); err != nil {
 		t.Fatalf("MarkAwaiting: %v", err)
 	}
@@ -284,7 +284,7 @@ func TestAParkedRunWhoseEndingIsDecidedIsPutToNobody(t *testing.T) {
 		t.Fatalf("parse: %v", err)
 	}
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Sandbox: store, Company: companySource(t, cfg),
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Audience: sandboxtest.Audiences{}, Sandbox: store, Company: companySource(t, cfg),
 		Holders: loginDirectory{}, Chart: flatChart{}})
 	ask := func(params map[string]any) []any {
 		t.Helper()
@@ -400,7 +400,7 @@ func (unreachableRuns) Get(context.Context, string) (sandbox.PendingRun, bool, e
 func TestAnUnreachableRunRecordIsUnavailableRatherThanFailed(t *testing.T) {
 	t.Parallel()
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Sandbox: unreachableRuns{}})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Audience: sandboxtest.Audiences{}, Sandbox: unreachableRuns{}})
 	if _, err := r.Answer(everyGrant(t), "executors", nil); !errors.Is(err, queries.ErrUnavailable) {
 		t.Fatalf("an unreachable run record answered %v, want ErrUnavailable", err)
 	}
@@ -551,9 +551,9 @@ func TestAParkedRunSaysWhoIsWaitingAndWhatItCalled(t *testing.T) {
 }
 
 // ONE PERSON'S PARKED QUESTIONS, out of the whole board: `audience=` narrows
-// to the runs whose question the park put to that person, and every row says
-// whom it was put to and whether that was a fallback. A run nothing resolved an
-// audience for is nobody's — nothing recorded whom it asked.
+// to the runs whose question is put to that person, and every row says whom it
+// is put to and whether that is a fallback. A run whose question is for nobody
+// is nobody's.
 func TestExecutorsNarrowsToOnePersonsAudience(t *testing.T) {
 	t.Parallel()
 	store := seedRuns(t,
@@ -561,15 +561,11 @@ func TestExecutorsNarrowsToOnePersonsAudience(t *testing.T) {
 		sandbox.PendingRun{TurnID: "to-cy", AgentHandle: "swe", CreatedAt: runBase.Add(time.Minute)},
 		sandbox.PendingRun{TurnID: "to-nobody", AgentHandle: "swe", CreatedAt: runBase.Add(2 * time.Minute)},
 	)
-	for turnID, answerers := range map[string]sandbox.Audience{
-		"to-ana":    {Handles: []string{"bo", "ana"}},
-		"to-cy":     {Handles: []string{"cy"}, Fallback: true},
-		"to-nobody": {},
+	for turnID, named := range map[string]string{
+		"to-ana": "bo,ana", "to-cy": "cy,fallback", "to-nobody": "fallback",
 	} {
-		sandboxtest.Ask(t, store, turnID, sandboxtest.Question("which branch?", sandbox.AskToTeam))
-		if err := store.MarkAwaiting(t.Context(), turnID, sandbox.Clarification{
-			Answerers: answerers, AskedAt: time.Now().UTC(),
-		}); err != nil {
+		sandboxtest.Ask(t, store, turnID, sandboxtest.Question("which branch?", named))
+		if err := store.MarkAwaiting(t.Context(), turnID, sandbox.Clarification{AskedAt: time.Now().UTC()}); err != nil {
 			t.Fatalf("MarkAwaiting %s: %v", turnID, err)
 		}
 	}
@@ -578,7 +574,7 @@ func TestExecutorsNarrowsToOnePersonsAudience(t *testing.T) {
 		t.Fatalf("parse: %v", err)
 	}
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Sandbox: store, Company: companySource(t, cfg),
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Audience: sandboxtest.Audiences{}, Sandbox: store, Company: companySource(t, cfg),
 		Holders: loginDirectory{}, Chart: flatChart{}})
 	ask := func(params map[string]any) map[string]map[string]any {
 		t.Helper()
@@ -647,6 +643,65 @@ func TestExecutorsNarrowsToOnePersonsAudience(t *testing.T) {
 	}
 }
 
+// A QUESTION FOR THE ADMINISTRATORS SAYS SO AND NAMES NONE OF THEM. An
+// administrator finds it as their own, and somebody who may read a colleague
+// finds it as that colleague's; a reader who leads nobody is answered the same
+// about every colleague, so asking about one after another tells them nothing. A
+// node that can't say yet whom a question is for fails the list, never empties it.
+//
+// Mutations, each red: answer a colleague's question without asking whether the
+// reader may read them; read an unknown audience as nobody's.
+func TestAQuestionForTheAdministratorsNamesNobody(t *testing.T) {
+	t.Parallel()
+	run := parkedRun()
+	run.Audience = sandboxtest.ToAdministrators
+	ask := func(ctx context.Context, audiences sandboxtest.Audiences, audience string) ([]any, error) {
+		r := queries.NewRegistry()
+		queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Audience: audiences,
+			Sandbox: fixedRuns{run}, Chart: leadsChart{lead: "ana", report: "root"}})
+		var params map[string]any
+		if audience != "" {
+			params = map[string]any{"audience": audience}
+		}
+		got, err := r.Answer(ctx, "executors", params)
+		if err != nil {
+			return nil, err
+		}
+		return got.(map[string]any)["runs"].([]any), nil
+	}
+	known := sandboxtest.Audiences{Administrators: []string{"root"}}
+	for _, c := range []struct {
+		name     string
+		ctx      context.Context
+		audience string
+		want     int
+	}{
+		{"an administrator, of themselves", asSeat(t, "root", iam.GrantAdmin), "root", 1},
+		{"who leads an administrator, of them", asSeat(t, "ana", iam.GrantWorklet), "root", 1},
+		{"who leads nobody, of an administrator", asSeat(t, "pat", iam.GrantWorklet), "root", 0},
+		{"who leads nobody, of somebody else", asSeat(t, "pat", iam.GrantWorklet), "sam", 0},
+		{"who leads nobody, of themselves", asSeat(t, "pat", iam.GrantWorklet), "pat", 0},
+	} {
+		rows, err := ask(c.ctx, known, c.audience)
+		if err != nil || len(rows) != c.want {
+			t.Errorf("%s: %d runs, %v, want %d", c.name, len(rows), err, c.want)
+		}
+	}
+	rows, err := ask(asSeat(t, "root", iam.GrantAdmin), known, "")
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("the board = %d runs, %v, want one", len(rows), err)
+	}
+	row := rows[0].(map[string]any)
+	if handles, _ := row["audience_handles"].([]string); row["audience_administrators"] != true || len(handles) != 0 {
+		t.Errorf("the row says administrators %v and handles %v, want the flag and no name",
+			row["audience_administrators"], row["audience_handles"])
+	}
+	unread := sandboxtest.Audiences{Unreadable: errors.New("no chart yet")}
+	if rows, err := ask(asSeat(t, "root", iam.GrantAdmin), unread, "root"); !errors.Is(err, queries.ErrUnavailable) {
+		t.Errorf("with the audience unknown: %d runs, %v, want the list refused as unavailable", len(rows), err)
+	}
+}
+
 func keysOf(m map[string]map[string]any) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {
@@ -684,11 +739,11 @@ func parkedRun() sandbox.PendingRun {
 		QuestionContext: "Both `main` and `next` build.",
 		Decision: &decision.Decision{Question: "which branch?", Role: decision.RoleApprover,
 			Options: []decision.Option{{ID: "main", Label: "main"}, {ID: "next", Label: "next"}}},
-		Reply:           "chat:C1",
-		AudienceHandles: []string{"ana"},
-		WorkItem:        &types.WorkItem{Backend: "native", ID: "task-1", Key: "ENG-1"},
-		Launch:          sandbox.LaunchRecord{ProviderKey: "plan-zulu", Model: "opus"},
-		CreatedAt:       runBase,
+		Reply:     "chat:C1",
+		Audience:  "ana",
+		WorkItem:  &types.WorkItem{Backend: "native", ID: "task-1", Key: "ENG-1"},
+		Launch:    sandbox.LaunchRecord{ProviderKey: "plan-zulu", Model: "opus"},
+		CreatedAt: runBase,
 	}
 }
 
@@ -697,7 +752,7 @@ func parkedRun() sandbox.PendingRun {
 func boardAs(ctx context.Context, t *testing.T, chart authz.Chart) map[string]any {
 	t.Helper()
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Sandbox: fixedRuns{parkedRun()}, Chart: chart})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Audience: sandboxtest.Audiences{}, Sandbox: fixedRuns{parkedRun()}, Chart: chart})
 	got, err := r.Answer(ctx, "executors", nil)
 	if err != nil {
 		t.Fatalf("executors: %v", err)
@@ -729,7 +784,7 @@ func (unreadableLog) BridgeLog(context.Context, sandbox.PendingRun) (sandbox.Bri
 func TestARunsLogIsReadOnlyForAReaderShownItsCalls(t *testing.T) {
 	t.Parallel()
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Sandbox: unreadableLog{fixedRuns{parkedRun()}}, Chart: flatChart{}})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Audience: sandboxtest.Audiences{}, Sandbox: unreadableLog{fixedRuns{parkedRun()}}, Chart: flatChart{}})
 	got, err := r.Answer(asSeat(t, "pat"), "executors", nil)
 	if err != nil {
 		t.Fatalf("a reader shown no calls was failed on the log it is never shown: %v", err)
@@ -845,7 +900,7 @@ func TestARunsAskHasOneShapeOnTheBoard(t *testing.T) {
 	open := parkedRun()
 	open.QuestionContext, open.Decision = "", nil
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Sandbox: fixedRuns{open}, Chart: flatChart{}})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Audience: sandboxtest.Audiences{}, Sandbox: fixedRuns{open}, Chart: flatChart{}})
 	got, err := r.Answer(asGrants(t, "", iam.GrantAdmin), "executors", nil)
 	if err != nil {
 		t.Fatalf("executors: %v", err)
@@ -882,7 +937,7 @@ func TestARunsSeveralQuestionsReachTheirAudience(t *testing.T) {
 		{ID: "2", Header: "Checks", Question: "Which checks?", Multiple: true,
 			Options: []decision.Option{{ID: "1", Label: "Lint"}, {ID: "2", Label: "Tests"}}}}
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Sandbox: fixedRuns{run}, Chart: flatChart{}})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Audience: sandboxtest.Audiences{}, Sandbox: fixedRuns{run}, Chart: flatChart{}})
 	rowFor := func(person string) map[string]any {
 		t.Helper()
 		got, err := r.Answer(asSeat(t, person), "executors", nil)
@@ -923,7 +978,7 @@ func TestAHeldRunsPutQuestionWaitsOnAPerson(t *testing.T) {
 	if got, err := store.ClaimPut(ctx, "t1", held.LaunchID); err != nil || got != sandbox.HeldPutClaimed {
 		t.Fatalf("ClaimPut = %q, %v", got, err)
 	}
-	if ok, err := store.MarkPut(ctx, "t1", held.LaunchID, sandbox.Audience{Handles: []string{"cto"}}, put); err != nil || !ok {
+	if ok, err := store.MarkPut(ctx, "t1", held.LaunchID, put); err != nil || !ok {
 		t.Fatalf("MarkPut = %v, %v", ok, err)
 	}
 	byTurn := map[string]map[string]any{}

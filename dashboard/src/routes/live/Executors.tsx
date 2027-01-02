@@ -83,6 +83,7 @@ import {
   type NameOf,
 } from "~/lib/seats.ts";
 import { useRuns } from "~/lib/runs.ts";
+import { askedPeople } from "~/lib/runStanding.ts";
 import { leftOutWords } from "~/lib/memoryLeftOut.ts";
 import { RunQuestionLine } from "~/components/RunQuestion.tsx";
 import { deliveredLine, fromPhaseEvent, type PhaseRecord, type PushedRef } from "~/lib/phases.ts";
@@ -222,6 +223,14 @@ function pauseDeadline(run: ExecutorRow): string | null {
   return new Date(paused + run.pause_ttl_seconds * 1000).toISOString();
 }
 
+/** Why a question is with somebody its run didn't name, after their names. */
+function fallbackWords(run: ExecutorRow, seat: string): string {
+  if (!run.audience_fallback) return "";
+  return run.audience_handles?.length
+    ? `, ${possessive(seat)} lead chain: “${run.audience}” isn’t in the chart`
+    : `, since nobody leads ${seat}`;
+}
+
 /**
  * What a parked executor is waiting for, from whom — and the answer to it.
  *
@@ -252,7 +261,11 @@ export function AwaitingBanner({
   const deadline = pauseDeadline(run);
   const expired = deadline !== null && tsKey(deadline) <= now;
   const seat = nameOf(run.agent_handle) || run.role || run.agent_handle;
-  const audience = (run.audience_handles ?? []).map(nameOf);
+  const audience = askedPeople(
+    run.audience_handles ?? [],
+    run.audience_administrators === true,
+    nameOf,
+  );
   return (
     <Callout variant="warning">
       <span className="col gap-2 run-awaiting">
@@ -268,10 +281,10 @@ export function AwaitingBanner({
           />
         </strong>
         <span className="t-caption">
-          {/* WHO IT IS PUT TO, as the engine resolved it when the executor
-              parked — never re-derived here from the harness's own label. */}
+          {/* WHO IT IS PUT TO, as the engine resolves it against the chart,
+              never re-derived here from the harness's own label. */}
           {audience.length > 0
-            ? `Put to ${andList(audience)}${run.audience_fallback ? `, ${possessive(seat)} lead chain: “${run.audience}” isn’t in the chart` : ""}.`
+            ? `Put to ${andList(audience)}${fallbackWords(run, seat)}.`
             : "Anyone can answer."}
           {run.answerable_in_chat ? " A reply in the conversation also counts." : ""}
           {deadline && !expired

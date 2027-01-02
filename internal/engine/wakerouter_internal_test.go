@@ -711,8 +711,7 @@ func (r *routerRig) putHeldQuestion(t *testing.T, pending sandbox.PendingStore) 
 	if got, err := r.store.ClaimPut(ctx, "run-1", r.job); err != nil || got != sandbox.HeldPutClaimed {
 		t.Fatalf("ClaimPut = %q, %v", got, err)
 	}
-	if ok, err := r.store.MarkPut(ctx, "run-1", r.job, sandbox.Audience{Handles: []string{"lead"}},
-		time.Now().UTC().Add(-time.Minute)); err != nil || !ok {
+	if ok, err := r.store.MarkPut(ctx, "run-1", r.job, time.Now().UTC().Add(-time.Minute)); err != nil || !ok {
 		t.Fatalf("MarkPut = %v, %v", ok, err)
 	}
 }

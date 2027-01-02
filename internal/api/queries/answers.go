@@ -393,6 +393,10 @@ type Sources struct {
 	// rather than this node's. Nil leaves the question unregistered.
 	Sandbox PendingRuns
 
+	// Audience says whom a run's question is for, as the chart has it now.
+	// Required beside Sandbox: without it no run that asks can be answered for.
+	Audience sandbox.AudienceResolver
+
 	// Access is each asking agent's pending access review (ADR-0111), which
 	// `decisions` notes on its questions. Nil notes nothing.
 	Access AccessReviews
@@ -1521,7 +1525,7 @@ func (s Sources) reach(ctx context.Context, handle string) livestate.Reach {
 		return livestate.Reach{}
 	}
 	r := livestate.Reach{Tracker: principal.Can(iam.GrantWorklet),
-		Record: iam.RecordOwner(principal)}
+		Record: iam.RecordOwner(principal), Administrator: principal.Can(iam.GrantAdmin)}
 	r.Config = readsConfig(ctx)
 	r.Emails = s.mayReadEmailOf(ctx, "agent", handle) == nil
 	r.OwnEmails = authz.Decide(ctx, principal, authz.ActionEmailRead,

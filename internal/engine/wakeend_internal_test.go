@@ -445,7 +445,7 @@ func TestEveryRunOnATaskHearsThatItEnded(t *testing.T) {
 				r.startRunOn(t, "run-2", "t-1")
 				r.startRunOn(t, "run-3", "t-2")
 				r.startRunOn(t, "run-4", "t-1")
-				r.park(t, "run-4", sandboxtest.Question("which region?", sandbox.AskToRequester), "lead")
+				r.park(t, "run-4", sandboxtest.Question("which region?", sandbox.AskToRequester))
 				notice, tasks := endedItem(how)
 				r.e.wakeTasks = tasks
 				r.tracked(t, "op", "ceo", notice, 40)

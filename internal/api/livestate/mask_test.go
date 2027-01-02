@@ -599,6 +599,7 @@ func TestAnExecutorShowsItsQuestionToThePeopleItIsPutTo(t *testing.T) {
 		{"a reader of the trail", Reach{Body: true, Tracker: true}, true, true, false, true},
 		{"the person it is put to", Reach{Record: "dana"}, false, true, true, false},
 		{"anybody else", Reach{Record: "sam", Tracker: true}, false, false, true, true},
+		{"an administrator nobody asked", Reach{Record: "root", Administrator: true}, false, false, true, false},
 	} {
 		got := entry.For(tc.reach)
 		if (got.Task != "") != tc.task || (got.Question != "") != tc.ask ||
@@ -610,6 +611,14 @@ func TestAnExecutorShowsItsQuestionToThePeopleItIsPutTo(t *testing.T) {
 	if entry.Task != "fix the build" || entry.Question != "which branch?" ||
 		entry.WorkItem == nil {
 		t.Error("masking an executor wrote through to the entry it was handed")
+	}
+	asksAdmins := entry
+	asksAdmins.AudienceHandles, asksAdmins.AudienceAdministrators = nil, true
+	if got := asksAdmins.For(Reach{Record: "root", Administrator: true}); got.Question == "" {
+		t.Error("an administrator isn't shown the question put to the administrators")
+	}
+	if got := asksAdmins.For(Reach{Record: "sam"}); got.Question != "" {
+		t.Errorf("who is no administrator is shown the question put to them: %q", got.Question)
 	}
 	if strings.Contains(string(mustJSON(t, entry)), "dana") {
 		t.Error("an executor puts the people its question is put to on the wire")

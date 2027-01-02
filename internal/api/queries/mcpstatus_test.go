@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -176,7 +177,7 @@ func mcpSources(t *testing.T, backend coord.Backend) queries.Sources {
 	}
 	return queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Coord: backend, NodeStatuses: recordsOf(backend), Company: companySource(t, cfg),
-		Builtins: catalogueOffer,
+		Builtins: catalogueOffer, Audience: sandboxtest.Audiences{},
 	}
 }
 

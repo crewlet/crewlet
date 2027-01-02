@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -307,7 +308,7 @@ func TestAHeldCallsCardReadsWhatItsDelegationSends(t *testing.T) {
 			Raw: "ssh_operate", Fixed: true, Approvers: sandbox.HeldApproversSSH,
 			Act: string(delegated.KindSSHOperate), HeldAt: delegatedAt, Delegation: &d}
 		return sandbox.PendingRun{TurnID: turn, LaunchID: "launch-" + turn, AgentHandle: "sre",
-			Status: sandbox.StatusAwaiting, HeldCall: &call, AudienceHandles: []string{"ops-lead"}}
+			Status: sandbox.StatusAwaiting, HeldCall: &call, Audience: "ops-lead"}
 	}
 	panel := []string{"security-a", "security-b"}
 	allow := sandbox.HeldVerdict{By: "security-a", Verdict: string(delegated.Allow),
@@ -324,7 +325,7 @@ func TestAHeldCallsCardReadsWhatItsDelegationSends(t *testing.T) {
 				Engine: []string{"The panel disagreed."}, At: delegatedAt.Add(2 * time.Minute)}}),
 	}
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Sandbox: runs})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Audience: sandboxtest.Audiences{}, Sandbox: runs})
 	raw, err := r.Answer(everyGrant(t), "executors", nil)
 	if err != nil {
 		t.Fatal(err)

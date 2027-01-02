@@ -501,7 +501,6 @@ func (s *CoordStore) reset(existing *PendingRun, r *launchReset) bool {
 		// Its question is answered or never asked; a reply now is the new job's.
 		existing.Question, existing.Audience = "", ""
 		existing.QuestionContext, existing.Decision, existing.Questions = "", nil, nil
-		existing.AudienceHandles, existing.AudienceFallback = nil, false
 		// EVERYTHING ITS ANSWER WAS MEASURED AGAINST: the next question is
 		// anchored on its own asking, and a reply one question declined may be
 		// what the next waits for.
@@ -1479,12 +1478,6 @@ func (s *CoordStore) MarkAwaiting(ctx context.Context, turnID string, q Clarific
 			return true
 		}
 		run.Status = StatusAwaiting
-		// THE FIRST OF THEM, held to [MaxAudienceHandles], in resolution order (a
-		// `team`: its lead then people in chart order; the fallback: nearest lead
-		// first), so past the bound a unit keeps its lead and first members.
-		run.AudienceHandles = slices.Clone(q.Answerers.Handles[:min(len(q.Answerers.Handles),
-			MaxAudienceHandles)])
-		run.AudienceFallback = q.Answerers.Fallback
 		// A NEW QUESTION, measured from its own asking, with no answer or declined
 		// reply: both belong to the question they were matched to, which one its job
 		// was carried on beside still is ([RunHold.AskedIn]).

@@ -90,10 +90,9 @@ func (s *CoordStore) ClaimPut(ctx context.Context, turnID, launch string) (HeldP
 	return found, err
 }
 
-// MarkPut records job launch's question as put, to answerers, asked at
-// askedAt. See the contract on [PendingStore].
-func (s *CoordStore) MarkPut(ctx context.Context, turnID, launch string, answerers Audience, askedAt time.Time,
-) (bool, error) {
+// MarkPut records job launch's question as put, asked at askedAt. See the
+// contract on [PendingStore].
+func (s *CoordStore) MarkPut(ctx context.Context, turnID, launch string, askedAt time.Time) (bool, error) {
 	if askedAt.IsZero() {
 		return false, fmt.Errorf("sandbox: putting run %s's question with no instant it was asked at", turnID)
 	}
@@ -102,9 +101,6 @@ func (s *CoordStore) MarkPut(ctx context.Context, turnID, launch string, answere
 		if !heldAskOpen(run, launch) || hold.Put || hold.PutAt.IsZero() {
 			return false
 		}
-		// THE AUDIENCE A PARK WRITES, bounded as it bounds it ([CoordStore.MarkAwaiting]).
-		run.AudienceHandles = slices.Clone(answerers.Handles[:min(len(answerers.Handles), MaxAudienceHandles)])
-		run.AudienceFallback = answerers.Fallback
 		run.AskedAt = askedAt
 		hold.Put = true
 		run.Hold = &hold
@@ -143,8 +139,7 @@ func (r *PendingRun) takeHeldAnswer(at time.Time) {
 	answer.TakenAt = at
 	r.Answer = &answer
 	r.Question, r.QuestionContext, r.Decision, r.Audience, r.HarnessPrompt = "", "", nil, "", nil
-	r.Questions, r.WaitsFor, r.MeetWait, r.AudienceHandles, r.AudienceFallback = nil, nil, nil, nil, false
-	r.MeetBeside = nil
+	r.Questions, r.WaitsFor, r.MeetWait, r.MeetBeside = nil, nil, nil, nil
 }
 
 // TakeHeldAnswer records that the agent of the job a claim collects was given
@@ -323,7 +318,6 @@ func (r *PendingRun) askAgain() {
 	h.PutAt, h.Put, h.Answered, h.AnswerSaid, h.AnswerTaken = coord.Stored[coord.InRuns]{}, false, false, 0, false
 	r.Hold = &h
 	r.Answer, r.DeclinedAnswers, r.AnswerRefusal = nil, nil, nil
-	r.AudienceHandles, r.AudienceFallback = nil, false
 }
 
 // heldAnswerSaid reports whether the run's answer, given while it was held, was
@@ -381,9 +375,8 @@ func heldPutEventID(turnID, launch string, asked coord.Stored[coord.InRuns]) uui
 
 // PutHeld puts the question job launch of run turnID asked a person to its
 // audience while the run is held ([RunHold.ToPut]): claimed, announced under
-// the question's own event id ([heldPutEventID]), and marked put with whom it
-// is put to. Nothing to put is no error; a failure leaves the claim for the
-// next report to finish.
+// the question's own event id ([heldPutEventID]), and marked put. Nothing to put
+// is no error; a failure leaves the claim for the next report to finish.
 func (c *Coordinator) PutHeld(ctx context.Context, turnID, launch string) error {
 	found, err := c.pending.ClaimPut(ctx, turnID, launch)
 	if err != nil || found != HeldPutClaimed {
@@ -397,11 +390,15 @@ func (c *Coordinator) PutHeld(ctx context.Context, turnID, launch string) error 
 	// once, so an engine finishing another's put never moves it past the first
 	// publish: nobody can answer before it ([PendingRun.AskedAt]).
 	asked := run.JobHold().PutAt.Shown()
-	announcement, ev := heldPutEvent(run)
+	audience, err := c.audience.AudienceOf(run)
+	if err != nil {
+		return fmt.Errorf("sandbox: whom the question held run %s asked is for: %w", turnID, err)
+	}
+	announcement, ev := heldPutEvent(run, audience)
 	if err := c.queue.Publish(ctx, topics.Event(announcement.EventType()), ev); err != nil {
 		return fmt.Errorf("sandbox: announcing the question held run %s asked: %w", turnID, err)
 	}
-	if _, err := c.pending.MarkPut(ctx, turnID, launch, c.audience.ResolveAudience(run, run.Audience), asked); err != nil {
+	if _, err := c.pending.MarkPut(ctx, turnID, launch, asked); err != nil {
 		return fmt.Errorf("sandbox: recording the question held run %s asked as put: %w", turnID, err)
 	}
 	return nil
@@ -410,8 +407,8 @@ func (c *Coordinator) PutHeld(ctx context.Context, turnID, launch string) error 
 // heldPutEvent is the announcement of the question run's job puts while held,
 // under the question's own id ([heldPutEventID]): every engine that publishes
 // it, a put finished or a park after a claim, publishes the same event.
-func heldPutEvent(run PendingRun) (types.ExecutorAsked, *events.Event) {
-	announcement := askedAnnouncement(run)
+func heldPutEvent(run PendingRun, audience Audience) (types.ExecutorAsked, *events.Event) {
+	announcement := askedAnnouncement(run, audience)
 	announcement.Held = true
 	ev := run.event(announcement)
 	ev.ID = heldPutEventID(run.TurnID, run.LaunchID, run.JobHold().AskedAt)

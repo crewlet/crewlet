@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/runner"
@@ -22,9 +23,12 @@ import (
 // it are about the answer route, not whom a question is put to.
 type noAudience struct{}
 
-func (noAudience) ResolveAudience(sandbox.PendingRun, string) sandbox.Audience {
-	return sandbox.Audience{}
+func (noAudience) AudienceOf(sandbox.PendingRun) (sandbox.Audience, error) {
+	return sandbox.Audience{}, nil
 }
+
+// Administers says nobody is one: nothing here is put to the administrators.
+func (noAudience) Administers(context.Context, string) (bool, error) { return false, nil }
 
 // MayAnswer lets every seat's holder answer: these coordinators are about the
 // answer route, not whether its writer may act.
@@ -101,8 +105,8 @@ func TestAQuestionIsPutToTheSeatsItsLabelNames(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			r := run
-			r.Requester = tc.requester
-			got := resolveAudience(o, nil, nil, r, tc.label)
+			r.Requester, r.Audience = tc.requester, tc.label
+			got := resolveAudience(o, nil, nil, r)
 			if !slices.Equal(got.Handles, tc.want) || got.Fallback != tc.fallback {
 				t.Errorf("%q resolved to %v (fallback %v), want %v (fallback %v)",
 					tc.label, got.Handles, got.Fallback, tc.want, tc.fallback)
@@ -126,7 +130,7 @@ func TestWhatAPersonHasToAllowIsPutToPeopleAlone(t *testing.T) {
 	e.epoch.current.Store(company)
 	resolver := audienceResolver{engine: e}
 	prompted := func(kind sandbox.PromptKind, requester string) sandbox.PendingRun {
-		return sandbox.PendingRun{TurnID: "t1", AgentHandle: "swe", Requester: requester,
+		return sandbox.PendingRun{TurnID: "t1", AgentHandle: "swe", Requester: requester, Audience: sandbox.AskToRequester,
 			HarnessPrompt: &sandbox.HarnessPrompt{Kind: kind}}
 	}
 	for _, c := range []struct {
@@ -141,18 +145,16 @@ func TestWhatAPersonHasToAllowIsPutToPeopleAlone(t *testing.T) {
 		{"a step of work nobody asked for", prompted(sandbox.PromptStep, ""), []string{"founder"}, true},
 		{"a question of the run's agent", prompted(sandbox.PromptQuestions, "qa"), []string{"qa"}, false},
 	} {
-		got := resolver.ResolveAudience(c.run, sandbox.AskToRequester)
-		if !slices.Equal(got.Handles, c.want) || got.Fallback != c.fallback {
-			t.Errorf("%s is put to %v (fallback %v), want %v (fallback %v)", c.name, got.Handles, got.Fallback,
-				c.want, c.fallback)
+		got, err := resolver.AudienceOf(c.run)
+		if err != nil || !slices.Equal(got.Handles, c.want) || got.Fallback != c.fallback || got.Administrators {
+			t.Errorf("%s is put to %+v, %v, want %v (fallback %v)", c.name, got, err, c.want, c.fallback)
 		}
 	}
 	alone := &org.Organization{Name: "Nimbus", Roles: []*org.Role{{Name: "SWE", DeclaredHandle: "swe"}}}
 	alone.Normalize()
 	step := prompted(sandbox.PromptStep, "")
-	got := approvalAudience(alone, step, resolveAudience(alone, nil, nil, step, sandbox.AskToRequester),
-		func() []string { return []string{"root"} })
-	if !slices.Equal(got.Handles, []string{"root"}) || !got.Fallback {
+	got := approvalAudience(alone, step, resolveAudience(alone, nil, nil, step))
+	if len(got.Handles) != 0 || !got.Administrators || !got.Fallback {
 		t.Errorf("a step of a seat no person leads is put to %+v, want the administrators", got)
 	}
 	for kind, want := range map[sandbox.PromptKind]bool{sandbox.PromptStep: false, sandbox.PromptPlan: false,
@@ -163,12 +165,61 @@ func TestWhatAPersonHasToAllowIsPutToPeopleAlone(t *testing.T) {
 	}
 }
 
+// A QUESTION FOLLOWS THE CHART. Whom it is for is worked out whenever somebody
+// asks: once the chart names another lead, the question that waited for the one
+// before waits for the new one, and no longer for them, with nothing written to
+// the run. A reply in its conversation is matched the same way, and a node that
+// holds no chart yet says that it can't tell, never that nobody is asked.
+//
+// Mutations, each red: keep the audience a first reading gave; answer a node
+// without a chart with nobody.
+func TestAQuestionFollowsTheChart(t *testing.T) {
+	t.Parallel()
+	led := func(by string) *Company {
+		o := &org.Organization{Name: "Acme",
+			Roles: []*org.Role{{Name: "Dana Reyes", DeclaredHandle: "dana", Kind: org.KindHuman},
+				{Name: "Ana Lima", DeclaredHandle: "ana", Kind: org.KindHuman}},
+			Units: []*org.Unit{{Name: "Compass", Lead: by, Roles: []*org.Role{{Name: "SWE", DeclaredHandle: "swe"}}}}}
+		o.Normalize()
+		return &Company{Org: o}
+	}
+	e := &Engine{}
+	asked := time.Unix(1_700_000_000, 0).UTC()
+	run := sandbox.PendingRun{TurnID: "t1", AgentHandle: "swe", LaunchID: "l-1", Status: sandbox.StatusAwaiting,
+		Question: "which branch?", Audience: sandbox.AskToManager, AskedAt: asked, ConversationKey: "chat:D1"}
+	if got, err := e.Audience().AudienceOf(run); err == nil {
+		t.Errorf("a node with no chart says the question is for %+v, want that it can't tell", got)
+	}
+	answers := func(writer string) bool {
+		t.Helper()
+		ev := events.New(types.ExternalNotification{Body: "use main"}, events.TraceContext{})
+		ev.Timestamp = asked.Add(time.Second)
+		_, found, err := sandbox.Reply{Conv: sandbox.ConversationRef{Identity: "chat:D1"}, Events: []*events.Event{ev},
+			Writer: writer, Says: true}.Best(t.Context(), []sandbox.PendingRun{run}, e.Audience())
+		if err != nil {
+			t.Fatalf("whether %s's reply answers: %v", writer, err)
+		}
+		return found
+	}
+	for _, c := range []struct{ lead, former string }{{"dana", "ana"}, {"ana", "dana"}} {
+		e.epoch.current.Store(led(c.lead))
+		got, err := e.Audience().AudienceOf(run)
+		if err != nil || !slices.Equal(got.Handles, []string{c.lead}) {
+			t.Errorf("led by %s, the question is for %+v, %v, want %s alone", c.lead, got, err, c.lead)
+		}
+		if !answers(c.lead) || answers(c.former) {
+			t.Errorf("led by %s, their reply answers %v and %s's %v, want the lead's alone", c.lead, answers(c.lead),
+				c.former, answers(c.former))
+		}
+	}
+}
+
 // A RUN OF A SEAT THE CHART NO LONGER HAS is put to nobody, as a fallback,
 // never to a guess.
 func TestAQuestionFromASeatTheChartLostIsPutToNobody(t *testing.T) {
 	t.Parallel()
 	got := resolveAudience(audienceChart(t), nil, nil,
-		sandbox.PendingRun{TurnID: "t1", AgentHandle: "left-the-company"}, "manager")
+		sandbox.PendingRun{TurnID: "t1", AgentHandle: "left-the-company", Audience: sandbox.AskToManager})
 	if len(got.Handles) != 0 || !got.Fallback {
 		t.Fatalf("resolved to %v (fallback %v), want nobody as a fallback", got.Handles, got.Fallback)
 	}
@@ -197,7 +248,7 @@ func TestARunIsToldWhenToAskBeforeHow(t *testing.T) {
 	}
 }
 
-// THE HARNESS IS TOLD HOW TO ASK, WITH NAMES THE PARK RESOLVES: the roster, the
+// THE HARNESS IS TOLD HOW TO ASK, WITH NAMES THE CHART RESOLVES: the roster, the
 // manager and the people who lead the seat, whom a browser seat's run is told
 // of, are handles, so a `to` copied from any resolves to that seat. A question
 // it can go on without goes on the work item where the run is listed the
@@ -241,7 +292,7 @@ func TestTheAskBriefNamesWhomTheParkCanResolve(t *testing.T) {
 		t.Fatalf("the people who lead the seat are %v, want %v: the manager between them is an agent", told.Leads, want)
 	}
 	for _, name := range append([]string{"cto", "ada", "qa"}, told.Leads...) {
-		got := resolveAudience(o, nil, nil, sandbox.PendingRun{AgentHandle: "swe"}, name)
+		got := resolveAudience(o, nil, nil, sandbox.PendingRun{AgentHandle: "swe", Audience: name})
 		if got.Fallback || !slices.Equal(got.Handles, []string{name}) {
 			t.Errorf("a `to` %q copied from the brief resolved to %v (fallback %v)", name, got.Handles, got.Fallback)
 		}
@@ -314,7 +365,7 @@ func TestTheRequesterIsKeptByItsSeatsHandle(t *testing.T) {
 		t.Errorf("a sender the org does not hold was recorded as %q, want nobody", got)
 	}
 	got := resolveAudience(o, nil, nil, sandbox.PendingRun{TurnID: "t1", AgentHandle: "swe",
-		Requester: "ada"}, "requester")
+		Requester: "ada", Audience: sandbox.AskToRequester})
 	if !slices.Equal(got.Handles, []string{"ada"}) || got.Fallback {
 		t.Errorf("the requester resolved to %v (fallback %v), want ada",
 			got.Handles, got.Fallback)

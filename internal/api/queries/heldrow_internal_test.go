@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/runanswer"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/secrets"
 )
 
@@ -39,7 +40,7 @@ func TestAHeldCallsArgumentsAreReadOnlyByWhoMayApproveIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := sandbox.PendingRun{TurnID: "t-held", LaunchID: "launch-1", AgentHandle: "backend-dev",
-		Status: sandbox.StatusAwaiting, AudienceHandles: []string{"cto"}, HeldCall: &held}
+		Status: sandbox.StatusAwaiting, Audience: "cto", HeldCall: &held}
 
 	whole := serialiseRun(run, sandbox.BridgeLog{}, livestate.Reach{Body: true}, src.opened(run, false), runanswer.Waiting{})
 	if call, ok := whole["held_call"].(map[string]any); !ok || call["tool"] != "gh_merge_pull_request" {
@@ -48,7 +49,8 @@ func TestAHeldCallsArgumentsAreReadOnlyByWhoMayApproveIt(t *testing.T) {
 	if args, ok := whole["held_arguments"].(map[string]any); !ok || args["pull"] != float64(7) {
 		t.Fatalf("a reader of the trail reads held_arguments %v, want them opened", whole["held_arguments"])
 	}
-	asked := serialiseRun(run, sandbox.BridgeLog{}, livestate.Reach{Record: "cto"}, src.opened(run, false), runanswer.Waiting{})
+	toCTO := sandbox.Audience{Handles: []string{"cto"}}
+	asked := serialiseRun(run, sandbox.BridgeLog{}, livestate.Reach{Record: "cto"}, src.opened(run, false), runanswer.Waiting{Audience: toCTO})
 	if _, ok := asked["held_call"]; !ok {
 		t.Error("the person the question is put to does not read which call it is about")
 	}
@@ -56,7 +58,7 @@ func TestAHeldCallsArgumentsAreReadOnlyByWhoMayApproveIt(t *testing.T) {
 		t.Error("the question's audience reads what the call would send without reading the seat's trail")
 	}
 	approver := serialiseRun(run, sandbox.BridgeLog{}, livestate.Reach{Record: "cto"}, src.opened(run, true),
-		runanswer.Waiting{MayAnswer: true})
+		runanswer.Waiting{Audience: toCTO, MayAnswer: true})
 	if args, ok := approver["held_arguments"].(map[string]any); !ok || args["pull"] != float64(7) {
 		t.Errorf("who may answer the call reads held_arguments %v, want them opened", approver["held_arguments"])
 	}
@@ -145,7 +147,7 @@ func TestTheInboxReadsWhatAHeldCallSends(t *testing.T) {
 }
 
 // A HELD OPERATE CALL IS IN ITS APPROVERS' INBOX AND ANSWERED THERE ALONE: the
-// decisions read puts it to the approvers the park wrote and to nobody else,
+// decisions read puts it to its approvers and to nobody else,
 // and its row says it cannot be answered in chat, whatever conversation it
 // came from.
 //
@@ -158,9 +160,10 @@ func TestAHeldOperateCallIsInItsApproversInbox(t *testing.T) {
 		Approvers: sandbox.HeldApproversSSH, HeldAt: time.Now().UTC()}
 	run := sandbox.PendingRun{TurnID: "t-op", LaunchID: "launch-3", AgentHandle: "sre",
 		Status: sandbox.StatusAwaiting, HeldCall: &held, ConversationKey: "chatlet:room-1:thread-9",
-		AudienceHandles: []string{"ops-lead", "founder"}}
+		Audience: "ops-lead,founder"}
+	s := Sources{FleetTime: fleettime.New(nil, nil), Audience: sandboxtest.Audiences{}}
 	for handle, want := range map[string]bool{"ops-lead": true, "founder": true, "pm": false, "": false} {
-		if got := putTo(run, handle, Sources{FleetTime: fleettime.New(nil, nil)}.delegating); got != want {
+		if got := putToSeat(t, s, run, handle); got != want {
 			t.Errorf("the decisions read puts the held call to %q: %v, want %v", handle, got, want)
 		}
 	}
@@ -193,14 +196,15 @@ func TestADelegatedCallIsPutToNobodyUntilEscalated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := Sources{FleetTime: fleettime.New(nil, nil), Company: func() (*config.Company, *org.Organization) { return company, nil }}
+	s := Sources{FleetTime: fleettime.New(nil, nil), Audience: sandboxtest.Audiences{},
+		Company: func() (*config.Company, *org.Organization) { return company, nil }}
 	held := sandbox.HeldCall{ID: "0190f3a8-0000-7000-8000-0000000000f1", LaunchID: "launch-5",
 		Server: "crewlet", Tool: "ssh_operate", Raw: "ssh_operate", Fixed: true,
 		Approvers: sandbox.HeldApproversSSH, Act: string(delegated.KindSSHOperate), HeldAt: time.Now().UTC(),
 		Delegation: &sandbox.HeldDelegation{Rule: 1, Delegates: []string{"security-a"}}}
 	run := sandbox.PendingRun{TurnID: "t-del", LaunchID: "launch-5", AgentHandle: "sre",
-		Status: sandbox.StatusAwaiting, HeldCall: &held, AudienceHandles: []string{"ops-lead"}}
-	if putTo(run, "ops-lead", s.delegating) {
+		Status: sandbox.StatusAwaiting, HeldCall: &held, Audience: "ops-lead"}
+	if putToSeat(t, s, run, "ops-lead") {
 		t.Fatal("a call waiting on its delegates is put to ops-lead")
 	}
 	escalated := held
@@ -209,12 +213,22 @@ func TestADelegatedCallIsPutToNobodyUntilEscalated(t *testing.T) {
 		At: time.Now().UTC()}
 	escalated.Delegation = &delegation
 	run.HeldCall = &escalated
-	if !putTo(run, "ops-lead", s.delegating) {
+	if !putToSeat(t, s, run, "ops-lead") {
 		t.Fatal("an escalated call is not put to ops-lead")
 	}
 	run.HeldCall = &held
 	company.DelegatedDecisions.Enabled = false
-	if !putTo(run, "ops-lead", s.delegating) {
+	if !putToSeat(t, s, run, "ops-lead") {
 		t.Fatal("a call whose delegation was turned off is not put to ops-lead")
 	}
+}
+
+// putToSeat is whether s puts run's question to who holds seat, no administrator.
+func putToSeat(t *testing.T, s Sources, run sandbox.PendingRun, seat string) bool {
+	t.Helper()
+	put, err := s.putTo(run, askee{record: seat, administers: func() (bool, error) { return false, nil }})
+	if err != nil {
+		t.Fatalf("whether the question is put to %q: %v", seat, err)
+	}
+	return put
 }

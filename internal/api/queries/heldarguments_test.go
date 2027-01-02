@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/redact/redacttest"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/secrets"
 )
 
@@ -47,7 +48,7 @@ func heldOn(t *testing.T, seal *sandbox.CallSeal, seat, turn string, call sandbo
 	}
 	waiting = sandbox.PendingRun{TurnID: turn, LaunchID: call.LaunchID, AgentHandle: seat,
 		AgentID: uuid.NewSHA1(uuid.Nil, []byte(seat)).String(), Status: sandbox.StatusAwaiting,
-		Question: "May " + seat + " call it?", AudienceHandles: []string{"cto"}, HeldCall: &call}
+		Question: "May " + seat + " call it?", Audience: "cto", HeldCall: &call}
 	made := call
 	made.CallingAt = time.Now().UTC()
 	calling = waiting
@@ -110,7 +111,7 @@ func TestAnExecutorRowShowsAHeldCallsArgumentsAsSentOnlyToWhoMayAnswerItWhileItW
 		{"an administrator once it is answered", admin, answered, false},
 	} {
 		r := queries.NewRegistry()
-		queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Sandbox: fixedRuns{c.run}, HeldCalls: seal,
+		queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Audience: sandboxtest.Audiences{}, Sandbox: fixedRuns{c.run}, HeldCalls: seal,
 			Chart: leadsChart{lead: "lead", report: "swe"},
 			Company: func() (*config.Company, *org.Organization) {
 				return &config.Company{Integrations: config.Integrations{SSH: &config.SSH{Approvers: []string{"ops-lead"}}}}, nil

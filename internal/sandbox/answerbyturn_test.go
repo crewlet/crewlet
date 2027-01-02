@@ -121,23 +121,31 @@ func (r *coordRig) answeredRecords() []types.ExecutorAnswered {
 	return out
 }
 
-// THE PARK PUTS THE QUESTION TO WHOM THE CHART SAYS, and writes it with the
-// question: the harness's label is resolved for the asking run, and the row
-// carries the seats and whether they are a fallback.
-func TestTheParkRecordsWhomTheQuestionIsPutTo(t *testing.T) {
+// THE PARK SAYS WHOM THE QUESTION IS PUT TO, as the chart has it then: the
+// harness's label is resolved for the asking run, and the announcement carries
+// the seats, that every administrator is asked too, and whether that is a
+// fallback. The row carries the label alone.
+func TestTheParkSaysWhomTheQuestionIsPutTo(t *testing.T) {
 	t.Parallel()
 	rig := newCoordRig(t)
-	rig.audience.resolves(Audience{Handles: []string{"founder", "cto"}, Fallback: true})
+	rig.audience.resolves(Audience{Handles: []string{"founder", "cto"}, Administrators: true, Fallback: true})
 	launchWithNoConversation(t, rig, "t1")
 	parksOnAQuestion(t, rig, "t1")
 
 	if asked := rig.audience.questions(); !slices.Equal(asked, []string{"t1/manager"}) {
 		t.Fatalf("the resolver was asked %v, want the run's own label once", asked)
 	}
-	got := rig.get("t1")
-	if !slices.Equal(got.AudienceHandles, []string{"founder", "cto"}) || !got.AudienceFallback {
-		t.Fatalf("the parked row says the question is put to %v (fallback %v), want "+
-			"[founder cto] as a fallback", got.AudienceHandles, got.AudienceFallback)
+	if row := rig.get("t1"); row.Audience != AskToManager {
+		t.Errorf("the parked row names %q, want the label the run gave", row.Audience)
+	}
+	said := rig.questions()
+	if len(said) != 1 {
+		t.Fatalf("the question was announced %d times, want once", len(said))
+	}
+	if got := said[0]; !slices.Equal(got.AudienceHandles, []string{"founder", "cto"}) || !got.AudienceFallback ||
+		!got.AudienceAdministrators {
+		t.Errorf("it was announced as put to %v (administrators %v, fallback %v), want [founder cto] and the "+
+			"administrators, as a fallback", got.AudienceHandles, got.AudienceAdministrators, got.AudienceFallback)
 	}
 }
 

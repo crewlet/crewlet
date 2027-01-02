@@ -11,6 +11,8 @@ import (
 // Started again after a stop it runs again.
 type periodic struct {
 	interval time.Duration
+	// soon has the loop read at once; nil for one that only keeps its interval.
+	soon chan struct{}
 
 	mu     sync.Mutex
 	cancel context.CancelFunc
@@ -40,6 +42,7 @@ func (p *periodic) start(ctx context.Context, read func(context.Context) error,
 			case <-loop.Done():
 				return
 			case <-tick.C:
+			case <-p.soon:
 			}
 			if err := read(loop); err != nil && loop.Err() == nil {
 				failed(loop, err)

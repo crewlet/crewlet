@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -68,14 +69,13 @@ func TestARecordRendersAsTheEntryItsRunWouldHaveAnnounced(t *testing.T) {
 			SandboxID: "sb-1", Status: sandbox.StatusAwaiting, Owner: "core-2",
 			TaskDescription: "Add retry to the webhook client\nand the rest of the brief",
 			Label:           "Add retry to the webhook client",
-			Question:        "which ceiling?", Audience: "founder", WorkItem: item,
-			AudienceHandles: []string{"founder", "cto"},
-			LaunchID:        "l-1", Launch: sandbox.LaunchRecord{StartedAt: launched},
+			Question:        "which ceiling?", Audience: "founder,cto,administrators", WorkItem: item,
+			LaunchID: "l-1", Launch: sandbox.LaunchRecord{StartedAt: launched},
 			CreatedAt: created, UpdatedAt: written,
 		},
 		{TurnID: "tn-over", Role: "Coder", Status: sandbox.StatusResumed},
 	}
-	records := observe.SandboxRecords(runs, nil)
+	records := recordsOf(t, runs)
 	if len(records) != 1 {
 		t.Fatalf("records = %+v, want only the run still in flight", records)
 	}
@@ -85,22 +85,15 @@ func TestARecordRendersAsTheEntryItsRunWouldHaveAnnounced(t *testing.T) {
 	}
 	e := rec.Entry
 	if e.Status != livestate.ExecutorAwaiting || e.Owner != "core-2" || e.WorkItem == nil ||
-		e.WorkItem.Key != "ENG-1" || e.Question != "which ceiling?" || e.Audience != "founder" {
+		e.WorkItem.Key != "ENG-1" || e.Question != "which ceiling?" || e.Audience != runs[0].Audience {
 		t.Errorf("entry = %+v, want the record's facts", e)
 	}
-	// WHO THE QUESTION IS PUT TO rides the entry, because the record is the
-	// only place it is kept and the panel shows the question to exactly
-	// those seats whatever their reach to the seat that asked — and it is
-	// the entry's own copy, so nothing the projection does to it reaches
-	// back into the run it was read from.
-	if !slices.Equal(e.AudienceHandles, []string{"founder", "cto"}) {
-		t.Errorf("the entry's question is put to %v, want the record's [founder cto]",
-			e.AudienceHandles)
-	} else {
-		e.AudienceHandles[0] = "rewritten"
-		if runs[0].AudienceHandles[0] != "founder" {
-			t.Error("the entry shares its audience with the run record it was read from")
-		}
+	// WHO THE QUESTION IS FOR rides the entry, worked out at this reading, because
+	// the panel shows the question to exactly them whatever their reach to the seat
+	// that asked.
+	if !slices.Equal(e.AudienceHandles, []string{"founder", "cto"}) || !e.AudienceAdministrators {
+		t.Errorf("the entry's question is for %v (administrators %v), want founder, cto and the administrators",
+			e.AudienceHandles, e.AudienceAdministrators)
 	}
 	if e.Task != "Add retry to the webhook client" {
 		t.Errorf("task = %q, want the label its launch announced", e.Task)
@@ -124,7 +117,7 @@ func TestARecordIsNamedByTheLabelItsLaunchAnnounced(t *testing.T) {
 		TurnID: "tn-1", Status: sandbox.StatusRunning,
 		Label: "Ship the login fix", TaskDescription: "## Task\n\nthe turn's task\nand more",
 	}
-	records := observe.SandboxRecords([]sandbox.PendingRun{run}, nil)
+	records := recordsOf(t, []sandbox.PendingRun{run})
 	if len(records) != 1 {
 		t.Fatalf("records = %+v, want the run in flight", records)
 	}
@@ -142,7 +135,7 @@ func TestARecordNamesTheMemberItsRunWasLaunchedOn(t *testing.T) {
 		TurnID: "tn-1", Status: sandbox.StatusRunning,
 		Launch: sandbox.LaunchRecord{ProviderKey: "spare", Model: "claude-haiku"},
 	}
-	records := observe.SandboxRecords([]sandbox.PendingRun{run}, nil)
+	records := recordsOf(t, []sandbox.PendingRun{run})
 	if len(records) != 1 {
 		t.Fatalf("records = %+v, want the run in flight", records)
 	}
@@ -158,7 +151,7 @@ func TestAReconcileLandsTheRecordAndAFailedReadLandsNothing(t *testing.T) {
 	runs := &fakeRuns{runs: []sandbox.PendingRun{
 		{TurnID: "tn-1", Role: "Coder", Status: sandbox.StatusRunning},
 	}}
-	r := observe.NewSandboxReconciler(runs, noneStuck, sink)
+	r := observe.NewSandboxReconciler(runs, byLabel, noneStuck, sink)
 	before := time.Now().UTC()
 	if err := r.Reconcile(t.Context()); err != nil {
 		t.Fatal(err)
@@ -180,9 +173,10 @@ func TestAReconcileLandsTheRecordAndAFailedReadLandsNothing(t *testing.T) {
 	if len(sink.calls) != 1 {
 		t.Errorf("a failed read landed %d reconciles, want none", len(sink.calls)-1)
 	}
-	if observe.NewSandboxReconciler(nil, noneStuck, sink) != nil ||
-		observe.NewSandboxReconciler(runs, nil, sink) != nil ||
-		observe.NewSandboxReconciler(runs, noneStuck, nil) != nil {
+	if observe.NewSandboxReconciler(nil, byLabel, noneStuck, sink) != nil ||
+		observe.NewSandboxReconciler(runs, nil, noneStuck, sink) != nil ||
+		observe.NewSandboxReconciler(runs, byLabel, nil, sink) != nil ||
+		observe.NewSandboxReconciler(runs, byLabel, noneStuck, nil) != nil {
 		t.Error("a reconciler was built with nothing to read or nowhere to land it")
 	}
 }
@@ -244,12 +238,12 @@ func TestARunningRunShowsItsQuestionOnlyOncePut(t *testing.T) {
 	running := func(turn string, put bool) sandbox.PendingRun {
 		return sandbox.PendingRun{
 			TurnID: turn, Role: "Coder", AgentHandle: "coder", Status: sandbox.StatusRunning, LaunchID: "l-" + turn,
-			Question: "which ceiling?", Audience: "founder", AudienceHandles: []string{"cto"},
+			Question: "which ceiling?", Audience: "cto",
 			Questions: []decision.Question{{ID: "1", Question: "which ceiling?"}},
 			Hold:      &sandbox.RunHold{Launch: "l-" + turn, Put: put},
 		}
 	}
-	records := observe.SandboxRecords([]sandbox.PendingRun{running("tn-put", true), running("tn-asking", false)}, nil)
+	records := recordsOf(t, []sandbox.PendingRun{running("tn-put", true), running("tn-asking", false)})
 	byTurn := map[string]livestate.ExecutorEntry{}
 	for _, rec := range records {
 		byTurn[rec.Entry.TurnID] = rec.Entry
@@ -274,13 +268,13 @@ func TestAQuestionStaysPutWhileItsRunGoesOnInAMeet(t *testing.T) {
 	beside := func(turn, status string) sandbox.PendingRun {
 		return sandbox.PendingRun{
 			TurnID: turn, Role: "Coder", AgentHandle: "coder", Status: status, LaunchID: "l-2",
-			Question: "which ceiling?", Audience: "founder", AudienceHandles: []string{"cto"},
+			Question: "which ceiling?", Audience: "cto",
 			Hold: &sandbox.RunHold{Launch: "l-2", AskedIn: "l-1", Put: true},
 		}
 	}
-	records := observe.SandboxRecords([]sandbox.PendingRun{beside("tn-meet", sandbox.StatusRunning),
+	records := recordsOf(t, []sandbox.PendingRun{beside("tn-meet", sandbox.StatusRunning),
 		beside("tn-between", sandbox.StatusResumed),
-		{TurnID: "tn-over", AgentHandle: "coder", Status: sandbox.StatusResumed, LaunchID: "l-9"}}, nil)
+		{TurnID: "tn-over", AgentHandle: "coder", Status: sandbox.StatusResumed, LaunchID: "l-9"}})
 	got := map[string]livestate.ExecutorEntry{}
 	for _, rec := range records {
 		got[rec.Entry.TurnID] = rec.Entry
@@ -319,7 +313,7 @@ func TestARunToBeClosedIsSaidWhateverItsStatus(t *testing.T) {
 		run("resumed", sandbox.StatusResumed, true), run("back", sandbox.StatusResumed, false),
 		run("passes", sandbox.StatusFinishing, true), run("stuck", sandbox.StatusResumed, true),
 		run("unread", sandbox.StatusLaunching, false), run("holds", sandbox.StatusResumed, true),
-	}}, func(context.Context) (map[string]bool, error) {
+	}}, byLabel, func(context.Context) (map[string]bool, error) {
 		return map[string]bool{"stuck": false, "unread": true, "closed since": true, "holds": true}, nil
 	}, sink)
 	if err := r.Reconcile(t.Context()); err != nil {
@@ -354,7 +348,7 @@ func TestTheRunsLandWhileTheStuckOnesCannotBeRead(t *testing.T) {
 		var stuck map[string]bool
 		var failed error
 		before := 0
-		r := observe.NewSandboxReconciler(&fakeRuns{runs: []sandbox.PendingRun{over}},
+		r := observe.NewSandboxReconciler(&fakeRuns{runs: []sandbox.PendingRun{over}}, byLabel,
 			func(ctx context.Context) (map[string]bool, error) {
 				if failed != nil {
 					// Silent for as long as it's asked, and nothing else here can go on meanwhile.
@@ -387,4 +381,32 @@ func TestTheRunsLandWhileTheStuckOnesCannotBeRead(t *testing.T) {
 			}
 		}
 	})
+}
+
+// byLabel says whom a run's question is for off its label alone, the seats it
+// lists and "administrators": how the chart resolves one is the engine's. NOT
+// sandboxtest's: its packages register event types of their own, which this
+// package's gate counts.
+func byLabel(run sandbox.PendingRun) (sandbox.Audience, error) {
+	var out sandbox.Audience
+	for word := range strings.SplitSeq(run.Audience, ",") {
+		switch word {
+		case "":
+		case "administrators":
+			out.Administrators = true
+		default:
+			out.Handles = append(out.Handles, word)
+		}
+	}
+	return out, nil
+}
+
+// recordsOf is runs as the panel's records, none of them stuck.
+func recordsOf(t *testing.T, runs []sandbox.PendingRun) []livestate.ExecutorRecord {
+	t.Helper()
+	records, err := observe.SandboxRecords(runs, byLabel, nil)
+	if err != nil {
+		t.Fatalf("SandboxRecords: %v", err)
+	}
+	return records
 }

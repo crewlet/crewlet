@@ -1657,28 +1657,14 @@ type PendingRun struct {
 	// of the turn holds still names the decision it carries out.
 	Answered []string `json:"answered,omitempty"`
 
-	// AudienceHandles are the seats a parked question may be answered by, and
-	// AudienceFallback whether that set fell back to a default rather than what
-	// the run named.
-	//
-	// RESOLVED ONCE, AT THE PARK, by [CoordinatorOptions.Audience] against the
-	// parking node's chart, in the question's write: [PendingRun.Audience] is a free
-	// label ("requester", "team", "manager") never resolved, and who the manager WAS
-	// at the moment asked is who was asked. Empty until the run parks, cleared when a
-	// new job opens ([PendingStore.BeginLaunch]). Held to [MaxAudienceHandles], first
-	// kept in resolution order (a `team`'s lead then its people, the fallback's lead
-	// chain nearest first).
-	AudienceHandles  []string `json:"audience_handles,omitempty"`
-	AudienceFallback bool     `json:"audience_fallback,omitempty"`
-
 	// Requester is the seat whose message, notice or ask woke the launching turn,
 	// whom a question to "requester" means; empty when nothing a seat said woke
 	// it (a schedule, a sender the org does not know). By the immutable handle
 	// (ADR-0013), so the row names the same seat while the run is parked.
 	//
-	// ON THE ROW because the park that resolves the audience runs when the job
-	// finishes, possibly days later on another node, with the dispatch gone. A
-	// row without it resolves "requester" to the fallback.
+	// ON THE ROW because whom a question is for is worked out whenever somebody
+	// asks, possibly days later on another node, with the dispatch gone. A row
+	// without it resolves "requester" to the fallback.
 	Requester string `json:"requester,omitempty"`
 
 	// RequesterLogin is the credential acting as no seat (a Tier A token, a
@@ -2721,12 +2707,9 @@ type PendingStore interface {
 
 	// MarkAwaiting parks a run on a question, freeing the seat. A question with
 	// no [Clarification.AskedAt] is refused: it anchors every answer
-	// ([PendingRun.AskedAt]). The seats it is put to are held to
-	// [MaxAudienceHandles], first kept in resolution order: a `team` audience's
-	// lead then its people in chart order, the fallback's lead chain nearest
-	// first. The park SETTLES the job's completion: the refusal its record owed
-	// ([LaunchRecord.RefusalOwed]) is cleared in the same write, since the
-	// question's answer, never that completion, carries the run on.
+	// ([PendingRun.AskedAt]). The park SETTLES the job's completion: the refusal its
+	// record owed ([LaunchRecord.RefusalOwed]) is cleared in the same write, since
+	// the question's answer, never that completion, carries the run on.
 	MarkAwaiting(ctx context.Context, turnID string, q Clarification) error
 
 	// ClaimOwnership takes the run for a node, reporting whether it won. A run
@@ -3077,11 +3060,10 @@ type PendingStore interface {
 	// running with a person's question unanswered. Through the live write.
 	ClaimPut(ctx context.Context, turnID, launch string) (HeldPut, error)
 
-	// MarkPut records job `launch`'s claimed question as put ([RunHold.Put]):
-	// its answerers onto the row as a park writes them ([PendingStore.MarkAwaiting]),
-	// and askedAt as [PendingRun.AskedAt]. FALSE AND NO ERROR where it was put
+	// MarkPut records job `launch`'s claimed question as put ([RunHold.Put]), with
+	// askedAt as [PendingRun.AskedAt]. FALSE AND NO ERROR where it was put
 	// already, never claimed, or the row holds no such job with the question open.
-	MarkPut(ctx context.Context, turnID, launch string, answerers Audience, askedAt time.Time) (bool, error)
+	MarkPut(ctx context.Context, turnID, launch string, askedAt time.Time) (bool, error)
 
 	// StepHold moves the hold of job `launch` ([PendingRun.Hold]) by step, given the
 	// job's hold as the row has it and the runs bucket's clock, and answers the hold as
@@ -3732,6 +3714,12 @@ func (c ConversationRef) preferred(a, b PendingRun) bool {
 	return a.TurnID > b.TurnID
 }
 
+// QuestionPut reports whether run holds a question that was put to somebody: one
+// that waits for them, or one they answered which its next job has not begun on.
+func (r PendingRun) QuestionPut() bool {
+	return r.QuestionWaits() || r.Question != "" && r.Answer != nil
+}
+
 // Clarification is what parking a run on the question its job asked records
 // beside it. The question is on the row already, written by the ask
 // ([PendingStore.RecordAsk]).
@@ -3751,10 +3739,6 @@ type Clarification struct {
 	CacheWriteTokens int
 	// SpendGap is how those figures fall short ([PendingRun.ParkedSpendGap]).
 	SpendGap types.SpendGap
-
-	// Answerers is who may answer, resolved from Audience against the chart
-	// ([PendingRun.AudienceHandles]).
-	Answerers Audience
 
 	// AskedAt is when the question was put, taken before it was announced
 	// ([PendingRun.AskedAt]). Required.
@@ -4031,18 +4015,6 @@ type HandedBack struct {
 
 	// Event is the copy as it is published, encoded.
 	Event json.RawMessage `json:"event"`
-}
-
-// Audience is who a parked question may be answered by, and whether they are a
-// fallback rather than what the run asked for.
-//
-// FALLBACK IS A FACT A READER NEEDS: a question to "manager" on a seat with none,
-// or to a name nobody in the chart has, still waits on the seat's lead chain, and
-// a person reading "what is waiting on me" must tell a question put to them from
-// one that reached them because nobody else could be named.
-type Audience struct {
-	Handles  []string
-	Fallback bool
 }
 
 // BoxRef is the box and command a run is attached to.

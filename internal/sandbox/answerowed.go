@@ -273,41 +273,58 @@ func (r Reply) qualifies(run PendingRun) bool {
 // QUALIFIES for and whose question its writer was PUT TO ([Reply.putTo]).
 //
 // STILL WAITING BY THE STORE'S OWN RULE ([PendingRun.AwaitsAnswer]), never by the
-// status alone: a run whose ending is decided keeps its status until the
-// ending deletes its row, and the store records no answer on it. Matched on
-// its status, a reply to it lost the record, was matched again to the same
-// run on every read, and came back deferred as a seat whose runs kept
-// changing, until the ending finished — a reply too large for the run as well,
-// once the store refused that only to a run it would have recorded it on.
-func (r Reply) Best(runs []PendingRun) (PendingRun, bool) {
+// status alone: a run whose ending is decided keeps its status until its row is
+// deleted, and the store records no answer on it, so a reply matched to it would
+// be matched again at every read and deferred until then.
+//
+// AN ERROR IS UNKNOWN, with the run it was met on: whom its question is for could
+// not be told, so neither could whether the reply answers it.
+func (r Reply) Best(ctx context.Context, runs []PendingRun, audience AudienceResolver) (PendingRun, bool, error) {
 	var parked []PendingRun
 	for _, run := range runs {
 		awaits := run.AwaitsAnswer(run.LaunchID)
 		if r.heldOnly {
 			awaits = run.AwaitsHeldAnswer(run.LaunchID)
 		}
-		if awaits && r.qualifies(run) && r.putTo(run) {
+		if !awaits || !r.Conv.Answers(run) || !r.qualifies(run) {
+			continue
+		}
+		put, err := r.putTo(ctx, run, audience)
+		if err != nil {
+			return run, false, err
+		}
+		if put {
 			parked = append(parked, run)
 		}
 	}
-	return r.Conv.Best(parked)
+	best, found := r.Conv.Best(parked)
+	return best, found, nil
 }
 
 // putTo reports whether run's question was put to this delivery's writer: a
-// seat of its audience ([PendingRun.AudienceHandles]) or its requester, but for AN
-// APPROVAL ([PendingRun.AsksApproval]), put to people alone: a requester may be an agent.
+// seat of its audience as the chart has it now ([AudienceResolver.AudienceOf]) or
+// its requester, but for AN APPROVAL ([PendingRun.AsksApproval]), put to people
+// alone: a requester may be an agent. The identity directory is read only where
+// nothing else settles it.
 //
-// ONE TURN WORKS FOR ONE WRITER (ADR-0109): a reply from anyone else runs as
-// the ordinary message it is and the run stays parked. A row naming neither
-// admits nobody from the conversation; the dashboard's route still answers it.
-// Whether the holder may act NOW is asked once a run would take the reply
-// ([AudienceResolver.MayAnswer]). AND ONE TURN WORKS FOR ONE WHOM: the reply must be
-// written for whom the run works for ([Reply.writtenForTheRun]). A wait the engine
-// answers ([PendingRun.EngineAnswers]) is put to nobody: mail in its conversation
-// waits aside behind it (ADR-0176).
-func (r Reply) putTo(run PendingRun) bool {
-	asked := slices.Contains(run.AudienceHandles, r.Writer) || (run.Requester == r.Writer && !run.AsksApproval())
-	return r.Writer != "" && !run.EngineAnswers() && asked && r.writtenForTheRun(run)
+// ONE TURN WORKS FOR ONE WRITER (ADR-0109): a reply from anyone else runs as the
+// ordinary message it is and the run stays parked. Whether the holder may act NOW
+// is asked once a run would take the reply ([AudienceResolver.MayAnswer]). AND FOR
+// ONE WHOM: the reply must be written for whom the run works for
+// ([Reply.writtenForTheRun]). A wait the engine answers ([PendingRun.EngineAnswers])
+// is put to nobody: mail in its conversation waits behind it (ADR-0176).
+func (r Reply) putTo(ctx context.Context, run PendingRun, resolver AudienceResolver) (bool, error) {
+	if r.Writer == "" || run.EngineAnswers() || !r.writtenForTheRun(run) {
+		return false, nil
+	}
+	if run.Requester == r.Writer && !run.AsksApproval() {
+		return true, nil
+	}
+	audience, err := resolver.AudienceOf(run)
+	if err != nil || audience.Includes(r.Writer, false) || !audience.Administrators {
+		return err == nil && audience.Includes(r.Writer, false), err
+	}
+	return resolver.Administers(ctx, r.Writer)
 }
 
 // writtenForTheRun reports whether the reply was written for whom run works

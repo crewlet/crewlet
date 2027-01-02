@@ -87,8 +87,8 @@ row.
 
 ## What this does not decide
 
-Who a question is put to (the park resolves the audience against the chart,
-`internal/engine`), how an answer reaches the run (the seat's control topic and
-the run record's own answer path, `internal/sandbox`), and how the dashboard
-lays the ask out, which is the dashboard design's; it draws a run's ask with the
-same components as a work item's.
+Who a question is put to (`internal/engine` resolves the audience against the
+chart whenever somebody asks), how an answer reaches the run (the seat's control
+topic and the run record's own answer path, `internal/sandbox`), and how the
+dashboard lays the ask out, which is the dashboard design's; it draws a run's
+ask with the same components as a work item's.

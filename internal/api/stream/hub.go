@@ -555,7 +555,7 @@ func (a Audience) Record() string { return a.record }
 // Reach is what this audience may see of the seat with agentID's live state.
 func (a Audience) Reach(agentID string) livestate.Reach {
 	return livestate.Reach{Body: a.Body(agentID), Emails: a.Emails(agentID), Tracker: a.Has(iam.GrantWorklet),
-		Config: a.resolved && a.admin, Record: a.record, OwnEmails: a.emails.Own}
+		Config: a.resolved && a.admin, Administrator: a.resolved && a.admin, Record: a.record, OwnEmails: a.emails.Own}
 }
 
 // Equal reports whether two audiences receive exactly the same.

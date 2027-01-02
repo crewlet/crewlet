@@ -65,7 +65,7 @@ func TestDecisionsAnswerTheParkedRunsWhereTheTrackerIsNotKept(t *testing.T) {
 	t.Parallel()
 	askedAt := time.Date(2031, 4, 16, 10, 0, 0, 0, time.UTC)
 	runs := fixedRuns{{TurnID: "parked", AgentHandle: "swe", Status: sandbox.StatusAwaiting,
-		AudienceHandles: []string{"ana"}, UpdatedAt: askedAt.Add(-time.Hour)}}
+		Audience: "ana", UpdatedAt: askedAt.Add(-time.Hour)}}
 	stub := &stubWork{decisions: worklet.DecisionsAnswer{
 		Asks:  []worklet.AskRow{{Comment: "c-1", AskedAt: askedAt}},
 		Total: worklet.ClaimTotal{Total: 1},

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"slices"
 	"sync"
 	"time"
 
@@ -18,6 +17,10 @@ import (
 type RunLister interface {
 	ListActive(ctx context.Context) ([]sandbox.PendingRun, error)
 }
+
+// Audiences says whom a run's question is for, as the chart has it now.
+// Satisfied by [sandbox.AudienceResolver]'s AudienceOf.
+type Audiences func(run sandbox.PendingRun) (sandbox.Audience, error)
 
 // StuckEndings says which runs, by turn id, are over and can't be closed, as the nodes
 // holding their seats say it, each with whether its seat's inbox waits for it. Satisfied by *engine.Engine's EndingsStuck.
@@ -40,11 +43,12 @@ type SandboxSink interface {
 // — and this is what puts the panel back in step with it. See
 // [livestate.LiveState.ReconcileExecutors] for which of the two wins when.
 type SandboxReconciler struct {
-	runs  RunLister
-	stuck StuckEndings
-	sink  SandboxSink
-	now   func() time.Time
-	loop  periodic
+	runs      RunLister
+	audiences Audiences
+	stuck     StuckEndings
+	sink      SandboxSink
+	now       func() time.Time
+	loop      periodic
 
 	// reading holds one pass at a time, and lastStuck, under it, is what stuck last answered.
 	reading   sync.Mutex
@@ -53,13 +57,14 @@ type SandboxReconciler struct {
 
 // NewSandboxReconciler builds a reconciler, or nil for a node with no run record
 // or no projection — which a nil reconciler's methods treat as nothing to do.
-func NewSandboxReconciler(runs RunLister, stuck StuckEndings, sink SandboxSink) *SandboxReconciler {
-	if runs == nil || stuck == nil || sink == nil {
+func NewSandboxReconciler(runs RunLister, audiences Audiences, stuck StuckEndings, sink SandboxSink) *SandboxReconciler {
+	if runs == nil || audiences == nil || stuck == nil || sink == nil {
 		return nil
 	}
 	return &SandboxReconciler{
-		runs: runs, stuck: stuck, sink: sink, loop: periodic{interval: livestate.ReconcileInterval},
-		now: func() time.Time { return time.Now().UTC() },
+		runs: runs, audiences: audiences, stuck: stuck, sink: sink,
+		loop: periodic{interval: livestate.ReconcileInterval, soon: make(chan struct{}, 1)},
+		now:  func() time.Time { return time.Now().UTC() },
 	}
 }
 
@@ -95,14 +100,18 @@ func (r *SandboxReconciler) Reconcile(ctx context.Context) error {
 		stuck, stuckErr = r.stuck(bounded)
 	}()
 	runs, runsErr := r.runs.ListActive(ctx)
+	var audiencesErr error
 	if runsErr == nil {
-		r.sink.ReconcileExecutors(SandboxRecords(runs, r.lastStuck), asOf)
+		var records []livestate.ExecutorRecord
+		records, audiencesErr = SandboxRecords(runs, r.audiences, r.lastStuck)
+		r.sink.ReconcileExecutors(records, asOf)
 	}
 	<-read
 	if stuckErr == nil && !maps.Equal(stuck, r.lastStuck) {
 		r.lastStuck = stuck
 		if runsErr == nil {
-			r.sink.ReconcileExecutors(SandboxRecords(runs, stuck), asOf)
+			records, _ := SandboxRecords(runs, r.audiences, stuck) // whose error the first landing met
+			r.sink.ReconcileExecutors(records, asOf)
 		}
 	}
 	if runsErr != nil {
@@ -111,7 +120,7 @@ func (r *SandboxReconciler) Reconcile(ctx context.Context) error {
 	if stuckErr != nil {
 		stuckErr = fmt.Errorf("observe: reading which runs can't be closed: %w", stuckErr)
 	}
-	return errors.Join(runsErr, stuckErr)
+	return errors.Join(runsErr, audiencesErr, stuckErr)
 }
 
 // Start runs the reconcile every interval until Stop, the first one interval
@@ -132,6 +141,19 @@ func (r *SandboxReconciler) Start(ctx context.Context) {
 	})
 }
 
+// Soon has the loop read the record again now rather than an interval from the
+// last read: for a company published, whose chart says anew whom every waiting
+// question is for.
+func (r *SandboxReconciler) Soon() {
+	if r == nil {
+		return
+	}
+	select {
+	case r.loop.soon <- struct{}{}:
+	default: // one is asked for already
+	}
+}
+
 // Stop ends the loop and waits for it.
 func (r *SandboxReconciler) Stop() {
 	if r == nil {
@@ -148,7 +170,13 @@ func (r *SandboxReconciler) Stop() {
 // person it asked sees it. AND ONE WHOSE ENDING IS DECIDED is said whatever its
 // status, as a run to be closed ([livestate.RunEnding]), as is one in stuck; not
 // one whose harness is at its passes, which leave the seat free.
-func SandboxRecords(runs []sandbox.PendingRun, stuck map[string]bool) []livestate.ExecutorRecord {
+//
+// WHOM A QUESTION IS FOR IS WORKED OUT HERE, from the chart as it stands
+// (audiences). One that can't be told leaves its run with nobody asked, so its
+// question is shown to whoever reads the seat's body alone, and is the error.
+func SandboxRecords(runs []sandbox.PendingRun, audiences Audiences, stuck map[string]bool) (
+	[]livestate.ExecutorRecord, error) {
+	var untold error
 	out := make([]livestate.ExecutorRecord, 0, len(runs))
 	for _, run := range runs {
 		status := livestate.ExecutorStatus(run.Status)
@@ -181,15 +209,10 @@ func SandboxRecords(runs []sandbox.PendingRun, stuck map[string]bool) []livestat
 			StartedAt: isoOrEmpty(started),
 			Question:  run.Question, QuestionContext: run.QuestionContext,
 			Decision: run.Decision, Questions: run.Questions, Audience: run.Audience,
-			// WHO THE QUESTION IS PUT TO, which only the record knows: a
-			// reader whose own record is among them is shown the
-			// question whatever their reach to the seat that asked —
-			// see [livestate.ExecutorEntry.For].
-			AudienceHandles: slices.Clone(run.AudienceHandles),
-			WorkItem:        run.WorkItem,
-			Owner:           run.Owner,
-			LaunchID:        run.LaunchID,
-			HeldCall:        heldCallOf(run.HeldCall),
+			WorkItem: run.WorkItem,
+			Owner:    run.Owner,
+			LaunchID: run.LaunchID,
+			HeldCall: heldCallOf(run.HeldCall),
 		}
 		// A RUNNING RUN'S QUESTION is a person's to answer only once it is put
 		// and while it is unanswered (ADR-0213): one recorded on its way to a
@@ -199,7 +222,16 @@ func SandboxRecords(runs []sandbox.PendingRun, stuck map[string]bool) []livestat
 		}
 		if status == livestate.ExecutorRunning && !run.AwaitsHeldAnswer(run.LaunchID) {
 			entry.Question, entry.QuestionContext, entry.Decision, entry.Audience = "", "", nil, ""
-			entry.Questions, entry.AudienceHandles = nil, nil
+			entry.Questions = nil
+		}
+		// A reader it is put to is shown the question whatever their reach to the
+		// seat that asked ([livestate.ExecutorEntry.For]).
+		if entry.Question != "" {
+			audience, err := audiences(run)
+			if err != nil {
+				untold = fmt.Errorf("observe: whom the question of run %s is for: %w", run.TurnID, err)
+			}
+			entry.AudienceHandles, entry.AudienceAdministrators = audience.Handles, audience.Administrators
 		}
 		// HELD, NOT STAMPED — the reading the pause reaper acts on and the
 		// `executors` board draws, so a parked run whose pause instant
@@ -209,7 +241,7 @@ func SandboxRecords(runs []sandbox.PendingRun, stuck map[string]bool) []livestat
 		}
 		out = append(out, livestate.ExecutorRecord{Entry: entry, LaunchID: run.LaunchID, Ending: ending})
 	}
-	return out
+	return out, untold
 }
 
 func isoOrEmpty(t time.Time) string {

@@ -1221,7 +1221,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		TraceID:         req.Turn.TraceID, SpanID: req.Turn.SpanID,
 		DelegationDepth: req.Turn.Depth, DelegationChain: req.Turn.Chain,
 		WorkItem: req.Turn.WorkItem, Answered: slices.Clone(req.Turn.Answered),
-		// Who asked, for the park that resolves a question's audience:
+		// Who asked, for whoever works out whom a question is for:
 		// that frame sees no trigger.
 		Requester: req.Turn.Requester, WorkingFor: req.Turn.WorkingFor,
 		// Or the credential that did, for every segment that resumes the

@@ -54,7 +54,7 @@ import { AnswerAsk, AnswerRunButton, AssignButton, type AskAnswer } from "./answ
 import { Recommendation } from "./Recommendation.tsx";
 import { useQuery } from "~/lib/useQuery.ts";
 import { useOrg } from "~/lib/store-hooks.ts";
-import { runStanding, YOU_CAN_ANSWER, type RunStanding } from "~/lib/runStanding.ts";
+import { askedPeople, runStanding, YOU_CAN_ANSWER, type RunStanding } from "~/lib/runStanding.ts";
 import type { DecisionSubject, SeatCondition } from "~/lib/decisions.ts";
 import { useViewer } from "~/lib/viewer.ts";
 import { indexOrg, stateWord, type OrgIndex } from "~/lib/seats.ts";
@@ -874,18 +874,19 @@ export function HeldCallRow({
 }
 
 /**
- * WHO THE QUESTION IS PUT TO, as the chart names them: the handles the engine
- * resolved when the run parked — the seat's lead chain, where the audience
- * the run wrote named nobody the chart has. Where that resolved to nobody
- * either (a seat with no lead chain, a park on a node holding no company), or
- * the row reached this screen before its durable record was read, the
- * audience as the run wrote it. Nothing where it named no audience at all.
+ * WHO THE QUESTION IS PUT TO, as the chart names them now: the handles the
+ * engine resolves, which are the seat's lead chain where the audience the run
+ * wrote named nobody the chart has, and the administrators where they are asked
+ * too. Where the row reached this screen before its durable record was read,
+ * the audience as the run wrote it. Nothing where it named no audience at all.
  */
 export function audienceOf(run: ExecutorRow, index: OrgIndex): string {
-  const handles = run.audience_handles ?? [];
-  if (handles.length > 0) {
-    return `asks ${handles.map((h) => index.byHandle.get(h)?.name ?? h).join(", ")}`;
-  }
+  const asked = askedPeople(
+    run.audience_handles ?? [],
+    run.audience_administrators === true,
+    (h) => index.byHandle.get(h)?.name ?? h,
+  );
+  if (asked.length > 0) return `asks ${asked.join(", ")}`;
   return run.audience ? `asks ${run.audience}` : "";
 }
 

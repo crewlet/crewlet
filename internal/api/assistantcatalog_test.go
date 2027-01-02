@@ -32,6 +32,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/runtoken"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 )
 
 // everySurfaceApp is an App with every surface it can mount mounted (guarded,
@@ -78,7 +79,7 @@ func everySurfaceApp(t *testing.T) *api.App {
 		// A SEAT'S BROWSER'S CONTROL, mounted beside the run records it is
 		// decided on, as on a node.
 		Runtime: &fakeRuntime{state: api.RuntimeState{Posture: "serve"}, controls: anyControls()},
-		Sources: queries.Sources{Sandbox: noExecutors{}},
+		Sources: queries.Sources{Audience: sandboxtest.Audiences{}, Sandbox: noExecutors{}},
 	}
 	v := reflect.ValueOf(opts)
 	for i := range v.NumField() {

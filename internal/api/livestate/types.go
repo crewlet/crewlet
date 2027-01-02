@@ -598,14 +598,15 @@ type ExecutorEntry struct {
 	// A status, not the body: never withheld.
 	QuestionWaits bool `json:"question_waits"`
 
-	// AudienceHandles are the seats the parked question may be answered by
-	// ([sandbox.PendingRun.AudienceHandles]), which is who is shown the
-	// question whatever their reach to the seat that asked it
-	// ([ExecutorEntry.For]). NEVER ON THE WIRE: it names people, and what a
-	// reader is told is only whether they were shown the question. Filled
-	// from the durable run record; an entry built from the events alone
-	// holds none until the next reconcile reads it.
-	AudienceHandles []string `json:"-"`
+	// AudienceHandles are the seats the question is put to, and
+	// AudienceAdministrators whether every administrator is asked beside them
+	// ([sandbox.Audience]): who is shown the question whatever their reach to
+	// the seat that asked it ([ExecutorEntry.For]). NEVER ON THE WIRE: it names
+	// people, and what a reader is told is only whether they were shown the
+	// question. As its announcement said it, until the next reconcile works it
+	// out from the chart again.
+	AudienceHandles        []string `json:"-"`
+	AudienceAdministrators bool     `json:"-"`
 
 	// Emails is what the run holds of its agent's emails, which its body is
 	// then shown by the right to as well ([Reach.Emails]).

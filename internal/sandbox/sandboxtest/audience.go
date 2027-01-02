@@ -42,37 +42,29 @@ func testWorkItemSurvivesParkAndResume(t *testing.T, s sandbox.PendingStore) {
 	}
 }
 
-func testAParkedRunRecordsWhoItsAudienceIs(t *testing.T, s sandbox.PendingStore) {
-	// THE PARK WRITES WHOM THE QUESTION IS PUT TO, beside the label the ask
-	// recorded: the label alone ("manager") answered nobody's "what is
-	// waiting on me". A new job opened on the row takes both away with the
-	// question, because a question that is gone waits on nobody.
+func testAParkedRunKeepsWhomItNamed(t *testing.T, s sandbox.PendingStore) {
+	// THE LABEL THE ASK RECORDED STAYS FOR AS LONG AS THE QUESTION WAITS, since
+	// whom it is for is worked out from it whenever somebody asks. A new job
+	// opened on the row takes it away with the question, because a question that
+	// is gone waits on nobody.
 	mustBeginLaunch(t, s, run("t1"))
 	if ok, err := s.MarkSuspended(t.Context(), "t1", suspension(t, s, "t1")); err != nil || !ok {
 		t.Fatalf("suspend: %v %v", ok, err)
 	}
 	Ask(t, s, "t1", Question("which base branch?", sandbox.AskToManager))
 	mustClaim(t, s, "t1")
-	if err := s.MarkAwaiting(t.Context(), "t1", sandbox.Clarification{
-		Answerers: sandbox.Audience{Handles: []string{"founder", "cto"}, Fallback: true},
-		AskedAt:   time.Now().UTC(),
-	}); err != nil {
+	if err := s.MarkAwaiting(t.Context(), "t1", sandbox.Clarification{AskedAt: time.Now().UTC()}); err != nil {
 		t.Fatalf("park: %v", err)
 	}
-	got := mustGet(t, s, "t1")
-	if got.Audience != "manager" || len(got.AudienceHandles) != 2 ||
-		got.AudienceHandles[0] != "founder" || got.AudienceHandles[1] != "cto" ||
-		!got.AudienceFallback {
-		t.Fatalf("the park recorded audience %q handles %v fallback %v, want "+
-			"manager, [founder cto], true", got.Audience, got.AudienceHandles, got.AudienceFallback)
+	if got := mustGet(t, s, "t1"); got.Audience != sandbox.AskToManager || !got.QuestionPut() {
+		t.Fatalf("the parked run names %q, its question put %v; want %s, true", got.Audience, got.QuestionPut(),
+			sandbox.AskToManager)
 	}
 
 	mustBeginLaunch(t, s, run("t1"))
-	again := mustGet(t, s, "t1")
-	if again.Audience != "" || len(again.AudienceHandles) != 0 || again.AudienceFallback {
-		t.Errorf("a new job kept the last question's audience %q %v (fallback %v): "+
-			"the run would read as waiting on people nobody is asking",
-			again.Audience, again.AudienceHandles, again.AudienceFallback)
+	if again := mustGet(t, s, "t1"); again.Audience != "" || again.QuestionPut() {
+		t.Errorf("a new job kept whom the last question named, %q, its question put %v: the run would read as "+
+			"waiting on people nobody is asking", again.Audience, again.QuestionPut())
 	}
 }
 
@@ -107,15 +99,14 @@ func testAudienceFieldsSurviveAStatusFlipByABuildThatDoesNotKnowThem(
 ) {
 	// EVERY WRITE HERE IS A READ-MODIFY-WRITE OF THE WHOLE ROW, and a fleet
 	// mid-upgrade has an older build doing them. The row is written the way
-	// a NEWER build would write it — the audience fields this build knows,
-	// plus one it has never heard of — and then this build, playing the
+	// a NEWER build would write it — the audience and the requester this build
+	// knows, plus a field it has never heard of — and then this build, playing the
 	// older half, drives every flip a parked run goes through. Each has to
 	// hand the row back with all of it, or the first claim an older node
 	// makes deletes what the newer one wrote.
 	r := run("t1")
 	r.WorkItem = &item
-	r.AudienceHandles = []string{"ada", "grace"}
-	r.AudienceFallback = true
+	r.Audience, r.Requester = sandbox.AskToTeam, "ada"
 	r.Status, r.LaunchID = sandbox.StatusLaunching, "the-newer-builds-job"
 	body, err := json.Marshal(r)
 	if err != nil {
@@ -149,10 +140,10 @@ func testAudienceFieldsSurviveAStatusFlipByABuildThatDoesNotKnowThem(
 				step, audienceQuorum, got[audienceQuorum])
 		}
 		read := mustGet(t, s, "t1")
-		if len(read.AudienceHandles) != 2 || !read.AudienceFallback ||
+		if read.Audience != sandbox.AskToTeam || read.Requester != "ada" ||
 			read.WorkItem == nil || *read.WorkItem != item {
-			t.Errorf("%s dropped the audience or the item: %+v %v %+v", step,
-				read.AudienceHandles, read.AudienceFallback, read.WorkItem)
+			t.Errorf("%s dropped the audience, the requester or the item: %q %q %+v", step,
+				read.Audience, read.Requester, read.WorkItem)
 		}
 	}
 
@@ -165,12 +156,8 @@ func testAudienceFieldsSurviveAStatusFlipByABuildThatDoesNotKnowThem(
 	mustRelease(t, s, claimed)
 	check("the release")
 	mustClaim(t, s, "t1")
-	// THE PARK IS THE WRITE THAT OWNS THE AUDIENCE, so it states the same
-	// resolution the newer build parked with; what it must not drop is the
-	// key it has never heard of, and the item.
 	if err := s.MarkAwaiting(t.Context(), "t1", sandbox.Clarification{
-		Answerers: sandbox.Audience{Handles: []string{"ada", "grace"}, Fallback: true},
-		AskedAt:   time.Now().UTC(),
+		AskedAt: time.Now().UTC(),
 	}); err != nil {
 		t.Fatalf("park: %v", err)
 	}

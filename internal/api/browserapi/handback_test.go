@@ -23,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 )
 
 // holder is the node holding the seat as a hand-back and a batch ask it:
@@ -520,7 +521,7 @@ func (f *twoNodes) readAsked(t *testing.T) (*screen.StatusControl, bool) {
 	t.Helper()
 	r := queries.NewRegistry()
 	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), ExecutorBrowser: f.s.svc.Offering(f.reader),
-		Sandbox: f.s.runs, Chart: f.s.chart})
+		Audience: sandboxtest.Audiences{}, Sandbox: f.s.runs, Chart: f.s.chart})
 	answer, err := r.Answer(iam.WithPrincipal(t.Context(), f.s.resolved(t, ana)), "executor_browser",
 		map[string]any{"turn_id": f.run.TurnID, "launch_id": launch.String()})
 	if err != nil {

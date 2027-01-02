@@ -84,7 +84,7 @@ func TestEveryExecutorRowKeyIsClassified(t *testing.T) {
 func TestAMaskedRunCarriesOnlyItsStatus(t *testing.T) {
 	t.Parallel()
 	run := sandbox.PendingRun{TurnID: "t1", AgentHandle: "swe",
-		AudienceHandles: []string{"ana"}, Decision: &decision.Decision{}, Questions: []decision.Question{{}},
+		Audience: "ana", Decision: &decision.Decision{}, Questions: []decision.Question{{}},
 		HeldCall: &sandbox.HeldCall{ID: "held-1", Server: "tracker", Tool: "tr_close_issue"},
 		Launch:   sandbox.LaunchRecord{Browser: &types.ExecutorBrowser{State: browser.EnsureWithheld}}}
 	status := serialiseRun(run, sandbox.BridgeLog{}, livestate.Reach{}, runOpened{}, runanswer.Waiting{})

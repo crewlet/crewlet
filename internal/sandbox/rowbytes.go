@@ -369,19 +369,6 @@ const (
 	// so it is written as itself: SIXTY-FOUR BYTES, past the delivery's UUID
 	// its filer names it by.
 	MaxWakeIDBytes = 64
-
-	// MaxAudienceHandles bounds the seats a parked question is put to
-	// ([PendingRun.AudienceHandles]). TWO HUNDRED AND FIFTY-SIX: a `team`
-	// audience is every person in the asking seat's unit, which nothing else
-	// bounds, and a question put to more people than that is put to nobody in
-	// particular. A `team` is resolved lead first, then its people in the
-	// chart's order, so past the bound a unit keeps its lead and first
-	// members. WHAT A SEAT PAST IT LOSES is being the audience: the list is
-	// who the board shows the question's body to and whose "waiting on me"
-	// it enters; a member past it with no reach of their own (the seat's
-	// lead, an admin) sees the question withheld. Who may ANSWER is unchanged:
-	// authorized on the seat and its requester, never on this list.
-	MaxAudienceHandles = 256
 )
 
 // The per-call bounds of the bridged call log. See [MaxBridgeCallBytes].

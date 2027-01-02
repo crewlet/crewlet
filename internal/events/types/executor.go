@@ -504,7 +504,15 @@ type ExecutorAsked struct {
 	Decision        *decision.Decision  `json:"decision,omitempty"`
 	Questions       []decision.Question `json:"questions,omitempty"`
 	Audience        string              `json:"audience"`
-	ConversationKey string              `json:"conversation_key"`
+	// AudienceHandles are the seats it was put to as it was asked, the first of
+	// them where they are many, AudienceAdministrators whether it was put to
+	// every administrator beside them, who are never named, and AudienceFallback
+	// whether that is the seat's leads because Audience named nobody. As it was
+	// THEN: whom a question waits for now is worked out from the chart.
+	AudienceHandles        []string `json:"audience_handles,omitempty"`
+	AudienceAdministrators bool     `json:"audience_administrators"`
+	AudienceFallback       bool     `json:"audience_fallback"`
+	ConversationKey        string   `json:"conversation_key"`
 	// WorkItem is the item the parked turn is charged to — the one its row
 	// recorded at launch — so a question can be shown against the work it
 	// is about. Absent when the turn is on nothing.
@@ -1134,14 +1142,17 @@ type ExecutorAnswered struct {
 
 	// Question, QuestionContext, Decision and Questions are what the run
 	// asked, as its row held them ([ExecutorAsked]), and
-	// AudienceHandles whom it was put to: the one record of the question
-	// that outlives the run, read back as a person's answered decision
-	// (ADR-0068).
+	// AudienceHandles, AudienceAdministrators and AudienceFallback whom it was
+	// for as it was answered: the one record of the question that outlives the
+	// run, read back as a person's answered decision (ADR-0068).
 	Question        string              `json:"question,omitempty"`
 	QuestionContext string              `json:"question_context,omitempty"`
 	Decision        *decision.Decision  `json:"decision,omitempty"`
 	Questions       []decision.Question `json:"questions,omitempty"`
-	AudienceHandles []string            `json:"audience_handles,omitempty"`
+
+	AudienceHandles        []string `json:"audience_handles,omitempty"`
+	AudienceAdministrators bool     `json:"audience_administrators"`
+	AudienceFallback       bool     `json:"audience_fallback"`
 
 	// Choice is the option the person chose, by id, Answers what they gave
 	// each of several questions, and Answer their own words, redacted; any

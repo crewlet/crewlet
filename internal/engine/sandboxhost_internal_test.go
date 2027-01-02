@@ -44,9 +44,12 @@ func (nilResumer) Resume(context.Context, sandbox.ResumeRequest) error { return 
 
 type nobodyAudience struct{}
 
-func (nobodyAudience) ResolveAudience(sandbox.PendingRun, string) sandbox.Audience {
-	return sandbox.Audience{}
+func (nobodyAudience) AudienceOf(sandbox.PendingRun) (sandbox.Audience, error) {
+	return sandbox.Audience{}, nil
 }
+
+// Administers says nobody is one: nothing here is put to the administrators.
+func (nobodyAudience) Administers(context.Context, string) (bool, error) { return false, nil }
 
 func (nobodyAudience) MayAnswer(context.Context, sandbox.PendingRun, string) (bool, error) {
 	return true, nil

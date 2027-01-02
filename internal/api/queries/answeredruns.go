@@ -97,7 +97,7 @@ func (s Sources) answeredRuns(ctx context.Context, handle string, since time.Tim
 				continue
 			}
 			held := item.run.EmailsHeld()
-			if r := reach(item.run); !r.Reads(held) && !r.IsAsked([]string{handle}, held) {
+			if r := reach(item.run); !r.Reads(held) && !r.IsAsked([]string{handle}, false, held) {
 				continue
 			}
 			if len(out) == worklet.MaxAnswered {

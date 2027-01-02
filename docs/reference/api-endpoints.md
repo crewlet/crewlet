@@ -10649,7 +10649,8 @@ reclaimed, work preserved on a pushed branch) is listed on both.
         "role": "approver"
       },
       "audience": "manager",
-      "audience_handles": ["founder"], "audience_fallback": false,
+      "audience_handles": ["founder"], "audience_administrators": false,
+      "audience_fallback": false,
       "branch": "crewlet/eng/retry", "trace_id": "<hex>", "owner": "core-1:8f2a",
       "box_exists": true, "paused_at": "2026-06-08T07:30:02+00:00",
       "pause_ttl_seconds": 3600,
@@ -10872,12 +10873,17 @@ thread that does not exist. Such a run is still answerable:
 
 `audience` is the harness's own label for who should answer —
 `requester`, `manager`, `team`, or a name it typed. `audience_handles` is
-that label resolved against the org chart **when the run parked**: the seat
-whose message or ask woke the turn, the seat's manager, its unit's lead and the
+that label resolved against the org chart **as it is now**: the seat whose
+message or ask woke the turn, the seat's manager, its unit's lead and the
 people in that unit, or the one colleague an exact match names.
+`audience_administrators` is `true` when every administrator is asked as well:
+for a held tool call always, and for a step or a plan the harness asks about
+when no person leads the seat. It names none of them.
 `audience_fallback` is `true` when the label named nobody the chart has and the
 question was put to the seat's lead chain instead (its managers, or the leads
-of the units above it). Both are empty on a run whose question waits on nobody.
+of the units above it). All three are empty or `false` on a run that has put no
+question. While a node can't say yet whom a question is for, the list answers
+`503`.
 See [who is asked](../concepts/code-sandbox.md#who-a-question-is-put-to).
 
 `question_waits` is whether the run's question waits on a person, always sent:
@@ -10890,13 +10896,14 @@ question at once and is still `running`, which its status alone does not say.
 Every row also says where the run stands for **the caller**, so no screen
 decides it for itself: `put_to` is who it waits on now, by handle (its
 delegates while a delegated call waits on them, else `audience_handles`);
+`put_to_administrators` is whether it waits on the administrators too;
 `put_to_you` is whether it is put to the caller's own record; `may_answer` is
 whether the caller may answer it, decided by the authority the answer itself
 is (`release.approve`, `ssh.operate.approve` or `tools.approve` for a held
 call, `answer_executor` for a question), at the read's proof, so a lapsed
 step-up still shows what the caller may answer; and `needs_you` is whether it
 waits on them: put to them, or theirs to answer and escalated by its delegates
-or past their 15-minute deadline. All four are empty or `false` on a run that
+or past their 15-minute deadline. All five are empty or `false` on a run that
 waits on nobody.
 
 `?audience=<name>` narrows the board to the runs whose question is put to
@@ -10909,9 +10916,11 @@ the directory only once the caller may look — and any other name is the seat
 it addresses, matched on its handle. A login that holds no seat
 is put nothing, and answers an empty board. It is a filter over the board and
 not a personal read, so it has no scope rule beyond that: the unfiltered board
-already names every run's audience. A run whose question resolved to nobody —
-the label named no one the chart has and the seat has no lead chain, or the
-node held no company when it parked — matches no one.
+already names every run's audience. A question put to the administrators is an
+administrator's own, and is listed as theirs for somebody else only where the
+caller may read that person: for anybody else it matches as if they were not
+one. A run whose question is for nobody, because the label names no one the
+chart has and the seat has no lead chain, matches no one.
 
 The parked turn's frozen state — the context the run's turn re-enters with,
 kept on the run's record — is deliberately not returned: it is the largest

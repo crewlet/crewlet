@@ -39,7 +39,7 @@ const askedSeat = "founder"
 // questionAt is a question asked at at and put to [askedSeat], for a case that
 // parks a run by hand rather than through the coordinator's park.
 func questionAt(at time.Time) Clarification {
-	return Clarification{AskedAt: at, Answerers: Audience{Handles: []string{askedSeat}}}
+	return Clarification{AskedAt: at}
 }
 
 // replyAt is [answerFrom] posted at a given instant.
