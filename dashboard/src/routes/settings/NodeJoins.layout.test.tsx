@@ -142,6 +142,13 @@ test.each([1158, 620, 430, 390, 360])(
   },
 );
 
+/** What in `dialog` somebody has to scroll sideways to read: `overflowing` leaves out what scrolls. */
+const sideways = (dialog: Element) =>
+  [...dialog.querySelectorAll("*")]
+    .filter((el) => ["auto", "scroll"].includes(getComputedStyle(el).overflowX))
+    .filter((el) => el.scrollWidth > el.clientWidth)
+    .map((el) => `${el.tagName.toLowerCase()}.${el.className}`);
+
 test.each([1158, 360])("the line and who asks stay in their dialogs at %ipx", async (width) => {
   await mount(width);
   fireEvent.click(screen.getByRole("button", { name: "Add a server" }));
@@ -150,10 +157,12 @@ test.each([1158, 360])("the line and who asks stay in their dialogs at %ipx", as
   await eventually(() => expect(line.textContent).toContain(ADDRESS));
   await laidOut();
   expect(overflowing(line)).toEqual([]);
+  expect(sideways(line)).toEqual([]);
   fireEvent.click(screen.getByRole("button", { name: "Done" }));
 
   fireEvent.click(screen.getByRole("button", { name: "Let it in" }));
   const asks = await screen.findByRole("dialog", { name: `Let ${MACHINE} in?` });
   await laidOut();
   expect(overflowing(asks)).toEqual([]);
+  expect(sideways(asks)).toEqual([]);
 });
