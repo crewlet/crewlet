@@ -525,6 +525,9 @@ func TestAWordStandsOnTheShadingThatWordShows(t *testing.T) {
 		return `<w:r><w:drawing><wp:inline><lc:lockedCanvas>` + before + `<a:sp><a:spPr>` + fill + `</a:spPr><a:txSp><a:txBody><a:p><a:r><a:rPr><a:solidFill><a:srgbClr val="INK"/></a:solidFill></a:rPr>` +
 			`<a:t>SECRET</a:t></a:r></a:p></a:txBody></a:txSp></a:sp></lc:lockedCanvas></wp:inline></w:drawing></w:r>`
 	}
+	lockedBy := func(fill, number string) string { // one there with a style, which stands behind its words
+		return strings.Replace(locked("", fill), `</a:txSp>`, `</a:txSp><a:style><a:fillRef idx="`+number+`"/></a:style>`, 1)
+	}
 	// old is a drawing in the form of before 2010, by what it says of itself, in it and in the form that it has,
 	// which is that of a text box where it says no other.
 	old := func(about, inside, form string) string {
@@ -631,6 +634,9 @@ func TestAWordStandsOnTheShadingThatWordShows(t *testing.T) {
 		"one there after such a picture":           {in("", locked(`<a:pic><a:nvPicPr>`+notShown+`</a:nvPicPr></a:pic>`, glass)), "", page},
 		"one there after such a table":             {in("", locked(`<a:graphicFrame><a:nvGraphicFramePr>`+notShown+`</a:nvGraphicFramePr></a:graphicFrame>`, glass)), "", page},
 		"one there after such a group":             {in("", locked(`<a:grpSp><a:nvGrpSpPr>`+notShown+`</a:nvGrpSpPr><a:sp><a:spPr>`+blue+`</a:spPr></a:sp></a:grpSp>`, glass)), "", page},
+		"one that its style fills there":           {in("", lockedBy("", "1")), "", unknown},
+		"one there whose style fills nothing":      {in(dark, lockedBy("", "0")), "", fill},
+		"one there that says another fill":         {in("", lockedBy(blue, "1")), "", fill},
 		"one after one that its style fills there": {in("", locked(`<a:sp><a:spPr/><a:style><a:fillRef idx="1"/></a:style></a:sp>`, glass)), "", unknown},
 		"one after a picture on that":              {in("", locked(`<a:pic/>`, glass)), "", unknown},
 		"one of a group on that, after a fill":     {in("", strings.Replace(locked(`<a:grpSp><a:sp><a:spPr>`+blue+`</a:spPr></a:sp>`, glass), `</lc:`, `</a:grpSp></lc:`, 1)), "", unknown},

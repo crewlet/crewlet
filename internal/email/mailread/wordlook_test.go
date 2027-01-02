@@ -83,6 +83,10 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 	onLocked := func(about string) string {
 		return `<w:drawing><wp:inline><lc:lockedCanvas><a:sp><a:nvSpPr><a:cNvPr ` + about + `/></a:nvSpPr><a:txSp><a:txBody><a:p><a:r><a:t>SECRET</a:t></a:r></a:p></a:txBody></a:txSp></a:sp></lc:lockedCanvas></wp:inline></w:drawing>`
 	}
+	lockedIn := func(ink string) string { // one in white, whose style has this ink
+		return strings.NewReplacer(`<a:txSp>`, `<a:spPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:spPr><a:txSp>`,
+			`</a:txSp>`, `</a:txSp><a:style><a:fontRef idx="minor"><a:srgbClr val="`+ink+`"/></a:fontRef></a:style>`).Replace(onLocked(""))
+	}
 	picture := func(place string) string {
 		return `<w:drawing><wp:anchor>` + place + `<wp:docPr id="1" name="x" descr="SECRET"/></wp:anchor></w:drawing>`
 	}
@@ -278,6 +282,7 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 		"one there on a shading":                   {of(inked("FFFFFF", in("", word(shaded("auto")))), ""), of(inked("FFFFFF", in("", word(shaded("EEEEEE")))), ""), same},
 		"one there in a paragraph with a shading":  {of(inked("FFFFFF", in(shaded("auto"), word(""))), ""), of(inked("FFFFFF", in(shaded("EEEEEE"), word(""))), ""), same},
 		"one there on a marker":                    {of(inked("FFFF00", in("", word(marked("yellow")))), ""), of(inked("000080", in("", word(marked("yellow")))), ""), same},
+		"one on a locked canvas":                   {of(in("", run("", lockedIn("FFFFFF"))), ""), of(in("", run("", lockedIn("000080"))), ""), same},
 		"one on a marker, in a box without an ink": {of(inked("", in("", word(marked("black")))), ""), of(inked("FFFFFF", in("", word(marked("black")))), ""), same},
 		"one in a table in such a box":             {of(inked("FFFFFF", secret), ""), of(inked("FFFFFF", table("", "", secret)), ""), same},
 		"one on a marker in a table there":         {of(inked("", table("", "", in("", word(marked("black"))))), ""), of(inked("FFFFFF", table("", "", in("", word(marked("black"))))), ""), same},

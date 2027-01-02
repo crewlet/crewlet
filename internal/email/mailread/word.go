@@ -217,7 +217,7 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 		w.drawn = nil
 		w.paint(!isShape, &next, l)
 	case "wsp", "a:sp":
-		w.box(&next)
+		w.box(e, &next)
 		w.paint(false, &next, l)
 	case "w:hyperlink":
 		next.link = w.r.linkOf(w.uses, e.used())
@@ -958,10 +958,10 @@ func (w *officeText) shape(l *officeLook) (fill *color) {
 // box writes a shape of a letter, and the words in it. Where it doesn't say itself what fills it, its
 // style can (section 20.1.4.2.10 of the format), and else nothing does. The style can have an ink as well,
 // for words that say none (section 20.1.4.1.17), but not for those on a shading (LibreOffice's
-// WpsContext.cxx). On a locked canvas it comes too late for the words, since it stands behind them.
-func (w *officeText) box(l *officeLook) {
+// WpsContext.cxx). On a locked canvas it stands behind the words, so there both are read before them.
+func (w *officeText) box(e *officeTag, l *officeLook) {
 	var fill *color
-	w.x.each(func(e *officeTag) {
+	look := func(e *officeTag) (isLook bool) { // reads what e says of how the shape looks
 		switch e.name {
 		case "spPr", "a:spPr":
 			fill = w.shape(l)
@@ -977,10 +977,19 @@ func (w *officeText) box(l *officeLook) {
 				}
 			})
 		default:
-			w.element(e, l)
-			return
+			return false
 		}
 		l.behind = cmp.Or(fill, l.behind)
+		return true
+	}
+	if e.name == "a:sp" {
+		w.x.ahead(func(e *officeTag) { look(e) })
+		look = func(e *officeTag) (isLook bool) { return e.name == "a:spPr" }
+	}
+	w.x.each(func(e *officeTag) {
+		if !look(e) {
+			w.element(e, l)
+		}
 	})
 }
 
