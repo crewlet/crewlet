@@ -34,8 +34,15 @@ type officeFile struct {
 // officeTheme is what the parts of a file can name instead of saying it: colors, and fills.
 type officeTheme struct {
 	colors map[string]color
-	fills  map[int]color // by their numbers, those that are nothing but one color
-	texts  bool          // whether it says itself how the letters in shapes look
+	fills  map[int]themeFill // by their numbers, those that are nothing but one color
+	texts  bool              // whether it says itself how the letters in shapes look
+}
+
+// themeFill is such a fill: a color of its own, or the one that a shape gives it, after some steps.
+type themeFill struct {
+	color
+	isGiven bool
+	by      []colorStep
 }
 
 // showOffice writes what stands in such a file, and says how much of it that is. Which program
@@ -181,7 +188,7 @@ func (o *officeFile) usesOf(part string) *officeUses {
 
 // readTheme reads a theme. One that is not there has white for light and black for dark.
 func (o *officeFile) readTheme(part string) *officeTheme {
-	t := &officeTheme{colors: map[string]color{"lt1": white, "dk1": black}, fills: map[int]color{}}
+	t := &officeTheme{colors: map[string]color{"lt1": white, "dk1": black}, fills: map[int]themeFill{}}
 	o.read(part, func(x *officeXML) {
 		var look func(e *officeTag)
 		look = func(e *officeTag) {
@@ -212,11 +219,8 @@ func (o *officeFile) readTheme(part string) *officeTheme {
 							return
 						}
 						c, by := o.readColor(x, e)
-						if e.name == "a:schemeClr" && e.attr("val") == "phClr" {
-							c.name = shapeColor
-						}
 						o.r.spend(workKept)
-						t.fills[number] = o.shaded(c, by)
+						t.fills[number] = themeFill{c, e.name == "a:schemeClr" && e.attr("val") == "phClr", by}
 					})
 				})
 			case "a:objectDefaults":
@@ -303,8 +307,9 @@ type officeXML struct {
 	at           int64 // how many bytes of the part were taken
 	last, before byte  // the last two of them
 
-	pass   string // the open element of which nothing more is looked at, by its name without a prefix
-	passed bool   // whether that left out an element
+	pass   string                           // the open element of which nothing more is read, by its name without a prefix,
+	passed bool                             // whether that left out an element,
+	look   func(e *officeTag) (isMore bool) // and who looks at the tags of these ([officeXML.skim]), or nil
 
 	names   []officeName // the prefixes that the open elements declare, the innermost last
 	strange func()       // looks at an element begun last that no program knows, or nil
@@ -351,6 +356,39 @@ func (x *officeXML) leave(e *officeTag) {
 	}
 }
 
+// skim passes over the element e as leave does, to its end, and gives do each tag in it for as long as that wants more. What
+// it gives is the name without a prefix, or nil for a tag that is longer than any that a program writes there.
+func (x *officeXML) skim(e *officeTag, do func(e *officeTag) (isMore bool)) {
+	if x.again < len(x.kept) { // it was read ahead
+		isMore := true
+		var look func(e *officeTag)
+		look = func(e *officeTag) {
+			isMore = isMore && do(&officeTag{name: e.name[strings.IndexByte(e.name, ':')+1:], attrs: e.attrs})
+			x.each(look)
+		}
+		x.each(look)
+		return
+	}
+	if x.leave(e); x.pass != "" {
+		x.look = do
+	}
+	x.next() // which goes on to its end
+}
+
+// tag is the one that stands next in the part, behind the sign that begins it, or nil where that is longer than what is
+// read of a part at once.
+func (x *officeXML) tag() *officeTag {
+	for _, size := range []int{100, x.in.Size()} {
+		next, _ := x.in.Peek(size)
+		x.r.spend(2*workKept + size/10)
+		token, _ := xml.NewDecoder(strings.NewReader("<" + string(next))).RawToken()
+		if t, ok := token.(xml.StartElement); ok {
+			return &officeTag{name: t.Name.Local, attrs: t.Attr}
+		}
+	}
+	return nil
+}
+
 // passOver goes on to the end tag of the element that is passed over, and returns the sign that
 // begins it. That takes a tenth of the time that the decoder does.
 func (x *officeXML) passOver() (byte, error) {
@@ -380,11 +418,13 @@ func (x *officeXML) passOver() (byte, error) {
 			to("?>")
 		case strings.HasPrefix(tag, "/"):
 			if name := strings.TrimSpace(tag[1:]); name[strings.IndexByte(name, ':')+1:] == x.pass {
-				x.pass = ""
+				x.pass, x.look = "", nil
 				return '<', nil
 			}
 		default:
-			x.passed = true
+			if x.passed = true; x.look != nil && !x.look(x.tag()) {
+				x.look = nil
+			}
 		}
 	}
 	return 0, err

@@ -96,6 +96,11 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 	art := func(style string) string {
 		return `<w:pict><v:shape o:spt="136" style="` + style + `"><v:textpath string="SECRET"/></v:shape></w:pict>`
 	}
+	// second is a drawing on one line with another, whose own paragraph has a frame.
+	second := func(frame, drawing string) string {
+		first := strings.Replace(floats(`mso-position-horizontal-relative:page`), secret, in(`<w:framePr `+frame+`/>`, `<w:r/>`), 1)
+		return strings.TrimSuffix(first, `</w:pict>`) + strings.TrimPrefix(drawing, `<w:pict>`)
+	}
 	grouped := func(about, drawing string) string {
 		return strings.NewReplacer(`<w:pict>`, `<w:pict><v:group `+about+`>`, `</w:pict>`, `</v:group></w:pict>`).Replace(drawing)
 	}
@@ -127,6 +132,12 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 		}
 		return in("", run("", `<w:drawing><wp:inline><wps:wsp><wps:spPr>`+plain+`</wps:spPr><wps:style><a:fontRef idx="minor">`+ink+
 			`</a:fontRef></wps:style><wps:txbx><w:txbxContent>`+inside+`</w:txbxContent></wps:txbx></wps:wsp></wp:inline></w:drawing>`))
+	}
+	// byStyle is a box whose style has that fill of the theme, in blue, and this ink, or none.
+	byStyle := func(fill, ink, look string) string {
+		box := strings.NewReplacer(plain, "", `<a:fontRef`, `<a:fillRef idx="`+fill+`"><a:srgbClr val="000080"/></a:fillRef><a:fontRef`).Replace(inked(ink, in("", word(look))))
+		return wordOf(t, box, map[string]string{"word/theme/theme1.xml": `<a:theme` + officeNames + `><a:themeElements><a:fmtScheme><a:fillStyleLst>` +
+			`<a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst></a:fmtScheme></a:themeElements></a:theme>`})
 	}
 
 	for name, c := range map[string]struct {
@@ -238,6 +249,7 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 		"one that goes by a letter there":        {framed(beside, floats(`mso-position-horizontal-relative:char`)), framed(beside, floats(`mso-position-horizontal-relative:right-margin`)), off},
 		"one that goes by one off the page":      {of(in(left, run("", floats(`mso-position-horizontal-relative:char`))), ""), of(in(left, run("", floats(besideText))), ""), off},
 		"one that goes by a line there":          {framed(below, floats(`mso-position-vertical-relative:line`)), framed(below, floats(`mso-position-vertical-relative:page`)), off},
+		"one behind another in such a frame":     {framed(beside, second(`w:x="9"`, floats(besideText))), framed(`w:x="9"`, second(beside, floats(besideText))), off},
 		"one there that says one at its side":    {framed(below, floats(`mso-position-vertical-relative:left-margin-area`)), framed(below, floats(`mso-position-vertical-relative:outer-margin-area`)), off},
 		"one there that only says its side":      {framed(below, floats(`mso-position-horizontal-relative:page`)), framed(below, floats(`mso-position-horizontal-relative:page;mso-position-vertical-relative:bottom-margin-area`)), off},
 		"old WordArt in it":                      {framed(below, art("position:absolute")), framed(`w:y="9"`, art("position:absolute")), off},
@@ -269,6 +281,7 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 		"one there in a box that says no fill": {of(canvas(plain, "", marked("black")), ""), of(canvas(navy, "", marked("white")), ""), same},
 		"one in a box with a fill on that":     {of(canvas(navy, plain, marked("black")), ""), of(canvas(navy, plain, marked("yellow")), ""), same},
 		"one in a box as dark as that":         {of(canvas(navy, navy, marked("white")), ""), of(canvas(navy, navy, marked("black")), ""), same},
+		"one in a line there, which has none":  {of(canvas(navy, plain, marked("black")), ""), of(canvas(navy, `<a:prstGeom prst="line"/>`+plain, marked("white")), ""), same},
 		"one on a marker in a box on a line":   {of(among(shaded("FFFFFF"), marked("black")), ""), of(among(shaded("000000"), marked("white")), ""), same},
 		"one there in an old box with a fill":  {of(oldAmong("rect", `fillcolor="white"`, marked("black")), ""), of(oldAmong("rect", `filled="f"`, marked("white")), ""), same},
 		"one there in an old box that is dark": {of(oldAmong("rect", `fillcolor="black"`, marked("white")), ""), of(oldAmong("line", `fillcolor="black"`, marked("white")), ""), same},
@@ -284,6 +297,8 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 		"one there on a marker":                    {of(inked("FFFF00", in("", word(marked("yellow")))), ""), of(inked("000080", in("", word(marked("yellow")))), ""), same},
 		"one on a locked canvas":                   {of(in("", run("", lockedIn("FFFFFF"))), ""), of(in("", run("", lockedIn("000080"))), ""), same},
 		"one on a marker, in a box without an ink": {of(inked("", in("", word(marked("black")))), ""), of(inked("FFFFFF", in("", word(marked("black")))), ""), same},
+		"one on a marker, in a box by its style":   {byStyle("1", "", marked("white")), byStyle("0", "", marked("white")), same},
+		"one in a box that says both in its style": {byStyle("1", "000080", ""), byStyle("1", "FFFFFF", ""), same},
 		"one in a table in such a box":             {of(inked("FFFFFF", secret), ""), of(inked("FFFFFF", table("", "", secret)), ""), same},
 		"one on a marker in a table there":         {of(inked("", table("", "", in("", word(marked("black"))))), ""), of(inked("FFFFFF", table("", "", in("", word(marked("black"))))), ""), same},
 		"one in another box in that":               {of(inked("000080", inked("FFFFFF", secret)), ""), of(inked("FFFFFF", in("", run("", boxed("inline", "", plain, "")))), ""), same},

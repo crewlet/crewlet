@@ -495,3 +495,15 @@ func TestDocumentsShareWhatIsRead(t *testing.T) {
 		}
 	}
 }
+
+// TestABookSaysThatRowsAreMissing holds that the copy says so where a table has more rows than there is room for, also
+// where the room ends with the last cell of one.
+func TestABookSaysThatRowsAreMissing(t *testing.T) {
+	t.Parallel()
+	const row = `<row><c t="str"><v>a word</v></c></row>`
+	for rows, end := range map[int]string{9: "whose 1 sheet stands below", mailread.MaxText / len("a word"): "the beginning of which stands below"} {
+		if _, m := textOfFile(t, "a.xlsx", excelOf(t, "<sheetData>"+strings.Repeat(row, rows)+"</sheetData>", nil)); !strings.Contains(m.Text, end+"\u27e7 a.xlsx") {
+			t.Errorf("of a book of %d rows it is not said that it is one %s:\n%.300s", rows, end, m.Text)
+		}
+	}
+}

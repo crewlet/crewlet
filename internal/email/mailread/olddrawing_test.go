@@ -1,6 +1,7 @@
 package mailread_test
 
 import (
+	"fmt"
 	"maps"
 	"strings"
 	"testing"
@@ -18,9 +19,11 @@ const (
 	unknown  = ""
 )
 
-// A picture that a part has as rId1, and one of which it says so and that is not in the file.
-var drawnParts = map[string]string{"word/media/image1.png": "\x89PNG\r\n\x1a\n", "word/_rels/document.xml.rels": usedBy("rId1", "image", "media/image1.png",
-	"rId2", "image", "media/image2.png", "rId3", "header", "header1.xml", "rId4", "settings", "settings.xml")}
+// What a part has: rId1 is a picture, rId2 one that is not in the file, rId5 a text that is said to be one, and rId6 one
+// that stands elsewhere.
+var drawnParts = map[string]string{"word/media/image1.png": "\x89PNG\r\n\x1a\n", "word/media/image3.png": "no picture", "word/_rels/document.xml.rels": usedBy(
+	"rId1", "image", "media/image1.png", "rId2", "image", "media/image2.png", "rId3", "header", "header1.xml", "rId4", "settings", "settings.xml",
+	"rId5", "image", "media/image3.png", "rId6", "image", "!https://example.com/a.png")}
 
 // oldDrawing is one with a word in a box, in a paragraph that is filled. It is known by its name, what it says of itself, and
 // what stands in it before and behind that box.
@@ -72,6 +75,11 @@ func TestAnOldDrawingIsFilledAsItSays(t *testing.T) {
 		return `<v:shape o:spt="136" ` + about + `><v:textpath string="` + words + `"/></v:shape>`
 	}
 
+	// An outline around all of a drawing that says no size in its numbers, which has 1,000 then, and one around a half.
+	const all, half = `path="m0,0l1000,0,1000,1000,0,1000xe" `, `path="m0,0l1000,0,0,1000xe" `
+	around := func(path string) string { return shape(`path="` + path + `"`) }
+	line := func(points string) string { return oldDrawing("polyline", inBlue+points, "", "") }
+
 	type row struct{ on, drawing string }
 	rows := map[string]row{
 		"one that says nothing":           {white, rect("")},
@@ -104,6 +112,9 @@ func TestAnOldDrawingIsFilledAsItSays(t *testing.T) {
 		// A fill of more than one color.
 		"a tile with a picture":           {unknown, in(`<v:fill type="tile" r:id="rId1"/>`)},
 		"a pattern with one":              {unknown, in(`<v:fill type="pattern" r:id="rId1"/>`)},
+		"a pattern of one color":          {blue, in(`<v:fill type="pattern" color2="#0000fe" r:id="rId1"/>`)},
+		"a pattern without a picture":     {blue, in(`<v:fill type="pattern" color2="black"/>`)},
+		"a tile of one color":             {unknown, in(`<v:fill type="tile" color2="blue" r:id="rId1"/>`)},
 		"a frame with one":                {unknown, in(`<v:fill type="frame" r:id="rId1"/>`)},
 		"one that is not in the file":     {blue, in(`<v:fill type="frame" r:id="rId2"/>`)},
 		"one by a name of somebody else":  {blue, in(`<v:fill type="frame" o:id="rId1" id="rId1"/>`)},
@@ -129,6 +140,9 @@ func TestAnOldDrawingIsFilledAsItSays(t *testing.T) {
 		"one with a picture":                   {unknown, in(`<v:imagedata r:id="rId1"/>`)},
 		"one with a picture behind its words":  {unknown, behind(`<v:imagedata r:id="rId1"/>`)},
 		"one with one that is not in the file": {blue, in(`<v:imagedata r:id="rId2"/>`)},
+		"one with a text for one":              {blue, in(`<v:imagedata r:id="rId5"/>`)},
+		"one with one that stands elsewhere":   {unknown, in(`<v:imagedata r:id="rId2" r:href="rId6"/>`)},
+		"one with the settings for one":        {blue, in(`<v:imagedata r:id="rId4"/>`)},
 		"one with what only old files have":    {blue, in(`<v:imagedata r:pict="rId1" src="image1.png"/>`)},
 		"one with a picture and no fill":       {unknown, oldDrawing("rect", `filled="f"`, `<v:imagedata r:id="rId1"/>`, "")},
 		"one with a drawing in it":             {blue, in(`<v:rect filled="f"><v:fill color="black"/><v:path fillok="f"/></v:rect>`)},
@@ -136,7 +150,7 @@ func TestAnOldDrawingIsFilledAsItSays(t *testing.T) {
 		// How much of what its words stand on is its fill.
 		"one with round corners":        {blue, oldDrawing("roundrect", inBlue, "", "")},
 		"an oval":                       {blue, oldDrawing("oval", inBlue, "", "")},
-		"one that says it is a line":    {blue, rect(inBlue + `o:spt="20" path="m0,0l9,9e"`)},
+		"one that says it is a line":    {blue, rect(inBlue + half + `o:spt="20"`)},
 		"a line":                        {behindIt, oldDrawing("line", inBlue, "", "")},
 		"a picture":                     {behindIt, oldDrawing("image", inBlue, "", "")},
 		"an arc":                        {unknown, oldDrawing("arc", inBlue, "", "")},
@@ -144,10 +158,66 @@ func TestAnOldDrawingIsFilledAsItSays(t *testing.T) {
 		"an arc in the color behind it": {behindIt, oldDrawing("arc", `fillcolor="#00B050"`, "", "")},
 		"a shape that says no outline":  {behindIt, shape("")},
 		"a number of somebody else":     {behindIt, shape(`spt="202"`)},
-		"an outline of its own":         {unknown, shape(`path="m0,0l9,9e"`)},
-		"one that says none":            {behindIt, shape(`path=""`)},
-		"one in an element":             {unknown, oldDrawing("shape", inBlue, `<v:path v="m0,0l9,9e"/>`, "")},
-		"one that is not filled":        {behindIt, shape(`path="m0,0l9,9e" filled="f"`)},
+		"an outline of its own":         {unknown, shape(half)},
+		"one that says none":            {behindIt, around("")},
+		"one in an element":             {unknown, oldDrawing("shape", inBlue, `<v:path v="m0,0l1000,0,0,1000xe"/>`, "")},
+		"one that is not filled":        {behindIt, shape(half + `filled="f"`)},
+
+		// An outline by its points.
+		"all of it":                                {blue, shape(all)},
+		"as Word writes that":                      {blue, shape(`coordsize="21600,21600" path="m,l,21600r21600,l21600,xe"`)},
+		"all of one that counts from a point":      {blue, shape(`coordorigin="-500,200" coordsize="500, 300" path="m-500,200l0,200,0,500,-500,500xe"`)},
+		"all of one that says half of that":        {blue, shape(`coordsize="2000" path="m0,0l2000,0,2000,1000,0,1000xe"`)},
+		"from point to point":                      {blue, around("m0,0r1000,0,0,1000,-1000,0xe")},
+		"as far as the first one":                  {unknown, around("m0,0r1000,0,1000,1000,0,1000xe")},
+		"from a point that goes from another":      {unknown, around("m0,0t500,500l1000,500,1000,1000,500,1000xe")},
+		"back to where it began":                   {behindIt, around("m0,0l1000,9xr0,9e")},
+		"on from there":                            {unknown, around("m0,0l0,1000,1000,1000xr1000,0e")},
+		"with blanks":                              {blue, around(" m 0 0 l 1000 0 1000 , 1000 0 1000 x e ")},
+		"next to nothing":                          {behindIt, around("m0,0l9,0,9,1000,0,1000xe")},
+		"a little more":                            {unknown, around("m0,0l20,0,20,1000,0,1000xe")},
+		"nothing, by a line":                       {behindIt, around("m0,500l1000,500e")},
+		"nothing, by a point":                      {behindIt, around("m0,0e")},
+		"what is beside it":                        {behindIt, around("m2000,0l3000,0,3000,1000,2000,1000xe")},
+		"more than all of it":                      {blue, around("m-9,-9l2000,-9,2000,2000,-9,2000xe")},
+		"all but a hole":                           {unknown, around("m0,0l1000,0,1000,1000,0,1000xm300,300l700,300,700,700,300,700xe")},
+		"two that cross":                           {unknown, around("m0,0l1000,1000,1000,0,0,1000xe")},
+		"all of it, not filled":                    {behindIt, around("m0,0l1000,0,1000,1000,0,1000xnfe")},
+		"all of it, without a line":                {blue, around("m0,0l1000,0,1000,1000,0,1000xnse")},
+		"all of it, and a line over that":          {blue, around("m0,0l1000,0,1000,1000,0,1000xem0,0l1000,1000nfe")},
+		"a half, and all of it not filled":         {unknown, around("m0,0l1000,0,0,1000xem0,0l1000,0,1000,1000,0,1000xnfe")},
+		"a half before all not filled, at its end": {unknown, around("m0,0l1000,0,0,1000xem0,0l1000,0,1000,1000,0,1000xnf")},
+		"a curve":                                  {unknown, around("m0,0c1000,0,1000,1000,0,1000xe")},
+		"a curve that stays near":                  {behindIt, around("m0,0c0,0,5,5,0,5xe")},
+		"a curve from point to point":              {unknown, around("m0,0v500,0,500,500,500,500,500,0,500,500,500,500xe")},
+		"a small one from point to point":          {behindIt, around("m0,0v0,500,0,500,0,400,5,600,0,600,0,600xe")},
+		"a round corner":                           {unknown, around("m0,0qx1000,1000,0,1000xe")},
+		"an arc by its words":                      {unknown, around("m0,0l1,0at0,0,1000,1000,500,0,500,1000xe")},
+		"what has to be worked out":                {unknown, around("m@0,0l9,0e")},
+		"what nobody knows":                        {unknown, around("m0,0l9,0ze")},
+		"one number too few":                       {unknown, around("m0,0l9e")},
+		"one of three too few":                     {unknown, around("m0,0l1000,0,0xe")},
+		"two lines in one":                         {unknown, around("m0,0l1000,0m1000,1000l0,1000e")},
+		"a point, and all of it":                   {unknown, around("m0,0em0,0l1000,0,1000,1000,0,1000xe")},
+		"all of it, not filled, at its end":        {behindIt, around("m0,0l1000,0,1000,1000,0,1000xnf")},
+		"what is beside it, and a half":            {unknown, around("m-5000,0l-4000,0,-4000,1000xm0,0l1000,0,0,1000xe")},
+		"that from where the first began":          {behindIt, around("m-5000,0l-4000,0,-4000,1000xt0,0r1000,0,0,1000xe")},
+		"a curve that comes from beside it":        {unknown, around("m-5000,0c0,0,1000,0,1000,1000xe")},
+		"two that stay there, from point to point": {behindIt, around("m-5000,0v4000,0,4000,0,-1000,0,5000,0,5000,0,5000,900xe")},
+
+		// One that says through which points it goes.
+		"a line through points":             {unknown, line(`points="0,0 200pt,0,0,100pt"`)},
+		"one that stays near":               {behindIt, line(`points="0,0,1pt,0,1pt,90pt"`)},
+		"one in pixels":                     {behindIt, line(`points="0,0,1px,0,1px,90px"`)},
+		"one in the numbers of others":      {unknown, line(`points="0,0,1,0,1,90"`)},
+		"one through no point":              {unknown, line("")},
+		"one with blanks":                   {behindIt, line(`points="0,0 1pt,0 1pt,90pt"`)},
+		"one that stays within four points": {behindIt, line(`points="0,0 4pt,0 4pt,90pt"`)},
+		"one with a number too few":         {unknown, line(`points="0,0 1pt"`)},
+		"a curve through points":            {unknown, oldDrawing("curve", inBlue+`from="0,0" control1="9pt,0" control2="90pt,9pt" to="90pt,90pt"`, "", "")},
+		"one that stays near too":           {behindIt, oldDrawing("curve", inBlue+`from="0,0" control1="1pt,0" control2="1pt,90pt" to="0,90pt"`, "", "")},
+		"one that doesn't say how":          {unknown, oldDrawing("curve", inBlue+`from="0,0" to="1pt,1pt"`, "", "")},
+		"a shape that says an end":          {blue, shape(all + `from="0,0" to="1pt,1pt" points="0,0"`)},
 
 		// What one has from a form.
 		"the color of its form":              {blue, formed(inBlue+`o:spt="1"`, "")},
@@ -159,9 +229,14 @@ func TestAnOldDrawingIsFilledAsItSays(t *testing.T) {
 		"its own, where its form has none":   {blue, form("", "") + shape(`type="#form" o:spt="1"`)},
 		"not where its form says so":         {behindIt, form(`o:spt="0"`, "") + shape(`type="#form" o:spt="1"`)},
 		"nor where that says no number":      {behindIt, form(`o:spt=""`, "") + shape(`type="#form" o:spt="1"`)},
-		"the outline of its form":            {unknown, formed(inBlue+`path="m0,0l9,9e"`, "")},
-		"a number before that outline":       {blue, formed(inBlue+`path="m0,0l9,9e" o:spt="1"`, "")},
-		"an outline before that number":      {unknown, form(`o:spt="1"`, "") + shape(`type="#form" path="m0,0l9,9e"`)},
+		"the outline of its form":            {unknown, formed(inBlue+half, "")},
+		"that in numbers of its own":         {blue, form(`coordsize="9,9" path="m0,0l500,0,500,500,0,500xe"`, "") + shape(`type="#form" coordsize="500,500"`)},
+		"that in those of its form":          {blue, form(`coordsize="500,500" path="m0,0l500,0,500,500,0,500xe"`, "") + shape(`type="#form"`)},
+		"that where its own is empty":        {blue, form(inBlue+all, "") + shape(`type="#form" path=""`)},
+		"a picture there and a color here":   {unknown, form(`o:spt="1"`, `<v:fill type="frame" r:id="rId1"/>`) + oldDrawing("shape", `type="#form"`, `<v:fill color="blue"/>`, "")},
+		"a picture there and none here":      {unknown, form(`o:spt="1"`, `<v:imagedata r:id="rId1"/>`) + oldDrawing("shape", `type="#form"`, `<v:imagedata gain="1"/>`, "")},
+		"a number before that outline":       {blue, formed(inBlue+half+`o:spt="1"`, "")},
+		"an outline before that number":      {unknown, form(`o:spt="1"`, "") + shape(`type="#form" `+half)},
 		"a form that names another":          {white, form(inBlue+`o:spt="1"`, "") + `<v:shapetype id="next" o:spt="1" type="#form"/>` + oldDrawing("shape", `type="#next"`, "", "")},
 		"a form that is not there":           {behindIt, shape(`type="#form"`)},
 		"one known by its number":            {blue, shape(`type="#_x0000_t202"`)},
@@ -180,6 +255,7 @@ func TestAnOldDrawingIsFilledAsItSays(t *testing.T) {
 		"one after a form":                   {behindIt, group("", form(inBlue+`o:spt="1"`, ""), "")},
 		"one after a line":                   {behindIt, group("", `<v:line fillcolor="blue"/>`, "")},
 		"one after an arc":                   {unknown, group("", `<v:arc fillcolor="blue"/>`, "")},
+		"one after a small outline":          {behindIt, group("", `<v:shape fillcolor="blue" path="m0,0l1000,0e"/>`, "")},
 		"one after a picture":                {unknown, group("", `<v:shape><v:imagedata r:id="rId1"/></v:shape>`, "")},
 		"one after one that is not there":    {behindIt, group("", `<v:shape><v:imagedata r:id="rId2"/></v:shape>`, "")},
 		"one after a group with a fill":      {unknown, group("", `<v:group><v:rect fillcolor="blue"/></v:group>`, "")},
@@ -195,6 +271,18 @@ func TestAnOldDrawingIsFilledAsItSays(t *testing.T) {
 		"one that floats, and then doesn't": {behindIt, rect(`filled="f" style="position:absolute;position:static"`)},
 		"one that doesn't, and then floats": {unknown, rect(`filled="f" style="position:static;position:absolute"`)},
 		"one that floats, and then nothing": {unknown, rect(`filled="f" style="position:absolute;position:;width:9pt"`)},
+	}
+	// An outline of four corners of which one stands a little aside, either way round.
+	for at := range 8 {
+		for _, order := range [][]int{{0, 1, 2, 3}, {0, 3, 2, 1}} {
+			corners := []int{0, 0, 1000, 0, 1000, 1000, 0, 1000}
+			corners[at] = 500
+			path := "m"
+			for _, corner := range order {
+				path += fmt.Sprintf("%d,%dl", corners[2*corner], corners[2*corner+1])
+			}
+			rows["an outline through "+path] = row{unknown, around(strings.TrimSuffix(path, "l") + "xe")}
+		}
 	}
 	// By the number of its form, with the first and the last of each row of them: one that is filled, one with a hole, and
 	// one that is a line, a picture, WordArt or nothing.

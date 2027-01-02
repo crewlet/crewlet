@@ -338,7 +338,7 @@ func worstFiles(t testing.TB, length int) map[string]func() []byte {
 			return withFile("a.pptx", []byte(slidesOf(t, slide(strings.Repeat(`<p:sp/>`, 2_000_000)), nil)))
 		},
 		"points of a shape": func() []byte {
-			return withFile("a.pptx", []byte(slidesOf(t, slide(shape(`<a:custGeom>`+strings.Repeat(`<a:pt x="1" y="1"/>`, 500_000)+`</a:custGeom>`, "", "a")), nil)))
+			return withFile("a.pptx", []byte(slidesOf(t, slide(shape(`<a:custGeom><a:path w="900" h="900">`+strings.Repeat(`<a:pt x="1" y="1"/>`, 500_000)+`</a:path></a:custGeom>`, "", "a")), nil)))
 		},
 		"boxes over the cells of a table": func() []byte {
 			anchor := `<xdr:twoCellAnchor><xdr:to><xdr:col>99</xdr:col><xdr:row>999999</xdr:row></xdr:to>` + strings.ReplaceAll(shape(`<a:xfrm><a:off x="0" y="0"/><a:ext cx="9" cy="9"/></a:xfrm><a:prstGeom prst="rect"/><a:pattFill/>`, "", ""), "p:", "xdr:") + `</xdr:twoCellAnchor>`

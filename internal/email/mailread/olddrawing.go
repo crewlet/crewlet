@@ -10,16 +10,17 @@ import (
 // oldLook is how a drawing in the form of before 2010 looks (VML, in part 4 of ECMA-376). What it doesn't say
 // itself it has from the form that it names, one by one, and else from the format.
 type oldLook struct {
-	isForm            bool    // whether it is a form for others
-	number            int     // of its form, or -1 where nobody says it
-	own, path         oldArea // those of an outline that is drawn point by point: its own, and whoever's it is
-	area              oldArea // how much of what its words stand on is its fill
-	filled, mayFill   bool    // whether it is filled, and whether its outline lets it be
-	lined, mayLine    bool    // the same of the line around it,
-	written, mayWrite bool    // and of words that it shows itself, as WordArt does
-	shadowed          bool    // whether these have a shadow,
-	beside, turned    bool    // and whether that lies beside them, or is larger or slanted
-	isBody, isDeep    bool    // and whether they are a body, of which one sees other sides as well
+	isForm            bool       // whether it is a form for others
+	number            int        // of its form, or -1 where nobody says it
+	own, path         *outline   // those that are drawn point by point: its own, and whoever's it is, or nil
+	from, size        point      // where the numbers of these begin in it, and how many there are across and down
+	area              filledArea // how much of what its words stand on is its fill
+	filled, mayFill   bool       // whether it is filled, and whether its outline lets it be
+	lined, mayLine    bool       // the same of the line around it,
+	written, mayWrite bool       // and of words that it shows itself, as WordArt does
+	shadowed          bool       // whether these have a shadow,
+	beside, turned    bool       // and whether that lies beside them, or is larger or slanted
+	isBody, isDeep    bool       // and whether they are a body, of which one sees other sides as well
 	paints            [oldPaints]oldPaint
 	kind              string // of its fill, where that is not one color
 	between           *color // what a run of colors goes through between its ends, where it says more of that
@@ -32,32 +33,24 @@ type oldLook struct {
 }
 
 // plainOld is how one looks that says nothing.
-var plainOld = oldLook{number: -1, filled: true, mayFill: true, lined: true, mayLine: true, beside: true, isDeep: true, paints: [oldPaints]oldPaint{
+var plainOld = oldLook{number: -1, size: point{1000, 1000}, filled: true, mayFill: true, lined: true, mayLine: true, beside: true, isDeep: true, paints: [oldPaints]oldPaint{
 	oldFill: {own: white, covers: 1}, oldFill2: {own: white, covers: 1}, oldLine: {own: black, covers: 1},
 	oldLine2: {own: white, covers: 1}, oldShadow: {own: color{r: 0.5, g: 0.5, b: 0.5, a: 1}, covers: 1},
 }}
 
-// oldArea is how much of what the words in such a drawing stand on is its fill. It is nothing where nobody
-// says what outline it has.
-type oldArea uint8
+// oldAreas are those that the elements have by their names, whatever they say of it.
+var oldAreas = map[string]filledArea{"v:rect": wholeArea, "v:roundrect": wholeArea, "v:oval": wholeArea, "v:background": wholeArea,
+	"v:line": noArea, "v:image": noArea, "v:arc": someArea}
 
-const (
-	noArea   oldArea = iota + 1 // nothing, as of a line or a group
-	along                       // nothing either, since WordArt writes along that line
-	someArea                    // nobody knows how much
-	wholeArea
-)
-
-// oldOutlines are those that the elements have by their names, whatever they say of it.
-var oldOutlines = map[string]oldArea{"v:rect": wholeArea, "v:roundrect": wholeArea, "v:oval": wholeArea, "v:background": wholeArea,
-	"v:line": noArea, "v:image": noArea, "v:arc": someArea, "v:curve": someArea, "v:polyline": someArea}
+// oldEnds are the attributes of the elements that say themselves through which points they go.
+var oldEnds = map[string][]string{"v:polyline": {"points"}, "v:curve": {"from", "control1", "control2", "to"}}
 
 // oldHollow are the forms of [hollowForms] by their numbers of before 2010 ([MS-ODRAW], section 2.4.24).
 const oldHollow = " 19 23 57 90 91 95 99 101 102 103 104 105 125 "
 
 // areaOf is that of the form with a number there. The frame of a picture is none that LibreOffice fills, and some
 // numbers are no form, or one that only a path gives its outline.
-func areaOf(n int) oldArea {
+func areaOf(n int) filledArea {
 	switch {
 	case n >= 24 && n <= 31, n >= 136 && n <= 175:
 		return along
@@ -115,11 +108,15 @@ func (l *oldLook) read(r *reader, in string, e *officeTag) {
 			l.isDeep = isLong(a.Value)
 		case "v:imagedata o:title":
 			l.title = a.Value
+		case "coordorigin":
+			l.from = pairOf(a.Value, l.from)
+		case "coordsize":
+			l.size = pairOf(a.Value, l.size)
 		case "path", "v:path v":
-			if a.Value != "" {
-				l.path = someArea
+			if a.Value != "" && r.spend(len(a.Value)) {
+				l.path = new(oldOutline(a.Value))
 				if !l.isForm {
-					l.own = someArea
+					l.own = l.path
 				}
 			}
 		default:
@@ -163,29 +160,39 @@ func isTurned(matrix string) bool {
 	return false
 }
 
+// pairOf are the two numbers that a text says, or those of usual where it says none.
+func pairOf(text string, usual point) point {
+	x, y, _ := strings.Cut(text, ",")
+	return point{numberOr(x, usual.x), numberOr(y, usual.y)}
+}
+
 // fill is what fills the drawing where it lies on behind, or a clear color where nothing does. What a picture shows
-// is not known, and neither is a run of colors, but for one that looks the same from end to end.
+// is not known, and neither are two colors, but for those that nobody can tell apart.
 func (l *oldLook) fill(behind *color) *color {
 	if !l.filled || !l.mayFill {
 		return &color{}
 	}
-	first := l.paint(oldFill)
+	first, others := l.paint(oldFill), []color(nil)
 	switch l.kind {
-	case "tile", "pattern", "frame": // which are one color without a picture (Microsoft's notes on section 19.1.2.5)
+	case "tile", "frame": // which are one color without a picture (Microsoft's notes on section 19.1.2.5),
 		if l.picture {
 			return &pattern
 		}
+	case "pattern": // and so is this, whose picture only says where which of the two is (section 19.1.3.4)
+		if l.picture {
+			others = append(others, l.paint(oldFill2))
+		}
 	case "gradient", "gradientRadial":
-		others := []color{l.paint(oldFill2)}
+		others = append(others, l.paint(oldFill2))
 		if l.between != nil {
 			one, two := *l.between, *l.between
 			one.a, two.a = first.a, others[0].a
 			others = append(others, one, two)
 		}
-		for _, c := range others {
-			if c.on(behind).isSeenOn(*first.on(behind)) {
-				return &pattern
-			}
+	}
+	for _, c := range others {
+		if c.on(behind).isSeenOn(*first.on(behind)) {
+			return &pattern
 		}
 	}
 	return &first
@@ -193,16 +200,10 @@ func (l *oldLook) fill(behind *color) *color {
 
 // ground is what the words in the drawing stand on, where behind is what is behind it.
 func (l *oldLook) ground(behind *color) *color {
-	fill := l.fill(behind).on(behind)
-	switch {
-	case l.covered:
-		return &pattern
-	case l.area == wholeArea:
-		return fill
-	case l.area == someArea && fill.isSeenOn(*cmp.Or(behind, &pattern)):
+	if l.covered {
 		return &pattern
 	}
-	return behind
+	return l.fill(behind).under(l.area, behind)
 }
 
 // oldLook is how the drawing looks that begins with e, by all that stands in it. Some of that can stand behind its
@@ -227,12 +228,27 @@ func (w *officeText) oldLook(e *officeTag) oldLook {
 		l.filled = isYes(said) // for that is the name of filled there, as Office has it (its notes on section 19.1.2.2)
 	}
 	w.x.ahead(func(e *officeTag) {
-		l.read(w.r, e.name+" ", e)
-		isHere := w.o.parts[w.uses.part(e.used())] != nil
-		l.picture = l.picture || isHere && e.name == "v:fill"
-		l.covered = l.covered || isHere && e.name == "v:imagedata"
+		switch l.read(w.r, e.name+" ", e); e.name {
+		case "v:fill":
+			l.picture = l.picture || w.pictureOf(e).isPaint()
+		case "v:imagedata":
+			l.covered = l.covered || w.pictureOf(e).isPaint()
+		}
 	})
-	l.area = cmp.Or(oldOutlines[e.name], l.own, areaOf(l.number), l.path) // the path of a form counts where its number gives it no outline
+	frame := rect{l.from.x, l.from.y, l.from.x + l.size.x, l.from.y + l.size.y}
+	if ends := oldEnds[e.name]; ends != nil { // which say how large it is
+		frame, l.own = onePage, &outline{}
+		for _, name := range ends {
+			l.own.reach(e.attr(name))
+		}
+	}
+	enclosed := func(o *outline) filledArea {
+		if o == nil {
+			return 0
+		}
+		return o.area(frame)
+	}
+	l.area = cmp.Or(oldAreas[e.name], enclosed(l.own), areaOf(l.number), enclosed(l.path)) // the path of a form counts where its number gives it none
 	return l
 }
 
@@ -282,10 +298,13 @@ func (w *officeText) oldShape(e *officeTag, l *officeLook) {
 			l.link = w.r.linkTo(targetOf(origin{}, address))
 		}
 	}
+	was := w.wordParagraph
 	w.linkedBy(l, l.alt != "" || l.link != nil, func() {
 		w.oldWords(&look, art)
 		w.x.each(func(e *officeTag) { w.stacked(e, l) })
 	})
+	w.wordParagraph = was // by which the next one on this line floats
+	w.paint(look.covered || look.area > along && areApart(look.fill(art.under).on(art.under), art.under), l)
 }
 
 // oldPlaces are the places of its paragraph that one that floats has too ([goesBy]), by the words for what it goes by at

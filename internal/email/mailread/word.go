@@ -2,6 +2,7 @@ package mailread
 
 import (
 	"cmp"
+	"encoding/xml"
 	"math"
 	"slices"
 	"strconv"
@@ -27,6 +28,7 @@ type officeText struct {
 	forms    map[string]oldLook // how the drawings of before 2010 look that take one of these forms of their part
 	simple   bool               // whether the drawing that floats now says its place in the simple way
 	painted  int                // how many things were drawn so far that can lie behind others
+	group    *color             // what fills the group of things that is read now, or nil where it says none
 	colored  bool               // whether its pages are seen in their color, which Word shows only where it is told to
 	paper    *color             // and that color, or nil where they have none
 	fields   []wordField
@@ -201,24 +203,31 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 		w.linked(&next, false)
 	case "w:ruby":
 		w.guided(&next)
-	case "sp", "pic", "graphicFrame", "a:pic", "a:graphicFrame":
-		isShape := e.name == "sp"
-		if !isShape { // the words of a table stand on its cells, which are not read
-			next.behind = &pattern
-		}
+	case "sp", "pic", "graphicFrame", "a:graphicFrame":
 		if t := w.slide.thing(w.x.at); t != nil {
 			next.way = cmp.Or(next.way, t.way)
-			if isShape {
+			if e.name == "sp" {
 				w.drawn, next.behind = t, w.slide.groundOf(w.r, t)
 			}
 		}
+		write := func() { w.inside(&next) }
+		switch {
+		case strings.HasSuffix(e.name, "graphicFrame"): // the words of a table stand on its cells, which are not read
+			next.behind = &pattern
+		case e.name == "pic" && w.slide == nil:
+			write = func() { w.box(e, &next) }
+		}
 		// What a picture in a letter shows is said around it.
-		w.linked(&next, e.name == "graphicFrame" || e.name == "pic" && w.styles == nil)
+		w.linkedBy(&next, e.name == "graphicFrame" || e.name == "pic" && w.styles == nil, write)
 		w.drawn = nil
-		w.paint(!isShape, &next, l)
-	case "wsp", "a:sp":
-		w.box(e, &next)
-		w.paint(false, &next, l)
+	case "wsp", "a:sp", "a:pic":
+		w.linkedBy(&next, false, func() { w.box(e, &next) })
+	case "chart", "relIds": // what a frame shows, which is a chart or a diagram
+		w.paint(w.hasPart(e), l)
+		w.inside(&next)
+	case "a:tbl":
+		w.paint(true, l)
+		w.inside(&next)
 	case "w:hyperlink":
 		next.link = w.r.linkOf(w.uses, e.used())
 		w.linked(&next, false)
@@ -230,15 +239,18 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 		w.drawing(e, &next)
 	case "v:shape", "v:shapetype", "v:rect", "v:roundrect", "v:oval", "v:group", "v:arc", "v:curve", "v:line", "v:polyline", "v:image":
 		w.oldShape(e, &next)
-		w.paint(false, &next, l)
 	case "wgp", "grpSp", "a:grpSp", "wpc", "lockedCanvas":
+		group := w.group
 		w.x.each(func(e *officeTag) { w.stacked(e, &next) })
+		w.group = group
+	case "grpSpPr", "a:grpSpPr":
+		w.group = w.fillIn()
 	case "bg": // of a canvas
 		if w.styles == nil {
 			return
 		}
-		if fill := w.shape(&next); fill != nil && areApart(fill, l.ground()) {
-			l.behind, l.boxInk = fill, &pattern // by which LibreOffice picks no ink, and of Word no source says
+		if fill := w.fillIn(); fill != nil && areApart(fill.on(l.ground()), l.ground()) {
+			l.behind, l.boxInk = fill.on(l.ground()), &pattern // by which LibreOffice picks no ink, and of Word no source says
 		}
 	case "w:instrText":
 		if n := len(w.fields) - 1; n >= 0 {
@@ -305,8 +317,11 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 			w.x.leave(e)
 			return
 		}
-		l.behind = cmp.Or(w.shape(l), &pattern)
-	case "w:sectPr", "w:tblGrid", "w:sdtPr", "style", "grpSpPr", "a:lstStyle", "a:pPr", "a:endParaRPr": // they have no text
+		look, ground := w.shape(), l.ground()
+		look.fill = cmp.Or(look.fill, &pattern) // which its style can say
+		l.behind = look.fill.under(look.area, ground)
+		w.paint(look.isDrawn(ground), l)
+	case "w:sectPr", "w:tblGrid", "w:sdtPr", "style", "a:lstStyle", "a:pPr", "a:endParaRPr": // they have no text
 	default:
 		w.inside(&next)
 	}
@@ -347,13 +362,14 @@ func (w *officeText) paragraph(isWord bool, around officeLook, table *wordTable)
 
 // drawing writes what stands in a drawing on a line. A box in it has paragraphs of its own.
 func (w *officeText) drawing(e *officeTag, l *officeLook) {
-	was := w.wordParagraph
+	was, group := w.wordParagraph, w.group
+	w.group = nil
 	if e.name == "anchor" {
 		w.simple = e.has("simplePos")
 		w.afloat(l, frameSide|frameTop)
 	}
 	w.linked(l, true)
-	w.wordParagraph = was
+	w.wordParagraph, w.group = was, group
 }
 
 // noteID is what a footnote is known by, or one that stands at the end of the letter.
@@ -940,64 +956,85 @@ func (w *officeText) named(e *officeTag, l *officeLook) {
 	})
 }
 
-// shape is what fills a shape that is on no slide, and in which the look is l, or nil where it doesn't
-// say it. Through glass shows what is behind all of it, and letters in a hole may stand on that as well.
-func (w *officeText) shape(l *officeLook) (fill *color) {
-	was, hollow := l.ground(), false
-	w.x.each(func(e *officeTag) {
-		hollow = hollow || isHollow(e)
-		if e.name == "a:custGeom" {
-			w.x.leave(e)
-			return
-		}
-		if own := w.fillOf(e); own != nil {
-			if fill = own.on(was); own.isPaint() {
-				l.boxInk = nil // the program picks one by this
-			}
-		}
-	})
-	if hollow && fill != nil && areApart(fill, was) {
-		return &pattern
-	}
-	return fill
+// shapeLook is how a shape looks that is on no slide.
+type shapeLook struct {
+	fill *color     // what fills it, or nil where it doesn't say it,
+	area filledArea // and how much of what its words stand on that is
+	line *color     // what the line around it is drawn with that is thick, or nil
 }
 
-// box writes a shape of a letter, and the words in it. Where it doesn't say itself what fills it, its
-// style can (section 20.1.4.2.10 of the format), and else nothing does. The style can have an ink as well,
-// for words that say none (section 20.1.4.1.17), but not for those on a shading (LibreOffice's
-// WpsContext.cxx). On a locked canvas it stands behind the words, so there both are read before them.
+// isDrawn is whether there is anything to see of it where ground is behind it.
+func (l shapeLook) isDrawn(ground *color) bool {
+	return l.line.isPaint() || l.area > along && areApart(l.fill.on(ground), ground)
+}
+
+// shape reads that from the element begun last.
+func (w *officeText) shape() shapeLook {
+	l, place := shapeLook{area: wholeArea}, everywhere
+	w.x.each(func(e *officeTag) {
+		switch e.name {
+		case "a:xfrm":
+			place, _ = w.placed()
+		case "a:prstGeom":
+			l.area = w.formArea(e)
+		case "a:custGeom":
+			l.area = w.drawnArea(e, place)
+		case "a:ln":
+			l.line = w.thickLine(e)
+		default:
+			l.fill = cmp.Or(w.fillOf(e), l.fill)
+		}
+	})
+	return l
+}
+
+// box writes a shape or a picture of a letter, and the words in it. Where a shape doesn't say itself what fills it, its
+// style can (section 20.1.4.2.10 of the format), and else nothing does. The style can have an ink as well, for words
+// that say none (section 20.1.4.1.17), but not for those on a shading (LibreOffice's WpsContext.cxx). On a locked canvas
+// it stands behind the words, so there all of that is read before them.
 func (w *officeText) box(e *officeTag, l *officeLook) {
-	var fill *color
-	look := func(e *officeTag) (isLook bool) { // reads what e says of how the shape looks
+	ground, around := l.ground(), l.boxInk
+	look := shapeLook{area: wholeArea}
+	var ofStyle, ink, picture *color // the last lies over what fills its frame
+	fill := func() *color { return cmp.Or(look.fill, ofStyle, &color{}) }
+	isLook := func(e *officeTag) bool { // and what e says of it is read
 		switch e.name {
 		case "spPr", "a:spPr":
-			fill = w.shape(l)
+			look = w.shape()
+		case "blipFill", "a:blipFill":
+			picture = w.fillOf(e)
 		case "style", "a:style":
 			w.x.each(func(e *officeTag) {
 				switch e.name {
 				case "a:fillRef":
-					if _, number := w.styled(e); number != 0 && fill == nil {
-						fill = &pattern
-					}
+					fill, number := w.styled(e)
+					ofStyle = w.o.painted(w.o.theme, nil, fill, number)
 				case "a:fontRef": // which can name a font alone
-					w.x.each(func(e *officeTag) { l.boxInk = new(w.o.changed(w.o.readColor(w.x, e))) })
+					w.x.each(func(e *officeTag) { ink = new(w.o.changed(w.o.readColor(w.x, e))) })
 				}
 			})
 		default:
 			return false
 		}
-		l.behind = cmp.Or(fill, l.behind)
+		l.behind, l.boxInk = fill().under(look.area, ground), around
+		if look.area >= someArea && fill().isPaint() {
+			l.boxInk = nil // the program picks one by this
+		}
+		l.boxInk = cmp.Or(ink, l.boxInk)
 		return true
 	}
-	if e.name == "a:sp" {
-		w.x.ahead(func(e *officeTag) { look(e) })
-		look = func(e *officeTag) (isLook bool) { return e.name == "a:spPr" }
+	isDone := e.name == "a:sp"
+	if isDone {
+		w.x.ahead(func(e *officeTag) { isLook(e) })
 	}
 	w.x.each(func(e *officeTag) {
-		if !look(e) {
-			w.element(e, l)
+		if isDone && isAmong(e.name, " a:spPr a:style ") || !isDone && isLook(e) {
+			return
 		}
+		w.element(e, l)
 	})
+	look.fill = fill()
+	w.paint(picture.isPaint() || look.isDrawn(ground), l)
 }
 
 // stacked writes one of several things that lie over each other as they stand in the file: in a group,
@@ -1010,12 +1047,20 @@ func (w *officeText) stacked(e *officeTag, l *officeLook) {
 	}
 }
 
-// paint notes that a thing with the look own was drawn where l was. It can lie behind others if it is a
-// picture, or if its fill can be told from what was there.
-func (w *officeText) paint(isPicture bool, own, l *officeLook) {
-	if own.way == "" && (isPicture || areApart(own.ground(), l.ground())) {
+// paint notes that something with the look l was drawn that can lie behind others, if there is anything of it to see.
+func (w *officeText) paint(isThere bool, l *officeLook) {
+	if isThere && l.way == "" {
 		w.painted++
 	}
+}
+
+// hasPart is whether the element e names a part that is in the file, and that a program draws.
+func (w *officeText) hasPart(e *officeTag) bool {
+	return slices.ContainsFunc(e.attrs, func(a xml.Attr) bool {
+		one := w.uses.byID[a.Value]
+		return one != nil && !one.outside && prefixOf(a.Name.Space) == "r:" && isAmong(one.kind, " chart chartEx diagramData ") &&
+			w.r.seek(one.target) && w.o.parts[one.target] != nil
+	})
 }
 
 // afloat takes from the look l of a drawing what it has of its line where it floats over the page and
