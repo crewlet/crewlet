@@ -635,6 +635,7 @@ func numberOr(text string, usual float64) float64 {
 type officeLook struct {
 	way    SignKind // how it is hidden by what stands around it, or nothing
 	ink    *color
+	boxInk *color   // and the one of letters that say none, by the box that they stand in
 	fill   *color   // what Word fills its letters with, whatever their ink is
 	line   *color   // of the line around them, by which they are seen as well
 	lights lights   // and so they are by these
@@ -742,6 +743,7 @@ func (l officeLook) with(next officeLook) officeLook {
 	return officeLook{
 		way:         cmp.Or(next.way, l.way),
 		ink:         cmp.Or(next.ink, l.ink),
+		boxInk:      cmp.Or(next.boxInk, l.boxInk),
 		fill:        cmp.Or(next.fill, l.fill),
 		line:        cmp.Or(next.line, l.line),
 		lights:      l.lights.with(next.lights),
@@ -779,7 +781,9 @@ func areApart(one, other *color) bool {
 
 // within is what a paragraph or a table gets of the look l of what it stands in: how that is hidden, and
 // all that it stands on. The letters of a line say nothing of those in a box on it. Whether that is shown
-// comes before where the line stands and how high it is, of which a box that floats has nothing.
+// comes before where the line stands and how high it is, of which a box that floats has nothing. No source
+// says of Word whether the ink that a box has for its paragraphs counts in a table there as well, or whether
+// it picks one in a box by what lies behind the letters around that. LibreOffice does neither.
 func (l officeLook) within() officeLook {
 	if l.table != nil {
 		l.says = l.says.with(l.table.moved)
@@ -789,6 +793,10 @@ func (l officeLook) within() officeLook {
 		in.way = cmp.Or(in.way, SignNotShown)
 	}
 	in.way = cmp.Or(in.way, l.says.way())
+	l.shade, l.marker = nil, nil
+	if l.boxInk != nil || areApart(in.under, l.ground()) {
+		in.boxInk = &pattern
+	}
 	return in
 }
 
@@ -801,8 +809,11 @@ var automatic = pattern
 // black. LibreOffice begins with white at a middle gray, and where Word does no source says, so between
 // these it is not known.
 func (l *officeLook) writtenIn() *color {
-	ink := cmp.Or(l.fill, l.ink, &automatic)
-	if ink != &automatic || l.marker == nil {
+	ink := cmp.Or(l.fill, l.ink)
+	if !l.behind.isPaint() && !l.shade.isPaint() { // on a shading the program picks one
+		ink = cmp.Or(ink, l.boxInk)
+	}
+	if ink = cmp.Or(ink, &automatic); ink != &automatic || l.marker == nil {
 		return ink
 	}
 	bare := *l

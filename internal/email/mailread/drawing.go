@@ -187,7 +187,7 @@ func (w *officeText) levels() (all []officeLook) {
 				return
 			}
 			if all == nil {
-				w.r.spend(17 * workKept) // nine looks take as many bytes
+				w.r.spend(18 * workKept) // nine looks take as many bytes
 				all = make([]officeLook, wordLevels)
 			}
 			w.drawnLook(e, &all[level])

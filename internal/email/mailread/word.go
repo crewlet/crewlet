@@ -159,7 +159,9 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 		}
 		w.inside(&next)
 	case "w:p", "a:p":
-		w.paragraph(e.name == "w:p", next.within(), next.table)
+		around := next.within()
+		around.boxInk = next.boxInk
+		w.paragraph(e.name == "w:p", around, next.table)
 	case "w:t", "a:t", "m:t":
 		w.say(w.x.text(), l.hides())
 	case "w:delText":
@@ -232,8 +234,11 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 	case "wgp", "grpSp", "a:grpSp", "wpc", "lockedCanvas":
 		w.x.each(func(e *officeTag) { w.stacked(e, &next) })
 	case "bg": // of a canvas
-		if w.styles != nil {
-			l.behind = cmp.Or(w.shape(l), l.behind)
+		if w.styles == nil {
+			return
+		}
+		if fill := w.shape(&next); fill != nil && areApart(fill, l.ground()) {
+			l.behind, l.boxInk = fill, &pattern // by which LibreOffice picks no ink, and of Word no source says
 		}
 	case "w:instrText":
 		if n := len(w.fields) - 1; n >= 0 {
@@ -939,7 +944,9 @@ func (w *officeText) shape(l *officeLook) (fill *color) {
 			return
 		}
 		if own := w.fillOf(e); own != nil {
-			fill = own.on(was)
+			if fill = own.on(was); own.isPaint() {
+				l.boxInk = nil // the program picks one by this
+			}
 		}
 	})
 	if hollow && fill != nil && areApart(fill, was) {
@@ -949,8 +956,9 @@ func (w *officeText) shape(l *officeLook) (fill *color) {
 }
 
 // box writes a shape of a letter, and the words in it. Where it doesn't say itself what fills it, its
-// style can (section 20.1.4.2.10 of the format), and else nothing does. On a locked canvas the style
-// comes too late for the words, since it stands behind them.
+// style can (section 20.1.4.2.10 of the format), and else nothing does. The style can have an ink as well,
+// for words that say none (section 20.1.4.1.17), but not for those on a shading (LibreOffice's
+// WpsContext.cxx). On a locked canvas it comes too late for the words, since it stands behind them.
 func (w *officeText) box(l *officeLook) {
 	var fill *color
 	w.x.each(func(e *officeTag) {
@@ -959,11 +967,13 @@ func (w *officeText) box(l *officeLook) {
 			fill = w.shape(l)
 		case "style", "a:style":
 			w.x.each(func(e *officeTag) {
-				if e.name != "a:fillRef" || fill != nil {
-					return
-				}
-				if _, number := w.styled(e); number != 0 {
-					fill = &pattern
+				switch e.name {
+				case "a:fillRef":
+					if _, number := w.styled(e); number != 0 && fill == nil {
+						fill = &pattern
+					}
+				case "a:fontRef": // which can name a font alone
+					w.x.each(func(e *officeTag) { l.boxInk = new(w.o.changed(w.o.readColor(w.x, e))) })
 				}
 			})
 		default:

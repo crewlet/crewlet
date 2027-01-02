@@ -95,6 +95,22 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 	const navyPage, whitePage = `<v:background fillcolor="#000080"/>`, `<v:background fillcolor="white [3212]"/>`
 	shaded := func(fill string) string { return `<w:shd w:val="clear" w:fill="` + fill + `"/>` }
 	marked := func(name string) string { return `<w:highlight w:val="` + name + `"/>` }
+	// canvas is one with this behind all of it, and on that a box with a word.
+	canvas := func(behind, fill, look string) string {
+		return in("", run("", strings.NewReplacer(`<wps:wsp>`, `<wpc:wpc><wpc:bg>`+behind+`</wpc:bg><wps:wsp>`, `</wps:wsp>`, `</wps:wsp></wpc:wpc>`).Replace(boxed("inline", "", fill, look))))
+	}
+	// among is a box without a fill among letters that look so, and with a word in it.
+	among := func(around, look string) string {
+		return in("", run(around, boxed("inline", "", `<a:noFill/>`, look)))
+	}
+	// inked is a paragraph with a white box, whose style has this ink for the words in it, or none.
+	inked := func(ink, inside string) string {
+		if ink != "" {
+			ink = `<a:srgbClr val="` + ink + `"/>`
+		}
+		return in("", run("", `<w:drawing><wp:inline><wps:wsp><wps:spPr>`+plain+`</wps:spPr><wps:style><a:fontRef idx="minor">`+ink+
+			`</a:fontRef></wps:style><wps:txbx><w:txbxContent>`+inside+`</w:txbxContent></wps:txbx></wps:wsp></wp:inline></w:drawing>`))
+	}
 
 	for name, c := range map[string]struct {
 		hides, shows string
@@ -219,6 +235,24 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 		"one on a marker over a dark one":      {of(in("", word(shaded("333333")+marked("white"))), ""), of(in("", word(shaded("404040")+marked("white"))), ""), same},
 		"one on a marker over a pattern":       {of(in("", word(`<w:shd w:val="solid" w:color="000000"/>`+marked("white"))), ""), of(in("", word(`<w:shd w:val="pct50" w:color="000000"/>`+marked("white"))), ""), same},
 		"one on a marker in a dark paragraph":  {of(in(shaded("000000"), word(marked("white"))), ""), of(in(shaded("000000"), word(marked("black"))), ""), same},
+		"one on a marker on a canvas":          {of(canvas("", `<a:noFill/>`, marked("black")), ""), of(canvas(navy, `<a:noFill/>`, marked("white")), ""), same},
+		"one there in a box that says no fill": {of(canvas(plain, "", marked("black")), ""), of(canvas(navy, "", marked("white")), ""), same},
+		"one in a box with a fill on that":     {of(canvas(navy, plain, marked("black")), ""), of(canvas(navy, plain, marked("yellow")), ""), same},
+		"one in a box as dark as that":         {of(canvas(navy, navy, marked("white")), ""), of(canvas(navy, navy, marked("black")), ""), same},
+		"one on a marker in a box on a line":   {of(among(shaded("FFFFFF"), marked("black")), ""), of(among(shaded("000000"), marked("white")), ""), same},
+		"one there in a marker":                {of(among(marked("white"), marked("black")), ""), of(among(marked("black"), marked("yellow")), ""), same},
+
+		// Where nobody says an ink, that of the style of a box counts for the words in it.
+		"a word in the ink of its box":             {of(inked("FFFFFF", secret), ""), of(inked("000080", secret), ""), same},
+		"one there that leaves its ink to Word":    {of(inked("FFFFFF", secret), ""), of(inked("FFFFFF", in("", word(`<w:color w:val="auto"/>`))), ""), same},
+		"one there whose own style has another":    {of(inked("000080", in(by("p", "S"), word(""))), style(paragraph, "S", letters(white))), of(inked("FFFFFF", in(by("p", "S"), word(""))), style(paragraph, "S", letters(`<w:color w:val="000080"/>`))), same},
+		"one there on a shading":                   {of(inked("FFFFFF", in("", word(shaded("auto")))), ""), of(inked("FFFFFF", in("", word(shaded("EEEEEE")))), ""), same},
+		"one there in a paragraph with a shading":  {of(inked("FFFFFF", in(shaded("auto"), word(""))), ""), of(inked("FFFFFF", in(shaded("EEEEEE"), word(""))), ""), same},
+		"one there on a marker":                    {of(inked("FFFF00", in("", word(marked("yellow")))), ""), of(inked("000080", in("", word(marked("yellow")))), ""), same},
+		"one on a marker, in a box without an ink": {of(inked("", in("", word(marked("black")))), ""), of(inked("FFFFFF", in("", word(marked("black")))), ""), same},
+		"one in a table in such a box":             {of(inked("FFFFFF", secret), ""), of(inked("FFFFFF", table("", "", secret)), ""), same},
+		"one on a marker in a table there":         {of(inked("", table("", "", in("", word(marked("black"))))), ""), of(inked("FFFFFF", table("", "", in("", word(marked("black"))))), ""), same},
+		"one in another box in that":               {of(inked("000080", inked("FFFFFF", secret)), ""), of(inked("FFFFFF", in("", run("", boxed("inline", "", plain, "")))), ""), same},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
