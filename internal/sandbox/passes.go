@@ -31,7 +31,8 @@ type HarnessPass string
 
 const (
 	// PassMemory folds the session into the seat's memory (Qwen Code's
-	// managed dream, Codex's memories, Hermes Agent's curator).
+	// managed dream, Codex's memories, Hermes Agent's curator, OpenCode's
+	// daily tidy-up).
 	PassMemory HarnessPass = "memory"
 	// PassSkillReview writes a skill the session taught (Qwen Code's auto
 	// skill).
@@ -75,7 +76,8 @@ const (
 	// PassCut is one its bound ended: the harness's own timeout, the passes'
 	// bound, the turn's cap or its deadline, or its node's stop.
 	PassCut PassOutcome = "cut"
-	// PassCrashed is one whose harness went mid-pass: only that pass is lost.
+	// PassCrashed is one that failed, or whose harness went mid-pass: only that
+	// pass is lost.
 	PassCrashed PassOutcome = "crashed"
 	// PassStopped is one a person's stop ended.
 	PassStopped PassOutcome = "stopped"

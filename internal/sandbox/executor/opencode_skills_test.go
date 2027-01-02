@@ -109,7 +109,7 @@ func startSkillsProbe(t *testing.T) *skillsProbe {
 	}
 	p := &skillsProbe{t: t, reports: make(chan map[string]any, 64)}
 	cmd := exec.Command(node, script, plugin) //nolint:gosec // the suite's own probe, of the plugin under test
-	cmd.Env = append(os.Environ(), "NODE_NO_WARNINGS=1")
+	cmd.Env = append(os.Environ(), "NODE_NO_WARNINGS=1", "CREWLET_RUN_SESSION=ses_run")
 	if p.stdin, err = cmd.StdinPipe(); err != nil {
 		t.Fatal(err)
 	}
@@ -323,4 +323,32 @@ func TestTheSkillsPluginHooksOnlyARunWiredToARoute(t *testing.T) {
 		t.Errorf("the cleanup let go of %v, want the execute.after hook", r["name"])
 	}
 	wired.expect("cleaned", 10*time.Second)
+}
+
+// A LOAD BY OPENCODE'S OWN TIDY-UP IS NOT THE RUN'S: the run's agent never read the skill, so
+// nothing opens what it covers. One by a sub-agent of the run's is, and one by a session beside
+// the run, which has the run's tools.
+//
+// Mutations, each red: post it, and the route hears of it first; post the run's own alone.
+func TestTheSkillsPluginReportsNoLoadOfOpenCodesTidyUp(t *testing.T) {
+	t.Parallel()
+	route, pr := newSkillRoute(t), startSkillsProbe(t)
+	pr.send(map[string]any{"op": "setup", "url": route.url(), "kept": filepath.Join(t.TempDir(), "spent"), "sessions": map[string]any{
+		"ses_tidy": tidySession, "ses_own": map[string]string{"id": "ses_own"}, "ses_sub": map[string]string{"id": "ses_sub", "parentID": "ses_run"}}})
+	pr.expect("setup", 10*time.Second)
+	load := func(session, skill string) {
+		pr.send(map[string]any{"op": "after", "event": map[string]any{"tool": "skill", "sessionID": session, "status": "completed",
+			"input": map[string]any{"id": skill}}})
+	}
+	load("ses_tidy", "crewlet:getting-unstuck")
+	pr.expect("after", 10*time.Second)
+	for session, skill := range map[string]string{"ses_sub": "crewlet:mcp-github", "ses_own": "crewlet:mcp-slack"} {
+		load(session, skill)
+		rep := route.next("the load of " + session)
+		if rep.body != `{"skill":"`+skill+`"}` {
+			t.Errorf("the plugin reported %q, want %s's load of %s alone", rep.body, session, skill)
+		}
+		rep.answer <- http.StatusNoContent
+		pr.expect("after", 10*time.Second)
+	}
 }

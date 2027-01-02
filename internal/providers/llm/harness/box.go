@@ -195,6 +195,7 @@ func (p *Provider) inBox(checkout *Checkout, gate callGate, env map[string]strin
 		return nil, err
 	}
 	b.handed.add(credentialsOf(&p.profile, env)...)
+	b.handed.add(p.EnvReferences(env)...)
 	b.learnLogins()
 	return b, nil
 }

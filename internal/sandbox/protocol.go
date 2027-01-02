@@ -538,6 +538,12 @@ type Result struct {
 	CacheWriteTokens int
 	CostUSD          float64
 
+	// OutputBeside is how much of OutputTokens was written beside the run, in a
+	// session that is none of its own (a plugin's of its harness's, or the
+	// harness's own work): charged with it, and no sign that its model answered it
+	// ([Result.wrote]).
+	OutputBeside int
+
 	// SpendGap is how the spend above falls short of what the run spent, where
 	// its runner could not read it whole: unknown (no figure, the counts zero)
 	// or cut (a lower bound). Zero where it read it whole, and on a result from
@@ -1039,6 +1045,7 @@ func (r Result) usageFloored() (Result, bool) {
 	}
 	floor(&r.InputTokens)
 	floor(&r.OutputTokens)
+	floor(&r.OutputBeside)
 	floor(&r.CacheReadTokens)
 	floor(&r.CacheWriteTokens)
 	floor(&r.Turns)

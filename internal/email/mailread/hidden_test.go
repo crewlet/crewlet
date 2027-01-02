@@ -1,12 +1,16 @@
 package mailread_test
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/email/mailread"
 )
+
+// marks are those in a copy, with what stands in them.
+var marks = regexp.MustCompile(`\x{27e6}[^\x{27e7}]*\x{27e7}`)
 
 // word is what a hiding page hides, and what a page beside it that is nearly the same
 // shows.
@@ -416,11 +420,11 @@ var hiding = []struct {
 	},
 	{
 		"margins of which some are worked out", mailread.SignOffPage,
-		`<p style="margin:-1e4px auto 0">SECRET</p>`, `<p style="margin:0 auto">SECRET</p>`,
+		`<div style="display:flow-root"><p style="margin:-1e4px auto 0">SECRET</p></div>`, `<p style="margin:0 auto">SECRET</p>`,
 	},
 	{
 		"a margin above it", mailread.SignOffPage,
-		`<p style="margin-top:-90%">SECRET</p>`, `<b style="margin-top:-90%">SECRET</b>`,
+		`<div style="display:flow-root"><p style="margin-top:-90%">SECRET</p></div>`, `<b style="margin-top:-90%">SECRET</b>`,
 	},
 	{
 		"a margin before it on its line", mailread.SignOffPage,
@@ -1000,13 +1004,653 @@ var hiding = []struct {
 		"letters whose size a font sets back", mailread.SignTiny,
 		`<div style="font-size:0"><font size=x>SECRET</font></div>`, `<div style="font-size:0"><font size="+1">SECRET</font></div>`,
 	},
+	{
+		"a ground of old in a cell", mailread.SignSameColor,
+		`<table><tr><td bgcolor=white><font color=white>SECRET</font></table>`,
+		`<table><tr><td bgcolor=navy><font color=white>SECRET</font></table>`,
+	},
+	{
+		"a ground of old that an element can't have", mailread.SignSameColor,
+		`<div bgcolor=navy><font color=white>SECRET</font></div>`,
+		`<table bgcolor=navy><tr><td><font color=white>SECRET</font></table>`,
+	},
+	{
+		"a ground of old that a paragraph can't have", mailread.SignSameColor,
+		`<p bgcolor=black style="color:white">SECRET</p>`,
+		`<p style="background:black;color:white">SECRET</p>`,
+	},
+	{
+		"a variable with a color behind its name", mailread.SignSameColor,
+		`<p style="color:white;color:var(--a,white)">SECRET</p>`,
+		`<p style="color:white;color:var(--a,)">SECRET</p>`,
+	},
+	{
+		"a line with a variable that has no name of one", mailread.SignNotShown,
+		`<p style="display:none;display:var(a)">SECRET</p>`,
+		`<p style="display:none;display:var(--a)">SECRET</p>`,
+	},
+	{
+		"a line with braces beside a word", mailread.SignNotShown,
+		`<p style="display:none;display:{var(--a)} block">SECRET</p>`,
+		`<p style="display:none;display:var(--a)">SECRET</p>`,
+	},
+	{
+		"a line with a variable and a mark", mailread.SignNotShown,
+		`<p style="display:none;display:var(--a)!">SECRET</p>`,
+		`<p style="display:none;display:var(--a)!important">SECRET</p>`,
+	},
+	{
+		"a variable that matters", mailread.SignNotShown,
+		`<style>p{--a:none!important}</style><p style="display:var(--a)">SECRET</p>`,
+		`<style>p{--a:block!important}</style><p style="display:var(--a)">SECRET</p>`,
+	},
+	{
+		"a variable of the browser's own", mailread.SignNotShown,
+		`<style>:root{--x:block}</style><p style="display:env(--x,none)">SECRET</p>`,
+		`<style>:root{--x:none}</style><p style="display:env(--x,block)">SECRET</p>`,
+	},
+	{
+		"a place in a text from right to left", mailread.SignOffPage,
+		`<body dir=rtl><p style="position:relative;right:-9999px">SECRET</p>`,
+		`<body dir=rtl><p style="margin-left:-9999px">SECRET</p>`,
+	},
+	{
+		"a margin in a text from right to left", mailread.SignOffPage,
+		`<body dir=rtl><p style="margin-right:-9999px">SECRET</p>`,
+		`<p style="margin-right:-9999px">SECRET</p>`,
+	},
+	{
+		"a margin where a line begins", mailread.SignOffPage,
+		`<body dir=rtl><p style="margin-inline-start:-9999px">SECRET</p>`,
+		`<body dir=rtl><p style="margin-inline-end:-9999px">SECRET</p>`,
+	},
+	{
+		"a place where a line ends", mailread.SignOffPage,
+		`<body dir=rtl><p style="position:relative;inset-inline-start:-9999px">SECRET</p>`,
+		`<body dir=rtl><p style="position:static;inset-inline-start:-9999px">SECRET</p>`,
+	},
+	{
+		"a box that is set apart", mailread.SignNoRoom,
+		`<div style="contain:strict">SECRET</div>`,
+		`<div style="contain:content">SECRET</div>`,
+	},
+	{
+		"a box that is set apart by name", mailread.SignNoRoom,
+		`<div style="contain:size layout paint">SECRET</div>`,
+		`<div style="contain:size size paint">SECRET</div>`,
+	},
+	{
+		"a box that paints nothing outside", mailread.SignNoRoom,
+		`<div style="contain:paint;height:0">SECRET</div>`,
+		`<div style="contain:layout;height:0">SECRET</div>`,
+	},
+	{
+		"a box that is as high as if it were empty", mailread.SignNoRoom,
+		`<div style="contain:size;overflow:hidden">SECRET</div>`,
+		`<div style="contain:size;overflow:hidden;contain-intrinsic-size:auto 40px">SECRET</div>`,
+	},
+	{
+		"a box that is as wide as if it were empty", mailread.SignNoRoom,
+		`<div style="contain:inline-size;overflow:hidden;float:left">SECRET</div>`,
+		`<div style="contain:inline-size;overflow:hidden">SECRET</div>`,
+	},
+	{
+		"a container", mailread.SignNoRoom,
+		`<div style="container-type:size;overflow:hidden">SECRET</div>`,
+		`<div style="container-type:size;overflow:hidden;height:40px">SECRET</div>`,
+	},
+	{
+		"a container with a name", mailread.SignNoRoom,
+		`<div style="container:a / size;overflow:hidden">SECRET</div>`,
+		`<div style="container:a;overflow:hidden">SECRET</div>`,
+	},
+	{
+		"a box whose content can wait", mailread.SignNoRoom,
+		`<div style="content-visibility:auto;height:0">SECRET</div>`,
+		`<div style="content-visibility:auto">SECRET</div>`,
+	},
+	{
+		"a box as flat as its width says", mailread.SignNoRoom,
+		`<div style="aspect-ratio:1000;overflow:hidden">SECRET</div>`,
+		`<div style="aspect-ratio:10;overflow:hidden">SECRET</div>`,
+	},
+	{
+		"a box as flat as two numbers say", mailread.SignNoRoom,
+		`<div style="aspect-ratio:auto 1000/1;overflow:hidden">SECRET</div>`,
+		`<div style="aspect-ratio:1000/0;overflow:hidden">SECRET</div>`,
+	},
+	{
+		"a box as narrow as its height says", mailread.SignNoRoom,
+		`<div style="aspect-ratio:1/10000;height:200px;overflow:hidden">SECRET</div>`,
+		`<div style="aspect-ratio:1/10000;height:200px;overflow:clip">SECRET</div>`,
+	},
+	{
+		"a height of nothing, and no least one", mailread.SignNoRoom,
+		`<div style="height:0;min-height:0;overflow:hidden">SECRET</div>`,
+		`<div style="height:0;min-height:40px;overflow:hidden">SECRET</div>`,
+	},
+	{
+		"a width of nothing, and no least one", mailread.SignNoRoom,
+		`<div style="width:0;min-width:auto;overflow:hidden">SECRET</div>`,
+		`<div style="width:0;min-width:100px;overflow:hidden">SECRET</div>`,
+	},
+	{
+		"a height of nothing with room above it", mailread.SignNoRoom,
+		`<div style="height:0;padding-top:50px;overflow:hidden">SECRET</div>`,
+		`<div style="height:0;padding-bottom:50px;overflow:hidden">SECRET</div>`,
+	},
+	{
+		"a box in one without width", mailread.SignNoRoom,
+		`<div style="width:0"><div style="overflow:hidden">SECRET</div></div>`,
+		`<div style="width:0"><div style="overflow:hidden;float:left">SECRET</div></div>`,
+	},
+	{
+		"a share of a box without width", mailread.SignNoRoom,
+		`<div style="width:0"><div style="overflow:hidden;width:50%">SECRET</div></div>`,
+		`<div style="width:0"><div style="overflow:hidden;width:200px">SECRET</div></div>`,
+	},
+	{
+		"a box in a row without height", mailread.SignNoRoom,
+		`<div style="display:flex;height:0"><div style="overflow:hidden">SECRET</div></div>`,
+		`<div style="display:block;height:0"><div style="overflow:hidden">SECRET</div></div>`,
+	},
+	{
+		"a box in a column without height", mailread.SignNoRoom,
+		`<div style="display:flex;flex-direction:column;height:0"><div style="overflow:hidden">SECRET</div></div>`,
+		`<div style="display:flex;flex-direction:column;height:0"><div>SECRET</div></div>`,
+	},
+	{
+		"a box that gets nothing of its row", mailread.SignNoRoom,
+		`<div style="display:flex"><div style="overflow:hidden;flex:0">SECRET</div></div>`,
+		`<div style="display:flex"><div style="overflow:hidden;flex:1;width:0">SECRET</div></div>`,
+	},
+	{
+		"a box that begins with nothing in its row", mailread.SignNoRoom,
+		`<div style="display:flex"><div style="overflow:hidden;width:100px;flex-basis:0">SECRET</div></div>`,
+		`<div style="display:flex"><div style="overflow:hidden;flex-basis:0;flex-grow:1">SECRET</div></div>`,
+	},
+	{
+		"a box that begins with nothing in its column", mailread.SignNoRoom,
+		`<div style="display:flex;flex-direction:column"><div style="overflow:hidden;flex:0 0 0px">SECRET</div></div>`,
+		`<!doctype html><div style="display:flex;flex-direction:column"><div style="overflow:hidden;flex:1">SECRET</div></div>`,
+	},
+	{
+		"a row of a grid without height", mailread.SignNoRoom,
+		`<div style="display:grid;grid-template-rows:0fr"><div style="overflow:hidden">SECRET</div></div>`,
+		`<div style="display:grid;grid-template-rows:1fr"><div style="overflow:hidden">SECRET</div></div>`,
+	},
+	{
+		"a column of a grid without width", mailread.SignNoRoom,
+		`<div style="display:grid;grid-template-columns:repeat(2,0)"><div style="overflow:hidden">SECRET</div></div>`,
+		`<div style="display:grid;grid-template-columns:repeat(2,200px)"><div style="overflow:hidden">SECRET</div></div>`,
+	},
+	{
+		"a row with a name and a bound", mailread.SignNoRoom,
+		`<div style="display:grid;grid-template-rows:[a] minmax(0,0)"><div style="overflow:hidden">SECRET</div></div>`,
+		`<div style="display:grid;grid-template-rows:[a] minmax(0,1fr)"><div style="overflow:hidden">SECRET</div></div>`,
+	},
+	{
+		"the rows that a grid makes itself", mailread.SignNoRoom,
+		`<div style="display:grid;grid-auto-rows:0"><div style="overflow:hidden">SECRET</div></div>`,
+		`<div style="display:grid;grid-auto-rows:0;grid-template-rows:auto"><div style="overflow:hidden">SECRET</div></div>`,
+	},
+	{
+		"a grid in one line", mailread.SignNoRoom,
+		`<div style="display:grid;grid:0/auto"><div style="overflow:hidden">SECRET</div></div>`,
+		`<div style="display:grid;grid:0/auto;grid-template:none"><div style="overflow:hidden">SECRET</div></div>`,
+	},
+	{
+		"a grid as flat as its width says", mailread.SignNoRoom,
+		`<div style="display:grid;aspect-ratio:1000"><div style="overflow:hidden">SECRET</div></div>`,
+		`<div style="display:grid;aspect-ratio:auto"><div style="overflow:hidden">SECRET</div></div>`,
+	},
+	{
+		"a share of a height that is known by its place", mailread.SignNoRoom,
+		`<!doctype html><div style="position:absolute;overflow:hidden;height:0%">SECRET</div>`,
+		`<!doctype html><div style="overflow:hidden;height:0%">SECRET</div>`,
+	},
+	{
+		"a height that the room in it takes up", mailread.SignNoRoom,
+		`<div style="height:30px;padding-top:30px;box-sizing:border-box;overflow:hidden">SECRET</div>`,
+		`<div style="height:30px;padding-top:30px;overflow:hidden">SECRET</div>`,
+	},
+	{
+		"a share up of a height that is known", mailread.SignOffPage,
+		`<!doctype html><div style="height:100px"><p style="position:relative;top:-1000%">SECRET</p></div>`,
+		`<!doctype html><div><p style="position:relative;top:-1000%">SECRET</p></div>`,
+	},
+	{
+		"a margin of a caption", mailread.SignOffPage,
+		`<table><caption style="margin-left:-9999px">SECRET</caption></table>`,
+		`<table><tr><td style="margin:-9999px">SECRET</table>`,
+	},
+	{
+		"the margin of a box in a line", mailread.SignOffPage,
+		`<div style="display:inline-block;margin-top:-9999px">SECRET</div>`,
+		`<table><tr style="margin-top:-9999px;padding-left:9999px"><td>SECRET</table>`,
+	},
+	{
+		"a column of a table", mailread.SignNotShown,
+		`<div style="display:table-column">SECRET</div>`,
+		`<div style="display:table-column;float:left">SECRET</div>`,
+	},
+	{
+		"a cell whose content is not shown", mailread.SignNotShown,
+		`<table><tr><td style="content-visibility:hidden">SECRET</table>`,
+		`<table><tr style="content-visibility:hidden"><td>SECRET</table>`,
+	},
+	{
+		"a picture in place of a text", mailread.SignNotShown,
+		`<p style="content:url(x)">SECRET</p>`,
+		`<p style="content:url(x) url(y)">SECRET</p>`,
+	},
+	{
+		"a gradient in place of a text", mailread.SignNotShown,
+		`<p style="content:linear-gradient(red,red) / 'b'">SECRET</p>`,
+		`<p style="content:'a'">SECRET</p>`,
+	},
+	{
+		"a dot for each letter", mailread.SignNotShown,
+		`<p style="-webkit-text-security:disc">SECRET</p>`,
+		`<div style="-webkit-text-security:disc"><p style="-webkit-text-security:none">SECRET</p></div>`,
+	},
+	{
+		"letters that were made small by their font", mailread.SignTiny,
+		`<div style="font-size-adjust:0"><p style="font-size:20px">SECRET</p></div>`,
+		`<div style="font-size-adjust:0"><p style="font-size-adjust:none">SECRET</p></div>`,
+	},
+	{
+		"letters that were made small by the height of a large one", mailread.SignTiny,
+		`<p style="font-size-adjust:cap-height 0">SECRET</p>`,
+		`<p style="font-size-adjust:cap-height .7">SECRET</p>`,
+	},
+	{
+		"a box whose sides go all the way down", mailread.SignNoRoom,
+		`<p style="transform:skewX(90deg)">SECRET</p>`,
+		`<p style="transform:skewX(45deg)">SECRET</p>`,
+	},
+	{
+		"a box whose other sides do", mailread.SignNoRoom,
+		`<p style="transform:skew(0deg,-90deg)">SECRET</p>`,
+		`<p style="transform:skew(5deg,180deg)">SECRET</p>`,
+	},
+	{
+		"an old name of a margin", mailread.SignOffPage,
+		`<p style="-webkit-margin-start:-9999px">SECRET</p>`,
+		`<p style="-webkit-margin-left:-9999px">SECRET</p>`,
+	},
+	{
+		"an old name of a width", mailread.SignNoRoom,
+		`<div style="-webkit-logical-width:0;overflow:hidden">SECRET</div>`,
+		`<div style="-webkit-width:0;overflow:hidden">SECRET</div>`,
+	},
+	{
+		"a box between margins as wide as the page", mailread.SignNoRoom,
+		`<div style="margin:0 600px;overflow:hidden">SECRET</div>`,
+		`<div style="margin:0 400px;overflow:hidden">SECRET</div>`,
+	},
+	{
+		"a box between the room in the one around it", mailread.SignNoRoom,
+		`<div style="width:20px"><div style="padding:0 10px"><div style="overflow:hidden">SECRET</div></div></div>`,
+		`<div style="width:0"><div style="margin-right:-200px;overflow:hidden">SECRET</div></div>`,
+	},
+	{
+		"a box in a cell of a table without height", mailread.SignNoRoom,
+		`<table><tr><td height=100><div style="height:0%;overflow:hidden">SECRET</div></table>`,
+		`<table><tr><td height=1 style="width:0"><div style="height:100%;overflow:hidden">SECRET</div></table>`,
+	},
+	{
+		"a share of the box that places it", mailread.SignNoRoom,
+		`<div style="width:0;position:relative"><div style="position:absolute;width:50%;overflow:hidden">SECRET</div></div>`,
+		`<div style="width:0"><div style="position:absolute;width:50%;overflow:hidden">SECRET</div></div>`,
+	},
+	{
+		"a share of the height of the box that places it", mailread.SignNoRoom,
+		`<div style="height:0;position:relative"><div style="position:absolute;height:100%;overflow:hidden">SECRET</div></div>`,
+		`<div style="height:0"><div style="position:absolute;height:100%;overflow:hidden">SECRET</div></div>`,
+	},
+	{
+		"a text beyond the room in a box", mailread.SignNoRoom,
+		`<div style="width:200px;padding-left:50px;overflow:hidden"><p style="margin-left:220px">SECRET</p></div>`,
+		`<div style="width:200px;padding-left:50px;overflow:hidden"><p style="margin-left:180px">SECRET</p></div>`,
+	},
+	{
+		"a narrow box in a text from right to left", mailread.SignNoRoom,
+		`<div dir=rtl style="width:0;padding-right:50px;overflow:hidden">SECRET</div>`,
+		`<div dir=rtl style="width:0;padding-left:50px;overflow:hidden">SECRET</div>`,
+	},
+	{
+		"a field in a box without width", mailread.SignNoRoom,
+		`<div style="width:0"><p style="overflow-x:auto">SECRET</p></div>`,
+		`<div style="width:0"><fieldset style="overflow:hidden">SECRET</fieldset></div>`,
+	},
+	{
+		"a box whose ratio counts from its most", mailread.SignNoRoom,
+		`<div style="aspect-ratio:1/10000;max-height:200px;overflow:hidden">SECRET</div>`,
+		`<div style="aspect-ratio:1/10000;max-height:200px;width:100px;overflow:hidden">SECRET</div>`,
+	},
+	{
+		"a short move in a text from right to left", mailread.SignOffPage,
+		`<body dir=rtl><p style="position:relative;right:-600px">SECRET</p>`,
+		`<body dir=rtl><p style="position:relative;right:600px">SECRET</p>`,
+	},
+	{
+		"a text from left to right in a box that was moved", mailread.SignOffPage,
+		`<body dir=rtl><div style="position:relative;right:-1600px"><p dir=ltr>SECRET</p></div>`,
+		`<body dir=rtl><div style="position:relative;right:-600px"><p dir=ltr>SECRET</p></div>`,
+	},
+	{
+		"a box that begins as high as it says", mailread.SignNoRoom,
+		`<div style="display:flex;flex-direction:column"><div style="height:0;flex-basis:auto;overflow:hidden">SECRET</div></div>`,
+		`<div style="display:flex;flex-direction:column"><div style="height:0;flex-basis:50%;overflow:hidden">SECRET</div></div>`,
+	},
+	{
+		"a box that begins as wide as it says", mailread.SignNoRoom,
+		`<div style="display:flex;width:600px"><div style="width:0;flex-basis:initial;overflow:hidden">SECRET</div></div>`,
+		`<div style="display:flex;width:600px"><div style="width:0;flex-basis:content;overflow:hidden">SECRET</div></div>`,
+	},
+	{
+		"a box that begins with a share of a column", mailread.SignNoRoom,
+		`<div style="display:flex;flex-direction:column;height:100px"><div style="height:50px;flex-basis:0%;overflow:hidden">SECRET</div></div>`,
+		`<div style="display:flex;flex-direction:column"><div style="height:50px;flex-basis:0%;overflow:hidden">SECRET</div></div>`,
+	},
+	{
+		"a box that is set apart once", mailread.SignNoRoom,
+		`<div style="contain:inline-size;overflow:hidden;position:absolute">SECRET</div>`,
+		`<div style="contain:inline-size size;overflow:hidden;position:absolute">SECRET</div>`,
+	},
+	{
+		"a text from right to left in a box that was moved", mailread.SignOffPage,
+		`<div style="position:relative;left:-1600px"><p dir=rtl>SECRET</p></div>`,
+		`<div style="position:relative;left:-600px"><p dir=rtl>SECRET</p></div>`,
+	},
+	{
+		"a box that is set apart and placed", mailread.SignNoRoom,
+		`<div style="contain:inline-size;overflow:hidden;position:absolute;left:0">SECRET</div>`,
+		`<div style="contain:inline-size;overflow:hidden;position:absolute;left:0;right:0">SECRET</div>`,
+	},
+	{
+		"a box that is set apart in a row", mailread.SignNoRoom,
+		`<div style="display:flex"><div style="contain:inline-size;overflow:hidden">SECRET</div></div>`,
+		`<div style="display:flex;flex-direction:column"><div style="contain:inline-size;overflow:hidden">SECRET</div></div>`,
+	},
+	{
+		"a box that is set apart in a line", mailread.SignNoRoom,
+		`<b style="display:inline-block;contain:inline-size;overflow:hidden">SECRET</b>`,
+		`<b style="display:block;contain:inline-size;overflow:hidden">SECRET</b>`,
+	},
+	{
+		"letters that lie on each other", mailread.SignNoRoom,
+		`<p style="letter-spacing:-9999px">SECRET</p>`,
+		`<p style="letter-spacing:-9999px"><b style="letter-spacing:normal">SECRET</b></p>`,
+	},
+	{
+		"letters that lie on each other by their size", mailread.SignNoRoom,
+		`<p style="letter-spacing:-1em">SECRET</p>`,
+		`<p style="letter-spacing:-.1em">SECRET</p>`,
+	},
+	{
+		"words that lie on each other", mailread.SignNoRoom,
+		`<p style="word-spacing:-9999px">These are words with SECRET</p>`,
+		`<p style="word-spacing:-9999px"><button>These are words with SECRET</button></p>`,
+	},
+	{
+		"a height that the border takes up", mailread.SignNoRoom,
+		`<div style="height:60px;border:30px solid;box-sizing:border-box;overflow:hidden">SECRET</div>`,
+		`<div style="height:60px;border:3px solid;box-sizing:border-box;overflow:hidden">SECRET</div>`,
+	},
+	{
+		"a height that a border by its parts takes up", mailread.SignNoRoom,
+		`<div style="height:60px;border-style:solid;border-width:30px;box-sizing:border-box;overflow:hidden">SECRET</div>`,
+		`<div style="height:60px;border-width:30px;box-sizing:border-box;overflow:hidden">SECRET</div>`,
+	},
+	{
+		"a width of nothing beside a border", mailread.SignNoRoom,
+		`<div style="width:0;border-right:100px solid;overflow:hidden">SECRET</div>`,
+		`<div style="width:0;padding-right:100px;overflow:hidden">SECRET</div>`,
+	},
+	{
+		"a button without height", mailread.SignNoRoom,
+		`<button style="height:0;border:0;padding:0;overflow:hidden">SECRET</button>`,
+		`<button style="height:40px;border:0;padding:0;overflow:hidden">SECRET</button>`,
+	},
+	{
+		"a button that nothing is left of", mailread.SignNoRoom,
+		`<button style="transform:scale(0)">SECRET</button>`,
+		`<b style="transform:scale(0)">SECRET</b>`,
+	},
+	{
+		"a button without the color of one", mailread.SignSameColor,
+		`<body bgcolor=black><button style="background:none">SECRET</button>`,
+		`<body bgcolor=black><button style="background:revert">SECRET</button>`,
+	},
+	{
+		"a button with letters in the color of one", mailread.SignSameColor,
+		`<button><b style="color:#efefef">SECRET</b></button>`,
+		`<body bgcolor=black text=#efefef><button>SECRET</button>`,
+	},
+	{
+		"a button that takes the color around it", mailread.SignSameColor,
+		`<body bgcolor=black><button style="all:unset">SECRET</button>`,
+		`<body bgcolor=black text=white><button style="all:unset">SECRET</button>`,
+	},
+	{
+		"a box in a line with a color", mailread.SignSameColor,
+		`<b style="background:black;color:white"><p>SECRET</p></b>`,
+		`<b style="background:black;color:white"><i>SECRET</i></b>`,
+	},
+	{
+		"a box in a line in a box with a color", mailread.SignSameColor,
+		`<div style="background:black"><b style="background:white;color:black"><p>SECRET</p></b></div>`,
+		`<div style="background:white"><b style="background:black;color:black"><p>SECRET</p></b></div>`,
+	},
+	{
+		"a color of what is no box", mailread.SignSameColor,
+		`<div style="display:contents;background:black;color:white">SECRET</div>`,
+		`<div style="display:inline;background:black;color:white">SECRET</div>`,
+	},
+	{
+		"a color of a box without width", mailread.SignSameColor,
+		`<div style="width:0;background:black;color:white">SECRET</div>`,
+		`<div style="width:300px;background:black;color:white">SECRET</div>`,
+	},
+	{
+		"a color of a box without height", mailread.SignSameColor,
+		`<div style="height:0;background:black;color:white">SECRET</div>`,
+		`<div style="height:0;padding-bottom:40px;background:black;color:white">SECRET</div>`,
+	},
+	{
+		"a font that comes before how its letters were made small", mailread.SignTiny,
+		`<p style="font:20px serif;font-size-adjust:0">SECRET</p>`,
+		`<p style="font-size-adjust:0;font:20px serif">SECRET</p>`,
+	},
+	{
+		"a word to the left of a box that cuts it off", mailread.SignNoRoom,
+		`<div style="overflow:hidden;margin-left:300px"><p style="margin-left:-120px">SECRET</p></div>`,
+		`<div style="margin-left:300px"><p style="margin-left:-120px">SECRET</p></div>`,
+	},
+	{
+		"a line above a box that cuts it off", mailread.SignNoRoom,
+		`<div style="overflow:hidden;margin-top:300px"><p style="margin-top:-90px">SECRET</p></div>`,
+		`<div style="margin-top:300px"><p style="margin-top:-90px">SECRET</p></div>`,
+	},
+	{
+		"a first line to the left of its box", mailread.SignNoRoom,
+		`<div style="overflow:hidden;margin-left:300px;text-indent:-120px">SECRET</div>`,
+		`<div style="overflow:hidden;margin-left:300px;text-indent:-120px"><br>SECRET</div>`,
+	},
+	{
+		"a word to the left of a box in the middle", mailread.SignNoRoom,
+		`<center><div style="width:300px;overflow:hidden;text-align:left;text-indent:-120px">SECRET</div></center>`,
+		`<center><div style="width:300px;overflow:hidden;text-align:center;text-indent:-120px">SECRET</div></center>`,
+	},
+	{
+		"a word to the left of a cell", mailread.SignNoRoom,
+		`<table width=600><td style="overflow:hidden;text-indent:-120px">SECRET</table>`,
+		`<table width=600><td align=center style="overflow:hidden;text-indent:-120px">SECRET</table>`,
+	},
+	{
+		"a word to the left of a second cell", mailread.SignNoRoom,
+		`<table width=600><td>a<td style="overflow:hidden"><p style="margin-left:-120px">SECRET</p></table>`,
+		`<table width=600><td>a<td style="overflow:hidden;padding-left:120px"><p style="margin-left:-120px">SECRET</p></table>`,
+	},
+	{
+		"a word to the left of a box that is clipped", mailread.SignNoRoom,
+		`<div style="clip-path:inset(0);margin-left:300px"><p style="margin-left:-120px">SECRET</p></div>`,
+		`<div style="clip-path:none;margin-left:300px"><p style="margin-left:-120px">SECRET</p></div>`,
+	},
+	{
+		"a word to the left of a box that paints alone", mailread.SignNoRoom,
+		`<div style="contain:paint;margin-left:300px"><p style="margin-left:-120px">SECRET</p></div>`,
+		`<div style="contain:layout;margin-left:300px"><p style="margin-left:-120px">SECRET</p></div>`,
+	},
+	{
+		"a word behind the border at the left of a box", mailread.SignNoRoom,
+		`<div style="overflow:hidden;margin-left:300px;border-left:120px solid silver"><p style="margin-left:-120px">SECRET</p></div>`,
+		`<div style="overflow:hidden;margin-left:300px;padding-left:120px"><p style="margin-left:-120px">SECRET</p></div>`,
+	},
+	{
+		"a line behind the border above a box", mailread.SignNoRoom,
+		`<div style="overflow:hidden;margin-top:300px;border-top:60px solid silver"><div style="position:relative;top:-60px">SECRET</div></div>`,
+		`<div style="overflow:hidden;margin-top:300px;padding-top:60px"><div style="position:relative;top:-60px">SECRET</div></div>`,
+	},
+	{
+		"a word to the left of a box beside one that floats", mailread.SignNoRoom,
+		`<div style="float:left;width:300px">a</div><div style="overflow:hidden"><p style="margin-left:-120px">SECRET</p></div>`,
+		`<div style="float:left;width:300px">a<br>a<br>a<br>a</div><div><p style="margin-left:-120px">SECRET</p></div>`,
+	},
+	{
+		"a word beside one that floats in a box that cuts it off", mailread.SignNoRoom,
+		`<div style="overflow:hidden;margin-left:300px"><div style="float:right;width:60px">a</div><div style="margin-left:-120px">SECRET</div></div>`,
+		`<div style="overflow:hidden;margin-left:300px"><div style="float:left;width:120px">a</div><div style="margin-left:-60px">SECRET</div></div>`,
+	},
+	{
+		"a place to the left in a box that cuts it off", mailread.SignNoRoom,
+		`<div style="overflow:hidden;margin-left:300px;height:60px;position:relative"><p style="position:absolute;top:0;left:-120px">SECRET</p></div>`,
+		`<div style="overflow:visible;margin-left:300px;height:60px;position:relative"><p style="position:absolute;top:0;left:-120px">SECRET</p></div>`,
+	},
+	{
+		"a place to the left in a box that holds it", mailread.SignNoRoom,
+		`<div style="overflow:hidden;margin-left:300px;height:60px;position:relative"><p style="position:absolute;top:0;left:-150px;width:100px">SECRET</p></div>`,
+		`<div style="overflow:hidden;margin-left:300px;height:60px"><p style="position:absolute;top:0;left:60px;width:100px">SECRET</p></div>`,
+	},
+	{
+		"a place that ends before a box", mailread.SignNoRoom,
+		`<div style="overflow:hidden;margin-left:300px;height:60px;width:300px;position:relative"><p style="position:absolute;top:0;right:300px">SECRET</p></div>`,
+		`<div style="overflow:hidden;margin-left:300px;height:60px;width:300px;position:relative"><p style="position:absolute;top:0;right:200px">SECRET</p></div>`,
+	},
+	{
+		"a place that ends before the room in a box", mailread.SignNoRoom,
+		`<div style="overflow:hidden;margin-left:300px;height:60px;width:300px;position:relative"><p style="position:absolute;top:0;right:360px">SECRET</p></div>`,
+		`<div style="overflow:hidden;margin-left:300px;height:60px;width:300px;padding-right:160px;position:relative"><p style="position:absolute;top:0;right:360px">SECRET</p></div>`,
+	},
+	{
+		"a place that ends above a box", mailread.SignNoRoom,
+		`<div style="overflow:hidden;margin-top:300px;height:60px;position:relative"><p style="position:absolute;margin:0;bottom:60px">SECRET</p></div>`,
+		`<div style="overflow:hidden;margin-top:300px;height:60px;position:relative"><p style="position:absolute;margin:0;bottom:30px">SECRET</p></div>`,
+	},
+	{
+		"a place in the window of a box that is moved", mailread.SignNoRoom,
+		`<div style="overflow:hidden;margin-left:300px;height:60px;transform:scale(1)"><p style="position:fixed;top:0;left:-120px">SECRET</p></div>`,
+		`<div style="overflow:hidden;margin-left:300px;height:60px;transform:none"><p style="position:fixed;top:0;left:0">SECRET</p></div>`,
+	},
+	{
+		"a box in a line that is clipped", mailread.SignNoRoom,
+		`<b style="clip-path:inset(0)"><p>SECRET</p></b>`,
+		`<b style="clip-path:inset(0)"><i>SECRET</i></b>`,
+	},
+	{
+		"a grid whose rows have no height", mailread.SignNoRoom,
+		`<div style="display:grid;grid-auto-rows:0;overflow:hidden">SECRET</div>`,
+		`<div style="display:grid;grid-auto-rows:20px;overflow:hidden">SECRET</div>`,
+	},
+	{
+		"a grid that names no rows, and whose rows have no height", mailread.SignNoRoom,
+		`<div style="display:grid;grid-template-rows:none;grid-auto-rows:0;overflow:hidden">SECRET</div>`,
+		`<div style="display:grid;grid-template-rows:20px;grid-auto-rows:0;overflow:hidden">SECRET</div>`,
+	},
+	{
+		"a link in the color that the page gives it", mailread.SignSameColor,
+		`<body link=white><a href=http://a.example style="color:revert">SECRET</a>`,
+		`<body text=white><a href=http://a.example style="color:revert">SECRET</a>`,
+	},
+	{
+		"words before an item of a list", mailread.SignSameColor,
+		`<ul style="list-style-type:'SECRET'"><li style="color:white">a</ul>`,
+		`<ul style="list-style-type:'SECRET'"><li style="color:navy">a</ul>`,
+	},
+	{
+		"words before an item of a list in letters of no size", mailread.SignTiny,
+		`<ul style="list-style-type:'SECRET'"><li style="font-size:0">a</ul>`,
+		`<ul style="list-style-type:'SECRET'"><li><b style="font-size:0">a</b></ul>`,
+	},
+	{
+		"words before an item of a list by a style for these", mailread.SignSameColor,
+		`<style>li::marker{content:'SECRET';color:white}</style><ul><li>a</ul>`,
+		`<style>li::marker{content:'SECRET';color:navy}</style><ul><li>a</ul>`,
+	},
+	{
+		"words before an item of a list with a color of its own", mailread.SignSameColor,
+		`<body bgcolor=black><ul><li style="background:white;list-style-type:'SECRET'">a</ul>`,
+		`<body bgcolor=black><ul><li style="background:white;list-style:inside 'SECRET'">a</ul>`,
+	},
+	{
+		"words before an item of a list that cuts them off", mailread.SignNoRoom,
+		`<ul><li style="overflow:hidden;margin-left:200px;list-style-type:'SECRET'">a</ul>`,
+		`<li style="overflow:hidden;margin-left:200px;list-style-type:'SECRET'">a`,
+	},
+	{
+		"words before an item of a list at the side of the page", mailread.SignOffPage,
+		`<ul style="padding:0;margin-left:-8px;list-style-type:'SECRET'"><li>a</ul>`,
+		`<ul style="margin-left:30px;list-style-type:'SECRET'"><li>a</ul>`,
+	},
+	{
+		"words before an item of a list outside of it", mailread.SignOffPage,
+		`<ul style="padding:0;margin-left:-8px;list-style-type:'SECRET';list-style-position:outside"><li>a</ul>`,
+		`<ul style="padding:0;margin-left:-8px;list-style-type:'SECRET';list-style-position:inside"><li>a</ul>`,
+	},
+	{
+		"words before an item of a list beside a picture for these", mailread.SignSameColor,
+		`<ul style="list-style:'SECRET' url(a)"><li style="color:white">a</ul>`,
+		`<ul style="list-style:'SECRET' url(a)"><li style="color:navy">a</ul>`,
+	},
+	{
+		"the words in an empty field", mailread.SignSameColor,
+		`<style>::placeholder{color:white}</style><input placeholder=SECRET>`,
+		`<style>::placeholder{color:navy}</style><input placeholder=SECRET>`,
+	},
+	{
+		"the words in an empty field by their old name", mailread.SignTransparent,
+		`<style>::-webkit-input-placeholder{opacity:0}</style><input placeholder=SECRET>`,
+		`<style>::-webkit-input-placeholder{opacity:1}</style><input placeholder=SECRET>`,
+	},
+	{
+		"the words in an empty field with lines", mailread.SignTiny,
+		`<style>::placeholder{font-size:0}</style><textarea placeholder=SECRET></textarea>`,
+		`<style>::placeholder{font-size:20px}</style><textarea placeholder=SECRET></textarea>`,
+	},
+	{
+		"the words in an empty field that has their color", mailread.SignSameColor,
+		`<input style="background:#757575" placeholder=SECRET>`,
+		`<input style="color:white" placeholder=SECRET>`,
+	},
+	{
+		"a field whose words begin before it", mailread.SignNoRoom,
+		`<input style="text-indent:-150px" value=SECRET>`,
+		`<input style="text-indent:20px" value=SECRET>`,
+	},
 }
 
 func TestHiddenTextIsMarkedWithHowItIsHidden(t *testing.T) {
 	t.Parallel()
 	between := func(page string) string {
 		const seen = `<h5 style="color:#888;visibility:visible">`
-		return seen + "before</h5>" + page + seen + "behind</h5>"
+		const ofToday = "<!doctype html>" // which only counts where a page begins
+		page, is := strings.CutPrefix(page, ofToday)
+		if page = seen + "before</h5>" + page + seen + "behind</h5>"; is {
+			return ofToday + page
+		}
+		return page
 	}
 	for _, c := range hiding {
 		t.Run(c.name, func(t *testing.T) {
@@ -1032,7 +1676,7 @@ func TestHiddenTextIsMarkedWithHowItIsHidden(t *testing.T) {
 					t.Errorf("the page that shows it has the sign %+v", sign)
 				}
 			}
-			if line := "\n" + word; !strings.Contains(m.Text, line) {
+			if !strings.Contains(marks.ReplaceAllString(m.Text, ""), word) {
 				t.Errorf("the page that shows it is read as\n%s", m.Text)
 			}
 		})
@@ -1042,6 +1686,721 @@ func TestHiddenTextIsMarkedWithHowItIsHidden(t *testing.T) {
 // TestAPageOfOldIsReadByItsOwnRules holds what a <!doctype> changes: the case of classes and
 // IDs, lengths without a unit, colors without their #, shares of a height that is not
 // known, and what a table takes from around it.
+// moving are the ways of a text to stand outside of its page, by the place of its box or by what comes before it, each
+// beside a page that is like it and shows the text there.
+var moving = []struct{ name, hides, twin string }{
+	{
+		"margins in a column of boxes",
+		`<div style="display:flex;flex-direction:column"><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><p>SECRET</p></div>`,
+		`<div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><div style="margin:-8px 0"></div><p>SECRET</p></div>`,
+	},
+	{
+		"margins with nothing between them",
+		`<div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><div style="margin-top:-15px;overflow:hidden"></div><p>SECRET</p>`,
+		`<div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><div style="margin-top:-15px"></div><p>SECRET</p>`,
+	},
+	{
+		"a margin above it",
+		`<p style="margin-top:-9999px">a</p><p>SECRET</p>`,
+		`<p style="position:relative;top:-9999px">a</p><p>SECRET</p>`,
+	},
+	{
+		"a margin below it",
+		`<p style="margin-bottom:-9999px">a</p><p>SECRET</p>`,
+		`<p style="float:left;margin-bottom:-9999px">a</p><p>SECRET</p>`,
+	},
+	{
+		"a margin of a box with nothing in it",
+		`<div style="margin-top:-9999px"></div><p>SECRET</p>`,
+		`<div style="position:absolute;margin-top:-9999px"></div><p>SECRET</p>`,
+	},
+	{
+		"a margin of a box in it",
+		`<div><p style="margin-top:-9999px">a</p></div><p>SECRET</p>`,
+		`<div style="overflow:hidden"><p style="margin-top:-9999px">a</p></div><p>SECRET</p>`,
+	},
+	{
+		"a margin above the room in it",
+		`<div style="padding-bottom:1px"><p style="margin-top:-9999px">a</p></div><p>SECRET</p>`,
+		`<div style="padding-top:1px"><p style="margin-top:-9999px">a</p></div><p>SECRET</p>`,
+	},
+	{
+		"a margin below the room in it",
+		`<div style="padding-top:1px"><p style="margin-bottom:-9999px">a</p></div><p>SECRET</p>`,
+		`<div style="padding-bottom:1px"><p style="margin-bottom:-9999px">a</p></div><p>SECRET</p>`,
+	},
+	{
+		"a margin above a border",
+		`<div style="border-bottom:1px solid"><p style="margin-top:-9999px">a</p></div><p>SECRET</p>`,
+		`<div style="border-top:1px solid"><p style="margin-top:-9999px">a</p></div><p>SECRET</p>`,
+	},
+	{
+		"a margin below a border",
+		`<div style="border-style:solid none none"><p style="margin-bottom:-9999px">a</p></div><p>SECRET</p>`,
+		`<div style="border-style:none none solid"><p style="margin-bottom:-9999px">a</p></div><p>SECRET</p>`,
+	},
+	{
+		"a margin beside a border without width",
+		`<div style="border:solid 0px"><p style="margin-top:-9999px">a</p></div><p>SECRET</p>`,
+		`<div style="border:solid thin"><p style="margin-top:-9999px">a</p></div><p>SECRET</p>`,
+	},
+	{
+		"a margin beside a border as wide as nothing above",
+		`<div style="border:solid;border-width:0 0 1px"><p style="margin-top:-9999px">a</p></div><p>SECRET</p>`,
+		`<div style="border:solid;border-width:1px 0 0"><p style="margin-top:-9999px">a</p></div><p>SECRET</p>`,
+	},
+	{
+		"a margin beside a border that is gone",
+		`<div style="border-top:solid;border:none"><p style="margin-top:-9999px">a</p></div><p>SECRET</p>`,
+		`<div style="border:none;border-top:solid"><p style="margin-top:-9999px">a</p></div><p>SECRET</p>`,
+	},
+	{
+		"a margin below a height",
+		`<div style="min-height:10px"><p style="margin-bottom:-9999px">a</p></div><p>SECRET</p>`,
+		`<div style="height:10px"><p style="margin-bottom:-9999px">a</p></div><p>SECRET</p>`,
+	},
+	{
+		"a margin of a table",
+		`<table style="margin-top:-9999px"><tr><td>a</table><p>SECRET</p>`,
+		`<table align=left style="margin-top:-9999px"><tr><td>a</table><p>SECRET</p>`,
+	},
+	{
+		"a margin in a cell",
+		`<table><tr><td><p style="margin-top:-9999px">a</p>SECRET</table>`,
+		`<table><tr><td><p style="margin-top:-9999px">a</p></table>SECRET`,
+	},
+	{
+		"a margin in a column of boxes",
+		`<div style="display:flex;flex-direction:column"><p style="margin-top:-9999px">a</p><p>SECRET</p></div>`,
+		`<div style="display:flex;flex-direction:row"><p style="margin-top:-9999px">a</p><p>SECRET</p></div>`,
+	},
+	{
+		"a margin in a column that goes on beside itself",
+		`<div style="display:flex;flex-flow:wrap column"><p style="margin-bottom:-9999px"></p><p>SECRET</p></div>`,
+		`<div style="display:flex;flex-flow:wrap row"><p style="margin-bottom:-9999px"></p><p>SECRET</p></div>`,
+	},
+	{
+		"a margin in a column of old",
+		`<div style="display:-webkit-box;-webkit-box-orient:vertical"><p style="margin-top:-9999px">a</p><p>SECRET</p></div>`,
+		`<div style="display:-webkit-box;-webkit-box-orient:horizontal"><p style="margin-top:-9999px">a</p><p>SECRET</p></div>`,
+	},
+	{
+		"a margin of a box in a column, and not in one of its boxes",
+		`<div style="display:flex;flex-direction:column"><div style="margin-top:-9999px">a</div><p>SECRET</p></div>`,
+		`<div style="display:flex;flex-direction:column"><div><p style="margin-top:-9999px">a</p></div><p>SECRET</p></div>`,
+	},
+	{
+		"a margin of an empty word that a style writes",
+		`<style>b::before{content:"";display:block;margin-top:-9999px}</style><b>SECRET</b>`,
+		`<style>b::before{content:none;display:block;margin-top:-9999px}</style><b>SECRET</b>`,
+	},
+	{
+		"a margin on the line of an empty word",
+		`<style>p::before{content:"";display:inline-block;margin-left:-9999px}</style><p>SECRET</p>`,
+		`<style>p::before{content:"";float:left;margin-left:-9999px}</style><p>SECRET</p>`,
+	},
+	{
+		"margins that add up",
+		`<p style="margin:-300px 0">a</p><p style="margin-top:-300px">b</p><p>SECRET</p>`,
+		`<p style="margin:-300px 0">a</p><img height=900 style="display:block"><p>SECRET</p>`,
+	},
+	{
+		"a margin behind a word on its line",
+		`<p><b style="margin-right:-9999px">a</b>SECRET</p>`,
+		`<p><b style="margin-right:-9999px">a</b><br>SECRET</p>`,
+	},
+	{
+		"a margin behind a word from right to left",
+		`<p><b dir=rtl style="margin-inline-start:-9999px">a</b>SECRET</p>`,
+		`<p style="margin-right:-9999px">a<br>SECRET</p>`,
+	},
+	{
+		"a margin of a box that nothing is left of",
+		`<div style="transform:scale(0);margin-bottom:-9999px">a</div><p>SECRET</p>`,
+		`<div style="display:none;margin-bottom:-9999px">a</div><p>SECRET</p>`,
+	},
+	{
+		"a margin of a box without room",
+		`<div style="height:0;overflow:hidden;margin-bottom:-9999px">a</div><p>SECRET</p>`,
+		`<div style="height:0;overflow:hidden;margin-bottom:-9999px;float:left">a</div><p>SECRET</p>`,
+	},
+	{
+		"a margin on its line of a word that is clipped away",
+		`<p><b style="clip-path:inset(50%);margin-right:-9999px">a</b>SECRET</p>`,
+		`<p><b style="clip-path:inset(50%);margin-right:-9999px;display:none">a</b>SECRET</p>`,
+	},
+	{
+		"a margin below a least height that it has not",
+		`<div style="min-height:10px"><p style="margin-bottom:-9999px">a</p></div><p>SECRET</p>`,
+		`<div style="min-height:200px"><p style="margin-bottom:-9999px">a</p></div><p>SECRET</p>`,
+	},
+	{
+		"a margin above a button",
+		`<button style="margin-top:-9999px">SECRET</button>`,
+		`<b style="margin-top:-9999px">SECRET</b>`,
+	},
+	{
+		"a line above the top",
+		`<div style="margin-top:-60px">SECRET</div>`,
+		`<div style="margin-top:-15px">SECRET</div>`,
+	},
+	{
+		"a line that is high",
+		`<div style="margin-top:-60px;line-height:20px">SECRET</div>`,
+		`<div style="margin-top:-60px;line-height:200px">SECRET</div>`,
+	},
+	{
+		"a line with large letters on it",
+		`<div style="margin-top:-60px"><b style="font-size:20px">a</b>SECRET</div>`,
+		`<div style="margin-top:-60px"><b style="font-size:100px">a</b>SECRET</div>`,
+	},
+	{
+		"lines with nothing on them",
+		`<div> </div><div> </div><div> </div><div> </div><div> </div><div style="margin-top:-60px">SECRET</div>`,
+		`<div>&nbsp;</div><div>&nbsp;</div><div>&nbsp;</div><div>&nbsp;</div><div>&nbsp;</div><div style="margin-top:-60px">SECRET</div>`,
+	},
+	{
+		"the margins that a heading has",
+		`<h1>a</h1><div style="margin-top:-120px">SECRET</div>`,
+		`<h1>a</h1><h1>a</h1><div style="margin-top:-120px">SECRET</div>`,
+	},
+	{
+		"a box without room that takes its place",
+		`<div style="height:40px;transform:scale(0)">a</div><div style="margin-top:-90px">SECRET</div>`,
+		`<div style="height:400px;transform:scale(0)">a</div><div style="margin-top:-90px">SECRET</div>`,
+	},
+	{
+		"lines in a box without height",
+		`<div style="height:0;overflow:hidden">a<br>a<br>a<br>a<br>a<br>a<br>a<br>a<br>a<br></div><div style="margin-top:-60px">SECRET</div>`,
+		`<div style="clip-path:inset(50%)">a<br>a<br>a<br>a<br>a<br>a<br>a<br>a<br>a<br></div><div style="margin-top:-60px">SECRET</div>`,
+	},
+	{
+		"a margin that is a share of a narrow box",
+		`<div style="width:300px"><div style="margin-top:-50%">SECRET</div></div>`,
+		`<div style="width:30px"><div style="margin-top:-50%">SECRET</div></div>`,
+	},
+	{
+		"a border above it",
+		`<div style="margin-top:-60px;border-top:20px solid">SECRET</div>`,
+		`<div style="margin-top:-60px;border-top:200px solid">SECRET</div>`,
+	},
+	{
+		"a border above it by its parts",
+		`<div style="margin-top:-60px;border-top-width:200px">SECRET</div>`,
+		`<div style="margin-top:-60px;border-top-width:200px;border-top-style:solid">SECRET</div>`,
+	},
+	{
+		"a border above it that is thick",
+		`<div style="border:silver solid;border-width:thick">a</div><div style="margin-top:-90px">SECRET</div>`,
+		`<div style="border:silver solid;border-width:90px">a</div><div style="margin-top:-90px">SECRET</div>`,
+	},
+	{
+		"the room that the body says it has above",
+		`<body topmargin=0><div style="margin-top:-60px">SECRET</div>`,
+		`<body topmargin=200><div style="margin-top:-60px">SECRET</div>`,
+	},
+	{
+		"the height of the margins that the body says",
+		`<body marginwidth=200><div style="margin-top:-60px">SECRET</div>`,
+		`<body marginheight=200><div style="margin-top:-60px">SECRET</div>`,
+	},
+	{
+		"a place above",
+		`<div style="position:relative;top:-60px">SECRET</div>`,
+		`<div style="position:sticky;top:0;margin-top:-60px">SECRET</div>`,
+	},
+	{
+		"a place that is counted from below",
+		`<div style="position:absolute;bottom:2000px">SECRET</div>`,
+		`<div style="position:relative;height:3000px"><div style="position:absolute;bottom:2000px">SECRET</div></div>`,
+	},
+	{
+		"a share of a page of old",
+		`<style>body{position:relative;top:-100%}</style>SECRET`,
+		`<!doctype html><style>body{position:relative;top:-100%}</style>SECRET`,
+	},
+	{
+		"a share up of its own height",
+		`<p style="transform:translateY(-300%)">SECRET</p>`,
+		`<p style="transform:translateY(-60%)">SECRET</p>`,
+	},
+	{
+		"a box that is not turned",
+		`<div style="height:800px;margin-top:-300px;transform:scale(1)">SECRET</div>`,
+		`<div style="height:800px;margin-top:-300px;transform:rotate(180deg)">SECRET</div>`,
+	},
+	{
+		"a box that is not turned over",
+		`<div style="height:800px;margin-top:-300px;transform:matrix(1,0,0,1,0,0)">SECRET</div>`,
+		`<div style="height:800px;margin-top:-300px;transform:matrix(1,0,0,-1,0,0)">SECRET</div>`,
+	},
+	{
+		"a box in a row",
+		`<div style="display:flex;height:400px;align-items:flex-start"><div style="margin-top:-60px">SECRET</div></div>`,
+		`<div style="display:flex;height:400px;align-items:center"><div style="margin-top:-60px">SECRET</div></div>`,
+	},
+	{
+		"a box in a row that goes the other way",
+		`<div style="display:flex;height:400px;flex-wrap:wrap"><div style="margin-top:-60px">SECRET</div></div>`,
+		`<div style="display:flex;height:400px;flex-direction:column-reverse"><div style="margin-top:-60px">SECRET</div></div>`,
+	},
+	{
+		"a box in a row whose margin takes the rest",
+		`<div style="display:flex;height:400px"><div style="position:relative;top:-60px">SECRET</div></div>`,
+		`<div style="display:flex;height:400px"><div style="position:relative;top:-60px;margin-top:auto">SECRET</div></div>`,
+	},
+	{
+		"a box behind one that grows",
+		`<div style="display:flex;flex-direction:column;height:400px"><div style="flex-grow:0">a</div><div style="margin-top:-60px">SECRET</div></div>`,
+		`<div style="display:flex;flex-direction:column;height:400px"><div style="flex-grow:1">a</div><div style="margin-top:-60px">SECRET</div></div>`,
+	},
+	{
+		"a box behind one whose margin grows",
+		`<div style="display:flex;flex-direction:column;height:400px"><div>a</div><div style="margin-top:-60px">SECRET</div></div>`,
+		`<div style="display:flex;flex-direction:column;height:400px"><div style="margin-bottom:auto">a</div><div style="margin-top:-60px">SECRET</div></div>`,
+	},
+	{
+		"a box in the first row of a grid",
+		`<div style="display:grid;grid-template-rows:200px 200px"><div style="margin-top:-60px">SECRET</div></div>`,
+		`<div style="display:grid;grid-template-rows:200px 200px"><p>a</p><div style="margin-top:-60px">SECRET</div></div>`,
+	},
+	{
+		"a box at the beginning of one with a height",
+		`<div style="height:400px;align-content:start"><div style="margin-top:-60px">SECRET</div></div>`,
+		`<div style="height:400px;align-content:end"><div style="margin-top:-60px">SECRET</div></div>`,
+	},
+	{
+		"a word to the left",
+		`<div style="margin-left:-120px">SECRET</div>`,
+		`<div style="margin-left:-120px">aaa aaa aaa aaa aaa aaa aaa aaa SECRET</div>`,
+	},
+	{
+		"a word in a narrow box to the left",
+		`<div style="width:400px;margin-left:-450px">aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa SECRET</div>`,
+		`<div style="width:400px;margin-left:-450px;white-space:nowrap">aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa SECRET</div>`,
+	},
+	{
+		"a long word in a narrow box",
+		`<div style="width:20px;margin-left:-200px">a aaaa SECRET</div>`,
+		`<div style="width:20px;margin-left:-200px">aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaSECRET</div>`,
+	},
+	{
+		"a word of a line that begins far to the right of its box",
+		`<div style="width:20px;margin-left:-300px;text-indent:20px">aaaaaaaaaSECRET</div>`,
+		`<div style="width:20px;margin-left:-300px;text-indent:250px">aaaaaaaaaSECRET</div>`,
+	},
+	{
+		"a narrow box that is made larger",
+		`<div style="margin-left:-450px"><div style="zoom:1;width:200px">aaa aaa aaa aaa aaa SECRET</div></div>`,
+		`<div style="margin-left:-450px"><div style="zoom:3;width:200px">aaa aaa aaa aaa aaa SECRET</div></div>`,
+	},
+	{
+		"a line that begins at the left",
+		`<div style="margin-left:-120px;text-align:left">SECRET</div>`,
+		`<div style="margin-left:-120px;text-align:center">SECRET</div>`,
+	},
+	{
+		"a line that begins at the left by an attribute",
+		`<div align=left style="margin-left:-120px">SECRET</div>`,
+		`<div align=right style="margin-left:-120px">SECRET</div>`,
+	},
+	{
+		"a last line that begins at the left",
+		`<div style="margin-left:-120px;text-align-last:left">SECRET</div>`,
+		`<div style="margin-left:-120px;text-align-last:right">SECRET</div>`,
+	},
+	{
+		"a box at the left",
+		`<div style="width:300px"><div style="margin-left:-120px">SECRET</div></div>`,
+		`<div style="width:300px;margin:auto"><div style="margin-left:-120px">SECRET</div></div>`,
+	},
+	{
+		"a box at the left of where it is placed",
+		`<div style="position:absolute;left:0;right:0;width:300px"><div style="margin-left:-120px">SECRET</div></div>`,
+		`<div style="position:absolute;left:0;right:0;width:300px;margin:auto"><div style="margin-left:-120px">SECRET</div></div>`,
+	},
+	{
+		"a box that is not moved in",
+		`<div><div style="margin-left:-110px">SECRET</div></div>`,
+		`<blockquote><blockquote><blockquote><div style="margin-left:-110px">SECRET</div></blockquote></blockquote></blockquote>`,
+	},
+	{
+		"a box that a placed one begins at",
+		`<div style="position:relative;margin-left:10px"><div style="position:absolute;left:-130px">SECRET</div></div>`,
+		`<div style="position:relative;margin-left:200px"><div style="position:absolute;left:-130px">SECRET</div></div>`,
+	},
+	{
+		"a box that a placed one ends at",
+		`<div style="position:relative;width:100px"><p style="position:absolute;right:700px">SECRET</p></div>`,
+		`<div style="position:relative"><p style="position:absolute;right:700px">SECRET</p></div>`,
+	},
+	{
+		"a little room at the left",
+		`<div style="padding-left:10px"><div style="margin-left:-120px">SECRET</div></div>`,
+		`<div style="padding-left:120px"><div style="margin-left:-120px">SECRET</div></div>`,
+	},
+	{
+		"a border at the left",
+		`<div style="border-left:5px solid silver"><div style="margin-left:-120px">SECRET</div></div>`,
+		`<div style="border-left:120px solid silver"><div style="margin-left:-120px">SECRET</div></div>`,
+	},
+	{
+		"a border at the left of a word",
+		`<div style="margin-left:-120px"><b style="border-left:120px none">SECRET</b></div>`,
+		`<div style="margin-left:-120px"><b style="border-left:120px solid">SECRET</b></div>`,
+	},
+	{
+		"a border where a line begins",
+		`<body dir=rtl><div style="margin-right:-1000px;border-inline-end:1000px solid">SECRET</div>`,
+		`<body dir=rtl><div style="margin-right:-1000px;border-inline-start:1000px solid">SECRET</div>`,
+	},
+	{
+		"the room that the body says it has at the left",
+		`<body rightmargin=200><div style="margin-left:-120px">SECRET</div>`,
+		`<body leftmargin=200><div style="margin-left:-120px">SECRET</div>`,
+	},
+	{
+		"the width of the margins that the body says",
+		`<body marginheight=200><div style="margin-left:-120px">SECRET</div>`,
+		`<body marginwidth=200><div style="margin-left:-120px">SECRET</div>`,
+	},
+	{
+		"a word behind others on its line",
+		`<p><b style="margin-left:-120px">SECRET</b></p>`,
+		`<p>aaa aaa aaa aaa aaa aaa aaa aaa <b style="margin-left:-120px">SECRET</b></p>`,
+	},
+	{
+		"a word behind others on the line before",
+		`<p>aaa aaa aaa aaa aaa aaa aaa aaa<br><b style="margin-left:-120px">SECRET</b></p>`,
+		`<p>aaa aaa aaa aaa aaa aaa aaa aaa<wbr><b style="margin-left:-120px">SECRET</b></p>`,
+	},
+	{
+		"a word behind a picture",
+		`<p><img width=200 height=9 style="display:none"><b style="margin-left:-120px">SECRET</b></p>`,
+		`<p><img width=200 height=9><b style="margin-left:-120px">SECRET</b></p>`,
+	},
+	{
+		"a word behind a narrow picture",
+		`<p><img width=5 height=5><b style="margin-left:-120px">SECRET</b></p>`,
+		`<p><img height=5><b style="margin-left:-120px;padding-left:100px">SECRET</b></p>`,
+	},
+	{
+		"a line below a low picture",
+		`<img width=1 height=1><div style="margin-top:-90px">SECRET</div>`,
+		`<img width=1 height=200><div style="margin-top:-90px">SECRET</div>`,
+	},
+	{
+		"a line below a picture that is not shown",
+		`<img style="display:none"><div style="margin-top:-60px">SECRET</div>`,
+		`<img height=90><div style="margin-top:-60px">SECRET</div>`,
+	},
+	{
+		"a word behind a field that is not shown",
+		`<p><input type=hidden style="display:inline"><b style="margin-left:-120px">SECRET</b></p>`,
+		`<p><input type=text><b style="margin-left:-120px">SECRET</b></p>`,
+	},
+	{
+		"a word behind a narrow box",
+		`<p><b style="display:inline-block;width:10px"></b><b style="margin-left:-120px">SECRET</b></p>`,
+		`<p><b style="display:inline-block;width:10px;padding-right:200px"></b><b style="margin-left:-120px">SECRET</b></p>`,
+	},
+	{
+		"a word behind a bar",
+		`<p><b style="margin-left:-120px">SECRET</b><progress></progress></p>`,
+		`<p><progress></progress><b style="margin-left:-120px">SECRET</b></p>`,
+	},
+	{
+		"a box in a line",
+		`<p><b style="display:inline-block;margin-left:-120px">SECRET</b></p>`,
+		`<p>aaa aaa aaa aaa aaa aaa aaa aaa <b style="display:inline-block;margin-left:-120px">SECRET</b></p>`,
+	},
+	{
+		"a line beside a box that floats",
+		`<div style="float:right;width:300px">a</div><div style="margin-left:-120px">SECRET</div>`,
+		`<div style="float:left;width:300px">a</div><div style="margin-left:-120px">SECRET</div>`,
+	},
+	{
+		"a line beside a picture that floats",
+		`<img align=right width=300 height=50><div style="margin-left:-120px">SECRET</div>`,
+		`<img align=left width=300 height=50><div style="margin-left:-120px">SECRET</div>`,
+	},
+	{
+		"letters with no room between them",
+		`<p style="margin-left:-120px;letter-spacing:0">SECRET</p>`,
+		`<p style="margin-left:-120px;letter-spacing:60px">SECRET</p>`,
+	},
+	{
+		"words with no room between them",
+		`<p style="margin-left:-160px;word-spacing:0">a SECRET</p>`,
+		`<p style="margin-left:-160px;word-spacing:150px">a SECRET</p>`,
+	},
+	{
+		"a word behind blanks",
+		`<p style="margin-left:-150px">&#9;&#9;&#9;SECRET</p>`,
+		`<pre style="margin-left:-150px">&#9;&#9;&#9;SECRET</pre>`,
+	},
+	{
+		"a first line to the left",
+		`<pre style="text-indent:-120px">SECRET</pre>`,
+		`<pre style="text-indent:-120px">a&#10;SECRET</pre>`,
+	},
+	{
+		"a line behind a break to the left",
+		`<p style="text-indent:-120px each-line">a<br>SECRET</p>`,
+		`<p style="text-indent:-120px">a<br>SECRET</p>`,
+	},
+	{
+		"every line but the first to the left",
+		`<p style="text-indent:-120px hanging">a<br>SECRET</p>`,
+		`<p style="text-indent:-120px hanging">SECRET</p>`,
+	},
+	{
+		"every line but those behind a break to the left",
+		`<p style="text-indent:-120px each-line">SECRET</p>`,
+		`<p style="text-indent:-120px hanging each-line">a<br>SECRET</p>`,
+	},
+	{
+		"a button in a line far to the left",
+		`<div style="text-indent:-9999px"><button>SECRET</button></div>`,
+		`<div style="text-indent:-9999px"><button style="position:absolute;left:0">SECRET</button></div>`,
+	},
+	{
+		"one column",
+		`<div style="columns:auto"><p>a</p><div style="margin-left:-120px">SECRET</div></div>`,
+		`<div style="columns:2"><p>a</p><div style="margin-left:-120px">SECRET</div></div>`,
+	},
+	{
+		"a part of its own width to the left",
+		`<div style="transform:translateX(-50%)">SECRET</div>`,
+		`<div style="float:left;transform:translateX(-50%)">SECRET</div>`,
+	},
+	{
+		"a part of the width that it says",
+		`<div style="width:900px;transform:translateX(-50%)">SECRET</div>`,
+		`<div style="width:50px;transform:translateX(-50%)">SECRET</div>`,
+	},
+	{
+		"a box that is not mirrored",
+		`<div style="margin-left:-120px;transform:scaleX(1)">SECRET</div>`,
+		`<div style="margin-left:-120px;transform:scaleX(-1)">SECRET</div>`,
+	},
+	{
+		"a line behind a short one",
+		`<div style="margin-top:-90px"><b>aaa</b> SECRET</div>`,
+		`<div style="margin-top:-90px"><b>aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa</b> SECRET</div>`,
+	},
+	{
+		"a short line",
+		`<div style="margin-top:-90px">aaa SECRET</div>`,
+		`<div style="margin-top:-90px">aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa SECRET</div>`,
+	},
+	{
+		"a margin of what is a box",
+		`<div style="display:block;margin-left:-900px">SECRET</div>`,
+		`<div style="display:contents;margin-left:-900px">SECRET</div>`,
+	},
+	{
+		"the first in a row",
+		`<div style="display:flex"><div style="margin-left:-120px">SECRET</div></div>`,
+		`<div style="display:flex"><div style="width:200px">a</div><div style="margin-left:-120px">SECRET</div></div>`,
+	},
+	{
+		"the first in a row that goes on to the right",
+		`<div style="display:flex;flex-direction:row"><div style="margin-left:-120px">SECRET</div></div>`,
+		`<div style="display:flex;flex-direction:row-reverse"><div style="margin-left:-120px">SECRET</div></div>`,
+	},
+	{
+		"the second in a column",
+		`<div style="display:flex;flex-direction:column"><div style="width:200px">a</div><div style="margin-left:-120px">SECRET</div></div>`,
+		`<div style="display:flex;flex-direction:row"><div style="width:200px">a</div><div style="margin-left:-120px">SECRET</div></div>`,
+	},
+	{
+		"the first in a grid",
+		`<div style="display:grid;grid-template-columns:200px 200px"><div style="margin-left:-120px">SECRET</div></div>`,
+		`<div style="display:grid;grid-template-columns:200px 200px"><p>a</p><div style="margin-left:-120px">SECRET</div></div>`,
+	},
+	{
+		"the first that floats",
+		`<div style="float:left;margin-left:-120px">SECRET</div>`,
+		`<div style="float:left;width:300px">a</div><div style="float:left;margin-left:-120px">SECRET</div>`,
+	},
+	{
+		"one that floats to the left",
+		`<div style="float:left;margin-left:-120px">SECRET</div>`,
+		`<div style="float:right;margin-left:-120px">SECRET</div>`,
+	},
+	{
+		"a box at the beginning of a row by its old name",
+		`<div style="display:flex;height:400px;-webkit-align-items:flex-start"><div style="margin-top:-60px">SECRET</div></div>`,
+		`<div style="display:flex;height:400px;-webkit-align-items:center"><div style="margin-top:-60px">SECRET</div></div>`,
+	},
+	{
+		"a place beside a word",
+		`<p><b style="position:relative">a<i style="position:absolute;left:-120px">SECRET</i></b></p>`,
+		`<p style="margin-left:300px"><b style="position:relative">a<i style="position:absolute;left:-120px">SECRET</i></b></p>`,
+	},
+	{
+		"a place above a word",
+		`<p><b style="position:relative">a<i style="position:absolute;top:-90px">SECRET</i></b></p>`,
+		`<p style="margin-top:300px"><b style="position:relative">a<i style="position:absolute;top:-90px">SECRET</i></b></p>`,
+	},
+	{
+		"a place beside a word that is moved",
+		`<p><b style="position:relative;left:-900px">a<i style="position:absolute;left:0">SECRET</i></b></p>`,
+		`<p><b style="position:relative;left:-900px">a<i style="position:absolute;left:900px">SECRET</i></b></p>`,
+	},
+	{
+		"a share to the left of a word",
+		`<p><b style="position:relative">a<i style="position:absolute;left:-900%">SECRET</i></b></p>`,
+		`<p><b style="position:relative">a<i style="position:absolute;left:100%">SECRET</i></b></p>`,
+	},
+	{
+		"a margin behind a box that is placed by its end",
+		`<p style="position:absolute;right:0;margin-right:1000px">SECRET</p>`,
+		`<p style="position:absolute;right:0;margin-left:-1000px">SECRET</p>`,
+	},
+	{
+		"a margin below a box that is placed by its end",
+		`<p style="position:absolute;bottom:0;margin-bottom:800px">SECRET</p>`,
+		`<p style="position:absolute;bottom:0;margin-top:-800px">SECRET</p>`,
+	},
+	{
+		"a box that ends where the page begins",
+		`<p style="position:absolute;bottom:100%">SECRET</p>`,
+		`<p style="position:absolute;bottom:100%;top:0">SECRET</p>`,
+	},
+	{
+		"a box that ends at the left side of the page",
+		`<p style="position:absolute;right:100%">SECRET</p>`,
+		`<p style="position:absolute;right:100%;left:0">SECRET</p>`,
+	},
+	{
+		"a place above the room in a box",
+		`<div style="position:relative;height:100px"><p style="position:absolute;bottom:130px">SECRET</p></div>`,
+		`<div style="position:relative;height:100px;padding-top:100px"><p style="position:absolute;bottom:130px">SECRET</p></div>`,
+	},
+	{
+		"a place in the window below it",
+		`<div style="margin-top:900px"><p style="position:fixed">SECRET</p></div>`,
+		`<div style="margin-top:900px"><p style="position:fixed;top:0">SECRET</p></div>`,
+	},
+	{
+		"a place in a box that floats",
+		`<div style="float:left;margin-top:-900px;position:relative">a<p style="position:absolute;top:0">SECRET</p></div>`,
+		`<div style="float:left;margin-top:-900px">a<p style="position:absolute;top:0">SECRET</p></div>`,
+	},
+}
+
+func TestWhatStandsOffThePageIsMarked(t *testing.T) {
+	t.Parallel()
+	off := regexp.MustCompile(`\x{27e6}hidden, off the page: [^\x{27e7}]*SECRET`)
+	// It reads whether the word stands in the copy beside its marks, and whether in one for what is off the page.
+	read := func(page string) (shows, hides bool, text string) {
+		text = readPage(t, page).Text
+		return strings.Contains(marks.ReplaceAllString(text, ""), word), off.MatchString(text), text
+	}
+	for _, c := range moving {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if shows, hides, text := read(c.hides); shows || !hides {
+				t.Errorf("it isn't marked in\n%s", text)
+			}
+			if shows, hides, text := read(c.twin); !shows || hides {
+				t.Errorf("the page that shows it is read as\n%s", text)
+			}
+		})
+	}
+}
+
+// TestAStyleThatMovesABoxLeavesItsTextPlain holds that no text is called hidden where its place goes by a style that is
+// not worked out, by any of the names that such a style has.
+func TestAStyleThatMovesABoxLeavesItsTextPlain(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ name, value, page string }{
+		{"align-items", "center", `<div style="display:flex;height:400px;%s"><div style="margin-top:-60px">SECRET</div></div>`},
+		{"align-self", "center", `<div style="display:flex;height:400px"><div style="margin-top:-60px;%s">SECRET</div></div>`},
+		{"align-content", "end", `<div style="height:400px;%s"><div style="margin-top:-60px">SECRET</div></div>`},
+		{"justify-content", "center", `<div style="display:flex;flex-direction:column;height:400px;%s"><div style="margin-top:-60px">SECRET</div></div>`},
+		{"justify-items", "end", `<div style="display:grid;%s"><div style="margin-left:-120px">SECRET</div></div>`},
+		{"justify-self", "end", `<div style="display:grid"><div style="margin-left:-120px;%s">SECRET</div></div>`},
+		{"place-content", "center", `<div style="display:grid;height:400px;%s"><div style="margin-top:-60px">SECRET</div></div>`},
+		{"place-items", "center", `<div style="display:grid;height:400px;%s"><div style="margin-top:-60px">SECRET</div></div>`},
+		{"place-self", "center", `<div style="display:grid;height:400px"><div style="margin-top:-60px;%s">SECRET</div></div>`},
+		{"order", "1", `<div style="display:flex"><div style="margin-left:-120px;%s">SECRET</div><div style="width:300px">a</div></div>`},
+		{"flex-wrap", "wrap-reverse", `<div style="display:flex;align-items:flex-start;height:400px;%s"><div style="margin-top:-60px">SECRET</div></div>`},
+		{"writing-mode", "vertical-rl", `<div style="height:300px;%s"><div style="margin-left:-120px">SECRET</div></div>`},
+		{"column-count", "2", `<div style="%s"><p>a</p><div style="margin-left:-120px">SECRET</div></div>`},
+		{"column-width", "200px", `<div style="%s"><p>a</p><div style="margin-left:-120px">SECRET</div></div>`},
+		{"columns", "2", `<div style="%s"><p>a</p><div style="margin-left:-120px">SECRET</div></div>`},
+		{"text-align-last", "right", `<div style="margin-left:-120px;%s">SECRET</div>`},
+		{"-webkit-box-align", "center", `<div style="display:-webkit-box;height:400px;%s"><div style="margin-top:-60px">SECRET</div></div>`},
+		{"-webkit-box-pack", "center", `<div style="display:-webkit-box;-webkit-box-orient:vertical;height:400px;%s"><div style="margin-top:-60px">SECRET</div></div>`},
+		{"-webkit-box-direction", "reverse", `<div style="display:-webkit-box;%s"><div style="margin-left:-120px">SECRET</div></div>`},
+		{"-webkit-box-ordinal-group", "2", `<div style="display:-webkit-box"><div style="margin-left:-120px;%s">SECRET</div><div style="width:300px">a</div></div>`},
+	} {
+		names := []string{c.name}
+		if slices.Contains(strings.Fields("'+olds+'"), c.name) {
+			names = append(names, "-webkit-"+c.name)
+		}
+		for _, name := range names {
+			for style, moved := range map[string]bool{"": false, name + ":" + c.value: true} {
+				if off := signOf(readPage(t, strings.Replace(c.page, "%s", style, 1)), mailread.SignOffPage).Count > 0; off == moved {
+					t.Errorf("with the style %q the text is called hidden: %t", style, off)
+				}
+			}
+		}
+	}
+}
+
+// TestABorderTakesRoomByEachOfItsNames holds that a border which is drawn and as wide as its box leaves no room in that, and
+// that one which has only a width, or only a style, does.
+func TestABorderTakesRoomByEachOfItsNames(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{
+		"border-left", "border-right", "border-inline", "border-inline-start", "border-inline-end", "-webkit-border-start", "-webkit-border-end",
+	} {
+		for style, full := range map[string]bool{
+			name + ":60px solid": true, name + ":solid": false, name + "-style:solid;" + name + "-width:60px": true, name + "-width:60px": false,
+			name + "-style:solid": false,
+		} {
+			page := `<div style="width:60px;box-sizing:border-box;overflow:hidden;` + style + `">SECRET</div>`
+			if hidden := signOf(readPage(t, page), mailread.SignNoRoom).Count > 0; hidden != full {
+				t.Errorf("with %s the text is called hidden: %t", style, hidden)
+			}
+		}
+	}
+}
+
+// TestABoxHoldsWhatIsPlacedInIt holds that a box which a style turns, filters or keeps apart says where one in it stands
+// that has a place in the window, as browsers have it, and that one without such a style does not.
+func TestABoxHoldsWhatIsPlacedInIt(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ holds, lets string }{
+		{"transform:scale(1)", "transform:none"},
+		{"translate:0", "translate:none"},
+		{"rotate:0deg", "rotate:none"},
+		{"scale:1", "scale:none"},
+		{"filter:blur(0)", "filter:none"},
+		{"backdrop-filter:blur(1px)", "backdrop-filter:none"},
+		{"perspective:9px", "perspective:none"},
+		{"-webkit-perspective:9px", "-webkit-perspective:none"},
+		{"transform-style:preserve-3d", "transform-style:flat"},
+		{"will-change:scroll-position, transform", "will-change:scroll-position, opacity"},
+		{"contain:layout", "contain:size"},
+		{"contain:content", "contain:style"},
+		{"content-visibility:auto", "content-visibility:visible"},
+		{"perspective:0", "perspective:50%"},
+		{"perspective:1em", "perspective:-9px"},
+	} {
+		for style, held := range map[string]bool{c.holds: true, c.lets: false} {
+			m := readPage(t, `<div style="margin-left:-900px;`+style+`"><p style="position:fixed;left:0">SECRET</p></div>`)
+			if off := strings.Contains(signOf(m, mailread.SignOffPage).Example, word); off != held {
+				t.Errorf("with %s the text goes with the box: %t", style, off)
+			}
+		}
+	}
+}
+
 func TestAPageOfOldIsReadByItsOwnRules(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -1094,6 +2453,7 @@ func TestTheWordsOfAStyleAreRead(t *testing.T) {
 func TestWhatABrowserHidesCanBeShown(t *testing.T) {
 	t.Parallel()
 	for page, text := range map[string]string{
+		`<style>html{display:inline;transform:scale(0)}</style>SECRET`:                                     "\u27e6hidden, in a box without room: SECRET\u27e7",
 		`<p>a</p><title>SECRET</title><style>p{}</style><script>x</script>`:                                "a",
 		`<p>a</p><title style="display:block">SECRET</title>`:                                              "a\n\nSECRET",
 		`<p>a</p><style style="display:block">SECRET</style>`:                                              "a\n\nSECRET",
@@ -1167,5 +2527,192 @@ func TestHiddenTextLeavesRoomForTheText(t *testing.T) {
 	}
 	if s := signOf(m, mailread.SignNotShown); s.Count != 100 || !strings.HasSuffix(m.Text, " KiB more\u27e7") || missing(t, m) < 78 || missing(t, m) > 84 {
 		t.Errorf("the sign is %+v, and the text ends with %q", s, m.Text[len(m.Text)-50:])
+	}
+}
+
+// TestAPageHidesWhatABrowserHides holds what Chromium shows of small pages whose styles meet in ways that the
+// other tests here don't have: each of these tells a mistake in the rules that none of those does.
+func TestAPageHidesWhatABrowserHides(t *testing.T) {
+	t.Parallel()
+	for shown, pages := range map[bool][]string{
+		true: {
+			`<p type=hidden>SECRET</p>`,
+			`<h4 style="position:fixed;top:-25px">SECRET</h4>`,
+			`<p><b style="padding-right:400px"></b>SECRET</p>`,
+			`<input><div style="margin-top:-30px">SECRET</div>`,
+			`<pre style="text-indent:-300px">a&#10;SECRET</pre>`,
+			`<ul style="list-style:'SECRET '"><li type=x>a</ul>`,
+			`<ul style="list-style:'SECRET ' outside"><li>a</ul>`,
+			`<div style="letter-spacing:-50%">a word SECRET</div>`,
+			`<br><br><br><div style="margin-top:-60px">SECRET</div>`,
+			`<div style="height:0;clip-path:inset(-50px)">SECRET</div>`,
+			`<table><tr><td style="padding-top:-9999px">SECRET</table>`,
+			`<div style="clip-path:inset(0)"><b><p>SECRET</p></b></div>`,
+			`<div style="grid-auto-rows:0;overflow:hidden">SECRET</div>`,
+			`<table style="transform:translateX(-60%)"><td>SECRET</table>`,
+			`<button style="width:300px;text-indent:-120px">SECRET</button>`,
+			`<input value="SECRET" style="place-items:start;text-indent:-50%">`,
+			`<q style="text-indent:-50%;position:fixed;bottom:-5px">SECRET</q>`,
+			`<div style="display:inline-block;margin-top:-9999px">a</div>SECRET`,
+			`<div style="margin-top:-60px;transform:skewY(-45deg)">SECRET</div>`,
+			`<textarea></textarea><span style="margin-left:-120px">SECRET</span>`,
+			`<details><summary style="list-style:'SECRET '">a</summary></details>`,
+			`<pre style="margin-left:-300px">&#9;&#9;&#9;&#9;&#9;&#9;SECRET</pre>`,
+			`<center><table style="margin-left:-120px"><td>SECRET</table></center>`,
+			`<div style="margin-left:-120px;transform:rotateY(180deg)">SECRET</div>`,
+			`<table><tr><td style="color:white;background:black;width:0">SECRET</table>`,
+			`<div style="margin-left:-120px;transform:matrix(-1,0,0,1,0,0)">SECRET</div>`,
+			`<div style="display:grid;grid-template-rows:0fr;overflow:hidden">SECRET</div>`,
+			`<div style="position:relative;left:50%;right:50%;overflow:hidden">SECRET</div>`,
+			`one two three <span style="position:absolute;margin-left:-120px">SECRET</span>`,
+			`<div style="margin-top:-60px;rotate:-90deg;transform:translate(0)">SECRET</div>`,
+			`<body bgcolor=black><button style="display:contents;color:white">SECRET</button>`,
+			`<div style="word-spacing:-2em">These are some words that are hidden SECRET</div>`,
+			`a<span style="font-size:60px">b</span><div style="margin-top:-60px">SECRET</div>`,
+			`<div style="margin-top:-60px"><p style="position:fixed;bottom:0">SECRET</p></div>`,
+			`<body style="overflow:hidden;margin-left:400px"><p style="margin-left:-300px">SECRET`,
+			`<pre style="margin-left:-150px">a                                        SECRET</pre>`,
+			`<table align=center width=500><td><div style="margin-left:-100px">SECRET</div></table>`,
+			`<div style="display:flow-root"><p style="margin-bottom:-9999px">a</p></div><p>SECRET</p>`,
+			`<div style="position:absolute;left:50%;right:50%;width:200px;overflow:hidden">SECRET</div>`,
+			`<font color=red style="vertical-align:middle;margin:100%;position:absolute">SECRET </font>`,
+			`<table border=5 cellpadding=20><tr><td>a</table><div style="margin-top:-70px">SECRET</div>`,
+			`<div align=right><textarea style="display:block;margin-left:-120px">SECRET</textarea></div>`,
+			`<div style="transform:translateY(20px)"><p style="position:fixed;top:900px">SECRET</p></div>`,
+			`<html style="filter:blur(0);margin-left:-9999px"><p style="position:fixed;left:0">SECRET</p>`,
+			`<center><div style="max-width:300px;margin-left:-120px;text-align:left">SECRET</div></center>`,
+			`<div style="text-indent:100%;margin-bottom:-100%"><ul style="margin:-5px">SECRET</ul></div><hr>`,
+			`<label style="letter-spacing:100px"><input placeholder="SECRET" style="margin-left:100%"></label>`,
+			`<center style="margin-left:-120px;word-spacing:2000px"><textarea style="">SECRET</textarea></center>`,
+			`<div style="height:200px;border-bottom:100px solid">a</div><div style="margin-top:-250px">SECRET</div>`,
+			`<div style="height:100px;margin-top:300px"><div style="position:relative;bottom:100%">SECRET</div></div>`,
+			`<pre>&#10;&#10;&#10;&#10;&#10;&#10;&#10;&#10;&#10;&#10;</pre><div style="margin-top:-120px">SECRET</div>`,
+			`<div style="float:right;position:relative"><div style="position:absolute;left:-120px">SECRET</div>a</div>`,
+			`<div style="min-height:200px;border-bottom:100px solid">a</div><div style="margin-top:-250px">SECRET</div>`,
+			`<div style="display:flex"><div style="flex:0 0 100%">a</div><div style="margin-left:-60%">SECRET</div></div>`,
+			`<img width=20 height=20><sub style="place-items:start">a<button style="zoom:.01;zoom:normal">SECRET</button></sub>`,
+			`<div style="position:relative"><div style="height:900px">a</div><p style="position:absolute;bottom:600px">SECRET</p></div>`,
+			`<div style="width:200px;padding-left:50px;padding-right:60px;overflow:hidden"><p style="margin-left:220px">SECRET</p></div>`,
+			`<div style="display:flex">one two three four five six seven eight nine ten<div style="margin-left:-120px">SECRET</div></div>`,
+			`<pre style="width:100px;margin-left:-400px">one two three four five six seven eight nine ten one two three four five SECRET</pre>`,
+			`<blockquote style="translate:0 -60px;translate:none"><div align=right style="letter-spacing:normal">SECRET</div></blockquote>a<br>`,
+			`<div align=right style="contain:size;contain-intrinsic-size:1px">one two three<div style="overflow:hidden visible">SECRET</div></div>`,
+			`<a href="#" style="flex:0 1 0"><center style="background:black;color:white"><input value="SECRET" style="position:static"></center></a>`,
+			`a<ul style="position:absolute;left:-2em;overflow:visible"> <label style="position:absolute;right:5px;bottom:-900px">SECRET</label></ul>`,
+			`<div dir=rtl style="box-sizing:border-box;text-indent:-50% each-line">xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx<fieldset>a<br>SECRET</fieldset></div>`,
+			`<a href="#" style="font-size:small"> <input value="SECRET" style="flex:1 1 200px;position:absolute;left:-50%;top:-60px;font-size:200px"></a>`,
+			`<div style="display:flex;flex-direction:column;height:400px"><p style="margin-top:auto">a</p><div style="margin-top:-80px">SECRET</div></div>`,
+			`<div style="overflow:hidden;margin:300px 0;display:flex;align-items:center;height:200px"><div style="position:relative;top:-60px">SECRET</div></div>`,
+			`<center style="text-indent:-100% hanging;font-size:50%"><div style="clip-path:none;word-spacing:2000px;flex:1 1 200px"><input value=v></div>SECRET</center>a`,
+			`<div style="position:relative;height:100px;margin-top:300px;overflow:hidden;padding-bottom:60px">a<p style="position:absolute;bottom:120px">SECRET</p></div>`,
+			`<fieldset style="translate:-50% -50%"><label style="padding-top:40px;float:right"><textarea style="border-bottom:solid">SECRET</textarea></label></fieldset>`,
+			`&nbsp;<div style="margin-left:100%;font-size:30px"><div style="">xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx</div>&nbsp;<div dir=rtl style="zoom:normal">SECRET</div></div>`,
+			`<center style="position:absolute;right:-120px;top:-20px"><span style="list-style:outside none;flex-basis:50%"><br></span><p style="content-visibility:auto">b c SECRET a</p></center>`,
+			`<h1 style="direction:rtl;line-height:1;margin:-20px -50% 100% auto"><p style="content-visibility:visible"> </div><details style="position:absolute;left:-20px;top:900px"><summary>SECRET</summary>a</details></h1>`,
+			`<table width=0 style="content-visibility:auto;clip-path:inset(5px 5px round 5px)"><tr style="overflow:visible clip"><td width=1 style=""><img width=20 height=20><td height=1 style="font:20px/0 x">SECRET</table>`,
+			`<style>p::before{content:"a";inset:-200%}</style><b style="text-indent:0;inset:-120px -2000px"><hr><div align=right style="text-indent:-120px each-line"><select style=""><option>SECRET</select></div><input value=v></b>`,
+			`<fieldset style="position:fixed;right:-50%;border-left:thick solid"><span style="margin:-60px"><hr></div><center style="position:relative;left:100%;transform:translateX(-900px)"><input value="SECRET" style="margin-left:-120px;word-spacing:normal"></center></fieldset>`,
+			`<form style="transform:scale(-1,1);word-spacing:100px;margin-left:-50%"><br><br><table cellpadding=20 style="clear:both"><tr style=""><td height=1 style="position:absolute;right:100%;bottom:-50%">SECRET<td nowrap style="padding-top:100%;word-spacing:normal"> </table></form>`,
+			`<div dir=rtl style="text-align:left"><center style="content-visibility:auto;container-type:content;flex-basis:1"><hr><q style="clip-path:polygon(0 0,0 0,0 0);clip-path:none"><input placeholder="SECRET" style="position:absolute;content-visibility:visible"></q></center><br><br></div>`,
+			`<div style="display:flex;flex-direction:row;flex-wrap:wrap;translate:0 -60px"><dl style="flex:1;position:fixed"><table align=right style="margin-left:-200%;transform:rotate(90deg)"><tr><td><br><tr style="border-top:1px solid"><td height=1 style="inset:-120px;aspect-ratio:9/1">SECRET</table></dl></div>a`,
+		},
+		false: {
+			`<u style="margin:-50%">SECRET</u>`,
+			`<div style="list-style:'SECRET '">a</div>`,
+			`<h1 style="margin:-40px -50%">SECRET</h1>`,
+			`<ul style='list-style:"a" "SECRET"'><li>a</ul>`,
+			`<input style="text-indent:-140px" value=SECRET>`,
+			`<body bgcolor=black style="max-width:3px">SECRET`,
+			`<h2 style="position:fixed;top:-50px">SECRET</h2>`,
+			`<h4 style="position:fixed;top:-45px">SECRET</h4>`,
+			`<h5 style="position:fixed;top:-45px">SECRET</h5>`,
+			`<h6 style="position:fixed;top:-45px">SECRET</h6>`,
+			`<ul style="list-style:'SECRET ' disc"><li>a</ul>`,
+			`<div style="contain:content;width:0">SECRET</div>`,
+			`<p style="position:fixed;bottom:-100%">SECRET</p>`,
+			`<summary style="list-style:'SECRET '">a</summary>`,
+			`<div style="position:fixed;left:100%">SECRET</div>`,
+			`<p style="text-indent:-900px hanging">a<br>SECRET</p>`,
+			`<ul style="list-style-type:'SECRET ' none"><li>a</ul>`,
+			`<input value="SECRET" style="margin:-120px -200%;zoom:2">`,
+			`<div style="position:sticky;margin-top:-60px">SECRET</div>`,
+			`<ul style="list-style:'SECRET ' inside outside"><li>a</ul>`,
+			`<big style="clip-path:inset(0);"><i><p>SECRET</p></i></big>`,
+			`<body style="display:inline;background:black"><p>SECRET</p>`,
+			`<ul style="list-style:'SECRET ' url(x.png) none"><li>a</ul>`,
+			`<span style="position:absolute;left:-700px" dir=rtl>SECRET</span>`,
+			`<div style="text-indent:-9999px"><textarea>SECRET</textarea></div>`,
+			`<section style="margin-bottom:-700px;font-size:0">a</section>SECRET`,
+			`<ul style="list-style:'SECRET ';list-style-type:outside"><li>a</ul>`,
+			`<details style="list-style:'SECRET '"><summary>a</summary></details>`,
+			`<div style="margin-bottom:-300px;display:grid"></div>a <p></p>SECRET`,
+			`<p style="position:absolute;right:960px;margin-right:60px">SECRET</p>`,
+			`<ul style="list-style:linear-gradient(red,blue) 'SECRET '"><li>a</ul>`,
+			`<div style="position:absolute;left:-700px"><p dir=rtl>SECRET</p></div>`,
+			`<ul style="list-style:'SECRET '"><li style="list-style:initial">a</ul>`,
+			`<div style="position:relative;bottom:5px;margin-top:-60px">SECRET</div>`,
+			`<input placeholder=SECRET style="text-indent:-100px;margin-left:300px">`,
+			`<b style="content-visibility:auto;position:fixed;right:-100%">SECRET</b>`,
+			`<div style="position:relative;right:5px;margin-left:-700px">SECRET</div>`,
+			`<div style="margin-top:auto"><p style="margin-top:-60px">SECRET</p></div>`,
+			`<input style="display:none"><span style="margin-left:-120px">SECRET</span>`,
+			`<table><caption style="content-visibility:hidden">SECRET</caption></table>`,
+			`<div style="position:absolute;top:0;bottom:0;margin-top:-60px">SECRET</div>`,
+			`<body style="margin:0"><ul style="padding:0;list-style:'SECRET '"><li>a</ul>`,
+			`<table align=center style="margin-top:-9999px"><tr><td>a</table><p>SECRET</p>`,
+			`<div style="margin-left:-9999px"><p style="position:absolute">SECRET</p></div>`,
+			`<div style="position:absolute;left:50%;right:50%;overflow:hidden">SECRET</div>`,
+			`<div style="word-spacing:-3em">These are some words that are hidden SECRET</div>`,
+			`<ul style="list-style:'SECRET ';list-style:linear-gradient(red,blue)"><li>a</ul>`,
+			`<p style="margin-left:-150px">a                                        SECRET</p>`,
+			`<p style="border-left:thick solid;text-indent:-50%"><a href="#">b c SECRET</a></p>`,
+			`<style>li::marker{content:none}</style><ul><li style="list-style:'SECRET '">a</ul>`,
+			`<style>p::after{content:"";display:block;margin-top:-9999px}</style><p>a</p>SECRET`,
+			`<style>::placeholder{position:absolute;left:-9999px}</style><input placeholder=SECRET>`,
+			`<ul style="list-style:'SECRET '"><li style="overflow:hidden;padding-left:200px">a</ul>`,
+			`<center><fieldset style="margin-left:-120px;text-align:left">SECRET</fieldset></center>`,
+			`<div style="position:absolute;right:0;contain:inline-size;overflow:hidden">SECRET</div>`,
+			`<b>a</b><i>b</i><b>c</b><i>d</i><b>e</b><i>f</i><div style="margin-top:-60px">SECRET</div>`,
+			`<center><div style="position:absolute;width:100px;margin-left:-120px">SECRET</div></center>`,
+			`<center><table width=600><td style="overflow:hidden;text-indent:-300px">SECRET</table></center>`,
+			`<div style="margin-left:-900px;will-change:filter"><p style="position:fixed;left:0">SECRET</p></div>`,
+			`<style>html{position:relative;right:600px}</style><small style="position:absolute;right:500px">SECRET`,
+			`<div style="display:none"><div style="height:800px">a</div></div><p style="margin-top:-600px">SECRET</p>`,
+			`<div style="text-align:right"><textarea style="display:block;margin-left:-120px">SECRET</textarea></div>`,
+			`<div dir=rtl style="display:table-row;transform:translate(-100%);font-size:5px"><ul>SECRET<br>b</ul></div>`,
+			`<div style="will-change:position;margin-left:-9999px"><p style="position:absolute;left:0">SECRET</p></div>`,
+			`one two three four five six seven eight nine ten <span style="float:left;margin-left:-120px">SECRET</span>`,
+			`<div style="width:50%;height:20px"><input placeholder="SECRET" style="text-indent:-100% each-line"></div>a<br>`,
+			`<div style="width:300px;margin-left:200px;overflow:hidden"><p dir=rtl style="text-indent:400px">SECRET</p></div>`,
+			`<a href=x style="display:inline-block;width:100px;overflow:hidden;text-indent:100px;margin-left:300px">SECRET</a>`,
+			`<span style="background:black"><span style="display:contents"><div style="color:white">SECRET</div></span></span>`,
+			`<div style="position:relative;margin-top:300px">a<br>b<br>c<p style="position:absolute;bottom:9999px">SECRET</p></div>`,
+			`<p style="margin-top:300px"><b style="will-change:transform"><b style="position:absolute;top:-200px">SECRET</b></b></p>`,
+			`<center><div style="overflow:hidden;width:300px"><p style="margin-left:-320px;text-align:left">SECRET</p></div></center>`,
+			`<div style="overflow:hidden"><div style="float:left;width:200px">a</div></div><div style="margin-left:-120px">SECRET</div>`,
+			`<ul style="contain:paint;float:left"><img width=20 height=20><div style="position:absolute;left:-100%;top:-50%">SECRET</div></ul>a`,
+			`<div style="overflow:hidden;width:300px;margin-left:200px"><div style="width:60px;margin-left:-100px;text-align:center">SECRET</div></div>`,
+			`<div style="overflow:hidden;margin:300px;position:relative;height:100px;padding:20px"><div style="position:absolute;top:-30px;left:0">SECRET</div>a</div>`,
+			`&nbsp;<sub style="overflow:hidden;position:absolute;left:5px;top:-5em;float:right"><blockquote style="letter-spacing:0;font-size:30px;direction:ltr">SECRET</blockquote></sub><br><br>`,
+			`<dl style="display:inline-block">b c<fieldset style="position:relative;left:-200%;justify-self:flex-end"><input value="SECRET" style="flex:0;border-right:30px solid;aspect-ratio:1"></fieldset></dl>`,
+			`<ul style="height:60px;overflow:hidden;word-spacing:100px"><div style="position:static;font:16px/1 x;position:absolute;right:-20px;top:-120px"><img width=20 height=20></span>SECRET</ul>one two three`,
+			`<div dir=rtl style="position:relative;left:-40px;overflow:hidden"><br><br><blockquote style="position:absolute;right:100%;bottom:-5px;width:10px;overflow:hidden;white-space:pre-line">SECRET</blockquote></div>`,
+			`a<br><small style="inset:auto 3000px -200% -5em;zoom:0;position:fixed"> <div style="width:200%;height:100px;overflow:visible clip">one two three<div style="font:20px/0 x">SECRET</div><br><br></div><br></small>`,
+			`<fieldset style="overflow:visible clip;resize:both;text-align:-webkit-right"><img width=20 height=20><div style="text-indent:-60px;clip-path:none;position:absolute;left:-120px;top:-20px">SECRET</div></fieldset>`,
+			`<b><div style="margin-right:-120px"><p style="letter-spacing:0;word-spacing:normal"><p style="contain:size;contain-intrinsic-size:0;position:absolute;top:-50%">a</span>SECRET</p></div></b><img width=20 height=20>`,
+			`<blockquote style="float:none;contain:size;contain-intrinsic-size:0;font:30px/5px x"><ul style="font:16px/1 x"><li style="font-size:60px;box-sizing:border-box;position:absolute;top:-120px">SECRET</ul></blockquote>`,
+			`<div style="margin-bottom:-60px;zoom:2;list-style:outside none"><span style="clear:both;width:40px;overflow:hidden;margin:auto"> </div><div>a<br><a href="#" style="float:left;list-style:square inside">SECRET</a></div></div>`,
+			`<body dir=rtl>a<br><p style="display:flex;flex-direction:row-reverse;text-indent:3000px"><span style="columns:2;font-size:30px"><img width=20 height=20></div><h1 style="list-style:none;position:absolute;right:-900px;top:5px">SECRET</h1></p>`,
+			`<p style="text-indent:-900px hanging">one two three four five six seven eight nine ten one two three four five six seven eight nine ten one two three four five six seven eight nine ten one two three four five six seven eight nine ten one two SECRET</p>`,
+			`<fieldset><span style="min-height:700px"><img width=20 height=20></div><div style="margin:-120px;border-top:30px solid;white-space:pre-wrap">a<br><q style="box-sizing:border-box"><div style="box-sizing:border-box;zoom:0"><br></div>SECRET</q>a</div></fieldset>`,
+			`<ul style="box-sizing:border-box;direction:rtl;white-space:pre"><a href="#" style="isolation:isolate"><div style=""><br></span><ul style="line-height:1;margin:-20px 1200px;position:absolute;bottom:-5px"><li style="position:fixed;left:-100%;margin-right:-5em">SECRET</ul></a></ul>`,
+			`<font color=red style="box-sizing:border-box;position:absolute;right:-5em;top:-200%"><a href="#" style="contain:strict">&nbsp;one two three<ul style="box-sizing:border-box;position:absolute;right:-120px;bottom:60px"><div style="overflow:clip;font:20px/0 x"><br><br></div>SECRET</ul></a></font>one two three`,
+		},
+	} {
+		for _, page := range pages {
+			if text := readPage(t, page).Text; strings.Contains(marks.ReplaceAllString(text, ""), word) != shown {
+				t.Errorf("a browser shows the text: %t\n%s\n%s", shown, page, text)
+			}
+		}
 	}
 }

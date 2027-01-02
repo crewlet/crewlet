@@ -450,7 +450,8 @@ or another node reads it:
   decides nothing, and the session stays with its count.
 
 **Only a run that never began its turn counts.** Its harness exited on a failure
-of its own, and its stream shows no turn begun and no model request. A turn begun
+of its own, and its stream shows no turn begun and no model request (one of a
+session that a plugin opened beside an OpenCode run is none of the run's). A turn begun
 and not answered, as an outage, a spent quota or a refused key ends, neither
 counts nor clears the count. A run that ended on words of its harness's own
 counts only where it is known that no request was sent, which Hermes Agent's
@@ -463,7 +464,7 @@ not be written. So a wrong key, an outage or a full disk never costs a
 conversation.
 
 **A fresh run's session is kept only if its model answered**: the run succeeded,
-wrote tokens, or its stream shows the model's own words or a tool call, the
+wrote tokens of its own, or its stream shows the model's own words or a tool call, the
 harness's own tools included. So a run killed at its work, before its harness
 stated any tokens, keeps what it did, and a request that was refused is no
 answer. Until its model answers, no save of it is taken either: the session set

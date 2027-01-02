@@ -48,7 +48,10 @@ type UnstartedMark struct {
 // tokens, or its stream holds the model's words or a tool call, which is all most
 // harnesses show of a run killed before its end. Never the requests it made
 // ([Result.Turns]): one refused for its key or its plan is one.
-func (r Result) reached() bool { return r.Success || r.OutputTokens > 0 || r.ModelAnswered }
+func (r Result) reached() bool { return r.Success || r.wrote() || r.ModelAnswered }
+
+// wrote reports whether the run's model wrote output, whatever was written beside it.
+func (r Result) wrote() bool { return r.OutputTokens > r.OutputBeside }
 
 // didNotStart reports whether a job FAILED before its turn began, for no cause
 // its result names: one whose model was not reached, stopped, lost, parked on a
