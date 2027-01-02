@@ -19,7 +19,7 @@ subcommand below is served by it.
 | `crewlet retention status [config]` | Every `retention` command that talks to a node takes `admin`, reads included. Shows what each domain's log holds, the trim's conclusion and which of the six terms stops it, every data node's position, and this node's replacement cost. **Exits non-zero when any alarm is active**, printing each one's measurement and remedy on stderr (a cron hook) |
 | `crewlet retention snapshots [config]` | Per-node snapshot inventory: what each machine holds per domain, how old and large, or why none. Use it when a join fails |
 | `crewlet retention ack -stream NAME -position N -taken-at TIME` | Publish an operator backup floor, for `backup_floor: operator`, with when the copy was taken (the engine cannot see a copy that left the host) |
-| `crewlet retention evict <node> -confirm <node> [-op-id ID] [-force]` | Stop a node's records applying on every log the trim counts nodes on (every one but the usage log), so the trim can pass a floor an absent machine pins. Refused, writing nothing, while the node is live or [away](../guides/fleet.md#restarting-or-draining-a-node), or nobody can tell (`-force` overrides both; use it on a node you know is gone, or on the node itself, to give up its rows). Prints per log its outcome and the watermark before and after; **exits non-zero when not every log holds the record**, printing under each unfinished log what finishes it (the command with `-op-id` where a rerun can, else what to do) |
+| `crewlet retention evict <node> [-confirm <node>] [-op-id ID] [-force]` | Without `-confirm`, say what evicting the node gives up, and evict nothing. With it, stop a node's records applying on every log the trim counts nodes on (every one but the usage log), so the trim can pass a floor an absent machine pins. Refused, writing nothing, while the node is live or [away](../guides/fleet.md#restarting-or-draining-a-node), or nobody can tell (`-force` overrides both; use it on a node you know is gone, or on the node itself, to give up its rows). Prints per log its outcome and the watermark before and after; **exits non-zero when not every log holds the record**, printing under each unfinished log what finishes it (the command with `-op-id` where a rerun can, else what to do) |
 | `crewlet retention readmit <node> -confirm <node> [-force] [-op-id ID]` | The inverse, on the same logs. Refused, printing the numbers and writing nothing, while the node has not applied every record up to the one before the higher of the trim floor and any of those logs' first surviving sequence. `-force` goes past rows of an earlier generation, of one that a restore took from the log, or of a deleted log, and past nothing else. It is refused where the log went on over rows that never stood in the node's generation, or lost that one, for as long as a node that stands further on isn't evicted. The refusal without it says what it costs on each log. A partial readmission is finished like an eviction |
 | `crewlet retention reanchor -stream NAME -confirm <created_at> [-force] [-discard]` | Adopt a recreated stream or a broker restored from an older copy: move that log to its next generation (every position below it comparable and safely stale), resuming its applier with no restart. A recreated log is followed from its first surviving record, a restored one from its end; one continuing in a generation only an evicted peer held, from this node's own checkpoint, that generation's records void. Where this node's database was replaced since a generation nobody left holds, it opens none and goes on in that one. Nor does it where another node serves the log as it is and this one had read more: `-discard` then gives that up here. A restored log with post-restore records this node's rows lack, or one whose skipped generations hold records of a node that isn't evicted, is refused unless `-discard` accepts they are applied on no node. The usage log is refused where it no longer holds records this node's rows lack, and a log under a replaced database where records are lost for good, unless `-force` goes on without them |
 | `crewlet retention adopt-snapshot -stream NAME [-confirm <created_at>]` | Put this node's own newest snapshot back, where it reads a log further than the node's rows and the log do. Gives nothing up and re-anchors nothing: the answer lists the logs to re-anchor afterwards |
@@ -2668,6 +2668,25 @@ coming back; an eviction ends it for one that is not. [`crewlet fleet
 remove`](#crewlet-fleet-remove) makes it with everything else that a node's
 going takes, so use this one only where you are asked to, as in re-anchoring a log.
 
+**Without `-confirm` it says what the eviction gives up**, writes nothing and exits non-zero:
+
+```
+$ crewlet retention evict node-4
+evict node-4
+  What node-4 had read is known by its report of 2026-09-23T12:01:40Z. Whatever it read after that and the logs don't hold is given up too.
+  No log is known to lose anything by it.
+  Rows only that node holds can be lost: it keeps them until it takes another node's snapshot, which replaces them.
+```
+
+A log that loses something by it has a line that names the records instead. So has a
+log that couldn't be read in time, and then nothing is said of the others. Where the
+node you ask can re-anchor a log only once the other is evicted, a line of its own
+names what that re-anchor gives up of what the log holds: the eviction itself doesn't
+take that, and another node may answer differently. A node that may not be evicted is refused here
+as it is with `-confirm`, and `-force` goes past that. Where no node can say any of it, you
+can confirm the eviction all the same. What is so can change until you do: the
+answer of the eviction itself counts.
+
 `-confirm` repeats the node id. The trim counts nodes per log, so the eviction is a record on every log that
 counts nodes, which is every one but the usage log, and each answers on
 its own line with its
@@ -2717,6 +2736,7 @@ Under a log that doesn't hold a record the node had read, or that lost records
 that no node that stays is shown to hold, a line names them: they are, or may be,
 [given up with the eviction](../guides/retention.md#after-a-nodes-rows-were-moved-aside).
 The line below the operation says as of when it is known what the node had read, or that it isn't.
+What a re-anchor there gives up afterwards has a line of its own, as without `-confirm`.
 
 The gesture is **judged once, before any log is written**. A node that still
 runs or comes back is refused with `409 eviction_refused`, since eviction would

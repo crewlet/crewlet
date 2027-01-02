@@ -768,6 +768,9 @@ func TestAnOperatorCallIsGivenTenSeconds(t *testing.T) {
 	if nodeRequestTimeout != 10*time.Second {
 		t.Errorf("nodeRequestTimeout = %v, want 10s", nodeRequestTimeout)
 	}
+	if engine.GateCheckBudget >= nodeRequestTimeout {
+		t.Errorf("a node takes up to %v to say what an eviction gives up, which the command doesn't wait for", engine.GateCheckBudget)
+	}
 	if reanchorRequestTimeout <= nodeRequestTimeout {
 		t.Errorf("reanchorRequestTimeout = %v, which does not outlast the ordinary %v",
 			reanchorRequestTimeout, nodeRequestTimeout)

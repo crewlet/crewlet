@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"slices"
 	"sort"
@@ -15,6 +16,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
@@ -837,8 +839,11 @@ func retentionGate(environ config.Source, args []string, stdout, stderr io.Write
 	var confirm, opID *string
 	var force *bool
 	client, err := nodeClientFor(environ, rest, "retention "+verb, stderr, func(fs *flag.FlagSet) {
-		confirm = fs.String("confirm", "",
-			"repeat the node id, because this changes whether that machine's records apply")
+		says := "repeat the node id, because this changes whether that machine's records apply"
+		if evict {
+			says += "; without it, only what the eviction comes to is said"
+		}
+		confirm = fs.String("confirm", "", says)
 		opID = opIDFlag(fs,
 			"the operation id an earlier run of this gesture answered with, to "+
 				"finish it on the logs it did not reach; empty starts a new one")
@@ -858,6 +863,9 @@ func retentionGate(environ config.Source, args []string, stdout, stderr io.Write
 	})
 	if err != nil {
 		return err
+	}
+	if evict && node != "" && *confirm == "" && *opID == "" {
+		return evictionCheck(client, node, *force, stdout)
 	}
 	if node == "" || *confirm != node {
 		fmt.Fprintf(stderr, "usage: crewlet retention %s <node-id> -confirm <node-id>\n", verb)
@@ -975,8 +983,10 @@ func retentionGate(environ config.Source, args []string, stdout, stderr io.Write
 		default:
 			fmt.Fprintf(stdout, "  %s: no outcome: %s\n", d.Domain, d.Error)
 		}
-		if d.GivesUp != "" {
-			fmt.Fprintf(stdout, "    %s\n", d.GivesUp)
+		for _, says := range []string{d.GivesUp, d.ReanchorGivesUp} {
+			if says != "" {
+				fmt.Fprintf(stdout, "    %s\n", says)
+			}
 		}
 		// WHAT TO DO ABOUT A LOG THE GESTURE DID NOT FINISH, or one whose
 		// record waits on a reanchor: the node's
@@ -1065,6 +1075,55 @@ func retentionGate(environ config.Source, args []string, stdout, stderr io.Write
 	return nil
 }
 
+// evictionCheck says what evicting node comes to, as a node of the fleet answers it, and that nothing was done. WHERE NO NODE CAN SAY IT the
+// eviction can be confirmed all the same: it's for a fleet that isn't whole. One that is refused now is as it would be then.
+func evictionCheck(client *nodeClient, node string, force bool, stdout io.Writer) error {
+	query := url.Values{authz.DryRunQuery: {"true"}}
+	if force {
+		query.Set("force", "true")
+	}
+	var says evictionCheckAnswer
+	err := client.post(context.Background(), "/worklet/retention/evict/"+url.PathEscape(node)+"?"+query.Encode(), &says)
+	if refused, is := errors.AsType[*nodeRefusal](err); is && refused.Status < http.StatusInternalServerError {
+		if advice := gateAdvice(refused.Actions, gateAdviceContext{forced: force, node: node, refusal: refused.Code}); len(advice) > 0 {
+			return fmt.Errorf("%w\n  %s", refused, strings.Join(advice, "\n  "))
+		}
+		return refused
+	}
+	fmt.Fprintf(stdout, "evict %s\n", node)
+	nothing := err == nil && says.AllRead
+	if err != nil {
+		fmt.Fprintf(stdout, "  What that gives up couldn't be read: %v\n", err)
+	} else if says.GivesUp != "" {
+		fmt.Fprintf(stdout, "  %s.\n", says.GivesUp)
+	}
+	for _, d := range says.Domains {
+		nothing = nothing && d.GivesUp == ""
+		for _, sentence := range []string{d.GivesUp, d.ReanchorGivesUp} {
+			if sentence != "" {
+				fmt.Fprintf(stdout, "  %s: %s.\n", d.Domain, sentence)
+			}
+		}
+	}
+	if nothing {
+		fmt.Fprintln(stdout, "  No log is known to lose anything by it.")
+	}
+	fmt.Fprintf(stdout, "  %s\n", rowsGivenUp)
+	again := "-confirm " + node
+	if force {
+		again += " -force"
+	}
+	return fmt.Errorf("nothing was evicted yet: an eviction stops that machine's records applying anywhere in the fleet. To evict it, "+
+		"run this again with %s", again)
+}
+
+// evictionCheckAnswer is what the eviction's route answers a check with, as this command reads it.
+type evictionCheckAnswer struct {
+	GivesUp string       `json:"gives_up"`
+	AllRead bool         `json:"all_read"`
+	Domains []gateDomain `json:"domains"`
+}
+
 // gateAnswer is the gate routes' answer as this command reads it — a shape of
 // its own, for [retentionReport]'s reason.
 type gateAnswer struct {
@@ -1100,6 +1159,9 @@ type gateDomain struct {
 	// GivesUp is the node's sentence on what the evicted node had read of
 	// this log that the log doesn't hold.
 	GivesUp string `json:"gives_up"`
+
+	// ReanchorGivesUp is its sentence on what a re-anchor there gives up of what the log holds, once the node is evicted.
+	ReanchorGivesUp string `json:"reanchor_gives_up"`
 
 	Reason string `json:"reason"`
 	Error  string `json:"error"`
