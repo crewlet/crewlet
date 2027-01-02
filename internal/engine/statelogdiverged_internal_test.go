@@ -721,7 +721,7 @@ func TestTheEnginesPublisherWatchesWhereItsRecordsLand(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the gate's writer: %v", err)
 	}
-	res, err := gate.write(t.Context(), gateOperator, statelog.NewOpID(time.Now(), "evict-y"), "node-y", false)
+	res, err := gate.write(t.Context(), gateOperator, statelog.NewOpID(time.Now(), "evict-y"), "node-y", false, nil)
 	for _, line := range logs.records(t) {
 		if line["msg"] == "statelog_ahead_of_log" && line["domain"] == running.domain.Name() && line["last_seq"] == float64(0) {
 			return

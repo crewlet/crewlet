@@ -43,6 +43,8 @@ func TestEveryCodeLogRefusalIsDecided(t *testing.T) {
 		statelog.ReasonBrokerRefused:  {},
 		statelog.ReasonOpReused:       {},
 		statelog.ReasonSuperseded:     {},
+		// A NODE GATE'S ALONE, which no push or reconcile writes.
+		statelog.ReasonNameRecord: {},
 	}
 	for _, r := range statelog.Reasons() {
 		d, ok := decided[r]

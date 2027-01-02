@@ -52,8 +52,8 @@
 // which is the seat's, holds nothing after a run but what the run wrote there, that the next
 // run loads that in another box, an MCP server the harness's own command added among it, and
 // that the harness says itself which setting of it it can't read, or which setting, plugin or
-// agent file would stop a run; that a hook which refuses a Codex
-// run its brief is named; that a plugin a run of Claude Code or of Codex installed is there from
+// agent file would stop a run; that a hook which refuses a run of Codex or of Copilot CLI its
+// brief or a note is named; that a plugin a run of Claude Code or of Codex installed is there from
 // the first request of the seat's next run, in another box, by its settings alone, an extension one of
 // Qwen Code installed by its install record or its declaration, and one the
 // run wrote itself by its files, until a person deletes those; that none takes a tool of the run's or ends it, and one that

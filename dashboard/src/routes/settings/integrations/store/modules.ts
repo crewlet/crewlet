@@ -14,11 +14,12 @@ import type {
   ModulesAnswer,
   StoreAnswer,
   StoreModule,
+  StoreModulePage,
 } from "~/contract/modules.ts";
 import type { CompanyDocument } from "~/protocol/types.ts";
 import { moduleConnections } from "~/lib/connectedApps.ts";
 import { agentRoles } from "~/lib/modelUses.ts";
-import { rest } from "~/protocol/rest.ts";
+import { pathSegment, rest } from "~/protocol/rest.ts";
 import { useRest, type RestResult } from "~/lib/useRest.ts";
 import type { SettingChange } from "~/lib/useSettingWrite.ts";
 import { useViewer } from "~/lib/viewer.ts";
@@ -62,6 +63,15 @@ export function useShelf(asked: boolean): RestResult<StoreAnswer> {
   return useRest(
     asked ? "/modules/store" : null,
     async (signal) => (await rest.get("/modules/store", signal)) as StoreAnswer,
+  );
+}
+
+/** What the store has of one module beside its tile, asked for when its page is opened. */
+export function useStoreModule(name: string | null): RestResult<StoreModulePage> {
+  return useRest(
+    name === null ? null : `store-module:${name}`,
+    async (signal) =>
+      (await rest.get(`/modules/store/${pathSegment(name!)}`, signal)) as StoreModulePage,
   );
 }
 

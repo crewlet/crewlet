@@ -632,11 +632,15 @@ func TestEveryStopCauseHasWords(t *testing.T) {
 		if named := strings.Contains(fired[0].Detail, "statelog_applier_stopped"); named != (cause == "") {
 			t.Errorf("a halt over %q says %q", cause, fired[0].Detail)
 		}
-		// NO COMMAND ENDS THREE OF THEM, and their lines say so rather than leave
-		// somebody to try one that costs the log.
-		unrepaired := cause == statelog.StopForged || cause == statelog.StopUnreadable || cause == statelog.StopHole
-		if said := strings.Contains(fired[0].Detail, "no crewlet command ends this stop yet"); said != unrepaired {
+		// NO COMMAND ENDS FOUR OF THEM, and their lines say so and what to keep, rather than leave
+		// somebody to try one that costs the log. NONE NAMES A COMMAND THERE ISN'T.
+		unrepaired := cause == statelog.StopForged || cause == statelog.StopUnreadable || cause == statelog.StopHole ||
+			cause == statelog.StopRowMissing
+		if said := strings.Contains(fired[0].Detail, statelog.KeepAtBadRecord); said != unrepaired {
 			t.Errorf("a halt over %q says %q", cause, fired[0].Detail)
+		}
+		if strings.Contains(fired[0].Detail, "-void") {
+			t.Errorf("a halt over %q names a command that there isn't: %q", cause, fired[0].Detail)
 		}
 	}
 }

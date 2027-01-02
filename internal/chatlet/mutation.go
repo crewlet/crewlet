@@ -967,6 +967,9 @@ type Eviction struct {
 	// Stands is where the evicted node stood as this was written ([statelog.Standings.Gone]).
 	// An older build applies the record without it.
 	Stands *statelog.PeerStands `json:"stands,omitempty"`
+
+	// Past is what the gate was decided without, for whoever reads it: no applier goes by it ([statelog.GatePast]).
+	Past *statelog.GatePast `json:"past,omitempty"`
 }
 
 // Validate refuses an eviction this build will not write.

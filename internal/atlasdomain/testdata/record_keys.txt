@@ -124,6 +124,7 @@ atlasdomain.Claim.value
 atlasdomain.Eviction.evicted_at
 atlasdomain.Eviction.evicted_by
 atlasdomain.Eviction.node_id
+atlasdomain.Eviction.past
 atlasdomain.Eviction.readmitted
 atlasdomain.Eviction.stands
 atlasdomain.Expire.through
@@ -187,6 +188,11 @@ op expire
 op generation
 op purge
 op trimmed
+statelog.BadKind forged
+statelog.BadKind missing
+statelog.BadKind row_missing
+statelog.BadKind unknown_key
+statelog.BadKind unreadable
 statelog.CarriedEviction.at
 statelog.CarriedEviction.by
 statelog.CarriedEviction.lost
@@ -197,6 +203,9 @@ statelog.DecidedGates.back
 statelog.DecidedGates.evicted
 statelog.DecidedGates.since
 statelog.DecidedGates.through
+statelog.GatePast.at
+statelog.GatePast.kind
+statelog.GatePast.named
 statelog.GivenUp.generation
 statelog.GivenUp.node
 statelog.GivenUp.seq

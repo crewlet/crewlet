@@ -20,14 +20,14 @@ import (
 // order, with no clock and no coordination read. Whether the node may be
 // evicted is the engine's node gate's question, asked once before any log is
 // written.
-func (s *Store) EvictNode(ctx context.Context, actor Actor, opID, nodeID string) (statelog.Result, error) {
-	return s.gateNode(ctx, actor, opID, nodeID, false)
+func (s *Store) EvictNode(ctx context.Context, actor Actor, opID, nodeID string, past ...statelog.Position) (statelog.Result, error) {
+	return s.gateNode(ctx, actor, opID, nodeID, false, past)
 }
 
 // ReadmitNode is the INVERSE COMMIT rather than a delete, so an eviction's
 // whole history survives a replay.
-func (s *Store) ReadmitNode(ctx context.Context, actor Actor, opID, nodeID string) (statelog.Result, error) {
-	return s.gateNode(ctx, actor, opID, nodeID, true)
+func (s *Store) ReadmitNode(ctx context.Context, actor Actor, opID, nodeID string, past ...statelog.Position) (statelog.Result, error) {
+	return s.gateNode(ctx, actor, opID, nodeID, true, past)
 }
 
 // gateNode publishes one eviction record, arbitrated on the node's own subject
@@ -35,7 +35,7 @@ func (s *Store) ReadmitNode(ctx context.Context, actor Actor, opID, nodeID strin
 // framework answers a retry from the ledger; this adds whether the record its
 // operation landed is still in force ([statelog.GateStanding]).
 func (s *Store) gateNode(ctx context.Context, actor Actor, opID, nodeID string,
-	readmit bool) (statelog.Result, error) {
+	readmit bool, past []statelog.Position) (statelog.Result, error) {
 
 	switch {
 	case nodeID == "":
@@ -55,7 +55,7 @@ func (s *Store) gateNode(ctx context.Context, actor Actor, opID, nodeID string,
 		Scope:    statelog.ScopeSet{Paths: scope},
 		OpID:     opID,
 		Pattern:  statelog.PatternArbitrated,
-		NodeGate: true,
+		NodeGate: true, Past: past,
 		Standing: func(tx *sql.Tx, held statelog.Position) error {
 			row, found, err := standingIn(ctx, tx, nodeID)
 			if err != nil {
@@ -66,7 +66,7 @@ func (s *Store) gateNode(ctx context.Context, actor Actor, opID, nodeID string,
 		Decide: func(_ *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
 			return recordFor(stamp, subject, OpEviction, scope, opID, actor, Eviction{
 				NodeID: nodeID, EvictedBy: actor.ID,
-				EvictedAt: at, Readmitted: readmit, Stands: stamp.Stands(readmit),
+				EvictedAt: at, Readmitted: readmit, Stands: stamp.Stands(readmit), Past: stamp.Past(),
 			}, at)
 		},
 	})

@@ -324,6 +324,8 @@ func (w *testWaiter) Reached() statelog.Position {
 	return w.at
 }
 
+func (*testWaiter) StandsAt() (statelog.BadRecord, bool) { return statelog.BadRecord{}, false }
+
 func (w *testWaiter) StreamIdentity() error                               { return nil }
 func (w *testWaiter) Truncated() error                                    { return nil }
 func (w *testWaiter) Voided(uint32, uint64, bool) (statelog.Reason, bool) { return "", false }

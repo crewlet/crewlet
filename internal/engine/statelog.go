@@ -111,6 +111,9 @@ type runningLog struct {
 	// evicts is who its log is taken to evict beside whom it does, for [runningLog.evicting] alone.
 	evicts []string
 
+	// evictionsSaid is what was last said of the records that say so.
+	evictionsSaid evictionsSaid
+
 	// progress is what a snapshot cannot see: whether the checkpoint moves,
 	// and how long an undecodable record has been held ([progress] says why
 	// it is not in [statelog.Health]).

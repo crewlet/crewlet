@@ -14,7 +14,9 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/api/modulesapi"
@@ -173,8 +175,8 @@ func TestAPackageNobodyVouchesForSaysSo(t *testing.T) {
 	t.Parallel()
 	unlisted := ""
 	for want, by := range map[string]*string{
-		"It isn't in the store, so nobody says who made it.":                    &unlisted,
-		"The node can't read the store's list now, so nobody says who made it.": nil,
+		"It isn't in the store, so nobody says who made it.":             &unlisted,
+		"The node can't read the store now, so nobody says who made it.": nil,
 	} {
 		var out bytes.Buffer
 		if describe(&out, modulesapi.Offer{Publisher: by}, "tracker"); !strings.Contains(out.String(), want) {
@@ -285,7 +287,7 @@ func TestAStoreIsPublishedOnlyWithItsKey(t *testing.T) {
 		t.Errorf("an empty store: %v", err)
 	}
 	list := filepath.Join(t.TempDir(), "list.json")
-	if err := os.WriteFile(list, []byte(`{"format": 1, "modules": []}`), 0o600); err != nil {
+	if err := os.WriteFile(list, []byte(`{"format": 2, "modules": []}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := store("registry.example.com/acme/store", "-list", list); err == nil || !strings.Contains(err.Error(), storeKeyEnv) {
@@ -299,20 +301,29 @@ func TestAStoreIsPublishedOnlyWithItsKey(t *testing.T) {
 	}
 }
 
-// storeShelf is a registry with packages by their digests, and the list last published to it.
+// storeShelf is a registry with files by their digests, and the list last published to it.
 type storeShelf struct {
-	files map[string][]byte
-	list  []byte
-	login registry.Login
-	asked int
+	mu     sync.Mutex
+	files  map[string][]byte
+	list   []byte
+	listed []string
+	full   error
+	login  registry.Login
+	asked  int
 }
 
 func (s *storeShelf) Fetch(_ context.Context, _ registry.Reference, digest string) ([]byte, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.asked++
 	if file, ok := s.files[digest]; ok {
 		return file, nil
 	}
 	return nil, registry.ErrNotFound
+}
+
+func (s *storeShelf) FetchWithin(ctx context.Context, r registry.Reference, digest string, _ int64) ([]byte, error) {
+	return s.Fetch(ctx, r, digest)
 }
 
 func (s *storeShelf) Find(context.Context, registry.Reference, string) error { return nil }
@@ -327,6 +338,18 @@ func (s *storeShelf) Resolve(context.Context, registry.Reference) (string, error
 func (s *storeShelf) Replace(_ context.Context, _ registry.Reference, list []byte, login registry.Login) error {
 	s.list, s.login, s.files[pack.Digest(list)] = list, login, list
 	return nil
+}
+
+// ReplaceListed refuses what comes after the list, which names it.
+func (s *storeShelf) ReplaceListed(_ context.Context, r registry.Reference, details, logo []byte, _ registry.Login) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.list != nil {
+		return errors.New("the list is out already")
+	}
+	s.files[pack.Digest(details)], s.files[pack.Digest(logo)] = details, logo
+	s.listed = append(s.listed, r.String())
+	return s.full
 }
 
 func (s *storeShelf) Published(context.Context, registry.Reference, registry.Login) (string, error) {
@@ -378,6 +401,16 @@ func TestAListIsMadeAndSignedApart(t *testing.T) {
 	if err := runStore(environ, []string{dir, at, "-list", file, "-all-of", "Acme"}, io.Discard, io.Discard, s); err == nil || s.list != nil {
 		t.Errorf("a list without a version of Acme's: %v", err)
 	}
+	// No list goes out before every file that it names.
+	s.full = errors.New("the registry is full")
+	if err := runStore(environ, []string{dir, at, "-list", file}, io.Discard, io.Discard, s); !errors.Is(err, s.full) || s.list != nil {
+		t.Errorf("without a module's files: %v", err)
+	}
+	s.full, s.listed = nil, nil
+	// A module's files and the list can't have one name.
+	if err := runStore(environ, []string{dir, at + ":tracker", "-list", file}, io.Discard, io.Discard, s); err == nil || !strings.Contains(err.Error(), "a module is named tracker") {
+		t.Errorf("a list where a module's files go: %v", err)
+	}
 	said.Reset()
 	if err := runStore(environ, []string{dir, at, "-list", file}, io.Discard, &said, s); err != nil || !strings.Contains(said.String(), "left out tracker 1.5.0: ") {
 		t.Fatalf("%v, and says %q", err, said.String())
@@ -385,7 +418,10 @@ func TestAListIsMadeAndSignedApart(t *testing.T) {
 	if s.asked != 0 {
 		t.Errorf("signing fetched %d packages", s.asked)
 	}
-	index, err := published(t.Context(), at, []ed25519.PublicKey{public}, s)
+	if want := []string{at + ":tracker"}; !slices.Equal(s.listed, want) {
+		t.Errorf("its files are at %q, want %q", s.listed, want)
+	}
+	index, err := published(t.Context(), at, []ed25519.PublicKey{public}, s, func(line string) { t.Error(line) })
 	if err != nil || len(index.Modules) != 1 || index.Modules[0].Versions[0].Digest != pack.Digest(archive) || s.login != acme {
 		t.Errorf("published %+v as %q: %v", index, s.login.User, err)
 	}

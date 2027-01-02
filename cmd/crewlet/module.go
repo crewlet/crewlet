@@ -20,6 +20,8 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/crewlet/crewlet/internal/api/modulesapi"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/module"
@@ -228,7 +230,7 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 	fmt.Fprintf(w, "%s %s: %s\nFrom %s\n%s\n", m.Title, m.Version, m.Summary, cmp.Or(m.Source, "a file"), m.Digest)
 	switch by := offer.Publisher; {
 	case by == nil:
-		fmt.Fprintln(w, "The node can't read the store's list now, so nobody says who made it.")
+		fmt.Fprintln(w, "The node can't read the store now, so nobody says who made it.")
 	case *by == "":
 		fmt.Fprintln(w, "It isn't in the store, so nobody says who made it.")
 	default:
@@ -756,6 +758,9 @@ If a change to the engine is why, and it is meant to be, land it in this order:
   2. take the refused version off the store's list
   3. merge the engine's change`
 
+// filesAtOnce bounds how many modules' files are published at one time.
+const filesAtOnce = 8
+
 // storeOptions are the flags of the store command.
 type storeOptions struct {
 	dir, address string
@@ -780,12 +785,13 @@ func (o storeOptions) check() error {
 	return nil
 }
 
-// storeRegistry is where a store's packages and its list are.
+// storeRegistry is where a store's packages, its list and the files that it names are.
 type storeRegistry interface {
 	storeindex.Packages
 	storeindex.Registry
 	window
 	Replace(ctx context.Context, r registry.Reference, list []byte, login registry.Login) error
+	ReplaceListed(ctx context.Context, r registry.Reference, details, logo []byte, login registry.Login) error
 }
 
 func moduleStore(environ config.Source, args []string, stdout, stderr io.Writer) error {
@@ -879,7 +885,7 @@ func storeList(ctx context.Context, o storeOptions, folder fs.FS, stderr io.Writ
 		if keysErr != nil {
 			return nil, keysErr
 		}
-		if made.Last, err = published(ctx, o.since, keys, client); err != nil {
+		if made.Last, err = published(ctx, o.since, keys, client, made.Log); err != nil {
 			fmt.Fprintf(stderr, "every version is read, since none can be taken over: %v\n", err)
 		}
 	}
@@ -893,23 +899,26 @@ func storeList(ctx context.Context, o storeOptions, folder fs.FS, stderr io.Writ
 	return index, err
 }
 
-// published is the list at address, where one of keys signed it.
-func published(ctx context.Context, address string, keys []ed25519.PublicKey, client storeRegistry) (*storeindex.Index, error) {
+// published is the store at address, where one of keys signed its list.
+func published(ctx context.Context, address string, keys []ed25519.PublicKey, client storeRegistry, log func(string)) (*storeindex.Index, error) {
 	reader, err := storeindex.NewReader(address, keys, client)
 	if err != nil {
 		return nil, err
 	}
-	listing, err := reader.Read(ctx)
-	return listing.Index, err
+	return reader.Index(ctx, log)
 }
 
-// publishList signs the list and publishes it at address, in place of the one there.
+// publishList signs the list and publishes it at address, in place of the one there, with
+// the files it names beside it: each module's under its own name.
 func publishList(ctx context.Context, environ config.Source, index *storeindex.Index, address string, stdout io.Writer, client storeRegistry) error {
 	r, err := registry.ParseReference(address)
 	if err != nil {
 		return err
 	}
 	r.Version = cmp.Or(r.Version, storeindex.Tag)
+	if slices.ContainsFunc(index.Modules, func(e storeindex.Entry) bool { return e.Name == r.Version }) {
+		return fmt.Errorf("the list can't be published at %s: a module is named %s, and its files go there", r, r.Version)
+	}
 	written, _ := environ.Lookup(storeKeyEnv)
 	if written == "" {
 		return fmt.Errorf("%s is not set; it holds the store's private key, as openssl genpkey -algorithm ed25519 writes it", storeKeyEnv)
@@ -918,13 +927,25 @@ func publishList(ctx context.Context, environ config.Source, index *storeindex.I
 	if err != nil {
 		return fmt.Errorf("%s: %w", storeKeyEnv, err)
 	}
-	file, err := storeindex.Seal(index, key)
+	sealed, err := storeindex.Seal(index, key)
 	if err != nil {
 		return err
 	}
 	user, _ := environ.Lookup(registryUserEnv)
 	token, _ := environ.Lookup(registryTokenEnv)
-	if err := client.Replace(ctx, r, file, registry.Login{User: user, Token: token}); err != nil {
+	login := registry.Login{User: user, Token: token}
+	publishing, all := errgroup.WithContext(ctx)
+	publishing.SetLimit(filesAtOnce)
+	for _, m := range sealed.Files {
+		publishing.Go(func() error {
+			return client.ReplaceListed(all, registry.Reference{Host: r.Host, Repository: r.Repository, Version: m.Name}, m.Details, m.Logo, login)
+		})
+	}
+	// THE LIST LAST, and only after all it names: a node may read it at once.
+	if err := publishing.Wait(); err != nil {
+		return err
+	}
+	if err := client.Replace(ctx, r, sealed.List, login); err != nil {
 		return err
 	}
 	fmt.Fprintf(stdout, "%s lists %d modules\n", r, len(index.Modules))

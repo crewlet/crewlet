@@ -1256,9 +1256,11 @@ func holdForOneBatch(ctx context.Context, t *testing.T, q queue.EventQueue, topi
 	}
 	return func(convs ...string) {
 		t.Helper()
-		for _, conv := range convs {
-			publish(ctx, t, q, topic, newConvEvent(conv, conv))
+		evs := make([]*events.Event, len(convs))
+		for i, conv := range convs {
+			evs[i] = newConvEvent(conv, conv)
 		}
+		publishCounted(ctx, t, q, topic, group, evs...)
 		if err := q.ResumeTopic(ctx, topic, group, attachmentOf(ctx, t, q, topic, group), "queuetest-fill"); err != nil {
 			t.Fatalf("ResumeTopic: %v", err)
 		}
@@ -1281,9 +1283,26 @@ func queueBacklog(ctx context.Context, t *testing.T, q queue.EventQueue, topic, 
 	if _, err := q.EnsureSubscription(ctx, topic, group); err != nil {
 		t.Fatalf("EnsureSubscription(%s, %s): %v", topic, group, err)
 	}
+	publishCounted(ctx, t, q, topic, group, evs...)
+}
+
+// publishCounted publishes evs for (topic, group), which nothing reads meanwhile, and returns once
+// its broker counts them all. What a case wants in ONE drain is published this way: a broker may
+// count a message a moment after its publish returned, and answers a drain's read for the rest with
+// what it counts, so one counted late is the next drain's.
+func publishCounted(ctx context.Context, t *testing.T, q queue.EventQueue, topic, group string, evs ...*events.Event) {
+	t.Helper()
+	before, err := q.Waiting(ctx, topic, group)
+	if err != nil {
+		t.Fatalf("Waiting(%s, %s): %v", topic, group, err)
+	}
 	for _, ev := range evs {
 		publish(ctx, t, q, topic, ev)
 	}
+	awaitState(t, "the broker to count what was published", func() bool {
+		now, err := q.Waiting(ctx, topic, group)
+		return err == nil && now.Total() == before.Total()+len(evs)
+	})
 }
 
 // runContractPolicy exercises the pure policy functions in the contract

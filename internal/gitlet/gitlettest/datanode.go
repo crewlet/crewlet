@@ -637,7 +637,7 @@ func (d *DataNode) Readmit(t testing.TB, node string) statelog.Position {
 // gesture publishes an operator's eviction or readmission of node as operator
 // `ops`.
 func (d *DataNode) gesture(t testing.TB, node string,
-	op func(*gitlet.Store, context.Context, gitlet.Actor, string, string) (statelog.Result, error),
+	op func(*gitlet.Store, context.Context, gitlet.Actor, string, string, ...statelog.Position) (statelog.Result, error),
 	name string) statelog.Position {
 
 	t.Helper()

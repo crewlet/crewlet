@@ -836,9 +836,8 @@ test("a search of the catalogue finds its servers and the store's integrations",
     category,
     publisher: "crewlet",
     logo: "",
-    readme: "",
-    licence: "",
-    newest: { asks: { products: products.map((p) => ({ name: p, title: p, summary: "" })) } },
+    products: products.map((p) => ({ name: p, title: p, summary: "" })),
+    newest: null,
   });
   vi.stubGlobal(
     "fetch",

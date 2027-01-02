@@ -121,6 +121,10 @@ type Result struct {
 	// rows ([Publisher.gateRebuilt]): it stands there already, and this node applies it once
 	// somebody re-anchors the log, never by catching up.
 	AfterReanchor bool
+
+	// StandsAt is the record this node stands at for good where a `pending` node gate lies above it: on the log, and never
+	// applied here by catching up ([BadRecord.PendingAt]). Nil beside any other outcome.
+	StandsAt *BadRecord
 }
 
 // Wrote reports whether this result speaks for a record a caller has to
@@ -360,6 +364,11 @@ const (
 	// reads it, and another node can make the write meanwhile. Same word as the read refusal.
 	ReasonStoreUnreadable Reason = "store_unreadable"
 
+	// ReasonNameRecord — a node gate would be decided past a record that somebody has to name first ([Request.Past]): one that
+	// says who is evicted and can't be read here, or the one this node stands at where the evicted node may hold what gets
+	// past it. Nothing was written; [Unavailable.Name] is what to name.
+	ReasonNameRecord Reason = "name_record"
+
 	// ReasonSuperseded — this operation's record landed, and a later record
 	// on the same object has undone or replaced it since, so a retry of the
 	// operation is not a new write of it and cannot be answered as though
@@ -388,7 +397,7 @@ func Reasons() []Reason {
 		ReasonBelowFloor, ReasonFloorUnknown, ReasonUsageUnknown, ReasonDeleted,
 		ReasonAbandoned, ReasonOvertaken, ReasonLogFull, ReasonRecordTooLarge,
 		ReasonBrokerRefused, ReasonSkew, ReasonOpReused, ReasonLogTruncated,
-		ReasonWrongStream, ReasonSuperseded, ReasonRowLost, ReasonStoreUnreadable,
+		ReasonWrongStream, ReasonSuperseded, ReasonRowLost, ReasonStoreUnreadable, ReasonNameRecord,
 	}
 }
 
@@ -540,6 +549,9 @@ type Unavailable struct {
 	Detail   string
 	Position Position
 	OpID     string
+
+	// Name is each record a [ReasonNameRecord] asks somebody to name.
+	Name []Position
 
 	// RetryAfter is how long to wait before bringing the same operation
 	// back, set only where waiting clears a refusal its reason alone says it

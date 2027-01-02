@@ -48,7 +48,7 @@ func (s *stateLog) observeGap(ctx context.Context, running *runningLog, stance s
 	stats jetstream.LogStats, rows []coord.NodePositions) (bool, error) {
 
 	at := stance.At
-	gap := logGap{}
+	gap, by := logGap{}, []string(nil)
 	if running.spec.Replay == statelog.ReplayStrict && at.Seq < stats.LastSeq &&
 		at.Seq+1 >= stats.FirstSeq && running.progress.stood(at.Seq) &&
 		sameStream(stance.KeyedTo, stats.CreatedAt) && !running.runner.Diverged() {
@@ -59,8 +59,11 @@ func (s *stateLog) observeGap(ctx context.Context, running *runningLog, stance s
 		}
 		if through > 0 {
 			gap = logGap{from: at.Seq + 1, through: through}
-			if gap.peer, err = s.appliedThrough(ctx, running, stance, gap.through, rows); err != nil {
+			if by, err = s.appliedThrough(ctx, running, stance, gap.through, rows); err != nil {
 				return running.gapNow().through > at.Seq, err
+			}
+			if len(by) > 0 {
+				gap.peer = by[0]
 			}
 		}
 	}
@@ -68,6 +71,7 @@ func (s *stateLog) observeGap(ctx context.Context, running *runningLog, stance s
 		running.gap = gap
 		sayGap(ctx, running, gap)
 	}
+	running.runner.ObserveGap(statelog.LogGap{From: gap.from, Through: gap.through, By: by})
 	if gap.peer == "" {
 		running.brought.Store(nil)
 		return false, nil
@@ -198,11 +202,11 @@ func (s *stateLog) onlyInRows(ctx context.Context, domain statelog.Domain, l *je
 	return s.lostInside(ctx, domain, l, at, rows.cp.KeyedTo, stats, artefact.Seq)
 }
 
-// appliedThrough is a peer whose rows applied running's log through seq, "" for none: on
-// this node's stream and generation, since a sequence of another names another record, and
-// not evicted, since an evicted node donates nothing.
+// appliedThrough is the peers whose rows applied running's log through seq: on this node's
+// stream and generation, since a sequence of another names another record, and not evicted,
+// since an evicted node donates nothing.
 func (s *stateLog) appliedThrough(ctx context.Context, running *runningLog, stance statelog.Stance,
-	seq uint64, rows []coord.NodePositions) (string, error) {
+	seq uint64, rows []coord.NodePositions) ([]string, error) {
 
 	var peers []string
 	for _, row := range rows {
@@ -216,14 +220,9 @@ func (s *stateLog) appliedThrough(ctx context.Context, running *runningLog, stan
 	slices.Sort(peers)
 	evicted, err := s.evictedOn(ctx, running.domain, running.spec, running.standing(), peers)
 	if err != nil {
-		return "", fmt.Errorf("engine: read which nodes are evicted from %s: %w", running.domain.Name(), err)
+		return nil, fmt.Errorf("engine: read which nodes are evicted from %s: %w", running.domain.Name(), err)
 	}
-	for _, peer := range peers {
-		if !evicted[peer] {
-			return peer, nil
-		}
-	}
-	return "", nil
+	return slices.DeleteFunc(peers, func(peer string) bool { return evicted[peer] }), nil
 }
 
 // sayGap says a gap as it is found, or as a peer that applied it appears or goes. One that
@@ -234,7 +233,7 @@ func sayGap(ctx context.Context, running *runningLog, gap logGap) {
 	}
 	const leader = ". The log's leader answers for it: a follower of the broker's may still hold them"
 	detail := "no node's row says it applied these records, so no snapshot brings them, and this " +
-		"node's rows for this log stand here; a peer that comes back having applied them ends it"
+		"node's rows for this log stand here; a peer that comes back having applied them ends it. " + statelog.KeepAtBadRecord
 	if gap.peer != "" {
 		detail = "the peer applied these records before the log lost them, so this node adopts a " +
 			"snapshot that holds them; a peer whose newest one is older takes another"

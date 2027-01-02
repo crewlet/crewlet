@@ -92,6 +92,9 @@ type GateDomainAnswer struct {
 	// no gesture clears.
 	Actions []statelog.GateAction `json:"actions,omitempty"`
 	Hint    string                `json:"hint,omitempty"`
+
+	// Past is, beside [statelog.GateNameRecord], each record to name: sent back as `past`, once each, with the gesture's op_id.
+	Past []string `json:"past,omitempty"`
 }
 
 // givesUp is [GateAnswer.GivesUp] of result.
@@ -130,6 +133,9 @@ func RenderGate(evict bool, result engine.GateResult) GateAnswer {
 			var refused *statelog.Unavailable
 			if errors.As(d.Err, &refused) {
 				entry.Reason = refused.Reason
+				for _, at := range refused.Name {
+					entry.Past = append(entry.Past, at.String())
+				}
 			}
 		} else {
 			// THE THREE-VALUED OUTCOME, whole. A gate the caller believes

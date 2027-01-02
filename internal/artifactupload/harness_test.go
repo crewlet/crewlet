@@ -867,6 +867,8 @@ func (w *waiter) Committed() statelog.Position {
 // in one step, so it reaches nothing its commit has not.
 func (w *waiter) Reached() statelog.Position { return w.Committed() }
 
+func (*waiter) StandsAt() (statelog.BadRecord, bool) { return statelog.BadRecord{}, false }
+
 func (w *waiter) StreamIdentity() error                               { return nil }
 func (w *waiter) Truncated() error                                    { return nil }
 func (w *waiter) Voided(uint32, uint64, bool) (statelog.Reason, bool) { return "", false }
