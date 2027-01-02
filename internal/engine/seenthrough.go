@@ -145,7 +145,8 @@ func byPosition(ev *events.Event) bool {
 // obliges reports whether ev asks the seat for anything a completed turn in
 // its conversation did not, as its source routed it: addressed to it, owed on
 // a chat surface, or a question put to the room. A Worklet state notice
-// ([worklet.StateNotice]) asks only for its item, and a meet's message what
+// ([worklet.StateNotice]) asks only for its item, as the end of a task the seat
+// held does, whatever else it is to the task, and a meet's message what
 // a colleague asked: Crewlet's own word asks nothing, as [ReplyFor] reads it.
 func obliges(ev *events.Event) bool {
 	if msg, ok := events.DataAs[*types.MeetMessage](ev); ok && msg != nil {
@@ -159,7 +160,7 @@ func obliges(ev *events.Event) bool {
 		return true
 	}
 	_, state := worklet.StateNotice(n)
-	return n.Addressed && !state
+	return n.Addressed && !state && worklet.SeatEndOf(n) == ""
 }
 
 // skippedRecord is the record of a trigger not run, with the disposition the

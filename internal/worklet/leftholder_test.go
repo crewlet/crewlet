@@ -19,9 +19,8 @@ const (
 // WHOEVER HELD A TASK LEFT WITH NOBODY IS WOKEN AS IF THEY HAD NEVER HELD IT. The
 // notice that they lost it names them first, so it has to carry the turn that their
 // other role on the task starts: its reporter's, a collaborator's, or the lead's, who
-// is to find it an owner, whoever else on it has left the company since. And the turn
-// is asked for what that role does, not told to stay out. Written through the writer;
-// the notice rows, the parser and [worklet.Route] must agree.
+// is to find it an owner. And the turn is asked for what that role does. The notice
+// rows, the parser and [worklet.Route] must agree.
 //
 // Mutation: never set [worklet.Snapshot.PrevAssigneeKeepsRoles], and the first three
 // wake nobody or the wrong seat; set it for everybody, and older nodes wait at every
