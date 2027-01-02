@@ -1052,7 +1052,7 @@ func (s *suite) runCore(t *testing.T) {
 	// The two points get different rules, and the asymmetry is deliberate;
 	// see queue.EventQueue's Start and Stop.
 
-	// BEFORE START a backend picks its answer and applies it to all twenty-five.
+	// BEFORE START a backend picks its answer and applies it to every verb.
 	t.Run("an_unstarted_queue_answers_the_same_way_for_every_verb", func(t *testing.T) {
 		t.Parallel()
 		q := s.newQueue(t)
@@ -1079,7 +1079,7 @@ func (s *suite) runCore(t *testing.T) {
 	// seat is silently deaf while reporting itself running: the incident
 	// Stop's own doc exists to prevent. A restart-only case would be gated
 	// per backend and could run nowhere; this one is ungated and requires
-	// all twenty-five verbs to refuse with queue.ErrNotLive: a hold that
+	// every verb to refuse with queue.ErrNotLive: a hold that
 	// cannot be TAKEN cannot survive anything.
 	t.Run("a_stopped_queue_refuses_every_verb", func(t *testing.T) {
 		t.Parallel()

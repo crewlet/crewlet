@@ -1382,9 +1382,9 @@ type EventQueue interface {
 	// Start connects the backend and begins consuming. WHETHER A BACKEND
 	// REQUIRES IT IS ITS OWN ANSWER (JetStream's Open connects, so Start is a
 	// no-op; the twin's Start makes it live), but it may NOT answer DIFFERENTLY
-	// PER VERB: before Start, all twenty-five publish, subscription, attachment,
+	// PER VERB: before Start, all publish, subscription, attachment,
 	// ephemeral and dead-letter verbs either all refuse or none require it
-	// (Capabilities.RequiresStart; queuetest sends all twenty-five). A twin that
+	// (Capabilities.RequiresStart; queuetest sends every one). A twin that
 	// refused Publish but let PauseTopic take a hold left it to survive into
 	// the next life, silently deaf. AFTER Stop it is no capability (see Stop).
 	// The DRAIN protocol (PauseDelivery, WaitForHandlers, InFlightCount) is
@@ -1452,9 +1452,8 @@ type EventQueue interface {
 
 	// TakesNew reports whether this client's attachment of the pair takes new mail beside what it
 	// holds aside: false past [MaxAside] of it, until one has gone, whatever room its handler
-	// has. What it is told of a hold (PauseTopic) is not asked here. It touches no broker, so it
-	// never answers ErrUnavailable; an error where this client has no such attachment, since
-	// what would read the mail is then not its to say.
+	// has. A hold (PauseTopic) is no part of the answer, and a client with no such attachment
+	// holds nothing aside. It touches no broker, so it never answers ErrUnavailable.
 	TakesNew(ctx context.Context, topic, group string) (bool, error)
 
 	// WaitForHandlers waits for in-flight handlers, returning how many

@@ -545,23 +545,12 @@ func (s *suite) runAside(t *testing.T) {
 	t.Run("a_client_says_whether_its_mailbox_takes_new_mail", func(t *testing.T) {
 		t.Parallel()
 		// What a seat's router goes by where a slot is free: mail left to a mailbox
-		// that takes none is read by nobody. A hold is no answer to it, and a client
-		// that is not attached has none.
+		// that takes none is read by nobody. A hold is no part of it, and a client
+		// that is not attached holds nothing aside.
 		//
-		// Mutations: answer yes past the bound, or no at it; answer for a mailbox this
-		// client is not on.
+		// Mutations: answer yes past the bound, or no at it, or under a hold.
 		topic := topics.AgentInbox(uuid.New())
 		q := s.start(ctx, t)
-		if takes, err := q.TakesNew(ctx, topic, "g"); err == nil {
-			t.Errorf("TakesNew of a mailbox this client is not on = %t, want an error", takes)
-		}
-		j := newAsideJournal()
-		subscribeBatch(ctx, t, q, topic, "g", j.handler(func(_ context.Context, evs []*events.Event, before int) string {
-			if before > 0 {
-				return ""
-			}
-			return labelOf(evs[0])
-		}), nil)
 		says := func(want bool, when string) {
 			t.Helper()
 			takes, err := q.TakesNew(ctx, topic, "g")
@@ -572,6 +561,14 @@ func (s *suite) runAside(t *testing.T) {
 				t.Errorf("TakesNew %s = %t, want %t", when, takes, want)
 			}
 		}
+		says(true, "before the client is attached")
+		j := newAsideJournal()
+		subscribeBatch(ctx, t, q, topic, "g", j.handler(func(_ context.Context, evs []*events.Event, before int) string {
+			if before > 0 {
+				return ""
+			}
+			return labelOf(evs[0])
+		}), nil)
 		says(true, "with nothing aside")
 		for i := range queue.MaxAside {
 			publish(ctx, t, q, topic, newConvEvent("e"+strconv.Itoa(i), strconv.Itoa(i)))

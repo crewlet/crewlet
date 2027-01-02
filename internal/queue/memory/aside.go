@@ -155,10 +155,11 @@ func (q *Queue) TakesNew(_ context.Context, topic, group string) (bool, error) {
 		return false, ErrNotStarted
 	}
 	sub, ok := q.broker.subs[subKey{topic, group}]
-	if !ok || len(sub.membersOf(q)) == 0 {
-		return false, queue.NotAttached(topic, group)
+	if !ok {
+		return true, nil
 	}
-	return slices.ContainsFunc(sub.membersOf(q), func(m *consumer) bool { return !sub.asideFullLocked(m) }), nil
+	attached := sub.membersOf(q)
+	return len(attached) == 0 || slices.ContainsFunc(attached, func(m *consumer) bool { return !sub.asideFullLocked(m) }), nil
 }
 
 // Readmit puts every delivery this client's consumers of the pair hold aside

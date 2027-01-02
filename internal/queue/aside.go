@@ -3,7 +3,6 @@ package queue
 import (
 	"cmp"
 	"context"
-	"fmt"
 	"log/slog"
 	"maps"
 	"slices"
@@ -31,12 +30,6 @@ const MaxAside = 64
 // [EventQueue.Readmit] of key hands it back.
 func Aside(key, reason string) Result {
 	return Result{Outcome: OutcomeAside, Key: key, Reason: reason}
-}
-
-// NotAttached is a backend's error for a question only the client's own attachment of the
-// pair could answer ([EventQueue.TakesNew]), where it has none.
-func NotAttached(topic, group string) error {
-	return fmt.Errorf("queue: this client has no attachment of %s for %s", topic, group)
 }
 
 type asideRoomKey struct{}

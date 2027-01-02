@@ -216,10 +216,8 @@ func (q *Queue) TakesNew(_ context.Context, topic, group string) (bool, error) {
 		return false, ErrClosed
 	}
 	attached := q.lookup(topic, group)
-	if len(attached) == 0 {
-		return false, queue.NotAttached(topic, group)
-	}
-	return slices.ContainsFunc(attached, func(a *attachment) bool { return !a.asideFull(0) }), nil
+	return len(attached) == 0 ||
+		slices.ContainsFunc(attached, func(a *attachment) bool { return !a.asideFull(0) }), nil
 }
 
 // keeps is every delivery a keeps for a later drain, oldest first.
