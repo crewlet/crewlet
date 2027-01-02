@@ -75,6 +75,16 @@ func TestACopyIsWholeAfterAStartByWhatItShowsSince(t *testing.T) {
 		"it comes back from a crash and stays as it went": {words: []word{lacks, stayed, bLater(lacks, 5*minute), crashed(back(5*minute, log("c", 1000, 1, 1000))),
 			crashed(back(5*minute+staysFor, log("c", 1000, 1, 1000)))}},
 
+		// To hold as much again says nothing of a copy that no look had found whole.
+		"one that was never compared comes back as it went": {words: []word{lacks, bLater(stayed, 0), bLater(lacks, 5*minute), back(5*minute, log("c", 1000, 1, 1000))},
+			want: want(b, c, nil, nil)},
+		"a mailbox's that was never compared does": {box: true, words: []word{lacks, bLater(stayed, 0), bLater(lacks, 5*minute), back(5*minute, log("c", 1000, 1, 1000)),
+			back(5*minute+staysFor, log("c", 1000, 1, 1000))}, want: want(nil, both, nil, nil)},
+		"one that was never compared is down again, and so is one that was whole": {words: []word{whole, bLater(left, 0), crashed(word{2 * minute, "b", "B2", false, log("b", 1000, 1, 1000)}),
+			back(2*minute, log("c", 900, 1, 900)), crashed(word{2*minute + staysFor, "b", "B2", false, log("b", 1000, 1, 1000)}),
+			crashed(word{2*minute + 2*staysFor, "b", "B2", false, log("b", 1000, 1, 1000)}), {12 * minute, "", "", false, streamCopy{}}},
+			want: want(nil, both, b, nil)},
+
 		// Where nobody's is short, letters are read and nobody asks where they went.
 		"nobody's is short, and each restarts": {box: true, words: []word{whole, stayed, back(minute, log("c", 800, 201, 1000)),
 			{2 * minute, "b", "B2", false, log("b", 700, 301, 1000)}, back(3*minute, log("c", 600, 401, 1000))}},
@@ -116,6 +126,119 @@ func TestACopyIsWholeAfterAStartByWhatItShowsSince(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A COPY THAT NO LOOK JUDGED MAY HAVE BEEN CUT DOWN BY ITS MEMBER'S START AS ANY OTHER, and while mail comes looks judge none for minutes. So
+// it doesn't vouch for the short one that it was cut down to, which is like it at every look: this member's own, that stands still, goes on as
+// the last that may be whole. But where nobody was in doubt a restart costs no such copy anything, and has nobody asked any closer.
+//
+// Mutations: put only copies in doubt that were found whole, of the member that started, or of those that did since a crashed one was last
+// heard; or put them in doubt after any start.
+func TestACopyNobodyJudgedVouchesForNoneItMayHaveBeenCutTo(t *testing.T) {
+	t.Parallel()
+	box := func(member string, msgs, first, last uint64) streamCopy {
+		return with(held(member, msgs, first, last), func(c *streamCopy) { c.dropsOnAcks = true })
+	}
+	type step struct {
+		after     time.Duration
+		mine      streamCopy
+		server    string
+		crashed   bool
+		theirs    streamCopy
+		cut, asks bool // Whether the copy is in doubt then, and whether anything is asked closer.
+	}
+	const second = time.Second
+	mine, still := box("a", 20, 1, 20), stopped(box("a", 40, 1, 40))
+	first := []step{ // While mail comes, as this member has just started.
+		{second, box("a", 15, 1, 15), "B1", false, box("b", 12, 1, 12), false, false},
+		{second, box("a", 15, 1, 15), "C1", false, box("c", 13, 1, 13), false, false},
+	}
+	short, like := box("b", 26, 17, 42), box("c", 26, 17, 42)
+	for name, tc := range map[string]struct {
+		steps []step
+		last  bool
+	}{
+		"the short one comes back first": {last: true, steps: []step{
+			{5 * second, mine, "B2", true, box("b", 4, 17, 20), true, true},
+			{5 * second, mine, "B2", true, box("b", 4, 17, 20), true, true},
+			{5 * second, still, "B2", true, short, true, true},
+			{second, still, "C2", false, like, true, true},
+		}},
+		"it comes back second": {last: true, steps: []step{
+			{5 * second, box("a", 18, 1, 18), "C2", false, box("c", 15, 1, 15), false, false},
+			{5 * second, mine, "B2", true, box("b", 4, 17, 20), true, true},
+			{5 * second, still, "B2", true, short, true, true},
+			{second, still, "C2", false, like, true, true},
+		}},
+		"both restart, and nobody crashed": {steps: []step{
+			{5 * second, box("a", 30, 1, 30), "B2", false, box("b", 27, 1, 27), false, false},
+			{5 * second, box("a", 33, 1, 33), "C2", false, box("c", 30, 1, 30), false, false},
+			{time.Minute, box("a", 40, 1, 40), "B3", false, box("b", 37, 1, 37), false, false},
+		}},
+	} {
+		r, now := startedRecord("a"), noon
+		w := &Watch{record: r, closer: make(chan struct{}, 1)}
+		look := func(s step) {
+			now = now.Add(s.after)
+			member, own := s.theirs.member, copies(s.mine, false)
+			r.runs[member], r.before = run{crashed: s.crashed, began: now}, own
+			r.hears(member, s.server, copies(s.theirs, false), now)
+			r.look(own, copies(s.theirs, false), now)
+			if r.looksAt(member, now) || r.proving(member, now) {
+				r.closerAsked[member] = question{at: now, own: own}
+				behind := func(c streamCopy) map[string]streamCopy {
+					return copies(with(c, func(c *streamCopy) { c.place = place{1, c.last} }), false)
+				}
+				w.answeredCloser(member, behind(s.mine), behind(s.theirs), now)
+			}
+		}
+		for _, s := range append(first, tc.steps...) {
+			look(s)
+			if r.told(pair{"S", s.theirs.member}) == copyWhole {
+				t.Fatalf("%s: %s's copy was found whole, and it is to be one that no look could judge", name, s.theirs.member)
+			}
+			if _, cut := r.cut[pair{"S", s.theirs.member}]; cut != s.cut {
+				t.Errorf("%s: after the answer of %s's server %s its copy is in doubt: %t, want %t", name, s.theirs.member, s.server, cut, s.cut)
+			}
+			if asks := r.looking(now) || r.proving(idOf("b"), now) || r.proving(idOf("c"), now); asks != s.asks {
+				t.Errorf("%s: after the answer of %s's server %s anything is asked closer: %t, want %t", name, s.theirs.member, s.server, asks, s.asks)
+			}
+		}
+		if !tc.last {
+			continue
+		}
+		for range 2 * int(time.Minute/relookEvery) {
+			for _, s := range []step{{relookEvery / 2, still, "C2", false, like, true, true}, {relookEvery / 2, still, "B2", true, short, true, true}} {
+				look(s)
+				if got := r.lastOnes(copies(still, false), false, now); len(got) != 1 {
+					t.Fatalf("%s: two copies that lack the same are alike, and this member says %+v of its own, want it among the last", name, got)
+				}
+			}
+		}
+	}
+}
+
+// So it is where a copy's member was only heard, by somebody's asking, and no look has held any copy of the stream against another yet: the
+// doubt outlasts the looks that follow. One heard for the first time is in none.
+//
+// Mutation: forget it with the next look, as a doubt about a stream that none was ever judged of; or doubt whoever is heard first.
+func TestTheDoubtAboutACopyThatWasOnlyHeardLasts(t *testing.T) {
+	t.Parallel()
+	r, c := startedRecord("a"), pair{"S", idOf("c")}
+	own := copies(with(held("a", 20, 1, 20), func(c *streamCopy) { c.dropsOnAcks = true }), false)
+	r.look(own, nil, noon)
+	for i, is := range []struct {
+		member, server string
+		crashed, doubt bool
+	}{{"c", "C1", false, false}, {"b", "B1", false, false}, {"b", "B2", true, false}, {"c", "C2", false, true}} {
+		now := noon.Add(time.Duration(i+1) * time.Second)
+		r.runs[idOf(is.member)] = run{crashed: is.crashed, began: now}
+		r.hears(idOf(is.member), is.server, copies(with(held(is.member, 20, 1, 20), func(c *streamCopy) { c.dropsOnAcks = true }), false), now)
+		r.look(own, nil, now)
+		if _, cut := r.cut[c]; cut != is.doubt {
+			t.Errorf("once %s's server %s answered c's copy is in doubt: %t, want %t", is.member, is.server, cut, is.doubt)
+		}
 	}
 }
 

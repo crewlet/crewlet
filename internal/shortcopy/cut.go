@@ -6,11 +6,12 @@ import (
 	"time"
 )
 
-// cut is a copy that counted as whole until its member's server started anew, which may have cut it down
-// ([record.doubts]).
+// cut is a copy that may have been cut down since its member's server started anew ([record.doubts]), one that no look had
+// judged until then among them.
 type cut struct {
-	// held is what it held as that member was last heard before, of no group where nobody saw that. told is whether it was
-	// looked at since, caught up, and showed fewer: no wait tells more then.
+	// held is what it held as that member was last heard before, of no group where nobody saw that, or where it didn't count as
+	// whole then: to hold as much again says nothing of that one. told is whether no wait tells more: it was looked at since, caught
+	// up, and showed fewer, or never was whole to begin with.
 	held streamCopy
 	told bool
 	// once is that it was found whole at one look alone, as any copy is first, and so was whichever may have cut it down since.
@@ -21,10 +22,24 @@ type cut struct {
 
 // puts has the copy p names in doubt, which held as much when it was last heard before that. What it met until then is void.
 func (r *record) puts(p pair, held streamCopy) {
-	if is, doubt := r.cut[p]; r.told(p) == copyWhole && (!doubt || is.once) {
-		r.cut[p] = cut{held: held}
-	}
+	r.marks(p, cut{held: held})
 	r.disproves(p)
+}
+
+// marks notes is of the copy p names, unless that is known to be short or a worse doubt stands. ONE THAT NO LOOK JUDGED YET IS MARKED TOO, as
+// any may be under mail: else it would vouch for the short one that cut it down, being like that.
+func (r *record) marks(p pair, is cut) {
+	told := r.told(p)
+	if was, doubt := r.cut[p]; doubt && !was.once || told == copyLacking || told == copyStopped {
+		return
+	}
+	if told != copyWhole {
+		is = cut{told: true}
+	}
+	if r.full[p.stream] == nil {
+		r.full[p.stream] = map[peerID]fullness{}
+	}
+	r.cut[p] = is
 }
 
 // startedAnew forgets what was seen of member's copies before its server started, where that was after
@@ -44,8 +59,8 @@ func (r *record) startedAnew(member peerID) {
 	r.doubts(member, r.runs[member].unproven)
 }
 
-// doubts takes member's whole copies for ones that may have been cut down while it wasn't heard: by a crash, or by the leader
-// it came back to. WHOLE IS A WORD ON ONE COPY, AND A CLEAN START CAN CUT THAT DOWN TOO: what was written without it the member
+// doubts takes member's copies, unless they are known to be short, for ones that may have been cut down while it wasn't heard: by a crash,
+// or by the leader it came back to. WHOLE IS A WORD ON ONE COPY, AND A CLEAN START CAN CUT THAT DOWN TOO: what was written without it the member
 // takes on from whoever leads by then, and with that the gaps of a short leader's. So for [record.lastWhole] it counts as
 // whole again by a look since. NOT WHERE EVERY OTHER COPY COUNTS AS WHOLE: then there is none to be cut down to. That they do
 // is by an earlier look as well, and where one of those was wrong, so is this.
@@ -53,7 +68,7 @@ func (r *record) startedAnew(member peerID) {
 // It may have come back short itself. So whatever started after it was last heard may have been cut down to that.
 func (r *record) doubts(member peerID, unproven func(stream string) bool) {
 	said, heard := r.said[member]
-	for stream, copies := range r.full {
+	for stream, members := range r.sharedWith(member) {
 		p, crashed := pair{stream, member}, unproven(stream)
 		clean := heard && !crashed
 		if clean && r.noneShort(stream, member, r.clear) {
@@ -64,26 +79,35 @@ func (r *record) doubts(member peerID, unproven func(stream string) bool) {
 		if l != nil {
 			l.startsInDoubt(member, crashed, seem)
 		}
-		if copies[member] != copyWhole {
+		if told := r.told(p); told == copyLacking || told == copyStopped || told != copyWhole && !heard {
 			continue
 		}
-		if is, doubt := r.cut[p]; !doubt || is.once {
-			r.cut[p] = cut{held: said.copies[stream], once: seem}
+		r.marks(p, cut{held: said.copies[stream], once: seem})
+		if crashed && r.told(p) == copyWhole {
+			r.full[stream][member] = copyUnseen
 		}
-		if crashed {
-			copies[member] = copyUnseen
-		}
-		for other := range copies {
+		for _, other := range members {
 			if o := (pair{stream, other}); heard && !seem && other != member && r.said[other].came.After(said.at) {
 				if l != nil {
 					l.startsInDoubt(other, false, false)
 				}
-				if r.told(o) == copyWhole {
-					r.puts(o, r.said[other].before[stream])
-				}
+				r.puts(o, r.said[other].before[stream])
 			}
 		}
 	}
+}
+
+// sharedWith is who has a copy of each stream that member has one of, as far as this member knows.
+func (r *record) sharedWith(member peerID) map[string][]peerID {
+	out := map[string][]peerID{}
+	for stream, copies := range r.full {
+		out[stream] = slices.Collect(maps.Keys(copies))
+	}
+	for stream, members := range r.groups {
+		out[stream] = append(out[stream], members...)
+	}
+	maps.DeleteFunc(out, func(_ string, members []peerID) bool { return !slices.Contains(members, member) })
+	return out
 }
 
 // countsWhole is whether the copy p names was found whole, and no start since may have cut it down.
