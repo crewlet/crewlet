@@ -635,7 +635,11 @@ export function GateOutcome({ result, evict }: { result: RetentionGateResult; ev
             {!holds(d) &&
               (d.actions ?? []).map((a) => (
                 <span key={a} className="t-caption">
-                  {actionWords(a, { stream: d.stream, opId: result.op_id })}
+                  {actionWords(a, {
+                    stream: d.stream,
+                    opId: result.op_id,
+                    past: `crewlet retention ${result.evicted ? "evict" : "readmit"} ${result.node} -confirm ${result.node} -op-id ${result.op_id}${(d.past ?? []).map((at) => ` -past ${at}`).join("")}`,
+                  })}
                 </span>
               ))}
           </li>
@@ -702,9 +706,10 @@ function actionWords(
   {
     stream,
     opId,
+    past = "",
     refused = false,
     code = "",
-  }: { stream: string; opId?: string; refused?: boolean; code?: string },
+  }: { stream: string; opId?: string; past?: string; refused?: boolean; code?: string },
 ): string {
   switch (action) {
     case "retry_same_op":
@@ -727,6 +732,8 @@ function actionWords(
       return `Run \`crewlet retention reanchor -stream ${stream}\`, then finish this.`;
     case "more_room":
       return `Give ${stream} more room with \`crewlet fleet set\`, then finish this.`;
+    case "name_record":
+      return `To go past it, run \`${past}\`.`;
     case "restore":
       return "Restore the store and the stream from one backup.";
     case "wait":
