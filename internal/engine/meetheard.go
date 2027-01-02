@@ -119,7 +119,7 @@ func (e *Engine) mailCarriesOn(ctx context.Context, handle string, listed []sand
 	conversation string, evs []*events.Event, work map[string]runWork) (sandbox.PendingRun, bool, error) {
 
 	e.carriedMail.prune(handle, listed)
-	if !slices.ContainsFunc(listed, waitsInMeet) {
+	if !slices.ContainsFunc(listed, e.keepsMeetMail) {
 		return sandbox.PendingRun{}, false, nil
 	}
 	// OVER THE WHOLE LISTING, so mail about another run's work is not read as a lead's
@@ -146,7 +146,7 @@ func (e *Engine) mailCarriesOn(ctx context.Context, handle string, listed []sand
 		}
 	}
 	for _, run := range listed {
-		if !waitsInMeet(run) {
+		if !e.keepsMeetMail(run) {
 			continue
 		}
 		mine := conversation != "" && run.ConversationKey == conversation
@@ -215,9 +215,23 @@ func (e *Engine) wentOn(ctx context.Context, run sandbox.PendingRun) (bool, erro
 		return false, fmt.Errorf("engine: reading whether run %s went on: %w", run.TurnID, err)
 	}
 	return found && (slices.Contains(sandbox.Holding, now.Status) ||
-		waitsInMeet(now) && (now.MeetWait.Over() || now.LaunchID != run.LaunchID)), nil
+		e.keepsMeetMail(now) && (now.MeetWait.Over() || now.LaunchID != run.LaunchID)), nil
 }
 
 // waitsInMeet reports whether run waits in a meet, parked there or its job ended and being
-// collected to park, carried on already or not.
-func waitsInMeet(run sandbox.PendingRun) bool { return run.MeetWait != nil && run.EndedToWait() }
+// collected to park, carried on already or not. One whose end is decided waits for nothing there.
+func waitsInMeet(run sandbox.PendingRun) bool {
+	return run.MeetWait != nil && run.Ending == nil && run.EndedToWait()
+}
+
+// keepsMeetMail reports whether mail for run waits for it as it waits in a meet: until the end of
+// one carried on already waits for nothing but its session ([sandbox.Coordinator.OnlySaves]), too,
+// though it reads nothing more. What waits for it is handed back then, or as the run leaves, and
+// mail that came after would go first.
+func (e *Engine) keepsMeetMail(run sandbox.PendingRun) bool {
+	if run.Ending == nil || !run.MeetWait.Over() || !run.EndedToWait() {
+		return waitsInMeet(run)
+	}
+	rt := e.sandbox.Load()
+	return rt == nil || !rt.coordinator.OnlySaves(run.TurnID)
+}

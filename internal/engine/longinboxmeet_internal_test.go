@@ -291,6 +291,27 @@ func TestAnInboxPassedAtTheSeatsCapIsReadAgainOnceItHasRoom(t *testing.T) {
 	}
 }
 
+// AN INBOX IS NOT READ ON FOR A RUN WHOSE END IS DECIDED, which nothing in a meet carries on any more: its
+// record can stand for hours, until its session is saved.
+//
+// Mutation: in waitsInMeet count a run whose end is decided.
+func TestAnInboxIsNotReadOnForAnEndedRunInAMeet(t *testing.T) {
+	t.Parallel()
+	l := newLongInboxRig(t, newRouterRig(t), 2, lettersAhead)
+	l.putIn(t, "run-1", runWaitsInMeet, "")
+	if read, failed := l.pass(t); read == 0 || failed {
+		t.Fatalf("premise: for the run in a meet the pass read on over %d letters, failed %t", read, failed)
+	}
+	if _, ok, err := l.store.DecideEnding(t.Context(), "run-1", sandbox.Decision{
+		License: sandbox.License{WhileIn: sandbox.Active, Launch: sandbox.EveryLaunch}}); err != nil || !ok {
+		t.Fatalf("DecideEnding = %v, %v", ok, err)
+	}
+	l.now = l.now.Add(routeBackstop)
+	if read, failed := l.pass(t); read != 0 || failed {
+		t.Errorf("for the ended run the pass read on over %d letters, failed %t; want none", read, failed)
+	}
+}
+
 // A PASS OVER AN INBOX THAT TAKES LONGER THAN THE BACKSTOP COMES TO ITS END: it does not begin again
 // on the way.
 //

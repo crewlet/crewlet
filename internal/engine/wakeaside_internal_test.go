@@ -491,11 +491,21 @@ func subscribeBeside(t *testing.T, r *routerRig, with ...func(*routerRig, *Dispa
 // A LEAD'S MESSAGE ABOUT NO RUN'S WORK WAITS FOR THE RUN UNTIL ITS END WAITS FOR NOTHING BUT ITS SESSION,
 // which may take hours to save: the run reads nothing more. Until then the messages of one conversation wait
 // together, the end decided between them, and then start in their order, as a later one does at once. What is
-// about the run's work goes on waiting for it, whenever it was written.
+// about the run's work goes on waiting for it, whenever it was written. So it is for a run that the first of
+// them carried on in a meet, and that ends before its next job opens.
 //
-// Mutations: let the run go as its end is decided, or never; or wait for nothing that is about its work.
+// Mutations: let the run go as its end is decided, or never, each where it works and where it waits in a
+// meet; or wait for nothing that is about its work.
 func TestALeadsMessageWaitsForARunUntilItsEndOnlySaves(t *testing.T) {
 	t.Parallel()
+	for _, state := range []string{runWorks, runWaitsInMeet} {
+		t.Run(state, func(t *testing.T) { t.Parallel(); leadsMessagesBesideAnEnd(t, state) })
+	}
+}
+
+// leadsMessagesBesideAnEnd is [TestALeadsMessageWaitsForARunUntilItsEndOnlySaves] for a run in state.
+func leadsMessagesBesideAnEnd(t *testing.T, state string) {
+	t.Helper()
 	ctx := t.Context()
 	r := newChartRig(t)
 	heads := newHeadLog()
@@ -509,6 +519,8 @@ func TestALeadsMessageWaitsForARunUntilItsEndOnlySaves(t *testing.T) {
 		}
 	})
 	t.Cleanup(retries)
+	r.e.runWaits.deliver = func(context.Context, sandbox.PendingRun) error { return nil } // No next job opens.
+	t.Cleanup(r.e.stopRunWaits)
 	ran := subscribeBeside(t, r)
 	var want []string
 	startedOn := func(when string, evs ...*events.Event) {
@@ -529,6 +541,8 @@ func TestALeadsMessageWaitsForARunUntilItsEndOnlySaves(t *testing.T) {
 		Wrote:     []types.WrittenRecord{types.ConversationWritten(gitlet.ChangeConversation("c-1"))}}); err != nil {
 		t.Fatalf("record the call that opened the change: %v", err)
 	}
+	r.putIn(t, "run-1", state, "")
+	r.recount(t, "run-1")
 	row := mustRow(t, r.store, "run-1")
 	saving := sandbox.SessionCapture{LaunchSeq: row.LaunchSeq, CaptureSeq: 1, Launch: row.LaunchID,
 		State: sandbox.CaptureBegun, Final: true, Through: new(0), At: time.Now().UTC(), Harness: "claude-code",
@@ -543,7 +557,10 @@ func TestALeadsMessageWaitsForARunUntilItsEndOnlySaves(t *testing.T) {
 
 	plan := r.post(t, "boss", "chat:C2", "deploy it to staging", 7)
 	flag := r.commentOn(t, "boss", "c-1", "drop the old flag with it", 8)
-	startedOn("while the run worked")
+	startedOn("while the run was on")
+	if wait := mustRow(t, r.store, "run-1").MeetWait; state == runWaitsInMeet && !wait.Over() {
+		t.Fatalf("premise: the run's wait in the meet is %+v, want it carried on by the message", wait)
+	}
 	if _, ok, err := r.store.DecideEnding(ctx, "run-1", sandbox.Decision{
 		License: sandbox.License{WhileIn: sandbox.Active, Launch: sandbox.EveryLaunch}}); err != nil || !ok {
 		t.Fatalf("DecideEnding = %v, %v", ok, err)
