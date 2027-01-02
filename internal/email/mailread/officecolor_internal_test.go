@@ -128,6 +128,8 @@ func TestATintIsWhatWordAndExcelMakeOfIt(t *testing.T) {
 		"whatever the digits":     {word("themeColor", "accent1", "themeTint", "99", "val", "FFFFFF"), "95B3D7"},
 		"in digits":               {word("themeColor", "none", "val", "95B3D7"), "95B3D7"},
 		"one that says no number": {word("themeColor", "accent1", "themeTint", "x"), "unknown"},
+		"one with blanks around":  {word("themeColor", "accent1", "themeTint", " 99 "), "95B3D7"},
+		"digits with them":        {word("val", " 4F81BD\n"), "4F81BD"},
 
 		// Section 18.3.1.15, whose lightnesses of 200, 100 and 255 are grays here.
 		"darker by half":             {book("rgb", "FFC8C8C8", "tint", "-0.5"), "646464"},

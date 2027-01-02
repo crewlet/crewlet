@@ -39,6 +39,7 @@ advisordomain.Event useful
 advisordomain.Eviction.evicted_at
 advisordomain.Eviction.evicted_by
 advisordomain.Eviction.node_id
+advisordomain.Eviction.past
 advisordomain.Eviction.readmitted
 advisordomain.Eviction.stands
 advisordomain.Explanation.episode
@@ -248,6 +249,11 @@ op request
 op revise
 op trimmed
 op write
+statelog.BadKind forged
+statelog.BadKind missing
+statelog.BadKind row_missing
+statelog.BadKind unknown_key
+statelog.BadKind unreadable
 statelog.CarriedEviction.at
 statelog.CarriedEviction.by
 statelog.CarriedEviction.lost
@@ -258,6 +264,9 @@ statelog.DecidedGates.back
 statelog.DecidedGates.evicted
 statelog.DecidedGates.since
 statelog.DecidedGates.through
+statelog.GatePast.at
+statelog.GatePast.kind
+statelog.GatePast.named
 statelog.GivenUp.generation
 statelog.GivenUp.node
 statelog.GivenUp.seq

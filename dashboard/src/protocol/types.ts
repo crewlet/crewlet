@@ -3215,6 +3215,8 @@ export interface RetentionGateDomain {
    */
   actions?: string[];
   hint?: string;
+  /** Beside the action `name_record`, each record to name to go past it. */
+  past?: string[];
 }
 
 /** What a seat's last runs used, a figure read of none of them absent. */

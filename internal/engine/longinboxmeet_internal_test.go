@@ -147,12 +147,12 @@ func TestALetterThatDoesNotDecodeIsLoggedOnce(t *testing.T) {
 }
 
 // pagedReads is a queue that hides letters from its reads, or reads them as garbled, and counts
-// those read from a place on.
+// those read from a place on, and the looks at the oldest.
 type pagedReads struct {
 	queue.EventQueue
 	mu              sync.Mutex
 	hidden, garbled map[uuid.UUID]bool
-	read            int
+	read, looks     int
 }
 
 func (q *pagedReads) seen(evs []*events.Event, err error) ([]*events.Event, error) {
@@ -172,6 +172,9 @@ func (q *pagedReads) seen(evs []*events.Event, err error) ([]*events.Event, erro
 }
 
 func (q *pagedReads) Backlog(ctx context.Context, topic, group string, limit int) ([]*events.Event, error) {
+	q.mu.Lock()
+	q.looks++
+	q.mu.Unlock()
 	return q.seen(q.EventQueue.Backlog(ctx, topic, group, limit))
 }
 
@@ -288,6 +291,39 @@ func TestAnInboxPassedAtTheSeatsCapIsReadAgainOnceItHasRoom(t *testing.T) {
 	l.runEnds(t, "run-2")
 	if _, failed := l.pass(t); failed || !l.carried(t, "run-1") {
 		t.Errorf("with a slot free the mail did not carry the run on, failed %t", failed)
+	}
+}
+
+// AN INBOX IS NOT READ FOR A RUN WHOSE END IS DECIDED, which nothing in a meet carries on any more: its
+// record can stand for hours, until its session is saved, and names the meet all the while. With no other
+// run there nothing of the inbox is read, and beside one at work nothing past its oldest letters.
+//
+// Mutations: count a run whose end is decided in waitsInMeet, and the inbox is read for it alone; or in
+// inAMeet, and it is read on beside the other.
+func TestAnInboxIsNotReadOnForAnEndedRunInAMeet(t *testing.T) {
+	t.Parallel()
+	for name, looks := range map[string]int{"alone": 0, "beside a run at work": 1} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			l := newLongInboxRig(t, newRouterRig(t), 3, lettersAhead)
+			l.parksIn(t, "run-1", l.meetOf(t, "run-1"))
+			if looks > 0 {
+				l.startRun(t, "run-2", "chat:C2")
+				l.recount(t, "run-2")
+			}
+			if read, failed := l.pass(t); read == 0 || failed {
+				t.Fatalf("premise: for the run in a meet the pass read on over %d letters, failed %t", read, failed)
+			}
+			if _, ok, err := l.store.DecideEnding(t.Context(), "run-1", sandbox.Decision{
+				License: sandbox.License{WhileIn: sandbox.Active, Launch: sandbox.EveryLaunch}}); err != nil || !ok {
+				t.Fatalf("DecideEnding = %v, %v", ok, err)
+			}
+			l.now, l.mail.looks = l.now.Add(routeBackstop), 0
+			if read, failed := l.pass(t); read != 0 || failed || l.mail.looks != looks {
+				t.Errorf("for the ended run the pass looked at the oldest letters %d times and read on over %d, "+
+					"failed %t; want %d looks and none read on", l.mail.looks, read, failed, looks)
+			}
+		})
 	}
 }
 

@@ -560,6 +560,39 @@ func TestACopilotRunWhoseSeatToolAHookRefusedFails(t *testing.T) {
 	}
 }
 
+// A SEAT TOOL WHOSE HOOK NOBODY ANSWERED WAS REFUSED BY NO HOOK: its extension hung and
+// was ended by the run's own, the harness refused that one call, and the agent made it
+// again. The transcript says what was ended. Recorded through the runner, its limit three
+// seconds, with that extension the home's. A hooks file's command that failed is a hook's
+// refusal still: it refuses every call.
+//
+// Mutations, each red: read the lost hook as a refusal; read a failed command's as no
+// refusal; leave what was ended out of the transcript.
+func TestACopilotRunWhoseHungExtensionWasEndedGoesOn(t *testing.T) {
+	stream := copilotFixture(t, "hook-lost.stream.jsonl")
+	read := func(stream []byte) sandbox.Result {
+		dec := &copilotEvents{}
+		_ = eachLine(bytes.NewReader(stream), dec, maxLineBytes)
+		return dec.Result()
+	}
+	res := read(stream)
+	if !res.Success || res.Text != "check-answer-one" {
+		t.Errorf("result = %+v, want the run's answer", res)
+	}
+	note := "[note] " + strings.TrimPrefix(copilotWaitedMessage, "crewlet: ") +
+		` (preToolUse) after 3 seconds, so the extension "dunnock-never-answers" ("/tmp/`
+	if strings.Count(res.Transcript, note) != 1 {
+		t.Errorf("the transcript does not say once %q:\n%s", note, res.Transcript)
+	}
+	failed := bytes.ReplaceAll(stream, []byte(`hook from \"SDK\" (hook errored)`), []byte(`hook from \"/box/hooks/h.json\" (hook errored)`))
+	if bytes.Equal(failed, stream) {
+		t.Fatal("the recorded run holds no refused call")
+	}
+	if res := read(failed); res.Success || !strings.Contains(res.Error, `Denied by preToolUse hook from "/box/hooks/h.json"`) {
+		t.Errorf("a failed command's refusal: result = %+v, want the hook's", res)
+	}
+}
+
 // A SEAT TOOL THE CAP REFUSED IS NO HOOK'S REFUSAL: past its stop the run's
 // extension refuses the main agent's tools (copilotSpentMessage), and a run so
 // stopped reads as capped, never as a hook keeping it from its seat. A hook
@@ -1702,7 +1735,7 @@ func TestCopilotWriteConfigWritesItsHomeAndKeepsTheLogin(t *testing.T) {
 		m := regexp.MustCompile(`const config = \{"url":"http://engine/mcp/tok/steer","cap":7,"state":"` +
 			regexp.QuoteMeta(paths.CopilotNotesState()) + `","run":"([^"]+)","helper":"","nested":"","attempt":"` +
 			regexp.QuoteMeta(paths.CopilotAttempt()) + `","kept":"","sessions":"","armed":"","ending":"` +
-			regexp.QuoteMeta(paths.CopilotEnding()) + `","graceMs":5000,"record":"` +
+			regexp.QuoteMeta(paths.CopilotEnding()) + `","graceMs":5000,"hookMs":600000,"settleMs":30000,"record":"` +
 			regexp.QuoteMeta(paths.SessionRecord()) + `","unheld":"` + regexp.QuoteMeta(paths.CopilotUnheld()) +
 			`","name":"` + path.Base(paths.CopilotExtension()) + `"\}`).FindStringSubmatch(ext)
 		if m == nil || strings.Contains(ext, copilotExtensionConfig) {
@@ -1830,7 +1863,7 @@ func TestACopilotNoteIsConfirmedOffTheBoxsRecord(t *testing.T) {
 // Mutation: a second placeholder in copilot_steer.js — rendering refuses.
 func TestTheCopilotExtensionHoldsItsPlaceholderOnce(t *testing.T) {
 	if _, err := copilotExtension(copilotExtensionSettings{Cap: 1, State: "/box/.crewlet/s.json",
-		Run: "launch-1", GraceMs: 5000}); err != nil {
+		Run: "launch-1", GraceMs: 5000, HookMs: 600_000, SettleMs: 30_000}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -1838,17 +1871,20 @@ func TestTheCopilotExtensionHoldsItsPlaceholderOnce(t *testing.T) {
 // AN EXTENSION WIRED TO NOTES OR A CAP IS NEVER WRITTEN WITHOUT ITS STATE: it
 // would send no note and stop a capped run at its first request, so the run
 // is refused before it starts, saying so. Nor is one without its stop grace,
-// which bounds its stay past Copilot's SIGTERM.
+// which bounds its stay past Copilot's SIGTERM, nor one without the bounds on
+// another extension's hook, which would end every other at its first event.
 //
 // Mutation: render whatever the settings hold, and a row renders.
-func TestACopilotExtensionWithoutItsStateOrGraceIsRefused(t *testing.T) {
+func TestACopilotExtensionWithoutItsStateOrABoundIsRefused(t *testing.T) {
 	for name, settings := range map[string]copilotExtensionSettings{
-		"notes, no state":  {URL: "http://engine/mcp/tok/steer", Run: "launch-1", GraceMs: 5000},
-		"a cap, no launch": {Cap: 3, State: "/box/.crewlet/s.json", GraceMs: 5000},
-		"a cap, no grace":  {Cap: 3, State: "/box/.crewlet/s.json", Run: "launch-1"},
+		"notes, no state":  {URL: "http://engine/mcp/tok/steer", Run: "launch-1", GraceMs: 5000, HookMs: 600_000, SettleMs: 30_000},
+		"a cap, no launch": {Cap: 3, State: "/box/.crewlet/s.json", GraceMs: 5000, HookMs: 600_000, SettleMs: 30_000},
+		"a cap, no grace":  {Cap: 3, State: "/box/.crewlet/s.json", Run: "launch-1", HookMs: 600_000, SettleMs: 30_000},
+		"no hook's wait":   {Cap: 3, State: "/box/.crewlet/s.json", Run: "launch-1", GraceMs: 5000, SettleMs: 30_000},
+		"no settling":      {Cap: 3, State: "/box/.crewlet/s.json", Run: "launch-1", GraceMs: 5000, HookMs: 600_000},
 	} {
 		if _, err := copilotExtension(settings); err == nil {
-			t.Errorf("%s: rendered an extension that keeps no state", name)
+			t.Errorf("%s: an extension was rendered", name)
 		}
 	}
 }
@@ -2211,13 +2247,13 @@ func TestACopilotRunIsNotAbortedWithASubAgentItsEndCancels(t *testing.T) {
 }
 
 // A COPILOT RUN THAT TURNED A PROMPT AWAY KEEPS ITS ANSWER. Copilot exits 1 for any
-// prompt a hook refused, whatever its agent answered before; the run's own extension
-// refuses one only where the cap leaves no turn for it or the engine ended the run.
-// Another hook's refusal is the run's failure, as another status is, and as one turned
-// away is before Copilot was started over. Recorded runs.
+// prompt a hook refused, whatever its agent answered before: the run's own extension
+// where the cap leaves no turn for it or the engine ended the run, or a hook of a
+// person's. Another status is the run's failure, as the same one is with no prompt of
+// its main agent's refused since Copilot was started over. Recorded runs.
 //
-// Mutations, each red: know none of the three reasons, or two of them alone; take any
-// hook's for the run's; pass over any status for one; or keep it over a new launch.
+// Mutations, each red: take no refusal for what the status says, or the extension's
+// alone, or a sub-agent's too; pass over any status for one; or keep it over a new launch.
 func TestACopilotRunThatTurnedAPromptAwayKeepsItsAnswer(t *testing.T) {
 	t.Parallel()
 	for name, reason := range map[string]string{"unheard": copilotShortMessage, "unheardspent": copilotSpentMessage} {
@@ -2230,11 +2266,13 @@ func TestACopilotRunThatTurnedAPromptAwayKeepsItsAnswer(t *testing.T) {
 		for what, tc := range map[string]struct{ from, to, want string }{
 			"as recorded":             {},
 			"the engine ended it":     {reason, copilotEndingMessage, ""},
-			"another hook refused it": {reason, "no prompts after hours", "exited with status 1"},
-			"another status":          {exited, `{"type":"result","exitCode":2}`, "exited with status 2"},
-			"no answer before it":     {"MAIN-DONE", "", "no answer"},
+			"another hook refused it": {reason, "no prompts after hours", ""},
+			"a sub-agent's refused": {`"data":{` + refusal, `"agentId":"agent-1","data":{"warningType":"policy_blocked","message":"no"`,
+				"exited with status 1"},
+			"another status":      {exited, `{"type":"result","exitCode":2}`, "exited with status 2"},
+			"no answer before it": {"MAIN-DONE", "", "no answer"},
 			"one before it started over": {run, run + `{"type":"` + copilotRelaunchMark + `"}` + "\n" +
-				strings.ReplaceAll(run, reason, "no prompts after hours"), "exited with status 1"},
+				strings.ReplaceAll(run, refusal, `"warningType":"notice","message":"none"`), "exited with status 1"},
 		} {
 			res := (Copilot{}).Parse([]byte(strings.ReplaceAll(run, tc.from, tc.to)))
 			if res.Success != (tc.want == "") || !strings.Contains(res.Error, tc.want) {

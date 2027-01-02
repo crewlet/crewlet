@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/lru"
 	"github.com/crewlet/crewlet/internal/objectives"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -151,8 +152,8 @@ type Handler struct {
 	judged   Objectives
 	now      func() time.Time
 	verdicts *verdicts
-	versions *lru[versionKey, artifactsdomain.Version]
-	bodies   *lru[string, []byte]
+	versions *lru.Cache[versionKey, artifactsdomain.Version]
+	bodies   *lru.Cache[string, []byte]
 	public   *publicFiles
 }
 
@@ -193,8 +194,8 @@ func New(d Deps) (*Handler, error) {
 		creds: d.Credentials, chart: d.Chart, local: d.Local, metrics: d.Metrics,
 		judged: d.Objectives, now: now,
 		verdicts: newVerdicts(now),
-		versions: newLRU[versionKey, artifactsdomain.Version](versionCacheBytes, versionSize),
-		bodies:   newLRU[string, []byte](bodyCacheBytes, func(b []byte) int64 { return int64(len(b)) }),
+		versions: lru.New[versionKey, artifactsdomain.Version](versionCacheBytes, versionSize),
+		bodies:   lru.New[string, []byte](bodyCacheBytes, func(b []byte) int64 { return int64(len(b)) }),
 		public:   newPublicFiles(d.Embedded),
 	}, nil
 }

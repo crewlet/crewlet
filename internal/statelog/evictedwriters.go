@@ -29,7 +29,7 @@ func evictedWritersOf(ctx context.Context, d Domain, spec StreamSpec, log Standi
 	if !gated {
 		return w, nil
 	}
-	f, err := g.fold(ctx, nil)
+	f, err := g.fold(ctx)
 	if err != nil {
 		return w, err
 	}

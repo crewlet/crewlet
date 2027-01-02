@@ -19,7 +19,7 @@ function offered(kind: string, listed: readonly StoreModule[]) {
   const named = listed.find((m) => m.name === kind);
   if (named) return { title: named.title, module: named };
   for (const module of listed) {
-    const product = module.newest?.asks.products.find((p) => p.name === kind);
+    const product = module.products.find((p) => p.name === kind);
     if (product) return { title: product.title, module };
   }
   return undefined;

@@ -12,7 +12,10 @@
 //   {"op":"held","kinds":[...]}         the events session.getEvents answers from now on
 //   {"op":"hold-sends"}                 sends wait, once reported, for…
 //   {"op":"release-sends","fail":F}     …this, failing where F is true
+//   {"op":"hold-logs"}                  logs wait, once reported, for…
+//   {"op":"release-logs"}               …this
 //   {"op":"tasks","tasks":[...]}        the background work rpc.tasks.list answers from now on
+//   {"op":"extensions","extensions":[...]}  the extensions rpc.extensions.list answers from now on
 //
 // Reports, one JSON object a line on stdout: `joined` (the hooks registered),
 // `holding` (hold-sends applied), `send` (the options the extension passed),
@@ -25,8 +28,10 @@ const report = (fields) => process.stdout.write(JSON.stringify(fields) + "\n")
 const handlers = []
 let hooks = {}
 let held = null
+let logs = null // what the answers of session.log wait for
 let kinds = null // null: a Copilot that does not answer what it holds
 let work = []
+let extensions = null // null: a Copilot that does not say which it runs
 let client = null // the client task registered
 
 const session = {
@@ -48,11 +53,18 @@ const session = {
   },
   async log(message, options) {
     report({ op: "log", message, level: options?.level ?? "info" })
+    await logs?.promise
   },
   rpc: {
     mcp: {
       async reload() {
         report({ op: "reload" })
+      },
+    },
+    extensions: {
+      async list() {
+        if (extensions === null) throw new Error("the probe holds no answer")
+        return { extensions }
       },
     },
     tasks: {
@@ -108,6 +120,7 @@ function listen() {
         if (command.op === "event") for (const h of handlers) h(command.event)
         if (command.op === "held") kinds = command.kinds
         if (command.op === "tasks") work = command.tasks
+        if (command.op === "extensions") extensions = command.extensions
         if (command.op === "hold-sends") {
           let open
           held = { promise: new Promise((resolve) => (open = resolve)), open: (pass) => open(pass) }
@@ -118,6 +131,8 @@ function listen() {
           held = null
           h?.open(command.fail !== true)
         }
+        if (command.op === "hold-logs") logs = Promise.withResolvers()
+        if (command.op === "release-logs") logs.resolve()
         // NOT AWAITED HERE, so a hook waiting on a held send leaves the
         // probe reading the command that releases it.
         if (command.op === "hook") hook(command.name, command.input)

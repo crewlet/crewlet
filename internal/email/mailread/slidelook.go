@@ -52,9 +52,8 @@ var slideColors = []string{
 	"", "bg1", "tx1", "bg2", "tx2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink", "lt1", "dk1", "lt2", "dk2",
 }
 
-// These stand for such a name: slideGround in a shape that is filled as its slide is, whichever that
-// is, and shapeColor in a fill of the theme, for the color that it has where a shape names it.
-const slideGround, shapeColor = math.MaxUint8, math.MaxUint8 - 1
+// slideGround stands for such a name in a shape that is filled as its slide is, whichever that is.
+const slideGround = math.MaxUint8
 
 // colorName is the number of a name in slideColors, or 0 where it is none of them.
 func colorName(name string) uint8 { return uint8(max(0, slices.Index(slideColors, name))) }
@@ -135,21 +134,24 @@ func (d *slideDeck) part(name, follows string, isSlide bool) *slidePart {
 					p.things = append(p.things, t)
 				}
 			case "grpSp":
-				around, was := in, askew
+				around, was, group := in, askew, d.group
 				x.each(func(e *officeTag) {
 					if e.name != "grpSpPr" {
 						look(e)
 						return
 					}
+					var fill *color
 					x.each(func(e *officeTag) {
 						if e.name == "a:xfrm" {
 							askew = askew || e.number("rot", 0) != 0 || e.has("flipH") || e.has("flipV")
-							_, group := d.placed()
-							in = group.then(around)
+							_, moves := d.placed()
+							in = moves.then(around)
 						}
+						fill = cmp.Or(d.fillOf(e), fill)
 					})
+					d.group = fill
 				})
-				in, askew = around, was
+				in, askew, d.group = around, was, group
 			case "spTgt": // of an animation
 				p.moving = true
 			default:
@@ -217,20 +219,15 @@ func (s *slideLook) named(c *color) *color {
 // isApart is whether the slide has a theme of its own, which is not read, or its layout has.
 func (s *slideLook) isApart() bool { return s.own.apart || s.layout.apart }
 
-// painted is what a fill looks like on the slide. One of the theme can have steps of its own from
-// the color that it is given, a color that it has whichever that is, or a picture.
+// painted is what a fill looks like on the slide.
 func (s *slideLook) painted(fill *color, style int) *color {
-	if fill == nil || style == 0 {
-		return s.named(fill)
-	}
-	own, ok := s.theme.fills[style]
 	switch {
-	case !ok || s.isApart():
+	case fill == nil:
+		return nil
+	case style != 0 && s.isApart():
 		return &pattern
-	case own.name == shapeColor:
-		return new(s.o.changed(*s.named(fill), s.o.shades[own.shade]))
 	}
-	return s.named(&own)
+	return s.o.painted(s.theme, s, fill, style)
 }
 
 // background is what the slide is filled with: what it says itself, or else its layout, or else
@@ -282,7 +279,7 @@ func (s *slideLook) complete(t *drawnThing) {
 		if t.reach == everywhere {
 			t.reach, t.tight = from.reach, from.tight
 		}
-		t.lights, t.unsure = from.lights.with(t.lights), t.unsure || from.unsure
+		t.lights, t.unsure = from.lights.with(t.lights), t.unsure || from.unsure || from.beside
 	}
 	t.paints = t.paints || !t.hidden && t.fill.isPaint()
 }
@@ -306,8 +303,10 @@ func (s *slideLook) thing(tag int64) *drawnThing {
 func (s *slideLook) groundOf(r *reader, t *drawnThing) *color {
 	fill := s.painted(t.fill, t.style)
 	switch {
-	case t.unsure && fill.isPaint():
+	case (t.unsure || t.beside && t.tight) && fill.isPaint():
 		return &pattern
+	case t.beside:
+		fill = &color{}
 	case fill != nil && fill.a > 1-faint && !t.tight:
 		return fill
 	}

@@ -290,6 +290,16 @@ func (a *App) gate(evict bool) http.HandlerFunc {
 			Node: node, OpID: opID, By: caller,
 			Force: r.URL.Query().Get("force") == "true",
 		}
+		for _, raw := range r.URL.Query()["past"] {
+			at, err := statelog.ParsePosition(raw)
+			if err != nil {
+				httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeBadParams, map[string]string{
+					"detail": fmt.Sprintf("past names a record as an answer listed it, <stream>@<generation>:<sequence>, and %q isn't one", raw),
+				})
+				return
+			}
+			req.Past = append(req.Past, at)
+		}
 		var result engine.GateResult
 		var err error
 		if evict {
@@ -322,7 +332,7 @@ func (a *App) gate(evict bool) http.HandlerFunc {
 		}
 		answer := RenderGate(evict, result)
 		log.InfoContext(r.Context(), "retention_gate", "by", by.Name, "operator", by.OperatorID,
-			"node", node, "evict", evict, "force", req.Force, "op_id", answer.OpID,
+			"node", node, "evict", evict, "force", req.Force, "past", req.Past, "op_id", answer.OpID,
 			"complete", answer.Complete)
 		writeJSON(w, http.StatusOK, answer)
 	}

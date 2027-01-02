@@ -82,7 +82,7 @@ func everyVersionThisEngineRefusesIsNamed(t *testing.T) {
 		"1.6.0", "sha256:"+strings.Repeat("0", 64),
 		"1.7.0", s.published(t, "1.7.0", "\ncategory: work\n", "\ncategory: work\nflavour: salt\n"),
 	)
-	_, err := storeindex.Build(t.Context(), folder, s, programs{}, monday)
+	_, err := storeindex.Build(t.Context(), folder, s, programs{}, monday, storeindex.Options{})
 	if err == nil {
 		t.Fatal("a list with versions nobody can install is built")
 	}
@@ -106,7 +106,7 @@ func TestAProgramNoNodeCouldStartIsRefused(t *testing.T) {
 	folder := metered(t, s)
 	node := host.New(host.Config{Dir: t.TempDir()})
 	t.Cleanup(node.Close)
-	_, err := storeindex.Build(t.Context(), folder, s, node, monday)
+	_, err := storeindex.Build(t.Context(), folder, s, node, monday, storeindex.Options{})
 	var refused *storeindex.Refusal
 	if !errors.As(err, &refused) || refused.Module != "meter" || !strings.Contains(err.Error(), "is a library") {
 		t.Errorf("a program that is none says %v", err)
@@ -119,7 +119,7 @@ func TestAProgramIsCompiledAsTheModules(t *testing.T) {
 	folder := metered(t, s)
 	folder["tracker.yaml"] = store("1.4.0", s.published(t, "1.4.0"))["tracker.yaml"]
 	var had []host.Program
-	if _, err := storeindex.Build(t.Context(), folder, s, programs{had: &had}, monday); err != nil {
+	if _, err := storeindex.Build(t.Context(), folder, s, programs{had: &had}, monday, storeindex.Options{}); err != nil {
 		t.Fatal(err)
 	}
 	if len(had) != 1 || had[0].Module != "meter" || len(had[0].SHA256) != 64 || had[0].Protocol != 1 {
@@ -130,7 +130,7 @@ func TestAProgramIsCompiledAsTheModules(t *testing.T) {
 		"a full disk":              errors.New("no space left"),
 		"a build that was cut off": &host.RunError{Reason: host.NotReady, Why: "it is still getting ready", Err: context.Canceled},
 	} {
-		_, err := storeindex.Build(t.Context(), folder, s, programs{says: says}, monday)
+		_, err := storeindex.Build(t.Context(), folder, s, programs{says: says}, monday, storeindex.Options{})
 		if refused := (*storeindex.Refusal)(nil); err == nil || errors.As(err, &refused) || !strings.Contains(err.Error(), "this machine could not compile") {
 			t.Errorf("%s says %v", name, err)
 		}
@@ -149,8 +149,9 @@ func (a *answering) Fetch(context.Context, registry.Reference, string) ([]byte, 
 	return nil, a.err
 }
 
-// A REGISTRY'S NO IS A FAULT OF THE LIST: nobody is told to run it again, and the engine
-// has no part in it. Not found is that once the patience is spent, and other bytes at once.
+// A REGISTRY'S NO IS A FAULT OF THE LIST that is checked: nobody is told to run it again, and
+// the engine has no part in it. Not found is that once the patience is spent, and other bytes
+// at once.
 func TestWhatARegistryDoesNotHaveIsTheListsFault(t *testing.T) {
 	t.Parallel()
 	digest := "sha256:" + strings.Repeat("0", 64)
@@ -164,15 +165,15 @@ func TestWhatARegistryDoesNotHaveIsTheListsFault(t *testing.T) {
 		asked  int
 		waited time.Duration
 	}{
-		// ONE PATIENCE FOR THE LIST: the second version is asked for once.
-		{&registry.NotFound{Answer: "404"}, missing("1.5.0", " (it answered 404)") + "\n" + missing("1.4.0", " (it answered 404)"), 5, time.Minute},
-		{registry.ErrNotFound, missing("1.5.0", "") + "\n" + missing("1.4.0", ""), 5, time.Minute},
+		// ALL OF THEM ARE ASKED FOR AGAIN TOGETHER, and waited for once.
+		{&registry.NotFound{Answer: "404"}, missing("1.5.0", " (it answered 404)") + "\n" + missing("1.4.0", " (it answered 404)"), 8, time.Minute},
+		{registry.ErrNotFound, missing("1.5.0", "") + "\n" + missing("1.4.0", ""), 8, time.Minute},
 		{registry.ErrOtherBytes, "tracker.yaml: version 1.5.0: " + registry.ErrOtherBytes.Error() + "\n" +
 			"tracker.yaml: version 1.4.0: " + registry.ErrOtherBytes.Error(), 2, 0},
 	} {
 		synctest.Test(t, func(t *testing.T) {
 			from, began := &answering{shelf: newShelf(), err: c.no}, time.Now()
-			_, err := storeindex.Build(t.Context(), store("1.5.0", digest, "1.4.0", digest), from, programs{}, monday)
+			_, err := storeindex.Build(t.Context(), store("1.5.0", digest, "1.4.0", digest), from, programs{}, monday, storeindex.Options{})
 			if err == nil || err.Error() != c.says {
 				t.Errorf("it says %v, want %q", err, c.says)
 			}
@@ -224,7 +225,7 @@ func TestARegistryThatIsAwayIsAskedAgain(t *testing.T) {
 				s := newShelf()
 				folder := store("1.5.0", s.published(t, "1.5.0"), "1.4.0", s.published(t, "1.4.0"))
 				from, began := &flaky{shelf: s, says: c.no, away: c.away}, time.Now()
-				_, err := storeindex.Build(t.Context(), folder, from, programs{}, monday)
+				_, err := storeindex.Build(t.Context(), folder, from, programs{}, monday, storeindex.Options{})
 				if (err == nil) != (c.says == "") || err != nil && !strings.Contains(err.Error(), c.says) {
 					t.Errorf("it says %v, want %q", err, c.says)
 				}

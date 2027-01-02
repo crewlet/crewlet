@@ -217,6 +217,8 @@ func (a *applier) voidedQuestions() []voidedQuestion {
 	return append([]voidedQuestion(nil), a.voidedAsked...)
 }
 
+func (*applier) StandsAt() (statelog.BadRecord, bool) { return statelog.BadRecord{}, false }
+
 func (a *applier) StreamIdentity() error {
 	a.mu.Lock()
 	defer a.mu.Unlock()

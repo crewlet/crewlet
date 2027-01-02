@@ -51,9 +51,9 @@ func (q *Queue) SubscribeBatch(
 			}
 			// THE LOOP TOP [Queue.Loops] reports: the gate is read once,
 			// and what it said is what the loop then does.
-			blocked := a.readGate()
-			a.atTop(ctx, blocked)
-			if blocked {
+			shut := a.readGate()
+			a.atTop(ctx, shut)
+			if shut != "" {
 				if a.waitOpen(ctx) != nil {
 					return
 				}
@@ -74,8 +74,8 @@ func (q *Queue) SubscribeBatch(
 				a.handBackUndispatched(ctx, batch, handBackStopping)
 				return
 			}
-			if a.blocked() {
-				a.setBack(ctx, batch, a.blockedBy())
+			if shut := a.gate(); shut != "" {
+				a.setBack(ctx, batch, shut)
 				continue
 			}
 			a.dispatchBatch(ctx, batch, h, key, opts)
@@ -236,13 +236,14 @@ func (a *attachment) drain(ctx context.Context, opts *queue.BatchOptions) []deli
 // putOff keeps items, which a drain was handed and had no room for, for the next one
 // ([attachment.keepForNextDrain]), or sets them back where the gate shut meanwhile.
 func (a *attachment) putOff(ctx context.Context, items []delivery) {
-	switch {
-	case len(items) == 0:
-	case a.blocked():
-		a.setBack(ctx, items, a.blockedBy())
-	default:
-		a.keepForNextDrain(items)
+	if len(items) == 0 {
+		return
 	}
+	if shut := a.gate(); shut != "" {
+		a.setBack(ctx, items, shut)
+		return
+	}
+	a.keepForNextDrain(items)
 }
 
 // logTailFetchErr reports a drain's read past its first message that the broker
@@ -334,9 +335,9 @@ func (a *attachment) dispatchBatch(ctx context.Context, batch []delivery, h queu
 		// delivery, so the hand-back only decides whether the last one
 		// dead-letters with a copy or is dropped by MaxDeliver in silence.
 		// That is the contract's rule ([queue.DeliveriesLeft]).
-		if a.blocked() {
+		if shut := a.gate(); shut != "" {
 			a.waitInDrain(nil)
-			a.setBack(ctx, left.Rest(), a.blockedBy())
+			a.setBack(ctx, left.Rest(), shut)
 			return
 		}
 		// A GATE THAT SHUT AND OPENED AGAIN left the lane unread.

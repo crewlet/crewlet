@@ -252,12 +252,12 @@ func (c *styleReader) pseudo(part *compound, s *selector, depth int) (known, ok 
 		t = c.next()
 	}
 	name := lowered(t.text)
-	among := func(names string) bool { return name != "" && strings.Contains(names, " "+name+" ") }
+	among := func(names string) bool { return isAmong(name, names) }
 	was := s.pseudo
 	switch {
 	case t.kind == tokenName && (among(oldPartNames) || twice && (among(partNames) || strings.HasPrefix(name, "-webkit-"))):
 		s.pseudo = cmp.Or(was, name)
-		return was == "" && (name == "before" || name == "after"), true
+		return was == "" && isAmong(name, " after before marker placeholder -webkit-input-placeholder "), true
 	case t.kind == tokenFunction && twice && among(partFunctions):
 		s.pseudo = cmp.Or(was, name)
 		if name != "cue" && name != "slotted" {

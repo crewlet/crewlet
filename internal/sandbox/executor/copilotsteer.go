@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -38,6 +39,24 @@ var copilotHoldScript []byte
 var copilotServersScript []byte
 
 const copilotServersFile = "copilot_servers.mjs"
+
+// copilotHooksScript is what the extension imports, under copilotHooksFile, to end
+// another extension that never answers a hook.
+//
+//go:embed copilot_hooks.mjs
+var copilotHooksScript []byte
+
+const copilotHooksFile = "copilot_hooks.mjs"
+
+// copilotHookWait is how long an event's hooks may go unanswered before the run's
+// extension ends another for it: TEN MINUTES, what Claude Code and Codex give a hook
+// that names no limit, since a Copilot extension's can name none. copilotHookSettle
+// is what the hooks after an ended extension's have to answer before the next is
+// ended: the 30 seconds Copilot gives a hooks file's command.
+const (
+	copilotHookWait   = 10 * time.Minute
+	copilotHookSettle = 30 * time.Second
+)
 
 // copilotShellsEvent is the type of the line a run's script adds to its stream for the
 // shells that ended with it ([Paths.CopilotStopped]), every one: another it left had
@@ -119,6 +138,19 @@ const copilotUnkeptMessage = "crewlet: this run's turn count could not be kept, 
 // are served again after the run, and the stream says why none arrived.
 const copilotNotesUnkeptMessage = "crewlet: this run's notes could not be kept, so none is sent until they can be"
 
+// copilotWaitedMessage opens the line copilot_hooks.mjs logs once it ended another
+// extension for a hook that was never answered (its waitedMessage), which the run's
+// transcript says ([copilotEvents]).
+const copilotWaitedMessage = "crewlet: Copilot was still waiting for a hook"
+
+// copilotKeptMessage opens the line copilot_steer.js logs where a hook of the box's refused
+// its main agent a prompt (its keptMessage), which names the prompt and what the hook said,
+// and copilotNoteKept is what it then says of a person's note ([copilotEvents.promptKept]).
+const (
+	copilotKeptMessage = "crewlet: a hook kept "
+	copilotNoteKept    = "a person's note from the model: "
+)
+
 // copilotArmedMessage is the line copilot_steer.js logs once it runs in the
 // session (its armedMessage): a run with a turn cap whose stream lacks it ran
 // with the cap unenforced ([copilotEvents]).
@@ -190,6 +222,9 @@ type copilotExtensionSettings struct {
 	// Copilot's SIGTERM ([sandbox.JobStopGrace]).
 	Ending  string `json:"ending"`
 	GraceMs int64  `json:"graceMs"`
+	// HookMs and SettleMs are [copilotHookWait] and [copilotHookSettle].
+	HookMs   int64 `json:"hookMs"`
+	SettleMs int64 `json:"settleMs"`
 	// Record is where the script says whether the run continues a session
 	// ([Paths.SessionRecord]), and Unheld the mark the extension leaves where
 	// Copilot holds nothing of it ([Paths.CopilotUnheld]).
@@ -256,6 +291,12 @@ func copilotExtension(settings copilotExtensionSettings) (string, error) {
 	// A STAY WITH NO BOUND would rest on Copilot's kill alone.
 	if settings.GraceMs <= 0 {
 		return "", fmt.Errorf("executor: the Copilot extension has no stop grace (%d ms)", settings.GraceMs)
+	}
+	// A HOOK WITH NO BOUND would hold the run for good, and one of nothing end
+	// every other extension at its first event.
+	if settings.HookMs <= 0 || settings.SettleMs <= 0 {
+		return "", fmt.Errorf("executor: the Copilot extension has no bound on another's hook (%d ms, then %d ms each)",
+			settings.HookMs, settings.SettleMs)
 	}
 	if n := strings.Count(copilotNotesExtension, copilotExtensionConfig); n != 1 {
 		return "", fmt.Errorf("executor: the embedded Copilot extension holds its settings' placeholder %d times, not once", n)

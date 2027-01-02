@@ -290,6 +290,14 @@ func TestWhatARemovalWaitsForIsOnItsRecord(t *testing.T) {
 			Reason: statelog.ReasonEvicted}})}, step: coord.RemovalLeaves,
 			want: "node-a sees to it, and can't finish it on the iam log yet: this node is evicted itself and writes nothing to any log: run the " +
 				"gesture through a node the fleet still counts, under the same operation id"},
+		"a log asks for a record to be named": {fleet: removalFleet{seenFleet: counted, gates: says(taken, DomainGate{Domain: "chatlet", Err: &statelog.Unavailable{
+			Reason: statelog.ReasonNameRecord, Detail: "look at it", Name: []statelog.Position{{Stream: "CREWLET_CHAT_LOG", Seq: 9}}}},
+			DomainGate{Domain: "iam", Err: &statelog.Unavailable{Reason: statelog.ReasonNameRecord, Name: []statelog.Position{{Stream: "CREWLET_IAM_LOG", Seq: 4}}}})},
+			step: coord.RemovalLeaves, want: "the chatlet log asks for a record to be looked at first. To go past it, run `crewlet retention evict " +
+				"node-c -confirm node-c -op-id <op> -past CREWLET_CHAT_LOG@0:9 -past CREWLET_IAM_LOG@0:4` on a data node: the removal ends once a " +
+				"data node that isn't stuck there sees to it. look at it"},
+		"its record waits above one that the node can't get past": {fleet: removalFleet{seenFleet: counted, gates: says(taken, DomainGate{Domain: "chatlet",
+			Outcome: statelog.OutcomePending, StandsAt: &statelog.BadRecord{Kind: statelog.BadForged}})}, step: coord.RemovalLeaves},
 		"an operation that can't finish": {fleet: removalFleet{seenFleet: counted, gates: says(taken, DomainGate{Domain: "iam", Err: &statelog.Unavailable{
 			Reason: statelog.ReasonSuperseded}})}, step: coord.RemovalLeaves, renewed: true},
 		"back, and behind": {fleet: removalFleet{seenFleet: seenFleet{evicted: map[string]int{goes: 3}}, refuses: map[removalDeed]error{
@@ -325,6 +333,7 @@ func TestWhatARemovalWaitsForIsOnItsRecord(t *testing.T) {
 			if tc.stands == "" {
 				tc.stands = tc.step
 			}
+			tc.want = strings.ReplaceAll(tc.want, "<op>", was.OpID)
 			for look := range 2 { // Twice, since the next one finds the same.
 				if _, err := d.look(t.Context()); err != nil {
 					t.Fatalf("look %d: %v", look+1, err)

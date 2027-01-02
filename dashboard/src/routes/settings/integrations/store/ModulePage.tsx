@@ -3,18 +3,29 @@
  * who made it, and the way to install, update or remove it.
  */
 
-import { Button, ButtonLink, DescriptionList, Disclosure, InlineCode } from "@crewlethq/ui";
-import type { ModuleRow, StoreModule } from "~/contract/modules.ts";
+import {
+  Button,
+  ButtonLink,
+  Callout,
+  DescriptionList,
+  Disclosure,
+  InlineCode,
+  Skeleton,
+} from "@crewlethq/ui";
+import type { ModuleRow, StoreModule, StoreModulePage } from "~/contract/modules.ts";
 import { ObjectHeader } from "~/app/frame/ObjectHeader.tsx";
 import { href } from "~/app/router.tsx";
 import { ModuleLogo } from "~/components/AppMark.tsx";
 import { renderMarkdown, withoutTitle } from "~/lib/markdown.ts";
 import { fmtCivilDay, listed as joined } from "~/lib/format.ts";
 import type { ActivatedRevision } from "~/lib/nodeStanding.ts";
+import { refusalText } from "~/lib/refusal.ts";
+import type { RestResult } from "~/lib/useRest.ts";
 import { isListed, updateOf } from "./modules.ts";
 import { Asks, asksNothing } from "./Asks.tsx";
 import { Managed } from "./parts.tsx";
 import { Nodes } from "./Nodes.tsx";
+import { StoreMark } from "./StoreMark.tsx";
 
 /** An install made here: the version, and the change that named it. */
 export interface Saved {
@@ -24,7 +35,8 @@ export interface Saved {
 
 export function ModulePage({
   installed,
-  offered,
+  offered: listedAs,
+  beside,
   looking,
   held,
   managedBy,
@@ -35,6 +47,8 @@ export function ModulePage({
 }: {
   installed: ModuleRow | undefined;
   offered: StoreModule | undefined;
+  /** What the store has of `offered` beside its tile, read where none is installed. */
+  beside: RestResult<StoreModulePage>;
   /** A look of its package is under way. */
   looking: boolean;
   /** Why this reader can't change the settings now, or null. */
@@ -48,7 +62,12 @@ export function ModulePage({
   onInstall: () => void;
   onRemove: () => void;
 }) {
+  // ONE ANSWER FOR THE WHOLE PAGE, once it is here: another node may have another list.
+  const offered = (installed ? null : beside.data) ?? listedAs;
   const shown = (installed ?? offered)!;
+  const words = installed ?? beside.data;
+  const asks = words?.asks;
+  const products = installed?.asks.products ?? offered?.products ?? [];
   const newest = offered?.newest ?? null;
   const version = installed ?? newest;
   const listed = offered && newest && newest.digest === version?.digest ? newest : null;
@@ -65,13 +84,13 @@ export function ModulePage({
         : version.version,
     ]);
   }
-  if (version && version.asks.products.length > 0) {
-    facts.push(["Products", joined(version.asks.products.map((p) => p.title))]);
+  if (version && products.length > 0) {
+    facts.push(["Products", joined(products.map((p) => p.title))]);
   }
   if (offered && (!installed || isListed(installed, offered))) {
     facts.push(["Made by", offered.publisher]);
   }
-  if (shown.licence) facts.push(["Licence", shown.licence]);
+  if (words?.licence) facts.push(["Licence", words.licence]);
   if (version) {
     facts.push(["Package", version.source ? <InlineCode>{version.source}</InlineCode> : "A file"]);
   }
@@ -80,7 +99,13 @@ export function ModulePage({
       <ObjectHeader
         kind="Integration"
         icon="plug"
-        mark={<ModuleLogo logo={shown.logo} size={36} />}
+        mark={
+          installed ? (
+            <ModuleLogo logo={installed.logo} size={36} />
+          ) : (
+            <StoreMark module={offered!} size={36} />
+          )
+        }
         title={shown.title}
         description={shown.summary}
         actions={
@@ -127,14 +152,30 @@ export function ModulePage({
       )}
       {saved && <Nodes write={saved.write} onReady={onReady} />}
       <div className="int-module">
-        <div className="prose md">
-          {renderMarkdown(withoutTitle(shown.readme, shown.title), { headingsFrom: 3 })}
-        </div>
+        {words ? (
+          <div className="prose md">
+            {renderMarkdown(withoutTitle(words.readme, shown.title), { headingsFrom: 3 })}
+          </div>
+        ) : beside.error ? (
+          <Callout
+            variant="neutral"
+            title="Its README can't be read"
+            action={
+              <Button size="small" onClick={() => void beside.reload()}>
+                Try again
+              </Button>
+            }
+          >
+            {refusalText(beside.error)}
+          </Callout>
+        ) : (
+          <Skeleton variant="text" rows={6} label="Loading the README" />
+        )}
         <DescriptionList className="int-module-facts" items={facts} />
       </div>
-      {version && !asksNothing(version.asks) && (
+      {version && asks && !asksNothing(asks) && (
         <Disclosure title="What it may do">
-          <Asks asks={version.asks} title={shown.title} />
+          <Asks asks={asks} title={shown.title} />
         </Disclosure>
       )}
     </>

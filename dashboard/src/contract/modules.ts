@@ -1,6 +1,7 @@
 /**
  * The modules a company installed and what the store offers, as `/modules`
- * answers them: `GET /modules`, `GET /modules/store`, and an offer, which
+ * answers them: `GET /modules`, `GET /modules/store` and what it has of one
+ * module under `/modules/store/{name}`, and an offer, which
  * `POST /modules/look` and `POST /modules` answer alike.
  *
  * EXACTLY WHAT THE ENGINE SENDS, held in both directions by
@@ -226,7 +227,7 @@ export interface ModuleRewording {
 /** A module that was looked up or handed over, and what installing it would ask for. */
 export interface ModuleOffer {
   module: ModuleRow;
-  /** Who the store's list says made it: empty where it isn't listed, null where the node has no list. */
+  /** Who the store's list says made it: empty where it isn't listed, null where the node can't read that. */
   publisher: string | null;
   /** The version installed under the same name. */
   installed: ModuleRow | null;
@@ -256,21 +257,45 @@ interface StoreVersion {
   digest: string;
   published: string;
   format: number;
-  asks: ModuleAsks;
 }
 
-/** One module in the store's list. */
+/** One product of a module in the store's list. */
+interface StoreProduct {
+  name: string;
+  title: string;
+  summary: string;
+  category: ModuleCategory;
+}
+
+/** One module in the store's list: what it is found and told apart by. */
 export interface StoreModule {
   name: string;
   title: string;
   summary: string;
   category: ModuleCategory;
   publisher: string;
+  /** What comes with `newest`. */
+  products: StoreProduct[];
+  /** The digest of its logo, which `/modules/store/{name}/logo` answers. */
   logo: string;
-  readme: string;
-  licence: string;
   /** The newest version this engine runs, null where every one needs a newer engine. */
   newest: StoreVersion | null;
+}
+
+/** What the page of one module in the store shows: all that the list has of it, and the rest. */
+export interface StoreModulePage extends StoreModule {
+  /** Markdown. */
+  readme: string;
+  licence: string;
+  /** What `newest` asks for, null where there is none. */
+  asks: ModuleAsks | null;
+}
+
+export interface StoreLogo {
+  /** Which logo this is, by what is in it. */
+  digest: string;
+  /** An SVG file, its author's: shown as an image, never put into the page. */
+  logo: string;
 }
 
 export interface StoreAnswer {

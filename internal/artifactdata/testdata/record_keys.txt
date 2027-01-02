@@ -3,6 +3,7 @@ artifactdata.ConfigurePayload.collections
 artifactdata.Eviction.evicted_at
 artifactdata.Eviction.evicted_by
 artifactdata.Eviction.node_id
+artifactdata.Eviction.past
 artifactdata.Eviction.readmitted
 artifactdata.Eviction.stands
 artifactdata.Generation.by
@@ -150,6 +151,11 @@ op purge
 op trimmed
 op undo
 op write
+statelog.BadKind forged
+statelog.BadKind missing
+statelog.BadKind row_missing
+statelog.BadKind unknown_key
+statelog.BadKind unreadable
 statelog.CarriedEviction.at
 statelog.CarriedEviction.by
 statelog.CarriedEviction.lost
@@ -160,6 +166,9 @@ statelog.DecidedGates.back
 statelog.DecidedGates.evicted
 statelog.DecidedGates.since
 statelog.DecidedGates.through
+statelog.GatePast.at
+statelog.GatePast.kind
+statelog.GatePast.named
 statelog.GivenUp.generation
 statelog.GivenUp.node
 statelog.GivenUp.seq

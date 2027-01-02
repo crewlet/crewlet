@@ -288,7 +288,7 @@ func (h *Handler) template(ctx context.Context, obj objstore.Object, contract, b
 
 	declared := runtimeCapabilities(granted)
 	key := "t:" + string(obj.Hash) + "|" + contract + "|" + declared + "|" + brand
-	if body, ok := h.bodies.get(key); ok {
+	if body, ok := h.bodies.Get(key); ok {
 		return body, nil
 	}
 	body, err := h.readWhole(ctx, obj)
@@ -301,7 +301,7 @@ func (h *Handler) template(ctx context.Context, obj objstore.Object, contract, b
 	if contract != "" {
 		body = h.withRuntime(body, contract, declared)
 	}
-	h.bodies.put(key, body)
+	h.bodies.Put(key, body)
 	return body, nil
 }
 
@@ -387,7 +387,7 @@ func documentStart(page []byte) int {
 // and nil error, where gzip is not smaller.
 func (h *Handler) gzipped(ctx context.Context, obj objstore.Object) ([]byte, error) {
 	key := "g:" + string(obj.Hash)
-	if body, ok := h.bodies.get(key); ok {
+	if body, ok := h.bodies.Get(key); ok {
 		return body, nil
 	}
 	whole, err := h.readWhole(ctx, obj)
@@ -398,7 +398,7 @@ func (h *Handler) gzipped(ctx context.Context, obj objstore.Object) ([]byte, err
 	if body == nil {
 		body = []byte{}
 	}
-	h.bodies.put(key, body)
+	h.bodies.Put(key, body)
 	return body, nil
 }
 

@@ -4,12 +4,14 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/artifacts"
+	"github.com/crewlet/crewlet/internal/artifacts/manifest"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/inbox"
@@ -493,6 +495,86 @@ func TestAPurgeRemovesEveryRowAndItsMarkerGatesWhatFollows(t *testing.T) {
 	}
 	if n := e.count(`SELECT artifacts FROM artifact_usage`); n != 1 {
 		t.Errorf("a redelivered purge moved the usage again: %d artifacts", n)
+	}
+}
+
+// AN OBJECT IS COUNTED ONCE FOR EACH FILE OF A STORED VERSION THAT NAMES IT, after every record that stores or retires one, so
+// no record brings a count below zero, which would stop every data node at it.
+//
+// Mutation: leave the retired versions out of planObjects' removes, or take one named twice in the prune off twice.
+func TestAnObjectIsCountedAsOftenAsTheStoredVersionsNameIt(t *testing.T) {
+	t.Parallel()
+	e := newEstate(t)
+	id, other := newID(), newID()
+	shared, once := suiteObject("shared", "<p>shared</p>"), suiteObject("once", "<p>once</p>")
+	file := func(path string, obj objstore.Object, carried bool) artifacts.Entry {
+		return artifacts.Entry{Path: path, ContentType: "text/html; charset=utf-8", Object: obj, Carried: carried}
+	}
+	counted := func(after string, want int) {
+		t.Helper()
+		named, refs := map[string]int{}, map[string]int{}
+		if err := e.db.Read(t.Context(), func(tx *sql.Tx) error {
+			versions, err := tx.QueryContext(t.Context(), `SELECT artifact_id, manifest FROM artifact_versions`)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = versions.Close() }()
+			for versions.Next() {
+				var of string
+				var raw []byte
+				if err := versions.Scan(&of, &raw); err != nil {
+					return err
+				}
+				m, err := manifest.Decode(raw)
+				if err != nil {
+					return err
+				}
+				for _, f := range m.Files {
+					named[of+" "+f.Object.Key.String()]++
+				}
+			}
+			if err := versions.Err(); err != nil {
+				return err
+			}
+			objects, err := tx.QueryContext(t.Context(), `SELECT artifact_id, object, refs FROM artifact_objects`)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = objects.Close() }()
+			for objects.Next() {
+				var of, object string
+				var n int
+				if err := objects.Scan(&of, &object, &n); err != nil {
+					return err
+				}
+				refs[of+" "+object] = n
+			}
+			return objects.Err()
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !maps.Equal(named, refs) {
+			t.Errorf("%s: the versions name %v, and the counts say %v", after, named, refs)
+		}
+		if got := refs[id+" "+shared.Key.String()]; got != want {
+			t.Errorf("%s: the shared object is counted %d times, want %d", after, got, want)
+		}
+	}
+	e.apply(handCreate(t, id, "op-create", shared, limits()), monday)
+	e.apply(handCreate(t, other, "op-other", suiteObject("other", "<p>o</p>"), limits()), monday)
+	counted("a create", 1)
+	e.apply(handPublish(t, id, "op-two", 2, nil, file("index.html", shared, true), file("copy.html", shared, true),
+		file("once.html", once, false)), monday)
+	counted("a version that names it twice", 3)
+	e.apply(handPublish(t, id, "op-three", 3, []int{1, 1}, file("index.html", shared, true)), monday)
+	counted("a version that retires the first, named twice", 3)
+	e.apply(handPublish(t, id, "op-four", 4, []int{2, 3}, file("index.html", shared, true)), monday)
+	counted("a version that retires all others", 1)
+	e.apply(handRecord(t, artifactsdomain.Subject{Kind: artifactsdomain.KindArtifact, ID: id}, artifactsdomain.OpPurge, "op-purge",
+		artifactsdomain.ScopeSet{Subject: true}, artifactsdomain.StatusPayload{}), monday)
+	counted("a purge", 0)
+	if n := e.count(`SELECT COUNT(*) FROM artifact_objects`); n != 1 {
+		t.Errorf("after the purge %d objects are counted, want the other artifact's one", n)
 	}
 }
 

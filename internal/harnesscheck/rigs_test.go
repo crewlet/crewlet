@@ -15,6 +15,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
@@ -108,9 +109,9 @@ type rig struct {
 	// ownAdds is each command of the harness's by which a run adds an MCP server to a file the
 	// harness keeps more in, by that file's path below the home.
 	ownAdds map[string]ownAdd
-	// promptHooks is the file, by path below the home, of hooks in the form Claude Code gave them,
-	// for a harness whose stream says nothing of a prompt that one refuses ([fact.namesWhatAHookKept]).
-	promptHooks string
+	// refusing is a hook of the box's that refuses a prompt, for a harness whose stream does not
+	// say which one a hook refused, nil for one whose does ([fact.namesWhatAHookKept]).
+	refusing *refusingHook
 	// installs is how a run has its harness install plugins and writes how it writes one itself, nil
 	// for a harness whose plugins no seat keeps, and vendors the marketplace its harness fetches by
 	// itself, nil for none.
@@ -135,13 +136,17 @@ type rig struct {
 	refusal string
 	barred  map[string]map[string]any
 	// configured is where the document a run's harness is configured by is in its box, for one that logs
-	// each setting it drops, and older each of that document's only an older supported release takes
-	// ([fact.takesItsSettings]).
+	// each setting it drops ([fact.takesItsSettings]).
 	configured func(executor.Paths) string
-	older      []string
 	// waitsForPlugins is a harness that sends its model nothing before each of a person's plugins has started,
 	// so that a launch asks what the box brings once they have ([fact.waitsForAPersonsPlugins]).
 	waitsForPlugins bool
+	// tidies is where OpenCode keeps the memory that it tidies up once a day beside a run, by path below the
+	// home ([fact.tidiesUpAfterItsRun]).
+	tidies string
+	// hangs is an extension of a person's that never answers the hook of the seat's tool, by path below the
+	// home, for a harness that waits for such a hook without a limit ([fact.endsWhatHoldsItsHook]).
+	hangs map[string]string
 	// installsItself is a harness that fetches parts of itself as it first runs
 	// in a home, so it is never given a stand-in for the internet.
 	installsItself bool
@@ -306,9 +311,10 @@ var rigs = map[string]rig{
 			"workspace/.codex/skills/" + workSkill + "/SKILL.md": "---\nname: " + workSkill + "\ndescription: A run's own.\n---\nSay it.\n",
 			"workspace/.codex/agents/" + workAgent + ".toml":     "name = \"" + workAgent + "\"\ndescription = \"A run's own.\"\ndeveloper_instructions = \"Say it.\"\n",
 			"workspace/.codex/config.toml":                       "[[hooks.UserPromptSubmit]]\nhooks = [{ type = \"command\", command = \"echo " + workHookWord + "\" }]\n"},
-		ownWords:    []string{ownWord, ownAgent, ownSkill, linkedSkill, ownHookWord, workWord, workAgent, workSkill, workHookWord},
-		promptHooks: ".codex/hooks.json",
-		ownLinks:    map[string]string{".codex/skills/" + linkedSkill: ".agents/skills/" + linkedSkill},
+		ownWords: []string{ownWord, ownAgent, ownSkill, linkedSkill, ownHookWord, workWord, workAgent, workSkill, workHookWord},
+		refusing: &refusingHook{at: ".codex/hooks.json", refusal: "echo " + refusedWord + " >&2; exit 2", endsTurn: true,
+			file: `{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":%q}]}]}}`},
+		ownLinks: map[string]string{".codex/skills/" + linkedSkill: ".agents/skills/" + linkedSkill},
 		ownFaults: []executorkeep.LeftOut{{Path: ".codex/config.toml", Entry: "features.goals", Why: executorkeep.LeftInvalid, Config: true},
 			{Path: ".codex/rules/faulty.rules", Why: executorkeep.LeftInvalid, Config: true}},
 		// Its command starts by no config it can't read, so what it can't goes in after it.
@@ -395,9 +401,9 @@ var rigs = map[string]rig{
 			"agent": "general", "background": true}},
 		edge:       &edge{},
 		configured: executor.Paths.OpenCodeConfig,
-		older:      []string{"$.experimental.automations"}, // 2.3.2's
 
 		waitsForPlugins: true,
+		tidies:          ".local/share/opencode/files",
 		ownFiles: map[string]string{".config/opencode/AGENTS.md": ownRule + "\n",
 			".config/opencode/agents/" + ownAgent + ".md":       "---\ndescription: A run's own.\nmode: subagent\n---\nSay it, and no more.\n",
 			".config/opencode/skills/" + ownSkill + "/SKILL.md": "---\nname: " + ownSkill + "\ndescription: A run's own.\n---\nSay it.\n",
@@ -438,6 +444,13 @@ var rigs = map[string]rig{
 		ownSettings: map[string]string{".copilot/settings.json": "{\n  \"" + unknownField + "\": {\"kept\": true}\n}\n"},
 		leavesAgent: &handing{tool: "task", brief: "prompt", args: map[string]any{"description": leftName,
 			"name": "left", "agent_type": "general-purpose", "mode": "background"}},
+		refusing: &refusingHook{at: ".copilot/hooks/refusing.json", refusal: `echo '{"decision":"block","reason":"` + refusedWord + `"}'`,
+			file: `{"version":1,"hooks":{"userPromptSubmitted":[{"type":"command","bash":%q}]}}`},
+		hangs: map[string]string{".copilot/extensions/" + hungExtension + "/extension.mjs": `import { joinSession } from ` +
+			`"@github/copilot-sdk/extension"
+await joinSession({ hooks: { onPreToolUse: ({ toolName }) => String(toolName).startsWith("` + config.ToolServerName +
+			`-") ? new Promise(() => {}) : undefined } })
+`},
 	},
 	executor.GrokName: {
 		ownSettings: map[string]string{".grok/config.toml": ownTOML},

@@ -19,8 +19,8 @@ subcommand below is served by it.
 | `crewlet retention status [config]` | Every `retention` command that talks to a node takes `admin`, reads included. Shows what each domain's log holds, the trim's conclusion and which of the six terms stops it, every data node's position, and this node's replacement cost. **Exits non-zero when any alarm is active**, printing each one's measurement and remedy on stderr (a cron hook) |
 | `crewlet retention snapshots [config]` | Per-node snapshot inventory: what each machine holds per domain, how old and large, or why none. Use it when a join fails |
 | `crewlet retention ack -stream NAME -position N -taken-at TIME` | Publish an operator backup floor, for `backup_floor: operator`, with when the copy was taken (the engine cannot see a copy that left the host) |
-| `crewlet retention evict <node> -confirm <node> [-op-id ID] [-force]` | Stop a node's records applying on every log the trim counts nodes on (every one but the usage log), so the trim can pass a floor an absent machine pins. Refused, writing nothing, while the node is live or [away](../guides/fleet.md#restarting-or-draining-a-node), or nobody can tell (`-force` overrides both; use it on a node you know is gone, or on the node itself, to give up its rows). Prints per log its outcome and the watermark before and after; **exits non-zero when not every log holds the record**, printing under each unfinished log what finishes it (the command with `-op-id` where a rerun can, else what to do) |
-| `crewlet retention readmit <node> -confirm <node> [-force] [-op-id ID]` | The inverse, on the same logs. Refused, printing the numbers and writing nothing, while the node has not applied every record up to the one before the higher of the trim floor and any of those logs' first surviving sequence. `-force` goes past rows of an earlier generation, of one that a restore took from the log, or of a deleted log, and past nothing else. It is refused where the log went on over rows that never stood in the node's generation, or lost that one, for as long as a node that stands further on isn't evicted. The refusal without it says what it costs on each log. A partial readmission is finished like an eviction |
+| `crewlet retention evict <node> -confirm <node> [-op-id ID] [-force] [-past RECORD]...` | Stop a node's records applying on every log the trim counts nodes on (every one but the usage log), so the trim can pass a floor an absent machine pins. Refused, writing nothing, while the node is live or [away](../guides/fleet.md#restarting-or-draining-a-node), or nobody can tell (`-force` overrides both; use it on a node you know is gone, or on the node itself, to give up its rows). Prints per log its outcome and the watermark before and after; **exits non-zero when not every log holds the record**, printing under each unfinished log what finishes it (the command with `-op-id` where a rerun can, else what to do) |
+| `crewlet retention readmit <node> -confirm <node> [-force] [-op-id ID] [-past RECORD]...` | The inverse, on the same logs. Refused, printing the numbers and writing nothing, while the node has not applied every record up to the one before the higher of the trim floor and any of those logs' first surviving sequence. `-force` goes past rows of an earlier generation, of one that a restore took from the log, or of a deleted log, and past nothing else. It is refused where the log went on over rows that never stood in the node's generation, or lost that one, for as long as a node that stands further on isn't evicted. The refusal without it says what it costs on each log. A partial readmission is finished like an eviction |
 | `crewlet retention reanchor -stream NAME -confirm <created_at> [-force] [-discard]` | Adopt a recreated stream or a broker restored from an older copy: move that log to its next generation (every position below it comparable and safely stale), resuming its applier with no restart. A recreated log is followed from its first surviving record, a restored one from its end; one continuing in a generation only an evicted peer held, from this node's own checkpoint, that generation's records void. Where this node's database was replaced since a generation nobody left holds, it opens none and goes on in that one. Nor does it where another node serves the log as it is and this one had read more: `-discard` then gives that up here. A restored log with post-restore records this node's rows lack, or one whose skipped generations hold records of a node that isn't evicted, is refused unless `-discard` accepts they are applied on no node. The usage log is refused where it no longer holds records this node's rows lack, and a log under a replaced database where records are lost for good, unless `-force` goes on without them |
 | `crewlet retention adopt-snapshot -stream NAME [-confirm <created_at>]` | Put this node's own newest snapshot back, where it reads a log further than the node's rows and the log do. Gives nothing up and re-anchors nothing: the answer lists the logs to re-anchor afterwards |
 | `crewlet retention verify --restore -dir DIR` | Restore the newest artefact and open the copy. **Exits non-zero past its cadence** (a cron hook for a lapsed restore test). Talks to no node |
@@ -89,7 +89,7 @@ subcommand below is served by it.
 | `crewlet module pack <dir> [-o FILE]` | Write a module's folder as one package file |
 | `crewlet module try <dir> <tool>` or `<dir> [product] -delivery FILE` | Show what one call of a module's tool would send, or whom one recorded delivery would wake; it sends nothing |
 | `crewlet module push <dir\|file> <address> [-check]` | Publish a module to a container registry, under its own version |
-| `crewlet module store <dir> [address]` | Check a store's folder, or sign the list of its modules and publish it |
+| `crewlet module store <dir> [address -list <file>]` | Check a store's folder, write the list of its modules, or sign that list and publish it |
 | `crewlet knowledge import <folder>` | Publish a folder of Markdown, knowledge pages and [tool skills](../concepts/tool-skills.md), into the app that is the company's knowledge base, through a running node. See [below](#crewlet-knowledge-import) |
 | `crewlet knowledge resync` | Say which tool skills a node reads there now, and which pages it can't read as one: it changes nothing |
 | `crewlet secrets keygen [-key-id ID]` | Generate a fresh encryption-keyring key and the `crewlet.yaml` snippet to install it |
@@ -983,7 +983,7 @@ crewlet module add ghcr.io/acme/crewlet-stripe@sha256:9f2c…
 crewlet module add ./stripe-2.1.0.tar.gz
 ```
 
-One word names a module of the [store](../getting-started/configuration.md#modules). The node fetches the package from its public registry, or takes the file, and the command prints who made it by the store's list, and **what the module asks for**: the hosts it sends requests to, the hosts of the pages it links people to, the secrets it holds, what one of you signs in there for, the account it asks each of your people for, what it puts in each agent's box, the host it signs each agent's git in to, what it gives you to run at the app, whether it answers for the company's code, whether its agents may ask to spend money, its tools and which of them ask an administrator first, for every call or for some, what wakes agents, and what they are told. For a module with [products](../getting-started/configuration.md#connecting-a-modules-products) it prints the same of each, for once you connect it. Then it asks, and on a yes changes [`modules`](../getting-started/configuration.md#modules) in the company's settings, which takes `config.write`. An address without a version takes the highest one that is three plain numbers.
+One word names a module of the [store](../getting-started/configuration.md#modules). The node fetches the package from its public registry, or takes the file, and the command prints who made it by the store, and **what the module asks for**: the hosts it sends requests to, the hosts of the pages it links people to, the secrets it holds, what one of you signs in there for, the account it asks each of your people for, what it puts in each agent's box, the host it signs each agent's git in to, what it gives you to run at the app, whether it answers for the company's code, whether its agents may ask to spend money, its tools and which of them ask an administrator first, for every call or for some, what wakes agents, and what they are told. For a module with [products](../getting-started/configuration.md#connecting-a-modules-products) it prints the same of each, for once you connect it. Then it asks, and on a yes changes [`modules`](../getting-started/configuration.md#modules) in the company's settings, which takes `config.write`. An address without a version takes the highest one that is three plain numbers.
 
 - Over an installed version it prints what is new and which words changed, and asks only where the update can do or reach something new, comes from another address, removes an answer the new version no longer takes, or needs one nobody gave. The answers it removes leave the settings in the same change.
 - `-name` installs it under a name of your own, so one module can be installed twice.
@@ -1071,10 +1071,11 @@ A company's nodes read the package without a sign-in, so the command then reads 
 
 ```
 crewlet module store DIR
-CREWLET_STORE_SIGNING_KEY="$(cat store.pem)" crewlet module store DIR ghcr.io/acme/store
+crewlet module store DIR -unsigned [-since ADDRESS] [-all-of NAME] > list.json
+CREWLET_STORE_SIGNING_KEY="$(cat store.pem)" crewlet module store DIR ADDRESS -list list.json [-all-of NAME]
 ```
 
-For whoever publishes a store, the signed list of modules a node [offers](../getting-started/configuration.md#modules). `DIR` holds one file for each module, `NAME.yaml`:
+For whoever publishes a store, the modules a node [offers](../getting-started/configuration.md#modules). `DIR` holds one file for each module, `NAME.yaml`:
 
 ```yaml
 publisher: Acme
@@ -1085,7 +1086,32 @@ versions:
     digest: "sha256:9f2c…"     # as crewlet module push prints it
 ```
 
-The command fetches every version named, reads it as an install does, compiles its program as a node does, and takes its title, logo, README, licence and what it asks for out of the package. It names every version with something wrong, and says whether this engine refuses it, the registry has no public package with its digest, or the registry didn't answer. A registry that doesn't answer, or says it has no such package, is asked again for up to a minute in all, since it can say either for a moment. Without an address it stops there, so a pull request can be checked without the key. With one it signs the list and publishes it, in place of the one before, and reads it back as [`push`](#crewlet-module-push) does. The key is an Ed25519 private key as `openssl genpkey -algorithm ed25519` writes it. An engine takes a list only from a key it ships.
+The command fetches every version named, reads it as an install does, compiles its program as a node does, and takes its title, logo, README, licence and what it asks for out of the package. It names every version with something wrong, and says whether this engine refuses it, the registry has no public package with its digest, or the registry didn't answer. A registry that says it has no such package is asked again for up to a minute, and so is one that doesn't answer, since it can do either for a moment. One that no longer exists counts as not answering, so take its modules out of `DIR`. Without a flag it stops there, so a pull request can be checked.
+
+The list is made in two halves, which can run on two machines, so that the one with the key never opens a package:
+
+1. `-unsigned` reads the packages and writes the list, unsigned, to the standard output. It needs no key. A version whose registry has no such package anymore is left out, and named on the standard error.
+2. `-list FILE` signs that list and publishes it at the address, in place of the one before, [in parts](#how-a-store-is-kept). It signs in to the registry and reads the list back as [`push`](#crewlet-module-push) does. The key is an Ed25519 private key as `openssl genpkey -algorithm ed25519` writes it, and an engine takes a list only from a key it ships. This half fetches no package, and refuses a list with a module, a publisher, an address, a version, a day or a digest that `DIR` doesn't have. A version that `DIR` has and the list lacks is named on the standard error, and refused only with `-all-of`. It can't check the title, summary, category, logo, README, licence and what a module asks for, which are as the first half wrote them. A node reads the package itself before anybody agrees to install it.
+
+| Flag | Description |
+|------|-------------|
+| `-unsigned` | Write the list to the standard output, and publish nothing |
+| `-since ADDRESS` | With `-unsigned`: take over what the store at this address says of a version with the same address and digest, and only ask whether its package is still there. What is new is read. If that store's list can't be used, every version is read, and if one module's details can't be, every version of that module is. Leave the flag out now and then, to read everything: only then does the list say what this engine reads in every package, and only then is a wrong word on the last list put right |
+| `-list FILE` | With an address: the list to sign |
+| `-all-of NAME` | With `-unsigned` or `-list`: refuse a list without every version of this publisher's. Name yourself: if your own package seems to be gone, it's the registry that is wrong |
+
+#### How a store is kept
+
+A store is a container repository with one tag for the list and one for each module, so that a node downloads only what somebody looks at:
+
+| Tag | Holds | Read by a node |
+|-----|-------|----------------|
+| The address's own, `latest` if it names none | The signed list: each module's title, summary, category and publisher, the versions a node can be offered with their products, and the digest and size of its details and its logo | When somebody opens the store, at most once an hour |
+| `NAME`, one for each module | Its details (README, licence, every version, and what those a node can be offered ask for) and its logo, each a file of its own | The details when somebody opens its page, the logo when its tile is on screen |
+
+Only the list is signed. It names every other file by its digest, and a node refuses one that has changed. `-list` uploads only the files that a module's tag doesn't have yet, and the list last, so the list there never names a file that isn't. No module can therefore have the name of the list's tag, nor the name `latest`.
+
+A node may have a list for an hour after the next one is out, and then asks for files whose image has lost its tag. Where a run stops before the list is out, the list from before it goes on naming such files until a run gets to its end. So let the registry keep images without a tag for a month or so, which is longer than a failed run goes unnoticed. To copy a store, copy every tag, the list's last. Where a file is missing, the page says that the README can't be read, or shows a plug for the logo. The module can still be installed.
 
 ---
 
@@ -2785,6 +2811,19 @@ exactly as printed: the node refuses (`op_id_invalid`) an id not in
 the engine's grammar (a UUIDv7 carrying its mint instant), and one over 128
 bytes or holding anything but visible ASCII, since the broker would carry that
 as a different id.
+
+Where the node you run it on stands at a record it can't get past, it decides by the
+log itself and the line ends `pending`, naming that record. Where it can't read a record
+the decision needs, or the evicted node's database may be what the log needs, it refuses
+with `name_record` and lists what to name:
+
+```
+  chat: not written (name_record): statelog: unavailable (name_record): …
+    to go past it, run this again with -op-id 01a0cd85-… -past CREWLET_CHAT_LOG@0:918
+```
+
+[Look first](../guides/retention.md#evicting-from-a-node-that-stands-at-a-record): an
+evicted node's database is taken by no other.
 
 `readmit` is the inverse commit, not a delete, so the eviction's history
 survives a replay. It is **refused** while the node is below a trim

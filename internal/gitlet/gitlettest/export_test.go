@@ -27,7 +27,7 @@ func (c *Case) MustLand(w gitlet.EngineWrite) gitlet.EngineWriteResult {
 
 // Gesture is gesture with the store's own publication handed in.
 func (d *DataNode) Gesture(t testing.TB, node string,
-	op func(*gitlet.Store, context.Context, gitlet.Actor, string, string) (statelog.Result, error),
+	op func(*gitlet.Store, context.Context, gitlet.Actor, string, string, ...statelog.Position) (statelog.Result, error),
 	name string) statelog.Position {
 
 	t.Helper()

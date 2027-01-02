@@ -20,12 +20,12 @@ import (
 // profile's output is read past. NO SEAT IS GIVEN WHAT ITS LAUNCH WOULD REFUSE, nor denied what it would not.
 //
 // Mutations, each red: skip any of them, or only as the seat's; check the notes' plugin alone; keep the box's
-// own content; ask with automations on; rank the run's top rules last, or an agent file's first; read the first
+// own content; ask with automations on, or its home memory; rank the run's top rules last, or an agent file's first; read the first
 // match, or from the first byte; take an agent of the bridge's name for a server.
 func TestWhatAnOpenCodeRunWorksByIsNotTakenAwayUnseen(t *testing.T) {
 	t.Parallel()
 	const standIn = `#!/bin/sh
-case "${OPENCODE_CONFIG_CONTENT-}" in '{"automations":false,"experimental":{"automations":false},"permissions":['*) ;; *) exit 9 ;; esac
+case "${OPENCODE_CONFIG_CONTENT-}|${OPENCODE_FLAGS-}" in '{"automations":false,"permissions":['*'|-automations,-home_memory') ;; *) exit 9 ;; esac
 docs=$(cat "$HOME/config-get.json"); [ ! -e "$HOME/brings" ] || . "$HOME/brings"
 ` + executor.AskedOpenCode
 	for name, tc := range map[string]struct {

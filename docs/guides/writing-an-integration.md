@@ -396,7 +396,7 @@ Add the file it writes to a test company, under **Company › Integrations › A
 
 ## Publish it
 
-A package holds `module.yaml`, `README.md`, `LICENSE`, `logo.svg`, and `module.wasm` and `products/` where it has them. The logo is one SVG drawing of at most 256 KiB that needs no other file, is recognisable at 20 pixels and stands on a light and on a dark page.
+A package holds `module.yaml`, `README.md`, `LICENSE`, `logo.svg`, and `module.wasm` and `products/` where it has them. The logo is one SVG drawing of at most 256 KiB that needs no other file, is recognisable at 20 pixels and stands on a light and on a dark page. The first line of `LICENSE` names the licence, and the store shows it.
 
 1. **Write the README** for whoever decides on installing it: what agents can do, what a person has to do at the app, what stays there, and what the module can't do. Say whether it has been tried with a real account.
 2. **Publish it** where anyone can download it. With [the Hub's action](https://github.com/crewlet/hublet#2-publish-it) in your repository, each version tag you push publishes it in your GitHub account, where the Hub looks for it. To any other container registry, push it with [`crewlet module push`](../reference/cli.md#crewlet-module-push): people install it from there by its address, and the Hub can't list it. A published version keeps its bytes, so any change is a new `version`.

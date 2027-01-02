@@ -218,6 +218,7 @@ func TestAnArchiveThatIsNoPackageIsRefused(t *testing.T) {
 		"no definition":            {without(pack.Definition), "no module.yaml"},
 		"no logo":                  {without(pack.Logo), "no logo.svg"},
 		"no licence":               {without(pack.Licence), "no LICENSE"},
+		"a licence without a name": {zipped(t, tarOf(t, append(honest()[:len(honest())-1], entry{name: pack.Licence, body: "\x1b\nMIT"})...)), "no words in its first line"},
 		"an empty program":         {with(entry{name: pack.Program}), "no module.wasm, or an empty one"},
 		"no program at all":        {with(entry{name: pack.Program, body: "#!/bin/sh"}), "not a WebAssembly module"},
 		"a component":              {with(entry{name: pack.Program, body: "\x00asm\x0d\x00\x01\x00"}), "WASI preview 1"},

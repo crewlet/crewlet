@@ -1055,6 +1055,7 @@ func TestARefusalWaitingCannotClearIsNeverToldToComeBack(t *testing.T) {
 		{statelog.ReasonLogTruncated, false},
 		{statelog.ReasonWrongStream, false},
 		{statelog.ReasonSuperseded, false},
+		{statelog.ReasonNameRecord, false},
 	} {
 		covered[c.reason] = true
 		want := time.Duration(0)

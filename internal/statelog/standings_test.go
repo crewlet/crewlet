@@ -36,6 +36,9 @@ type gateLine struct {
 
 	// plain is a record that is neither.
 	plain bool
+
+	// broken is one about node that nobody can read.
+	broken bool
 }
 
 func evictsNode(writer, node string) gateLine {
@@ -57,6 +60,10 @@ func gateLogLate(late time.Duration, lines ...gateLine) *reanchorLog {
 	for i, l := range lines {
 		if l.plain {
 			log.put(probePrefix+".row."+l.writer, fmt.Sprintf("op-%d", i), []byte(fmt.Sprintf(`{"gen":%d,"writer":%q}`, l.gen, l.writer)))
+			continue
+		}
+		if l.broken {
+			log.put(probePrefix+".eviction."+l.node, fmt.Sprintf("op-%d", i), []byte("{"))
 			continue
 		}
 		if l.opens {
@@ -683,6 +690,8 @@ func TestAReadmissionHidesNoEvictionThatTheRowsHaveYetToRead(t *testing.T) {
 		"by a node that was out, taken back": {lines: []gateLine{evictsNode("node-b", "node-c"), evictsNode("node-c", "node-a"), back}, rows: unread},
 		"before one by a node that was out":  {lines: []gateLine{out, evictsNode("node-b", "node-c"), evictsNode("node-c", "node-a"), back}, rows: unread, want: time.Second},
 		"on a log without its beginning":     {lines: []gateLine{{writer: "node-b", plain: true}, out, back}, trim: []uint64{1}, rows: unread},
+		"one of its writer can't be read":    {lines: []gateLine{{node: "node-b", broken: true}, out, readmitsNode("node-c", "node-b"), back}, rows: unread},
+		"one of another can't be read":       {lines: []gateLine{out, {node: "node-c", broken: true}, back}, rows: unread},
 		"another node's":                     {lines: []gateLine{evictsNode("node-b", "node-c"), readmitsNode("node-b", "node-c"), back}, rows: unread},
 		"void by the reanchor that came next": {lines: []gateLine{{writer: "node-c", gen: 4, node: "node-a", evicts: true},
 			{writer: "node-b", gen: 5, opens: true, from: []uint32{3}, through: []uint32{3}}, {writer: "node-b", gen: 5, node: "node-a"}}, rows: unread},

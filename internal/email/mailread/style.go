@@ -1,6 +1,7 @@
 package mailread
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 )
@@ -9,7 +10,9 @@ import (
 type styles struct {
 	of     rules // those for elements,
 	before rules // for the text that they write before what stands in one,
-	after  rules // and for the text behind it
+	after  rules // and for the text behind it,
+	marker rules // for what stands before an item of a list,
+	hint   rules // and for the words in an empty field
 	layers layer // what stands in no layer, with all layers in it
 	// old is whether the page is read by the rules of old (quirks mode): the case of a class
 	// does not count then, and a length needs no unit.
@@ -156,7 +159,7 @@ func (s *styles) isCut() bool {
 // end puts the rules into their order, when all sheets are read.
 func (s *styles) end() {
 	s.layers.order(1)
-	for _, all := range []*rules{&s.of, &s.before, &s.after} {
+	for _, all := range []*rules{&s.of, &s.before, &s.after, &s.marker, &s.hint} {
 		for _, by := range []map[string][]*rule{all.byTag, all.byID, all.byClass} {
 			for _, some := range by {
 				for _, r := range some {
@@ -182,8 +185,12 @@ func (s *styles) add(list []selector, sets []declaration, in *layer) {
 			s.of.add(r)
 		case "before":
 			s.before.add(r)
-		default:
+		case "after":
 			s.after.add(r)
+		case "marker":
+			s.marker.add(r)
+		default:
+			s.hint.add(r)
 		}
 	}
 }
@@ -354,6 +361,7 @@ func (c *styleReader) line(name string, sets []declaration, own bool) ([]declara
 		return sets, false
 	}
 	low := lowered(name)
+	low = cmp.Or(oldNames[low], low)
 	known := len(properties[low]) > 0 || low == "all"
 	var value []token
 	for {
@@ -380,12 +388,7 @@ func (c *styleReader) line(name string, sets []declaration, own bool) ([]declara
 	if !known || len(value) > maxValue {
 		return sets, true
 	}
-	important := false
-	if n := len(value); n > 1 && value[n-1].is("important") {
-		if rest := trimmed(value[:n-1]); rest[len(rest)-1].kind == '!' {
-			value, important = trimmed(rest[:len(rest)-1]), true
-		}
-	}
+	value, important := cutImportant(value)
 	for _, d := range c.to.declare(low, value) {
 		d.important = important
 		sets = append(slices.DeleteFunc(sets, func(o declaration) bool {
@@ -393,6 +396,17 @@ func (c *styleReader) line(name string, sets []declaration, own bool) ([]declara
 		}), d)
 	}
 	return sets, true
+}
+
+// cutImportant is a value without the word that has its line count for more than others, and whether
+// it has that.
+func cutImportant(value []token) ([]token, bool) {
+	if n := len(value); n > 1 && value[n-1].is("important") {
+		if rest := trimmed(value[:n-1]); rest[len(rest)-1].kind == '!' {
+			return trimmed(rest[:len(rest)-1]), true
+		}
+	}
+	return value, false
 }
 
 // take adds the next token to value, and where it begins a block all of that. The brackets

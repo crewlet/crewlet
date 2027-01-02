@@ -78,6 +78,8 @@ func statelogInstruments() []Instrument {
 				"rows came from: rebuilt, ending below its checkpoint, holding " +
 				"another record there, or re-anchored past it by a peer — " +
 				"re-anchor, or adopt where a peer holds the generation), " +
+				"`name_record` (an eviction or a readmission would be decided past " +
+				"a record this node can't read or get past: name it to go on), " +
 				"`log_truncated` (it lost records a peer's rows hold — settle " +
 				"which history the fleet keeps). The object: `deleted` (a " +
 				"permanent deletion marker — nothing recreates it). The " +

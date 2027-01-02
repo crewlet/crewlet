@@ -117,6 +117,9 @@ type ReanchorInputs struct {
 	// has a stream to be read against.
 	Stream string
 
+	// StandsAt is the record this node's applier stands at for good ([Runner.StandsAt]), nil for none.
+	StandsAt *BadRecord
+
 	// StreamCreatedAt is the LIVE stream's creation instant, read in the
 	// same answer as FirstSeq: ONE value the confirmation is checked
 	// against, a `wrong_stream` refusal names and the new checkpoint is
@@ -1299,6 +1302,9 @@ func (in ReanchorInputs) Case() (ReanchorCase, uint64, error) {
 				"log as it is, so there's nothing to re-anchor. Leave this node running: it follows the log by itself, and "+
 				"takes a snapshot first where a trim removed what it would begin with", in.Stream, words.And(served), serves)
 		}
+		if in.StandsAt != nil {
+			return "", 0, in.refusedAtRecord()
+		}
 	}
 	if IdentityOf(in.KeyedTo, in.StreamCreatedAt, !in.KeyedTo.IsZero()) != StreamSame {
 		// ONE BELOW THE FIRST SURVIVING SEQUENCE (zero on a fresh stream):
@@ -1387,6 +1393,9 @@ func (in ReanchorInputs) Case() (ReanchorCase, uint64, error) {
 			}
 		}
 	}
+	if in.StandsAt != nil && len(in.ReanchoredPeers) == 0 {
+		return "", 0, in.refusedAtRecord()
+	}
 	onward += in.earlierReading(in.ReanchoredPeers)
 	// ROWS BELOW THE LOG'S FIRST RECORD are not promised what it may have removed, and those right below it not
 	// that they agree with it: only the trim's row can say that ([TrimWord]).
@@ -1403,6 +1412,18 @@ func (in ReanchorInputs) Case() (ReanchorCase, uint64, error) {
 		"to (created %s) and it ends at %d, at or past this node's checkpoint "+
 		"at %d, %s, so there's nothing to re-anchor: %s",
 		in.Stream, ConfirmationOf(in.StreamCreatedAt), in.LastSeq, in.Position, holds, onward)
+}
+
+// refusedAtRecord is the refusal of a reanchor on a node that stands at a bad record of its own log: NEVER THAT THE APPLIER
+// FOLLOWS THE LOG, nor that it holds what the rows are missing.
+func (in ReanchorInputs) refusedAtRecord() error {
+	on := fmt.Sprintf("%s is the stream this node's rows are keyed to (created %s) and ends at %d. This node's rows stand at %d "+
+		"and don't go on from there", in.Stream, ConfirmationOf(in.StreamCreatedAt), in.LastSeq, in.Position)
+	if in.KeyedTo.IsZero() {
+		on = fmt.Sprintf("this node has no rows of %s yet and gets none", in.Stream)
+	}
+	return refuseReanchor("%s: %s. A re-anchor opens a generation where the rows stand, so that record comes next again. %s", on,
+		in.StandsAt.said(), in.StandsAt.remedy())
 }
 
 // withoutReplaced is what is left to a node whose rows no reanchor brings on, once no better database

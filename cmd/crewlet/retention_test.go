@@ -931,6 +931,33 @@ func TestAGateThatWaitsForAReanchorIsNotSaidToFinishByItself(t *testing.T) {
 	}
 }
 
+// A LOG THAT ASKS FOR A RECORD TO BE NAMED SAYS THE WHOLE COMMAND, which keeps what was named before, and the flag reaches the
+// node.
+//
+// Mutation: leave -past out of the advice, or of the request.
+func TestALogThatAsksForARecordSaysTheFlagThatNamesIt(t *testing.T) {
+	t.Parallel()
+	node := newFakeRetentionNode(t)
+	base := bootstrapForURL(t, node.server.URL)
+	at := func(seq uint64) statelog.Position { return statelog.Position{Stream: "CREWLET_PAGES_LOG", Seq: seq} }
+	node.gateResult = &engine.GateResult{Domains: []engine.DomainGate{{Domain: "pages", Stream: "CREWLET_PAGES_LOG",
+		Err: &statelog.Unavailable{Reason: statelog.ReasonNameRecord, Detail: "it can't be read", Name: []statelog.Position{at(8), at(9)}}}}}
+	stdout, _, err := cli(t, "retention", "evict", "node-4", base, "-confirm", "node-4", "-past", "CREWLET_PAGES_LOG@0:7")
+	if err == nil {
+		t.Fatal("an eviction that a log refused exited zero")
+	}
+	if want := " -past CREWLET_PAGES_LOG@0:7 -past CREWLET_PAGES_LOG@0:8 -past CREWLET_PAGES_LOG@0:9"; !strings.Contains(stdout, want) ||
+		!strings.Contains(stdout, "run this again with -op-id ") {
+		t.Errorf("the line under the log doesn't say %q:\n%s", want, stdout)
+	}
+	if got := node.lastGate()["past"]; !slices.Equal(got, []string{at(7).String()}) {
+		t.Errorf("the node was told of %v, want %v", got, at(7))
+	}
+	if _, _, err := cli(t, "retention", "evict", "node-4", base, "-confirm", "node-4", "-past", "7"); err == nil {
+		t.Error("-past took a bare number")
+	}
+}
+
 // A REFUSED EVICTION SAYS HOW TO GET PAST IT IN THIS COMMAND'S OWN FLAGS.
 //
 // The node names what to do as actions and a sentence spelling no flag, since

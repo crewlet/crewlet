@@ -133,8 +133,8 @@ func TestAnOpenCodeSaveIsExportedBesideItsServerToItsTakersOwnPath(t *testing.T)
 		}
 	}
 	for line := range strings.Lines(readIn(t, dir, "configured")) {
-		if handed, call, _ := strings.Cut(strings.TrimSpace(line), "|"); handed != quietOpenCode {
-			t.Errorf("the save's %q was handed the configuration %q, want %q", call, handed, quietOpenCode)
+		if call, quiet := strings.CutPrefix(strings.TrimSpace(line), quietOpenCode+"|"+quietFlags+"|"); !quiet {
+			t.Errorf("the save's %q did not start with the configuration %q and the flags %q", call, quietOpenCode, quietFlags)
 		}
 	}
 	taken, err := runner.TakeSession(t.Context(), b, sandbox.SessionTake{Spool: testSpool(t), Save: saved.Path, MaxBytes: takeBound})

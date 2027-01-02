@@ -61,8 +61,8 @@ func TestABulkPackAnsweredPendingIsResolvedAtItsPosition(t *testing.T) {
 func TestAGestureAnsweredPendingIsWaitedForNotFailed(t *testing.T) {
 	f := gitlettest.SoloNode(t, gitlettest.SoloOptions{})
 	var landed statelog.Position
-	evictPending := func(s *gitlet.Store, ctx context.Context, a gitlet.Actor, opID, node string) (statelog.Result,
-		error) {
+	evictPending := func(s *gitlet.Store, ctx context.Context, a gitlet.Actor, opID, node string,
+		_ ...statelog.Position) (statelog.Result, error) {
 
 		res, err := s.EvictNode(ctx, a, opID, node)
 		if err == nil && res.Outcome == statelog.OutcomeApplied {
