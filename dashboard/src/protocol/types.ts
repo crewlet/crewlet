@@ -3219,6 +3219,9 @@ export interface RetentionGateDomain {
   /** What the evicted node had read of this log that the log doesn't hold,
    *  and its eviction gives up, in a sentence. Absent where there is none. */
   gives_up?: string;
+  /** What a re-anchor on the node that answers gives up of what the log HOLDS, once
+   *  the node is evicted, in a sentence. Not the eviction's own price. */
+  reanchor_gives_up?: string;
   /** Why the log gave no outcome, and the refusal's name (`log_full`,
    *  `evicted`, …) where it was a refusal. */
   error?: string;
@@ -3233,6 +3236,19 @@ export interface RetentionGateDomain {
   hint?: string;
   /** Beside the action `name_record`, each record to name to go past it. */
   past?: string[];
+}
+
+/**
+ * What evicting a node comes to (`POST /worklet/retention/evict/{node}?dry_run=true`),
+ * in the words its own answer then has. Nothing is written for it.
+ */
+export interface RetentionEvictionCheck {
+  node: string;
+  gives_up?: string;
+  /** Whether all of it was read: only then does a log that names nothing lose
+   *  nothing that is known. */
+  all_read: boolean;
+  domains: Pick<RetentionGateDomain, "domain" | "stream" | "gives_up" | "reanchor_gives_up">[];
 }
 
 /** What a seat's last runs used, a figure read of none of them absent. */

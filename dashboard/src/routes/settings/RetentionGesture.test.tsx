@@ -11,6 +11,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { engineFile } from "~/test/engineFiles.ts";
 import type {
   RetentionDomain,
+  RetentionEvictionCheck,
   RetentionGateResult,
   RetentionNode,
   RetentionReport,
@@ -61,9 +62,10 @@ vi.mock("~/lib/viewer.ts", async () => {
   };
 });
 
-const golden = engineFile<{ answers: Record<string, RetentionGateResult> }>(
-  "internal/api/testdata/gate_answer.json",
-);
+const golden = engineFile<{
+  answers: Record<string, RetentionGateResult>;
+  checks: Record<string, RetentionEvictionCheck>;
+}>("internal/api/testdata/gate_answer.json");
 
 const node = (over: Partial<RetentionNode> = {}): RetentionNode => ({
   node_id: "node-4",
@@ -169,11 +171,16 @@ test("a complete gesture reopens as itself until the report shows it", async () 
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL) => {
-      sent.push(String(input));
-      return new Response(JSON.stringify(golden.answers["pending"]), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      });
+      // WHAT THE EVICTION WOULD COME TO is asked as the dialog opens, and is no gesture.
+      const check = String(input).includes("dry_run=true");
+      if (!check) sent.push(String(input));
+      return new Response(
+        JSON.stringify(check ? golden.checks["nothing"] : golden.answers["pending"]),
+        {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        },
+      );
     }),
   );
   const { rerender } = render(

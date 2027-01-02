@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	"github.com/crewlet/crewlet/internal/engine"
@@ -57,6 +59,9 @@ type fakeRetentionNode struct {
 	// hangUp makes a gate request go unanswered: the connection is closed
 	// with no response.
 	hangUp bool
+
+	// checked, when set, is what an eviction comes to here. Nil is one that no log loses anything by.
+	checked *engine.EvictionCheck
 
 	// gateReply, when set, writes the gate's whole response instead of the
 	// route's renderer — what something in front of the node sends.
@@ -109,6 +114,16 @@ func newFakeRetentionNode(t *testing.T) *fakeRetentionNode {
 				n.mu.Unlock()
 				if n.gateReply != nil {
 					n.gateReply(w)
+					return
+				}
+				if r.URL.Query().Get(authz.DryRunQuery) == "true" && !n.hangUp && n.gateErr == nil {
+					w.Header().Set("Content-Type", "application/json")
+					found := engine.EvictionCheck{AllRead: true}
+					if n.checked != nil {
+						found = *n.checked
+					}
+					found.Node = r.PathValue("node")
+					_ = json.NewEncoder(w).Encode(api.RenderEvictionCheck(found))
 					return
 				}
 				if n.hangUp {
@@ -688,14 +703,6 @@ func TestAGateGestureRequiresTheNodeIdTwice(t *testing.T) {
 	node := newFakeRetentionNode(t)
 	base := bootstrapForURL(t, node.server.URL)
 
-	_, stderr, err := cli(t, "retention", "evict", "node-4", base)
-	if err == nil {
-		t.Error("an eviction with no confirmation was accepted")
-	}
-	// WHAT IT GIVES UP IS SAID BEFORE IT IS CONFIRMED, and a readmission gives up nothing.
-	if !strings.Contains(stderr, rowsGivenUp) {
-		t.Errorf("the unconfirmed eviction never says whose rows it gives up:\n%s", stderr)
-	}
 	if _, stderr, err := cli(t, "retention", "readmit", "node-4", base); err == nil ||
 		strings.Contains(stderr, rowsGivenUp) {
 		t.Errorf("an unconfirmed readmission = %v, saying:\n%s", err, stderr)
@@ -727,6 +734,99 @@ func TestAGateGestureRequiresTheNodeIdTwice(t *testing.T) {
 	// answer that failed used to print nothing, silently.
 	if !strings.Contains(stdout, "tracker trim floor 918100000 → 918100000") {
 		t.Errorf("the eviction printed no watermark:\n%s", stdout)
+	}
+}
+
+// WHAT AN EVICTION COMES TO IS SAID BEFORE IT'S CONFIRMED, each log's loss on a line of its own, what a later re-anchor costs on another, and
+// that no log is known to lose anything ONLY WHERE ALL WAS READ. Nothing is confirmed by it, and where no answer comes, or not of every log, the
+// way to confirm is given all the same, whole, and with it that a log can still refuse. Where the node may not be evicted this is refused as well:
+// confirming it alone is no way on then.
+//
+// Mutations: send the confirmation with it, or ask for the eviction; say "no log" although one was unread or named something; end well; drop the
+// way on where nothing answers; give it where nobody can tell whether the node runs; leave out -force, or a record that was named; put both prices on one line; promise that no log refuses.
+func TestAnEvictionSaysWhatItComesToBeforeItIsConfirmed(t *testing.T) {
+	t.Parallel()
+	at := statelog.HeldRecord{StreamCreatedAt: time.Date(2026, 9, 1, 8, 0, 0, 0, time.UTC), Seq: 4630, StoredAt: time.Date(2026, 9, 20, 12, 0, 0, 0, time.UTC)}
+	known := &engine.ReadKnown{Report: time.Date(2026, 9, 21, 12, 0, 5, 0, time.UTC)}
+	loses := engine.DomainGate{Domain: "tracker", Stream: "CREWLET_TRACKER_LOG", Lost: []statelog.GoesToo{{LostRecord: statelog.LostRecord{Records: 2, Held: at}}}}
+	later := engine.DomainGate{Domain: "pages", Stream: "CREWLET_PAGES_LOG", Then: &statelog.ReanchorThen{Stream: "CREWLET_PAGES_LOG", Asks: "node-1",
+		Evicts: []string{"node-4"}, Void: statelog.VoidedBy{Uncounted: true}}}
+	const none, confirm = "No log is known to lose anything by it.", "run this again with -confirm node-4"
+	const forced = "evict it with -confirm node-4 -force"
+	refuses := func(status int, body string) func(http.ResponseWriter) {
+		return func(w http.ResponseWriter) {
+			w.Header().Set(httpjson.EngineHeader, httpjson.EngineHeaderValue)
+			w.WriteHeader(status)
+			_, _ = io.WriteString(w, body)
+		}
+	}
+	for name, tc := range map[string]struct {
+		comes  *engine.EvictionCheck // nil is one that no log loses anything by
+		hangUp bool
+		err    error
+		reply  func(http.ResponseWriter)
+		args   []string
+		says   []string // on stdout, in this order
+		not    string
+		fails  string
+		ways   []string // that its end names beside that. The way to confirm is there only where fails is that.
+	}{
+		"nothing is lost": {says: []string{none, rowsGivenUp}, fails: confirm},
+		"one log loses something, and a re-anchor costs more": {
+			comes: &engine.EvictionCheck{ReadKnown: known, AllRead: true, Domains: []engine.DomainGate{loses, later}},
+			says:  []string{"is known by its report of 2026-09-21T12:00:05Z", "\n  tracker: The eviction of node-4 gives up ", "\n  pages: Once \"node-4\" is evicted, ", rowsGivenUp},
+			not:   none,
+			fails: confirm},
+		"a re-anchor alone costs something": {comes: &engine.EvictionCheck{AllRead: true, Domains: []engine.DomainGate{later}},
+			says: []string{"\n  pages: Once \"node-4\" is evicted, ", none}, fails: confirm},
+		"a log that couldn't be read": {comes: &engine.EvictionCheck{Domains: []engine.DomainGate{{Domain: "pages", LostUnread: true}}},
+			says: []string{"\n  pages: Whether ", rowsGivenUp}, not: none, fails: confirm},
+		"not all was read": {comes: &engine.EvictionCheck{}, says: []string{rowsGivenUp}, not: none, fails: confirm},
+		"no answer":        {hangUp: true, says: []string{"What that gives up couldn't be read: ", rowsGivenUp}, not: none, fails: confirm},
+		"nobody can say where it is": {err: &engine.GateUnjudged{Node: "node-4", Err: errors.New("no answer")},
+			not: rowsGivenUp, fails: "eviction_unjudged", ways: []string{"run it again in a moment", forced}},
+		"it still runs": {err: statelog.PermitEviction("node-4", statelog.NodeSeen{Live: true}, false),
+			not: rowsGivenUp, fails: "LIVE column", ways: []string{forced}},
+		"the node is going down": {reply: refuses(http.StatusServiceUnavailable, `{"error":"draining"}`), not: rowsGivenUp, fails: "draining"},
+		"it may not ask":         {reply: refuses(http.StatusUnauthorized, `{"error":"unauthorized"}`), not: rowsGivenUp, fails: apiTokenEnv},
+		"forced":                 {args: []string{"-force"}, says: []string{none}, fails: confirm + " -force. A log can still refuse it"},
+		"two records are named": {args: []string{"-past", "CREWLET_TRACKER_LOG@0:3", "-past", "CREWLET_PAGES_LOG@1:9"}, says: []string{none},
+			fails: confirm + " -past CREWLET_TRACKER_LOG@0:3 -past CREWLET_PAGES_LOG@1:9. A log can still refuse it"},
+		"it still runs, and a record is named": {args: []string{"-past", "CREWLET_TRACKER_LOG@0:3"},
+			err: statelog.PermitEviction("node-4", statelog.NodeSeen{Live: true}, false), not: rowsGivenUp, fails: "LIVE column",
+			ways: []string{forced + " -past CREWLET_TRACKER_LOG@0:3"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			node := newFakeRetentionNode(t)
+			node.checked, node.hangUp, node.gateErr, node.gateReply = tc.comes, tc.hangUp, tc.err, tc.reply
+			stdout, _, err := cli(t, append([]string{"retention", "evict", "node-4", bootstrapForURL(t, node.server.URL)}, tc.args...)...)
+			if err == nil || !strings.Contains(err.Error(), tc.fails) {
+				t.Fatalf("unconfirmed it ends with %v, want %q", err, tc.fails)
+			}
+			for _, way := range tc.ways {
+				if !strings.Contains(err.Error(), way) {
+					t.Errorf("it ends with %v, want %q", err, way)
+				}
+			}
+			if strings.Contains(err.Error(), confirm) != strings.HasPrefix(tc.fails, confirm) {
+				t.Errorf("it ends with %v, which is no way on where the eviction is refused too", err)
+			}
+			rest := stdout
+			for _, part := range tc.says {
+				_, after, found := strings.Cut(rest, part)
+				if !found {
+					t.Fatalf("it says, want %q next:\n%s", part, stdout)
+				}
+				rest = after
+			}
+			if tc.not != "" && strings.Contains(stdout, tc.not) {
+				t.Errorf("it says %q:\n%s", tc.not, stdout)
+			}
+			if asked := node.lastGate(); asked.Get(authz.DryRunQuery) != "true" || asked.Has("confirm") || asked.Has("force") != slices.Contains(tc.args, "-force") {
+				t.Errorf("it asked %v, want a check alone", asked)
+			}
+		})
 	}
 }
 

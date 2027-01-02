@@ -62,6 +62,9 @@ type NodeGate interface {
 	// happened to serve the request. See [engine.GateRequest.By].
 	Evict(ctx context.Context, req engine.GateRequest) (engine.GateResult, error)
 
+	// CheckEviction says what evicting node comes to and writes nothing. It refuses a node as Evict does; that a log refuses, Evict alone says.
+	CheckEviction(ctx context.Context, node string, force bool) (engine.EvictionCheck, error)
+
 	// Readmit answers a [*statelog.ReadmissionRefusal], wrapped, for a node
 	// below a trim floor it would be counted against — likewise a refusal.
 	Readmit(ctx context.Context, req engine.GateRequest) (engine.GateResult, error)
@@ -178,6 +181,9 @@ func (a *App) generationOf(stream string) (uint32, error) {
 	return a.stateLogs.StreamGeneration(stream)
 }
 
+// evictNode is the eviction's route, which answers `dry_run=true` as a check.
+const evictNode = "POST /worklet/retention/evict/{node}"
+
 // mountRetention registers the write half of the retention surface, through
 // the mount [App.mountDeployment] hands it — which is what decides the grant.
 //
@@ -188,7 +194,7 @@ func (a *App) mountRetention(mount func(string, authz.Effect, http.HandlerFunc))
 	mount("POST /worklet/retention/ack", authz.EffectRewrites, a.serveRetentionAck)
 	// AN EVICTION IS TAKEN BACK by a readmission, its inverse commit, so it
 	// rewrites the node's standing rather than destroying it.
-	mount("POST /worklet/retention/evict/{node}", authz.EffectRewrites, a.gate(true))
+	mount(evictNode, authz.EffectRewrites, a.serveEviction)
 	mount("POST /worklet/retention/readmit/{node}", authz.EffectRewrites, a.gate(false))
 }
 
@@ -247,6 +253,39 @@ func gateNoun(evict bool) string {
 		return "eviction"
 	}
 	return "readmission"
+}
+
+// serveEviction answers POST /worklet/retention/evict/{node}: with what the eviction comes to where it's only asked that, which takes no
+// confirmation and writes nothing, and else with the eviction.
+func (a *App) serveEviction(w http.ResponseWriter, r *http.Request) {
+	// THE CHECK BEFORE ANYTHING ELSE: one that is misread as the eviction evicts.
+	check, ok := httpjson.Flag(w, r, authz.DryRunQuery, "dry_run=true says what evicting the node comes to and evicts nothing")
+	switch {
+	case !ok:
+		return
+	case !check:
+		a.gate(true)(w, r)
+		return
+	}
+	caller, ok := auth.Caller(w, r)
+	if !ok {
+		return
+	}
+	node := r.PathValue("node")
+	found, err := a.nodes.CheckEviction(r.Context(), node, r.URL.Query().Get("force") == "true")
+	if refusal, ok := RenderGateRefusal(node, "", err); ok {
+		logGateRefusal(iam.ActorFor(caller), node, err)
+		delete(refusal.Fields, "op_id") // a check is no operation
+		refusal.Write(w)
+		return
+	}
+	if err != nil {
+		log.WarnContext(r.Context(), "api_retention_check_failed", "node", node, "error", err)
+		httpjson.FailWithFields(w, http.StatusInternalServerError, httpjson.CodeGateFailed, httpjson.Detail{"node": node,
+			"detail": fmt.Sprintf("couldn't read what the eviction of %s comes to. Nothing was written; this node's log says what went wrong", node)})
+		return
+	}
+	writeJSON(w, http.StatusOK, RenderEvictionCheck(found))
 }
 
 // gate answers the eviction and readmission routes.

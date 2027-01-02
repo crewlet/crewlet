@@ -67,6 +67,10 @@ const (
 	// operator before the client gives up.
 	GateAnswerBudget = GateJudgeBudget + GateBudget
 
+	// GateCheckBudget bounds what an eviction comes to, asked before it's confirmed ([NodeGate.CheckEviction]). EIGHT SECONDS: below the
+	// ten that a client waits for any answer, so that what was read by then is said, and what wasn't as not read.
+	GateCheckBudget = 8 * time.Second
+
 	// gateRoundTrip is what a client's wait adds to [GateAnswerBudget]: two
 	// five-second resolutions back to back, the ten seconds every other verb
 	// a client sends waits.
@@ -125,18 +129,11 @@ type GateRequest struct {
 // epoch, so once any ledger is swept the gesture answers `unknown` on every
 // log, every time, unpublished and without saying why.
 func (r GateRequest) valid() error {
-	opID := statelog.CheckCallerOpID(r.OpID)
-	invalid := func(err error, format string, args ...any) error {
-		return &statelog.Telling{Say: fmt.Sprintf(format, args...),
-			Err: errors.Join(ErrInvalidGate, err)}
+	if err := validGateNode(r.Node); err != nil {
+		return err
 	}
+	opID, invalid := statelog.CheckCallerOpID(r.OpID), invalidGate
 	switch {
-	case r.Node == "":
-		return invalid(nil, "name the node")
-	case !config.ValidNodeID(r.Node):
-		return invalid(nil, "%q isn't a node id any node can run under. One "+
-			"starts with a letter or a digit and holds only letters, digits, "+
-			"'.', '_' or '-', at most 64 characters", r.Node)
 	case r.OpID == "":
 		return invalid(nil, "the gate on %s has no operation id, and a retry "+
 			"under a fresh one would be a second gesture rather than the same "+
@@ -165,11 +162,29 @@ func (g *NodeGate) valid(req GateRequest) error {
 	}
 	for _, at := range req.Past {
 		if !slices.ContainsFunc(g.logs, func(l gateLog) bool { return l.stream == at.Stream }) {
-			return &statelog.Telling{Err: ErrInvalidGate, Say: fmt.Sprintf("%s names no log an eviction or a readmission is written "+
-				"to; name each record as the answer listed it", at)}
+			return invalidGate(nil, "%s names no log an eviction or a readmission is written "+
+				"to; name each record as the answer listed it", at)
 		}
 	}
 	return nil
+}
+
+// validGateNode refuses a node id that no node could run under.
+func validGateNode(node string) error {
+	switch {
+	case node == "":
+		return invalidGate(nil, "name the node")
+	case !config.ValidNodeID(node):
+		return invalidGate(nil, "%q isn't a node id any node can run under. One "+
+			"starts with a letter or a digit and holds only letters, digits, "+
+			"'.', '_' or '-', at most 64 characters", node)
+	}
+	return nil
+}
+
+// invalidGate is an [ErrInvalidGate] that says what to change, err being the finding behind it, if any.
+func invalidGate(err error, format string, args ...any) error {
+	return &statelog.Telling{Say: fmt.Sprintf(format, args...), Err: errors.Join(ErrInvalidGate, err)}
 }
 
 // operator is who ran the gesture as the log lines name them: the author and
@@ -404,6 +419,10 @@ type DomainGate struct {
 	// log holds. LostUnread is that this couldn't be read. Neither on a readmission.
 	Lost       []statelog.GoesToo
 	LostUnread bool
+
+	// Then is what a reanchor on this node gives up of what the log holds, which the eviction allows and doesn't take itself. Nil where
+	// none waits for it, and on a readmission.
+	Then *statelog.ReanchorThen
 
 	// WentOn is what the node's row, which can't be read now, showed of this log after an earlier eviction: what the node
 	// wrote there since is given up. Nil where this node never read that, and on a readmission.
@@ -679,21 +698,21 @@ type NodeGate struct {
 	// readPast is what a node had read of each log that the log doesn't hold ([stateLog.readPast]).
 	readPast func(ctx context.Context, nodeID string) (past map[string]statelog.HeldRecord, report time.Time, err error)
 
-	// lostWith is what each log lost and goes with a node that is evicted, and the logs of which that couldn't be read ([Engine.lostWithNode]).
-	lostWith func(ctx context.Context, nodeID string) (lost map[string][]statelog.GoesToo, unread map[string]error)
+	// goesWith is what goes with a node that is evicted, by each log ([Engine.lostWithNode]).
+	goesWith func(ctx context.Context, nodeID string) map[string]goesWithNode
 
 	// wentOn is what a node's row showed of each log it went on in after its eviction ([stateLog.wentOn]).
 	wentOn func(nodeID string) map[string]statelog.PeerShown
 
-	// budgets are the gesture's two budgets: zero is the package's own
-	// ([GateJudgeBudget], [GateLogBudget]); a test sets shorter ones.
+	// budgets are the gesture's two budgets and the check's: zero is the package's own
+	// ([GateJudgeBudget], [GateLogBudget], [GateCheckBudget]); a test sets shorter ones.
 	budgets gateBudgets
 }
 
 // gateBudgets is one gesture's budget per phase; a zero one is the package's
 // constant for that phase.
 type gateBudgets struct {
-	judge, logs time.Duration
+	judge, logs, check time.Duration
 }
 
 // orDefault is b with every phase it leaves zero set to the package's budget.
@@ -703,6 +722,9 @@ func (b gateBudgets) orDefault() gateBudgets {
 	}
 	if b.logs == 0 {
 		b.logs = GateLogBudget
+	}
+	if b.check == 0 {
+		b.check = GateCheckBudget
 	}
 	return b
 }
@@ -780,12 +802,12 @@ func domainOpID(gesture string, readmit bool, domain, node string) string {
 // and none starts or stops while it runs.
 func newNodeGate(s *stateLog, seen func(ctx context.Context, nodeID string) (statelog.NodeSeen, error),
 	staysOut func(ctx context.Context, nodeID string) error,
-	lostWith func(ctx context.Context, nodeID string) (map[string][]statelog.GoesToo, map[string]error)) (*NodeGate, error) {
+	goesWith func(ctx context.Context, nodeID string) map[string]goesWithNode) (*NodeGate, error) {
 
 	g := &NodeGate{
 		seen:         seen,
 		staysOut:     staysOut,
-		lostWith:     lostWith,
+		goesWith:     goesWith,
 		readmissible: s.Readmissible,
 		readPast:     s.readPast,
 		wentOn:       s.wentOn,
@@ -843,57 +865,120 @@ func (g *NodeGate) Evict(ctx context.Context, req GateRequest) (GateResult, erro
 	}
 	judge, cancel := context.WithTimeout(ctx, g.budgets.orDefault().judge)
 	defer cancel()
-	seen, err := g.seen(judge, req.Node)
+	seen, unread, err := g.permits(judge, req.Node, req.Force)
+	if err != nil {
+		return GateResult{}, err
+	}
+	by, credential := req.operator()
 	switch {
-	case err != nil && !req.Force:
-		return GateResult{}, &GateUnjudged{Node: req.Node, Err: err}
-	case err != nil:
-		by, credential := req.operator()
+	case unread != nil:
 		log.WarnContext(ctx, "retention_eviction_forced_unjudged",
 			"node", req.Node, "by", by, "operator", credential, "op_id", req.OpID,
-			"error", err.Error(),
+			"error", unread.Error(),
 			"detail", "which nodes are live or away could not be read, so nothing "+
 				"established that the node is gone; the operator forced it")
-	default:
-		if err := statelog.PermitEviction(req.Node, seen, req.Force); err != nil {
-			return GateResult{}, fmt.Errorf("engine: evict node %s: %w", req.Node, err)
-		}
-		if seen.There() {
-			by, credential := req.operator()
-			log.WarnContext(ctx, "retention_eviction_forced",
-				"node", req.Node, "by", by, "operator", credential, "op_id", req.OpID,
-				"live", seen.Live, "away", seen.Away,
-				"detail", "the node still runs or comes back, and the operator "+
-					"forced its eviction past that")
-		}
+	case seen.There():
+		log.WarnContext(ctx, "retention_eviction_forced",
+			"node", req.Node, "by", by, "operator", credential, "op_id", req.OpID,
+			"live", seen.Live, "away", seen.Away,
+			"detail", "the node still runs or comes back, and the operator "+
+				"forced its eviction past that")
 	}
-	past, known := g.givesUp(judge, req.Node)
-	var lost map[string][]statelog.GoesToo
-	var unread map[string]error
-	if g.lostWith != nil {
-		lost, unread = g.lostWith(judge, req.Node) // before the record too: from then on the verb drops them without a question
-		sayLostUnread(ctx, req.Node, unread)
-	}
-	var went map[string]statelog.PeerShown
-	if known != nil && known.Unread && g.wentOn != nil {
-		went = g.wentOn(req.Node) // before the new eviction, which it says nothing against
-	}
+	price := g.price(judge, req.Node)
 	out := g.write(judge, req, false)
 	for i := range out.Domains {
-		d := &out.Domains[i]
-		if !d.done() {
-			continue
-		}
-		out.ReadKnown = known
-		if read, gone := past[d.Domain]; gone {
-			d.GivesUp = &read
-		}
-		d.Lost, d.LostUnread = lost[d.Domain], unread[d.Domain] != nil
-		if shown, on := went[d.Domain]; on {
-			d.WentOn = &shown
+		if d := &out.Domains[i]; d.done() {
+			out.ReadKnown = price.known
+			price.on(d)
 		}
 	}
 	return out, nil
+}
+
+// permits is the judgement of node's eviction, an error where it refuses. Forced, it refuses nothing: seen is then whether the node is still
+// there, and unread why nobody could tell.
+func (g *NodeGate) permits(ctx context.Context, node string, force bool) (seen statelog.NodeSeen, unread, err error) {
+	seen, unread = g.seen(ctx, node)
+	if unread != nil {
+		if force {
+			return seen, unread, nil
+		}
+		return seen, unread, &GateUnjudged{Node: node, Err: unread}
+	}
+	if err = statelog.PermitEviction(node, seen, force); err != nil {
+		return seen, nil, fmt.Errorf("engine: evict node %s: %w", node, err)
+	}
+	return seen, nil, nil
+}
+
+// EvictionCheck is what an eviction comes to, as it's said before anybody confirms it.
+type EvictionCheck struct {
+	Node string
+
+	// ReadKnown and Domains are as [GateResult] has them, of every log and with no outcome.
+	ReadKnown *ReadKnown
+	Domains   []DomainGate
+
+	// AllRead is that everything which the answer goes by was read in time. ONLY THEN does a log that it says nothing of lose nothing by it
+	// that this node knows of.
+	AllRead bool
+}
+
+// CheckEviction says what evicting node comes to and writes nothing. JUDGED AND PRICED AS THE EVICTION IS, so that both say the same of the same
+// facts. Those can change until it's confirmed, and then the eviction's own answer counts.
+func (g *NodeGate) CheckEviction(ctx context.Context, node string, force bool) (EvictionCheck, error) {
+	if err := validGateNode(node); err != nil {
+		return EvictionCheck{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, g.budgets.orDefault().check)
+	defer cancel()
+	if _, _, err := g.permits(ctx, node, force); err != nil {
+		return EvictionCheck{}, err
+	}
+	price := g.price(ctx, node)
+	out := EvictionCheck{Node: node, ReadKnown: price.known, Domains: make([]DomainGate, len(g.logs)),
+		AllRead: price.known != nil && !price.known.Unread && !price.known.Report.IsZero()}
+	for i, l := range g.logs {
+		d := &out.Domains[i]
+		*d = DomainGate{Domain: l.domain, Stream: l.stream}
+		price.on(d)
+		out.AllRead = out.AllRead && !d.LostUnread
+	}
+	return out, nil
+}
+
+// evictionPrice is what goes with a node that is evicted, by domain. READ BEFORE THE RECORD IS WRITTEN: from then on the node may settle its
+// row by it, and a reanchor drops without a question what the log lost.
+type evictionPrice struct {
+	past  map[string]statelog.HeldRecord
+	known *ReadKnown
+	goes  map[string]goesWithNode
+	went  map[string]statelog.PeerShown
+}
+
+// price reads it. It decides nothing, so what can't be read is said and refuses no eviction.
+func (g *NodeGate) price(ctx context.Context, node string) (p evictionPrice) {
+	p.past, p.known = g.givesUp(ctx, node)
+	if g.goesWith != nil {
+		p.goes = g.goesWith(ctx, node)
+		sayLostUnread(ctx, node, p.goes)
+	}
+	if p.known != nil && p.known.Unread && g.wentOn != nil {
+		p.went = g.wentOn(node) // of an earlier eviction, which a new one says nothing against
+	}
+	return p
+}
+
+// on has d say its own part of p.
+func (p evictionPrice) on(d *DomainGate) {
+	if read, gone := p.past[d.Domain]; gone {
+		d.GivesUp = &read
+	}
+	goes := p.goes[d.Domain]
+	d.Lost, d.LostUnread, d.Then = goes.Lost, goes.Unread != nil, goes.Then
+	if shown, on := p.went[d.Domain]; on {
+		d.WentOn = &shown
+	}
 }
 
 // givesUp is [NodeGate.readPast] of node, for the answer alone: it decides nothing, so an eviction doesn't fail where

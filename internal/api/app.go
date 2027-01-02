@@ -1734,7 +1734,7 @@ func deploymentPolicy(pattern string) authz.Policy {
 		return authz.Policy{Action: authz.ActionFleetRead}
 	case pattern == startJoin, pattern == approveJoin, pattern == endJoin:
 		return authz.Policy{Action: authz.ActionFleetTrust}
-	case method == http.MethodPatch, pattern == removeNode, pattern == giveUpStore: // Each answers `dry_run=true` as a check.
+	case method == http.MethodPatch, pattern == removeNode, pattern == evictNode, pattern == giveUpStore: // Each answers `dry_run=true` as a check.
 		return authz.Policy{Action: authz.ActionFleetOperate}.Checked()
 	}
 	return authz.Policy{Action: authz.ActionFleetOperate}

@@ -3,6 +3,8 @@ package engine
 import (
 	"context"
 	"errors"
+	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -31,27 +33,38 @@ func TestAnEvictionsAnswerSaysWhatTheLogsLostAndGoesWithTheNode(t *testing.T) {
 	}
 	gate, asked := e.NodeGate(), 0
 	was, goes := ends(), []statelog.GoesToo{{LostRecord: statelog.LostRecord{Held: statelog.HeldRecord{Seq: 7}}}}
-	gate.lostWith = func(_ context.Context, node string) (map[string][]statelog.GoesToo, map[string]error) {
+	then := &statelog.ReanchorThen{Stream: running.spec.Name, Asks: e.id, Evicts: []string{"node-x"}}
+	gate.goesWith = func(_ context.Context, node string) map[string]goesWithNode {
 		if asked++; node != "node-x" || ends() != was {
 			t.Errorf("asked about %s with the log's end at %d, want node-x and %d, before its eviction", node, ends(), was)
 		}
-		return map[string][]statelog.GoesToo{tracker: goes}, map[string]error{pages: errors.New("out of time")}
+		return map[string]goesWithNode{tracker: {Lost: goes, Then: then}, pages: {Unread: errors.New("out of time")}}
+	}
+	check, err := gate.CheckEviction(t.Context(), "node-x", false)
+	if err != nil || ends() != was || asked != 1 {
+		t.Fatalf("the check = %+v (%v), asked %d times with the log's end at %d, want one question and nothing written past %d", check, err, asked, ends(), was)
 	}
 	res, err := gate.Evict(t.Context(), GateRequest{Node: "node-x", OpID: statelog.NewOpID(time.Now(), "evict"), By: gateOperator})
-	if err != nil || !res.Complete() || asked != 1 {
-		t.Fatalf("the eviction = %+v (%v), asked %d times, want every log to hold it and one question", res, err, asked)
+	if err != nil || !res.Complete() || asked != 2 {
+		t.Fatalf("the eviction = %+v (%v), asked %d times, want every log to hold it and one question more", res, err, asked)
 	}
-	for _, d := range res.Domains {
+	for i, d := range res.Domains {
+		if was := check.Domains[i]; was.Domain != d.Domain || !reflect.DeepEqual(was.Lost, d.Lost) || was.LostUnread != d.LostUnread || was.Then != d.Then {
+			t.Errorf("before it %+v is said of it, and by its answer %+v", was, d)
+		}
+		if (d.Then == then) != (d.Domain == tracker) {
+			t.Errorf("on %s a re-anchor gives up %+v then, want that of %s alone", d.Domain, d.Then, tracker)
+		}
 		if (len(d.Lost) == 1 && d.Lost[0].Held.Seq == 7) != (d.Domain == tracker) || d.LostUnread != (d.Domain == pages) {
 			t.Errorf("on %s it gives up %+v (unread: %v), want record 7 of %s alone and %s unread", d.Domain, d.Lost, d.LostUnread, tracker, pages)
 		}
 	}
 	back, err := gate.Readmit(t.Context(), GateRequest{Node: "node-x", OpID: statelog.NewOpID(time.Now(), "back"), By: gateOperator})
-	if err != nil || !back.Complete() || asked != 1 {
+	if err != nil || !back.Complete() || asked != 2 {
 		t.Fatalf("the readmission = %+v (%v), asked %d times, want every log to hold it and no question", back, err, asked)
 	}
 	for _, d := range back.Domains {
-		if len(d.Lost) > 0 || d.LostUnread {
+		if len(d.Lost) > 0 || d.LostUnread || d.Then != nil {
 			t.Errorf("the readmission gives up %+v on %s (unread: %v), want nothing", d.Lost, d.Domain, d.LostUnread)
 		}
 	}
@@ -84,9 +97,11 @@ func wentOnOver(t *testing.T, running *runningLog, node string) (held statelog.H
 }
 
 // WHAT A GENERATION WAS OPENED OVER AND THE LOG LOST GOES WITH WHO OPENED IT, on that log alone: its rows had read past the end of a
-// restored log, and these never did. Nothing of it goes with another node.
+// restored log, and these never did. Nothing of it goes with another node. IT IS SAID ALSO WHERE THE TIME RUNS OUT on what a re-anchor gives up
+// afterwards, which is then said as not counted.
 //
-// Mutations: build the gate without it; say it of every node; say it of every log.
+// Mutations: build the gate without it; say it of every node; say it of every log; take a log as unread once the time is up;
+// leave the re-anchor uncounted with time for it.
 func TestWhatOnlyItsOpenerHadReadGoesWithIt(t *testing.T) {
 	t.Parallel()
 	e, _ := aRunningNode(t)
@@ -102,14 +117,28 @@ func TestWhatOnlyItsOpenerHadReadGoesWithIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	for node, goes := range map[string]bool{"node-b": true, "node-c": false} {
-		lost, unread := e.NodeGate().lostWith(t.Context(), node)
-		if len(unread) > 0 {
-			t.Errorf("what goes with %s couldn't be read: %v", node, unread)
+		for domain, on := range e.NodeGate().goesWith(t.Context(), node) {
+			goes := goes && domain == running.domain.Name()
+			if on.Unread != nil || goes != (len(on.Lost) == 1 && on.Lost[0].Held.Seq == held.Seq) || !goes && len(on.Lost) > 0 {
+				t.Errorf("with %s goes %+v of %s (%v), want record %d: %v", node, on.Lost, domain, on.Unread, held.Seq, goes)
+			}
+			// This node follows no generation of node-b's, so it waits for its eviction to go on with its own.
+			if waits := on.Then != nil; waits != goes || waits && (on.Then.Asks != e.id || !slices.Equal(on.Then.Evicts, []string{"node-b"}) ||
+				len(on.Then.Void.Lost) > 0 || on.Then.Void.Uncounted) {
+				t.Errorf("once %s is evicted a re-anchor here gives up %+v of %s, want something counted where it waits for that, apart from what goes with the node: %v",
+					node, on.Then, domain, goes)
+			}
 		}
-		on := lost[running.domain.Name()]
-		if !goes && len(lost) > 0 || goes && (len(lost) != 1 || len(on) != 1 || on[0].Held.Seq != held.Seq) {
-			t.Errorf("with %s goes %+v, want record %d of the tracker's log alone: %v", node, lost, held.Seq, goes)
-		}
+	}
+	over, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	late := e.goesWithOn(over, running, "node-b", time.Now().Add(time.Minute),
+		func(ctx context.Context, on *runningLog, enc statelog.GenerationEncoder, nodes []string) statelog.VoidedBy {
+			cancel()
+			return e.onceEvicted(ctx, on, enc, nodes)
+		})
+	if late.Unread != nil || len(late.Lost) != 1 || late.Lost[0].Held.Seq != held.Seq || late.Then == nil || !late.Then.Void.Uncounted {
+		t.Errorf("with the time up as it counts the re-anchor it says %+v, want record %d, and the re-anchor as not counted", late, held.Seq)
 	}
 }
 
@@ -129,8 +158,8 @@ func TestAnEvictionThatAsksFirstGivesUpOnlyWhatItTakes(t *testing.T) {
 		t.Fatalf("no snapshot is to bring the records %d through %d, which node-b has applied", at.Seq+1, last-1)
 	}
 	gate, held := e.NodeGate(), statelog.HeldRecord{Seq: last + 3}
-	gate.lostWith = func(context.Context, string) (map[string][]statelog.GoesToo, map[string]error) {
-		return map[string][]statelog.GoesToo{running.domain.Name(): {{LostRecord: statelog.LostRecord{Held: held}}}}, nil
+	gate.goesWith = func(context.Context, string) map[string]goesWithNode {
+		return map[string]goesWithNode{running.domain.Name(): {Lost: []statelog.GoesToo{{LostRecord: statelog.LostRecord{Held: held}}}}}
 	}
 	req := GateRequest{Node: "node-b", OpID: statelog.NewOpID(time.Now(), "gone"), By: gateOperator}
 	evict := func() (on DomainGate) {
@@ -173,10 +202,72 @@ func TestWhatGoesWithANodeIsUnreadWhereTheTimeIsUp(t *testing.T) {
 	e, _ := aRunningNode(t)
 	over, cancel := context.WithCancel(t.Context())
 	cancel()
-	lost, unread := e.lostWithNode(over, "node-x")
+	goes := e.lostWithNode(over, "node-x")
 	for _, running := range e.core.Load().log.running() {
-		if name := running.domain.Name(); (unread[name] != nil) != running.domain.ClaimsIdentity() || len(lost[name]) > 0 {
-			t.Errorf("of %s, with no time left, it says %+v (%v), want that it couldn't be read, on a log that takes evictions alone", name, lost[name], unread[name])
+		if name := running.domain.Name(); (goes[name].Unread != nil) != running.domain.ClaimsIdentity() || len(goes[name].Lost) > 0 {
+			t.Errorf("of %s, with no time left, it says %+v, want that it couldn't be read, on a log that takes evictions alone", name, goes[name])
 		}
+	}
+	// The check says that not all was read, and refuses nothing for it. It takes less than a client waits for it.
+	gate := e.NodeGate()
+	gate.goesWith = func(context.Context, string) map[string]goesWithNode { return goes }
+	if check, err := gate.CheckEviction(t.Context(), "node-x", false); err != nil || check.AllRead || len(check.Domains) == 0 || !check.Domains[0].LostUnread {
+		t.Errorf("the check over it = %+v (%v), want every log unread", check, err)
+	}
+}
+
+// A CHECK IS JUDGED AS THE EVICTION IS, and says that all was read only where it was: the node's own report as well as each log.
+//
+// Mutations: check a node that runs; say that all was read of one with no report, of one whose row can't be read, or beside a log that can't be.
+func TestWhatAnEvictionComesToIsJudgedAsTheEviction(t *testing.T) {
+	t.Parallel()
+	reported, seen, unseen := time.Now(), statelog.NodeSeen{}, error(nil)
+	var unread, lost error
+	gate := &NodeGate{logs: []gateLog{{domain: "tracker", stream: "T"}},
+		goesWith: func(context.Context, string) map[string]goesWithNode {
+			return map[string]goesWithNode{"tracker": {Unread: lost}}
+		},
+		seen: func(context.Context, string) (statelog.NodeSeen, error) { return seen, unseen },
+		readPast: func(context.Context, string) (map[string]statelog.HeldRecord, time.Time, error) {
+			return nil, reported, unread
+		}}
+	all := func(force bool) (bool, error) {
+		t.Helper()
+		found, err := gate.CheckEviction(t.Context(), "node-x", force)
+		if err == nil && (len(found.Domains) != 1 || found.Domains[0].Domain != "tracker") {
+			t.Errorf("the check names %+v, want each log", found.Domains)
+		}
+		return found.AllRead, err
+	}
+	if read, err := all(false); !read || err != nil {
+		t.Errorf("with all of it read it says so: %v (%v)", read, err)
+	}
+	reported = time.Time{}
+	if read, err := all(false); read || err != nil {
+		t.Errorf("of a node with no report it says that all was read: %v (%v)", read, err)
+	}
+	reported, unread = time.Now(), errors.New("no answer")
+	if read, err := all(false); read || err != nil {
+		t.Errorf("of a row that can't be read it says that all was read: %v (%v)", read, err)
+	}
+	unread, lost = nil, errors.New("no answer")
+	if read, err := all(false); read || err != nil {
+		t.Errorf("of a log that can't be read it says that all was read: %v (%v)", read, err)
+	}
+	seen, lost = statelog.NodeSeen{Live: true}, nil
+	var refused *statelog.EvictionRefusal
+	if _, err := all(false); !errors.As(err, &refused) {
+		t.Errorf("of a node that runs the check ends with %v, want the eviction's refusal", err)
+	}
+	if _, err := all(true); err != nil {
+		t.Errorf("forced it ends with %v", err)
+	}
+	seen, unseen = statelog.NodeSeen{}, errors.New("coordination is gone")
+	var unjudged *GateUnjudged
+	if _, err := all(false); !errors.As(err, &unjudged) {
+		t.Errorf("where nobody can tell whether it runs the check ends with %v, want that", err)
+	}
+	if _, err := gate.CheckEviction(t.Context(), "node x", true); !errors.Is(err, ErrInvalidGate) {
+		t.Errorf("of a node id that none could run under it ends with %v", err)
 	}
 }

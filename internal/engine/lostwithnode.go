@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -14,9 +16,17 @@ import (
 // [GateJudgeBudget], which it is part of: a log that takes longer is said as not read, and the eviction still has its time.
 const gateLostBudget = GateJudgeBudget / 4
 
-// lostWithNode is, by domain, what each log lost and goes with node once it's evicted, by the facts that a reanchor's answer reads
-// beforehand ([statelog.ReanchorInputs.GoesWith]). unread is the domains of the logs where that couldn't be read in time.
-func (e *Engine) lostWithNode(ctx context.Context, node string) (lost map[string][]statelog.GoesToo, unread map[string]error) {
+// goesWithNode is what one log's facts say of a node's eviction: what the log LOST and goes with the node, and what a reanchor on this node gives
+// up afterwards of what the log holds. Unread is why neither is known.
+type goesWithNode struct {
+	Lost   []statelog.GoesToo
+	Then   *statelog.ReanchorThen
+	Unread error
+}
+
+// lostWithNode is, by domain, what goes with node once it's evicted, by the facts that a reanchor's answer reads beforehand
+// ([statelog.ReanchorInputs.GoesWith]), of each log that takes evictions.
+func (e *Engine) lostWithNode(ctx context.Context, node string) map[string]goesWithNode {
 	var logs []*runningLog
 	for _, running := range e.core.Load().log.running() {
 		if running.domain.ClaimsIdentity() {
@@ -24,41 +34,57 @@ func (e *Engine) lostWithNode(ctx context.Context, node string) (lost map[string
 		}
 	}
 	by := time.Now().Add(gateLostBudget)
+	if limit, limited := ctx.Deadline(); limited && limit.Before(by) {
+		by = limit
+	}
 	ctx, cancel := context.WithDeadline(ctx, by)
 	defer cancel()
-	found, failed := make([][]statelog.GoesToo, len(logs)), make([]error, len(logs))
+	found := make([]goesWithNode, len(logs))
 	var reads sync.WaitGroup
 	for i, running := range logs {
 		reads.Go(func() {
-			in, err := e.reanchorFacts(ctx, running, by)
-			if err != nil {
-				failed[i] = fmt.Errorf("engine: read what %s lost and %s may hold: %w", running.spec.Name, node, err)
-				return
-			}
-			found[i] = in.GoesWith(node)
+			found[i] = e.goesWithOn(ctx, running, node, by, e.onceEvicted)
 		})
 	}
 	reads.Wait()
-	lost, unread = map[string][]statelog.GoesToo{}, map[string]error{}
+	goes := make(map[string]goesWithNode, len(logs))
 	for i, running := range logs {
-		if name := running.domain.Name(); failed[i] != nil {
-			unread[name] = failed[i]
-		} else if len(found[i]) > 0 {
-			lost[name] = found[i]
-		}
+		goes[running.domain.Name()] = found[i]
 	}
-	return lost, unread
+	return goes
 }
 
-// sayLostUnread logs the logs of unread, one line for all.
-func sayLostUnread(ctx context.Context, node string, unread map[string]error) {
+// goesWithOn is that of one log, once being how what a reanchor gives up is counted ([Engine.onceEvicted]). THAT COMES LAST, in the time the
+// facts left: where it runs out, what the log lost is said all the same.
+func (e *Engine) goesWithOn(ctx context.Context, running *runningLog, node string, by time.Time,
+	once func(context.Context, *runningLog, statelog.GenerationEncoder, []string) statelog.VoidedBy) goesWithNode {
+
+	in, err := e.reanchorFacts(ctx, running, by)
+	if err != nil {
+		return goesWithNode{Unread: fmt.Errorf("engine: read what %s lost and %s may hold: %w", running.spec.Name, node, err)}
+	}
+	goes := goesWithNode{Lost: in.GoesWith(node)}
+	if evictees := in.Evictees(); slices.Contains(evictees, node) {
+		// The facts leave that uncounted, and where it can't be counted in time it stays so.
+		if enc, err := generationEncoder(running.domain); err == nil {
+			in.AfterEviction = once(ctx, running, enc, evictees)
+		}
+		goes.Then = in.ReanchorOnce(node)
+	}
+	return goes
+}
+
+// sayLostUnread logs the logs of goes that couldn't be read, one line for all.
+func sayLostUnread(ctx context.Context, node string, goes map[string]goesWithNode) {
+	var unread []error
+	for _, domain := range slices.Sorted(maps.Keys(goes)) {
+		if err := goes[domain].Unread; err != nil {
+			unread = append(unread, err)
+		}
+	}
 	if len(unread) == 0 {
 		return
 	}
-	all := make([]error, 0, len(unread))
-	for _, err := range unread {
-		all = append(all, err)
-	}
-	log.WarnContext(ctx, "retention_eviction_gives_up_unread", "node", node, "error", errors.Join(all...).Error(),
-		"detail", "what these logs lost and only the node's rows may hold couldn't be read, so the answer of its eviction says that alone")
+	log.WarnContext(ctx, "retention_eviction_gives_up_unread", "node", node, "error", errors.Join(unread...).Error(),
+		"detail", "what these logs lost and only the node's rows may hold couldn't be read, so what is said of its eviction is that alone")
 }

@@ -1979,6 +1979,188 @@
       ]
     }
   },
+  "checks": {
+    "lost": {
+      "node": "node-4",
+      "gives_up": "What node-4 had read is known by its report of 2026-09-21T12:00:05Z. Whatever it read after that and the logs don't hold is given up too",
+      "all_read": true,
+      "domains": [
+        {
+          "domain": "tracker",
+          "stream": "CREWLET_TRACKER_LOG"
+        },
+        {
+          "domain": "pages",
+          "stream": "CREWLET_PAGES_LOG",
+          "gives_up": "The eviction of node-4 gives up 2 records up to record 4630 of generation 0, stored at 2026-09-20T12:00:00Z, which the log lost and by the positions register no node that stays holds",
+          "reanchor_gives_up": "Once \"node-4\" is evicted, a re-anchor of CREWLET_PAGES_LOG on \"node-1\" gives up 3 records that the log holds, by \"node-4\" in later generations, up to record 4710. The eviction itself gives up none of that, and another node may say something else"
+        },
+        {
+          "domain": "iam",
+          "stream": "CREWLET_IAM_LOG"
+        },
+        {
+          "domain": "artifacts",
+          "stream": "CREWLET_ARTIFACTS_LOG"
+        },
+        {
+          "domain": "artifactdata",
+          "stream": "CREWLET_ARTIFACT_DATA_LOG"
+        },
+        {
+          "domain": "assistant",
+          "stream": "CREWLET_ASSISTANT_LOG"
+        },
+        {
+          "domain": "chat",
+          "stream": "CREWLET_CHAT_LOG"
+        },
+        {
+          "domain": "executor",
+          "stream": "CREWLET_EXECUTOR_LOG"
+        },
+        {
+          "domain": "code",
+          "stream": "CREWLET_CODE_LOG"
+        },
+        {
+          "domain": "access",
+          "stream": "CREWLET_ACCESS_LOG"
+        },
+        {
+          "domain": "atlas",
+          "stream": "CREWLET_ATLAS_LOG"
+        },
+        {
+          "domain": "advisor",
+          "stream": "CREWLET_ADVISOR_LOG"
+        },
+        {
+          "domain": "email",
+          "stream": "CREWLET_EMAIL_LOG"
+        }
+      ]
+    },
+    "nothing": {
+      "node": "node-4",
+      "gives_up": "What node-4 had read is known by its report of 2026-09-21T12:00:05Z. Whatever it read after that and the logs don't hold is given up too",
+      "all_read": true,
+      "domains": [
+        {
+          "domain": "tracker",
+          "stream": "CREWLET_TRACKER_LOG"
+        },
+        {
+          "domain": "pages",
+          "stream": "CREWLET_PAGES_LOG"
+        },
+        {
+          "domain": "iam",
+          "stream": "CREWLET_IAM_LOG"
+        },
+        {
+          "domain": "artifacts",
+          "stream": "CREWLET_ARTIFACTS_LOG"
+        },
+        {
+          "domain": "artifactdata",
+          "stream": "CREWLET_ARTIFACT_DATA_LOG"
+        },
+        {
+          "domain": "assistant",
+          "stream": "CREWLET_ASSISTANT_LOG"
+        },
+        {
+          "domain": "chat",
+          "stream": "CREWLET_CHAT_LOG"
+        },
+        {
+          "domain": "executor",
+          "stream": "CREWLET_EXECUTOR_LOG"
+        },
+        {
+          "domain": "code",
+          "stream": "CREWLET_CODE_LOG"
+        },
+        {
+          "domain": "access",
+          "stream": "CREWLET_ACCESS_LOG"
+        },
+        {
+          "domain": "atlas",
+          "stream": "CREWLET_ATLAS_LOG"
+        },
+        {
+          "domain": "advisor",
+          "stream": "CREWLET_ADVISOR_LOG"
+        },
+        {
+          "domain": "email",
+          "stream": "CREWLET_EMAIL_LOG"
+        }
+      ]
+    },
+    "unread": {
+      "node": "node-4",
+      "gives_up": "What node-4 had read is known by its report of 2026-09-21T12:00:05Z. Whatever it read after that and the logs don't hold is given up too",
+      "all_read": false,
+      "domains": [
+        {
+          "domain": "tracker",
+          "stream": "CREWLET_TRACKER_LOG"
+        },
+        {
+          "domain": "pages",
+          "stream": "CREWLET_PAGES_LOG",
+          "gives_up": "Whether CREWLET_PAGES_LOG lost records that only the rows of node-4 hold couldn't be read. Its eviction gives those up"
+        },
+        {
+          "domain": "iam",
+          "stream": "CREWLET_IAM_LOG"
+        },
+        {
+          "domain": "artifacts",
+          "stream": "CREWLET_ARTIFACTS_LOG"
+        },
+        {
+          "domain": "artifactdata",
+          "stream": "CREWLET_ARTIFACT_DATA_LOG"
+        },
+        {
+          "domain": "assistant",
+          "stream": "CREWLET_ASSISTANT_LOG"
+        },
+        {
+          "domain": "chat",
+          "stream": "CREWLET_CHAT_LOG"
+        },
+        {
+          "domain": "executor",
+          "stream": "CREWLET_EXECUTOR_LOG"
+        },
+        {
+          "domain": "code",
+          "stream": "CREWLET_CODE_LOG"
+        },
+        {
+          "domain": "access",
+          "stream": "CREWLET_ACCESS_LOG"
+        },
+        {
+          "domain": "atlas",
+          "stream": "CREWLET_ATLAS_LOG"
+        },
+        {
+          "domain": "advisor",
+          "stream": "CREWLET_ADVISOR_LOG"
+        },
+        {
+          "domain": "email",
+          "stream": "CREWLET_EMAIL_LOG"
+        }
+      ]
+    }
+  },
   "refusals": {
     "eviction_refused": {
       "status": 409,

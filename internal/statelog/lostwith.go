@@ -111,6 +111,35 @@ func (in ReanchorInputs) goWith(goes []LostRecord, evicted []string) []GoesToo {
 	return lost
 }
 
+// ReanchorThen is what a reanchor of Stream on Asks gives up of what the log HOLDS, for which Evicts have to be evicted first. THE EVICTION
+// ITSELF TAKES NONE OF THAT: every node goes on applying it until that reanchor, and another node that is asked may go on otherwise.
+type ReanchorThen struct {
+	Stream, Asks string
+	Evicts       []string
+	Void         VoidedBy
+}
+
+// String says it, as a sentence without its full stop.
+func (r ReanchorThen) String() string {
+	are := "is"
+	if len(r.Evicts) > 1 {
+		are = "are"
+	}
+	return fmt.Sprintf("Once %s %s evicted, a re-anchor of %s on %q gives up %s. The eviction itself gives up none of that, and another "+
+		"node may say something else", words.And(r.Evicts), are, r.Stream, r.Asks, r.Void.said())
+}
+
+// ReanchorOnce is [ReanchorThen] of this node once node is evicted, nil where its reanchor doesn't wait for that, or then gives up
+// nothing that the log holds. Of AfterEviction, which has to be counted before.
+func (in ReanchorInputs) ReanchorOnce(node string) *ReanchorThen {
+	void := in.AfterEviction
+	void.Lost = nil // goes with the eviction itself
+	if !slices.Contains(in.Evictees(), node) || void.none() || in.adoption() != nil {
+		return nil
+	}
+	return &ReanchorThen{Stream: in.Stream, Asks: in.Node, Evicts: in.Evictees(), Void: void}
+}
+
 // SayGoesToo is what goes, as it reads after who or what gives it up: "gives up", "may give up", or both. "" for nothing.
 func SayGoesToo(goes []GoesToo) string { return givingUp(VoidedBy{Lost: goes}.costs()) }
 
