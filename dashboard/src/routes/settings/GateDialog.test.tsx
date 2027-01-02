@@ -172,14 +172,14 @@ test("a full log is not offered a retry, shows its hint, and keeps the gesture",
 });
 
 // A RECORD TO NAME IS A COMMAND, since the dialog has no control for it: whole, so that it can be
-// pasted, and under the gesture's own id.
-test("a log that asks for a record shows the command that names each one", () => {
+// pasted, and under the gesture's own id. One that was forced is refused again without the flag.
+test.each([false, true])("a log that asks for a record shows the command, forced: %s", (force) => {
   const result = answer("name_record");
-  render(<GateOutcome result={result} evict />);
+  render(<GateOutcome result={result} evict force={force} />);
   const past = result.domains[1]!.past!;
   expect(past).toHaveLength(2);
   expect(screen.getByText(/^To go past it, run/).textContent).toContain(
-    `crewlet retention evict node-4 -confirm node-4 -op-id ${result.op_id} -past ${past[0]} -past ${past[1]}`,
+    `crewlet retention evict node-4 -confirm node-4 -op-id ${result.op_id}${force ? " -force" : ""} -past ${past[0]} -past ${past[1]}`,
   );
   expect(finishable({ opId: result.op_id, force: false, answer: result })).toBe(true);
 });

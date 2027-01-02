@@ -537,7 +537,7 @@ export function GateDialog({
               What the logs answered before the Finish that went unanswered:
             </span>
           )}
-          <GateOutcome result={gesture.answer} evict={evict} />
+          <GateOutcome result={gesture.answer} evict={evict} force={gesture.force} />
         </>
       )}
     </Modal>
@@ -546,9 +546,18 @@ export function GateDialog({
 
 /**
  * GateOutcome renders one gesture's answer: a summary driven by `complete` and
- * by what the unfinished logs say to do, then one row per log.
+ * by what the unfinished logs say to do, then one row per log. A command it prints carries `force`
+ * where the gesture was forced: without it the node judges again, and refuses.
  */
-export function GateOutcome({ result, evict }: { result: RetentionGateResult; evict: boolean }) {
+export function GateOutcome({
+  result,
+  evict,
+  force = false,
+}: {
+  result: RetentionGateResult;
+  evict: boolean;
+  force?: boolean;
+}) {
   const done = evict ? "evicted" : "readmitted";
   const unfinished = result.domains.filter((d) => !holds(d));
   const pending = result.domains.filter((d) => d.outcome === "pending");
@@ -638,7 +647,7 @@ export function GateOutcome({ result, evict }: { result: RetentionGateResult; ev
                   {actionWords(a, {
                     stream: d.stream,
                     opId: result.op_id,
-                    past: `crewlet retention ${result.evicted ? "evict" : "readmit"} ${result.node} -confirm ${result.node} -op-id ${result.op_id}${(d.past ?? []).map((at) => ` -past ${at}`).join("")}`,
+                    past: `crewlet retention ${result.evicted ? "evict" : "readmit"} ${result.node} -confirm ${result.node} -op-id ${result.op_id}${force ? " -force" : ""}${(d.past ?? []).map((at) => ` -past ${at}`).join("")}`,
                   })}
                 </span>
               ))}
