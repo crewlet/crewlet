@@ -384,7 +384,7 @@ where the suite's timing bounds are measured.
 **In CI each half runs on several runners at once.** A `test plan` job sizes
 each half, and the dashboard's unit suite, from the measurement: every suite
 gets the shards it needs to end near the longest unit the measurement names,
-which no shard can end before (`go run ./internal/solo/partition size`). It
+which no shard can end before (`go doc ./internal/solo/partition`, Plan). It
 deals each half into its shards by measured weight (the race half by each package's CPU, since
 its runners are CPU-bound, and the solo half by wall time): every package whole
 in one shard or, when heavier or longer than a shard, dealt by top-level test
@@ -407,8 +407,11 @@ the half across N shards, heaviest first, each to the shard carrying the least
 so far; without weights the deal is by package count. A package heavier than a
 shard's share, or longer than a shard, is dealt by test: each piece but one runs
 `-run` of the tests listed for it, and the last `-skip` of every listed test, so
-a test the weights do not name runs there. The engine's own compile is weighed on
-every shard that holds a piece of it, so it is cut into few. A shard runs its units, one `go test`
+a test the weights do not name runs there. One the weights name and the package
+no longer declares is dealt nowhere: its seconds go to the tests the package has
+gained. The engine's own compile is weighed on
+every shard that holds a piece of it, so it is cut into few, each filling its
+shard, and a package cut only for its length is dealt to the others. A shard runs its units, one `go test`
 per package or piece, as many at once as its half runs binaries (`go doc
 ./internal/solo/partition`). A package weighs its
 CPU in `make test`'s half, and its wall time in `make test-solo`'s, which runs
@@ -430,8 +433,9 @@ much CPU the run used against the CPUs it had (telling a shard short of cores
 from one that waits) and list the run's slowest tests and subtests. None of the
 three variables changes which packages are in a half; left unset, `make test` is
 the whole half in `go list` order. `make test-solo` takes the same three: one
-binary at a time, a shard of it takes the sum of its units, so the deal is its
-whole wall time.
+binary at a time, a shard of it takes the sum of its units, so each is filled to
+an even share of the half's wall time, and a package is cut where its shard is
+full and goes on in the emptiest one.
 
 Both paths live outside the checkout, as in CI: the suite's own gates read the
 checkout as this repository's tree, and neither path is ignored by git, so a file

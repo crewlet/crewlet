@@ -103,6 +103,15 @@ jobs:
           gomodcache="$(go env GOMODCACHE)"
           echo "GOCACHE=$gocache" >> "$GITHUB_ENV"
           echo "GOMODCACHE=$gomodcache" >> "$GITHUB_ENV"
+      # A RESTORE RUNS AT THE DISK'S SPEED otherwise: the kernel holds a program
+      # that writes once a fifth of the free memory waits to be written
+      # (vm.dirty_ratio 20), and most runners' disks take 190 MB/s. Unpacking
+      # the suite's build cache, 9.4 GB, took 57 and 65 s on two such runners,
+      # and 28 to 34 s with its writes held in memory (2027-01-02). At 80 it all
+      # fits in the 14.5 GB free, and the disk catches up behind the next steps.
+      - &restore-ahead
+        name: let the restores run ahead of the disk
+        run: sudo sysctl -w vm.dirty_ratio=80
       # Exact, with no restore-keys: a near-miss would restore a superset of
       # modules that only grows, and a miss costs one download from the proxy.
       - &gomod-restore
@@ -607,7 +616,7 @@ jobs:
 
   # THE TEST PLAN. Each half of the suite, and the dashboard's unit suite, runs
   # on as many runners as the measurement says it needs to end near its longest
-  # unit (`go doc ./internal/solo/partition`, size), never a count written here.
+  # unit (`go doc ./internal/solo/partition`, Plan), never a count written here.
   # The plan sizes and deals every suite once, a heavy package by top-level
   # test, and proves each package of each half whole in one shard or dealt by
   # test. Every shard deals from the one weights file the plan hands on: one
@@ -682,38 +691,18 @@ jobs:
             echo "::warning::this partition refuses the measurement main published: this run deals by package count"
             : > "$weights"
           fi
-      # SHARDS_PARALLEL, SHARDS_SOLO and SHARDS_DASHBOARD for the steps below.
-      - name: size each suite from the measurement
-        shell: bash
-        run: |
-          go run ./internal/solo/partition -weights "$RUNNER_TEMP/test-weights.tsv" size > "$RUNNER_TEMP/sizes"
-          while read -r suite n; do echo "SHARDS_${suite^^}=$n" >> "$GITHUB_ENV"; done < "$RUNNER_TEMP/sizes"
-      # What each shard will run, dealt here by its own make target: its units,
-      # one `go test` each. A package lost from every shard is a line `diff`
-      # prints; one whole in two shards, or a test in two pieces, the partition
-      # refuses. The aggregates hold what ran against these units.
+      # How many shards each suite gets, and what each will run: its units, one
+      # `go test` each, as its own make target deals them. The partition refuses
+      # a package no shard holds or two hold whole, and a test in two pieces.
+      # The aggregates hold what ran against these units, reading them with the
+      # partition built here. SHARDS_PARALLEL, SHARDS_SOLO and SHARDS_DASHBOARD
+      # are for the step below.
       - name: every package whole in one shard or dealt by test, every test in one piece
         shell: bash
         run: |
-          set -u
           mkdir -p "$RUNNER_TEMP/plan"
-          cp "$RUNNER_TEMP/test-weights.tsv" "$RUNNER_TEMP/plan/"
-          prove() {
-            local half="$1" target="$2" n="$3"
-            go run ./internal/solo/partition "$half" | sort > "$RUNNER_TEMP/plan/$half.txt"
-            for i in $(seq 1 "$n"); do
-              units="$RUNNER_TEMP/plan/$half-$i.units"
-              make -s "$target" TEST_SHARD="$i/$n" TEST_WEIGHTS="$RUNNER_TEMP/plan/test-weights.tsv" > "$units"
-              echo "::group::the $half half, shard $i/$n: $(tail -n 1 "$units" | cut -c 3-)"
-              awk -F '\t' '!/^# / { if (NF == 1) print $1; else print $3 ($1 == "-run" ? " running " : " skipping ") gsub(/\|/, "|", $2) + 1 " tests" }' "$units"
-              echo "::endgroup::"
-            done
-            for i in $(seq 1 "$n"); do awk -F '\t' '!/^# / { print $NF }' "$RUNNER_TEMP/plan/$half-$i.units"; done |
-              sort -u | diff "$RUNNER_TEMP/plan/$half.txt" -
-            echo "the $half half: $(wc -l < "$RUNNER_TEMP/plan/$half.txt") packages, each whole in one of $n shards or dealt by test"
-          }
-          prove parallel test-units "$SHARDS_PARALLEL"
-          prove solo test-solo-units "$SHARDS_SOLO"
+          make -s test-plan TEST_WEIGHTS="$RUNNER_TEMP/test-weights.tsv" TEST_PLAN="$RUNNER_TEMP/plan" > "$RUNNER_TEMP/sizes"
+          while read -r suite n; do echo "SHARDS_${suite^^}=$n" >> "$GITHUB_ENV"; done < "$RUNNER_TEMP/sizes"
           go build -o "$RUNNER_TEMP/plan/partition" ./internal/solo/partition
       # Each half's legs, a matrix job each; the dashboard's unit shards; and
       # the release targets, which the Makefile's CROSS_TARGETS names.
@@ -802,6 +791,7 @@ jobs:
       - *dashboard-download
       - *setup-go
       - *go-caches
+      - *restore-ahead
       - *gomod-restore
       # The whole suite compiled under -race, `suite build cache`'s one entry,
       # so the prebuild finds every package a deal can hand this leg. A shard
@@ -1027,6 +1017,7 @@ jobs:
       - *dashboard-download
       - *setup-go
       - *go-caches
+      - *restore-ahead
       - *gomod-restore
       - *suite-build-restore
       - *plan-download
@@ -1166,6 +1157,7 @@ jobs:
       - *dashboard-download
       - *setup-go
       - *go-caches
+      - *restore-ahead
       - *gomod-restore
       - *gobuild-restore
       - *gobuild-age
@@ -1320,6 +1312,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - *setup-go
       - *go-caches
+      - *restore-ahead
       - *gomod-restore
       - *lintbuild-restore
       # The Hub's script that writes the list runs in node.
@@ -1345,6 +1338,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - *setup-go
       - *go-caches
+      - *restore-ahead
       - *gomod-restore
       - *lintbuild-restore
       # THE LINTER'S ANALYSIS CACHE, kept here rather than by the action, which
@@ -1465,6 +1459,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - *setup-go
       - *go-caches
+      - *restore-ahead
       - *gomod-restore
       - *lintbuild-restore
       - *gobuild-age

@@ -1,9 +1,11 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -365,8 +367,9 @@ func packagesOf(shards [][]unit) [][]string {
 //
 // Halves of 1 to 60 packages into every shard count up to the half's size,
 // under no weights, equal ones, zeros, a skewed spread and one package that
-// outweighs the rest together. No shard is left empty, and no shard carries
-// more than an even split plus the longest package (the deal's bound).
+// outweighs the rest together, for shards running several units at once and for
+// shards running one. No shard is left empty, and no shard carries more than an
+// even split plus the longest package (the deal's bound).
 func TestEveryPackageIsDealtToExactlyOneShard(t *testing.T) {
 	t.Parallel()
 
@@ -404,10 +407,11 @@ func TestEveryPackageIsDealtToExactlyOneShard(t *testing.T) {
 				total += weights[p]
 				longest = max(longest, weights[p])
 			}
-			for n := 1; n <= size; n++ {
-				shards := deal(half, profs, n, 4)
+			for at := range 2 * size {
+				n, slots := at/2+1, 1+at%2*3
+				shards := deal(half, profs, n, slots)
 				if err := dealtOnce(half, shards); err != nil {
-					t.Fatalf("%s, %d packages into %d shards: %v", name, size, n, err)
+					t.Fatalf("%s, %d packages into %d shards of %d at once: %v", name, size, n, slots, err)
 				}
 				got := slices.Concat(packagesOf(shards)...)
 				slices.Sort(got)
@@ -420,8 +424,8 @@ func TestEveryPackageIsDealtToExactlyOneShard(t *testing.T) {
 						load += u.weight
 					}
 					if bound := total/float64(n) + longest; load > bound+1e-9 {
-						t.Errorf("%s, %d into %d: shard %d carries %v, over an even split plus the longest, %v",
-							name, size, n, i+1, load, bound)
+						t.Errorf("%s, %d into %d of %d at once: shard %d carries %v, over an even split plus the longest, %v",
+							name, size, n, slots, i+1, load, bound)
 					}
 				}
 			}
@@ -660,6 +664,64 @@ func TestAPackageLongerThanAShardIsSplitEvenWhereItIsLight(t *testing.T) {
 	}
 }
 
+// SHARDS THAT RUN ONE UNIT AT A TIME ALL END TOGETHER, by fewer cuts than there
+// are shards: each is filled to an even share, and a package goes on in another
+// only where its shard is full. The half is shaped as the solo one is, most of
+// it in three packages, with a few long tests in each and many short ones.
+//
+// Mutations, each red: cut a package into pieces of one length ([spread]); never
+// cut one; cut one for the least overrun; take no shorter test once one did not
+// fit.
+func TestShardsThatRunOneUnitAtATimeEndTogether(t *testing.T) {
+	t.Parallel()
+
+	profs := map[string]profile{}
+	var half []string
+	add := func(name string, setup, seconds float64, tests int) {
+		pr := profile{weight: setup + seconds, wall: setup + seconds, setup: setup, tests: map[string]float64{}}
+		var sum float64
+		for i := range tests {
+			sum += math.Pow(float64(i+1), 4)
+		}
+		for i := range tests {
+			pr.tests[fmt.Sprintf("Test%03d", i)] = seconds * math.Pow(float64(i+1), 4) / sum
+		}
+		half, profs[name] = append(half, name), pr
+	}
+	add("x/broker", 1, 2980, 121)
+	add("x/fleet", 36, 1500, 105)
+	add("x/kv", 1, 640, 300)
+	add("x/cluster", 1, 540, 6)
+	for i, seconds := range []float64{150, 50, 35, 30, 10, 5} {
+		add(fmt.Sprintf("x/small%d", i), 1, seconds, 20)
+	}
+	for n := 1; n <= 10; n++ {
+		shards := deal(half, profs, n, 1)
+		if err := errors.Join(dealtOnce(half, shards), admitOnce(shards, profs)); err != nil {
+			t.Fatalf("%d shards: %v", n, err)
+		}
+		var loads []float64
+		var total float64
+		units := 0
+		for _, s := range shards {
+			var load float64
+			for _, u := range s {
+				load += u.wall
+			}
+			units += len(s)
+			loads = append(loads, load)
+			total += load
+		}
+		share := total / float64(n)
+		if longest := slices.Max(loads); longest > share*1.1 {
+			t.Errorf("%d shards run %.0f s, the longest over a tenth past an even %.0f", n, loads, share)
+		}
+		if most := len(half) + n - 1; units > most {
+			t.Errorf("%d shards run %d units, want %d at most: the %d packages, and a cut for each shard but one", n, units, most, len(half))
+		}
+	}
+}
+
 // A PACKAGE WHOSE COMPILE IS WEIGHED IS CUT INTO THE FEWEST PIECES THAT FIT:
 // by its weight alone, however long its wall, each piece beside the compile
 // its shard runs for it, and every unit of it weighs that compile.
@@ -690,8 +752,54 @@ func TestAPackageWhoseCompileIsWeighedIsCutByItsWeightAlone(t *testing.T) {
 	}
 	// Shards smaller than the compile: a piece still tests for as long as it
 	// compiles, 300/40, rounded up.
-	if got := piecesOf(profs["x/heavy"], 30, 10, 26); got != 8 {
+	if got := piecesOf(profs["x/heavy"], 30, 10, 26, 26); got != 8 {
 		t.Errorf("over shards of 30 it is cut into %d, want 8", got)
+	}
+}
+
+// A PACKAGE CUT FOR ITS LENGTH KEEPS OFF THE SHARDS A WEIGHED COMPILE FILLS,
+// so every shard weighs alike: a piece of it on each of them weighed most
+// where there was no room, and the run waited for those.
+func TestAPackageCutForItsLengthKeepsOffTheShardsACompileFills(t *testing.T) {
+	t.Parallel()
+
+	tests := func(n int, each float64) map[string]float64 {
+		m := map[string]float64{}
+		for i := range n {
+			m[fmt.Sprintf("Test%02d", i)] = each
+		}
+		return m
+	}
+	// Ten shards of 100. Beside a compile of 40 a piece of x/fills holds 60,
+	// so it is in five; x/waits runs long enough for one on every shard.
+	half := []string{"x/fills", "x/waits"}
+	profs := map[string]profile{
+		"x/fills": {weight: 300, wall: 300, compile: 40, tests: tests(60, 5)},
+		"x/waits": {weight: 400, wall: 4000, tests: tests(50, 80)},
+	}
+	for i := range 30 {
+		p := fmt.Sprintf("x/p%02d", i)
+		half = append(half, p)
+		profs[p] = profile{weight: 10, wall: 10}
+	}
+	shards := deal(half, profs, 10, 4)
+	for p, want := range map[string]int{"x/fills": 5, "x/waits": 5} {
+		if pieces, _ := piecesIn(shards, p); len(pieces) != want {
+			t.Errorf("%s is in %d pieces, want %d", p, len(pieces), want)
+		}
+	}
+	for i, s := range shards {
+		var load float64
+		for _, u := range s {
+			load += u.weight
+		}
+		if abs(load-120) > 1e-9 {
+			t.Errorf("shard %d weighs %.1f, want an even 120", i+1, load)
+		}
+	}
+	// A package heavier than the shards left it still fits a share a piece.
+	if got := piecesOf(profile{weight: 400, wall: 4000, tests: tests(50, 80)}, 100, 50, 10, 2); got != 4 {
+		t.Errorf("a package weighing four shares, with room on two shards, is in %d pieces, want 4", got)
 	}
 }
 
@@ -836,12 +944,14 @@ func TestEveryReadOfOneFileDealsAlike(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		profs, _ := profiles(half, m, "parallel")
 		var b strings.Builder
-		for i, s := range deal(half, profs, 6, 4) {
-			fmt.Fprintf(&b, "shard %d\n", i+1)
-			if err := printUnits(&b, s); err != nil {
-				t.Fatal(err)
+		for _, kind := range halfNames {
+			profs, _ := profiles(half, m, kind)
+			for i, s := range deal(half, profs, 6, map[string]int{"parallel": 4, "solo": 1}[kind]) {
+				fmt.Fprintf(&b, "shard %d\n", i+1)
+				if err := printUnits(&b, s); err != nil {
+					t.Fatal(err)
+				}
 			}
 		}
 		return b.String()
@@ -1154,5 +1264,169 @@ func TestSizeGivesEverySuiteShardsOfOneLength(t *testing.T) {
 	got, _ = size(halves, measurement{})
 	if want := map[string]int{"parallel": 10, "solo": 2, "dashboard": maxShards}; !maps.Equal(got, want) {
 		t.Errorf("size of an empty measurement = %v, want %v", got, want)
+	}
+}
+
+// THE PLAN IS WHAT EACH SHARD DEALS FOR ITSELF: a shard runs its own deal of
+// the weights the plan hands on, and the aggregates hold what it ran against
+// the plan's units, so the two may not differ by a unit. Both halves, each over
+// the shards it was sized to, the parallel one with the slots it runs at, and
+// neither by a test the package's files no longer declare.
+func TestThePlanHoldsWhatEachShardDeals(t *testing.T) {
+	t.Parallel()
+
+	halves := map[string][]string{"solo": {"x/s", "x/t", "x/u"}}
+	var weights strings.Builder
+	for i := range 40 {
+		p := fmt.Sprintf("x/p%02d", i*7%40)
+		halves["parallel"] = append(halves["parallel"], p)
+		fmt.Fprintf(&weights, "%s\t%d\t%d\n", p, 50+i*i, 40+i*i*2)
+		for j := range 6 {
+			fmt.Fprintf(&weights, "%s\tTest%d\t%d\n", p, j, 5+i*i/8)
+		}
+	}
+	weights.WriteString("x/s\t700\t70\nx/s\tTestZero\t300\nx/s\tTestTwo\t300\nx/t\t400\t40\nx/gone\t3\t3\n-parallel\t1000\t3200\n-dashboard\t900\t900\n")
+	dir := t.TempDir()
+	tree := writeTree(t, t.TempDir(), map[string]string{"w.tsv": weights.String(),
+		"s_test.go": "package s\n\nfunc TestTwo(t *testing.T) {}\n\nfunc TestThree(t *testing.T) {}\n"})
+	from, files := tree+"/w.tsv", map[string][]string{"x/s": {tree + "/s_test.go"}}
+
+	var log strings.Builder
+	counts, err := planTo(dir, from, halves, files, 4, &log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := loadWeights(from, files, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want, _ := size(halves, m); !maps.Equal(counts, want) || counts["parallel"] < 3 || counts["solo"] < 2 {
+		t.Fatalf("the plan gives %v shards, want what size does, %v, several of each half", counts, want)
+	}
+	d, err := readPlan(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	split := false
+	for i, units := range d.shards["solo"] {
+		for _, u := range units {
+			if split = split || strings.Contains(u.pattern, "TestThree") || strings.Contains(u.pattern, "TestTwo"); strings.Contains(u.pattern, "TestZero") {
+				t.Errorf("shard %d of the solo half is dealt TestZero, which x/s no longer declares: %v", i+1, u.args())
+			}
+		}
+	}
+	if !split {
+		t.Error("the premise: no shard of the solo half is dealt x/s by test")
+	}
+	for half, at := range map[string]int{"parallel": 4, "solo": 1} {
+		shards, err := dealHalf(half, halves[half], m, counts[half], at, io.Discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(d.shards[half]) != len(shards) {
+			t.Fatalf("the plan holds %d shards of the %s half, want %d", len(d.shards[half]), half, len(shards))
+		}
+		for i, units := range shards {
+			var want, got strings.Builder
+			if err := errors.Join(printUnits(&want, units), printUnits(&got, d.shards[half][i])); err != nil {
+				t.Fatal(err)
+			}
+			if got.String() != want.String() {
+				t.Errorf("shard %d of the %s half: the plan holds\n%s\nand the shard deals itself\n%s", i+1, half, got.String(), want.String())
+			}
+			if says := fmt.Sprintf("shard %d/%d of the %s half: %d units", i+1, len(shards), half, len(units)); !strings.Contains(log.String(), says) {
+				t.Errorf("the log does not say %q:\n%s", says, log.String())
+			}
+		}
+		if want := slices.Sorted(slices.Values(halves[half])); !slices.Equal(d.halves[half], want) {
+			t.Errorf("the plan lists %v as the %s half, want %v", d.halves[half], half, want)
+		}
+	}
+	if handed, err := os.ReadFile(dir + "/test-weights.tsv"); err != nil || string(handed) != weights.String() {
+		t.Errorf("the plan hands on other weights than it was dealt from (%v):\n%s", err, handed)
+	}
+}
+
+// A SHARD IS NEVER DEALT A TEST THAT IS GONE, or one dealt nothing else has nothing to run, which fails
+// it: the measurement is main's, and the branch has renamed, split or removed the test. Its seconds go
+// with the tests the package has gained, or with it.
+//
+// Mutations, each red: deal by the measurement as it was read; take TestMain, a helper or an example for
+// a test gained; leave the package its seconds where it gained none.
+func TestATestThatIsGoneIsDealtToNoShard(t *testing.T) {
+	t.Parallel()
+
+	const p = "x/broker"
+	m := measurement{packages: map[string]weight{p: {wall: 1000, cpu: 500}},
+		tests: map[string]map[string]float64{p: {"TestLong": 600, "TestMid": 200, "ExampleShort": 150}}}
+	const around = "package broker\n\nfunc TestMain(m *testing.M) {}\n\nfunc Testdata() {}\n\nfunc (r rig) TestRig() {}\n\nfunc ExampleNew() {}\n\n"
+	test := func(names ...string) string {
+		var b strings.Builder
+		for _, n := range names {
+			fmt.Fprintf(&b, "func %s(t *testing.T) {\n}\n\n", n)
+		}
+		return b.String()
+	}
+	for name, c := range map[string]struct {
+		source string
+		tests  map[string]float64
+		left   weight
+	}{
+		"split in three": {test("TestLongA", "TestLongB", "FuzzLong"),
+			map[string]float64{"TestLongA": 200, "TestLongB": 200, "FuzzLong": 200, "TestMid": 200, "ExampleShort": 150}, weight{1000, 500}},
+		"removed": {"", map[string]float64{"TestMid": 200, "ExampleShort": 150}, weight{400, 200}},
+		"kept beside new ones": {test("TestLong", "TestNew"),
+			map[string]float64{"TestLong": 600, "TestMid": 200, "ExampleShort": 150}, weight{1000, 500}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := writeTree(t, t.TempDir(), map[string]string{"a_test.go": around + c.source, "b_test.go": test("TestMid", "ExampleShort")})
+			now, err := m.current(map[string][]string{p: {dir + "/a_test.go", dir + "/b_test.go"}}, io.Discard)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !maps.Equal(now.tests[p], c.tests) || now.packages[p] != c.left {
+				t.Errorf("the package weighs %v by %v, want %v by %v", now.packages[p], now.tests[p], c.left, c.tests)
+			}
+			if m.tests[p]["TestLong"] != 600 || len(m.tests[p]) != 3 {
+				t.Errorf("the measurement read is changed: %v", m.tests[p])
+			}
+			shards, err := dealHalf("solo", []string{p}, now, 2, 1, io.Discard)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, units := range shards {
+				for _, u := range units {
+					for _, n := range u.tests {
+						if _, stands := c.tests[n]; !stands {
+							t.Errorf("shard %d is dealt %s, which is gone", i+1, n)
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
+// A PLAN WITH NO MEASUREMENT IS STILL WHOLE: an empty file, which ci.yml hands
+// on where main published none, deals by package count.
+func TestAPlanWithoutAMeasurementDealsByPackageCount(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	halves := map[string][]string{"parallel": {"x/c", "x/a", "x/b"}, "solo": {"x/s"}}
+	counts, err := planTo(dir, writeTree(t, t.TempDir(), map[string]string{"w.tsv": ""})+"/w.tsv", halves, nil, 4, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]int{"parallel": 3, "solo": 1, "dashboard": maxShards}; !maps.Equal(counts, want) {
+		t.Errorf("the plan gives %v shards, want %v", counts, want)
+	}
+	d, err := readPlan(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := packagesOf(d.shards["parallel"]), [][]string{{"x/c"}, {"x/a"}, {"x/b"}}; !slices.EqualFunc(got, want, slices.Equal) {
+		t.Errorf("the plan deals %v, want a package each in go list's order, %v", got, want)
 	}
 }
