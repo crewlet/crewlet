@@ -128,15 +128,19 @@ func TestACopyWronglyFoundShortIsKeptBesideAShortLeader(t *testing.T) {
 		want         string
 	}{
 		"the leader's is short":                 {980, 990, "no member that holds more leads the stream"},
-		"the leader's and the other's":          {980, 980, "no member that holds more leads the stream"},
+		"the leader's and the other's":          {980, 980, "the copies are compared for a minute first"},
 		"the leader's is alike":                 {990, 990, "no member that holds more leads the stream"},
-		"the other's is short of the leader's":  {993, 980, `members "a" and "c" have short copies: restart member c`},
+		"the other's is short of the leader's":  {993, 980, `members "a" and "c" have short copies: restart member a`},
 		"both others hold more than this one's": {993, 993, ""},
 	} {
 		r, own := threeCopies(mail("a", 990), leader(mail("b", tc.leads)), mail("c", tc.other), now)
 		r.differs[pair{"S", idOf("b")}] = difference{since: now, near: spell{since: now.Add(-70 * time.Second), last: now}, missing: 3}
+		if tc.other < 990 {
+			r.full["S"][idOf("c")] = copyLacking
+		}
 		m := menderOf(r, t.TempDir())
 		m.ends = before(1000)
+		r.requests["S"] = request{member: r.self, since: now.Add(-asksAfter), at: now} // For as long as a person is asked after.
 		if _, why := m.spareNow("S", own, now); !strings.HasPrefix(why, tc.want) || tc.want == "" && why != "" {
 			t.Errorf("%s: it isn't given away for %q; want %q", name, why, tc.want)
 		}

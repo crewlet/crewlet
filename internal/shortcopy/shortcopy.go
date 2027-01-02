@@ -917,6 +917,8 @@ type record struct {
 	// when nobody has led one whose members are all there.
 	halted map[string]lacks
 	unled  map[string]time.Time
+	// requests is what a person is, or soon will be, asked to restart for a mailbox ([record.wants]).
+	requests map[string]request
 	// known is the copies that were short when this member last ran, until they have been
 	// compared again.
 	known map[string]known
@@ -1150,7 +1152,7 @@ func newRecord(self string) *record {
 		self: idOf(self), names: names{idOf(self): self}, runs: map[peerID]run{}, noted: map[string]string{}, sole: map[string]time.Time{}, proofs: map[pair]map[peerID]proof{}, untold: map[versus]time.Time{}, closer: map[versus]closeLook{}, fewer: map[versus]fewer{}, aging: map[versus]aging{}, rest: map[versus]time.Time{}, closerAsked: map[peerID]question{}, mustMeet: map[string]bool{}, trusted: map[string]bool{}, awaited: map[string]map[peerID]bool{}, counted: map[peerID]map[string]streamCopy{}, differs: map[pair]difference{}, parted: map[pair]parting{}, likened: map[string]*likened{}, noMore: map[pair]bool{}, strayed: map[string]time.Time{}, shorter: map[pair]difference{}, handed: map[pair]handed{}, asks: map[string]int{}, lagged: map[string]bool{},
 		groups: map[string][]peerID{}, counts: map[string][]peerID{}, besideDoubt: map[pair]bool{}, arrived: map[pair]bool{}, heard: map[pair]bool{}, fresh: map[string]time.Time{},
 		judged: map[pair]bool{}, full: map[string]map[peerID]fullness{}, lacked: map[pair]lack{}, cut: map[pair]cut{}, met: map[string]bool{}, led: map[string]*led{}, still: map[string]time.Time{}, glimpsed: map[pair]bool{}, moved: map[consumer]time.Time{}, kept: map[consumer]int{}, said: map[peerID]report{}, stores: map[peerID]store{}, healths: map[peerID]health{}, held: map[string]string{},
-		filling: map[string]Short{}, halted: map[string]lacks{}, unled: map[string]time.Time{},
+		filling: map[string]Short{}, halted: map[string]lacks{}, unled: map[string]time.Time{}, requests: map[string]request{},
 		known: map[string]known{}, mending: map[pair]time.Time{}, settled: settledFor}
 }
 
@@ -1602,6 +1604,7 @@ func (r *record) drop(gone func(stream string) bool) {
 	maps.DeleteFunc(r.asks, func(stream string, _ int) bool { return gone(stream) })
 	maps.DeleteFunc(r.fresh, func(stream string, _ time.Time) bool { return gone(stream) })
 	maps.DeleteFunc(r.held, func(stream string, _ string) bool { return gone(stream) })
+	maps.DeleteFunc(r.requests, func(stream string, _ request) bool { return gone(stream) })
 	maps.DeleteFunc(r.kept, func(c consumer, _ int) bool { return gone(c.stream) })
 }
 

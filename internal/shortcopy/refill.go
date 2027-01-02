@@ -70,6 +70,10 @@ const (
 	// and one that nobody wins is followed by the next.
 	unledFor = 30 * time.Second
 
+	// asksAfter is for how long a restart has to be what a mailbox needs before a person is asked for it: six rounds of looks, five seconds
+	// apart, so that no single answer asks, and none has the alarm name another member a moment later.
+	asksAfter = 30 * time.Second
+
 	// leaveEvery is how soon the group is asked again to remove this member: well
 	// within the 50 ms after which the leader picks one itself.
 	leaveEvery = time.Millisecond
@@ -609,6 +613,12 @@ func leading(copies map[peerID]streamCopy) (streamCopy, bool) {
 	return streamCopy{}, false
 }
 
+// What keeps a copy from being made anew and waits for no person.
+const (
+	nobodyFuller  = "no member that holds more leads the stream"
+	comparedFirst = "the copies are compared for a minute first"
+)
+
 // spare judges whether the group can do without this member's copy of stream for as
 // long as it takes to make it anew, and answers why not. Every other member has to
 // be up, whole and at the log's end: the two of three that stay are all there is
@@ -640,8 +650,20 @@ func (r *record) spare(stream string, own map[string]streamCopy, ends ends, now 
 		return leader, "the copies are compared once more first"
 	}
 	leader, ok := leading(copies)
-	if !ok || r.against(stream, mine, leader).missing == 0 {
-		return leader, "no member that holds more leads the stream"
+	if !ok || r.lacks(stream, leader.member) {
+		return leader, nobodyFuller
+	}
+	mailbox := r.mailbox(pair{stream, leader.member})
+	if short := r.shortOf(stream, leader.member, mine.members); mailbox && len(short) > 1 && slices.Contains(short, r.self) {
+		if slices.ContainsFunc(mine.members, func(m peerID) bool { return judge(leader, copies[m]).missing > 0 }) {
+			delete(r.requests, stream)
+			return leader, comparedFirst // Whoever starts anew is filled from that one.
+		}
+		r.wants(stream, short[0], now)
+		return leader, r.restartOf(short, short[0])
+	}
+	if r.against(stream, mine, leader).missing == 0 {
+		return leader, nobodyFuller
 	}
 	short := []peerID{r.self}
 	for _, member := range mine.members {
@@ -653,6 +675,9 @@ func (r *record) spare(stream string, own map[string]streamCopy, ends ends, now 
 			return leader, r.names.member(member) + " holds messages the leader doesn't"
 		}
 		if judge(c, leader).missing > 0 {
+			if mailbox {
+				return leader, comparedFirst // One asking tells little of it.
+			}
 			short = append(short, member)
 			continue
 		}
@@ -661,13 +686,8 @@ func (r *record) spare(stream string, own map[string]streamCopy, ends ends, now 
 		}
 	}
 	if len(short) > 1 {
-		names := make([]string, len(short))
 		slices.SortFunc(short, func(a, b peerID) int { return cmp.Compare(r.names.of(a), r.names.of(b)) })
-		for i, member := range short {
-			names[i] = r.names.of(member)
-		}
-		return leader, "members " + words.And(names) + " have short copies: restart member " + r.names.of(r.poorest(stream, short, copies)) +
-			", which is then filled at its start, and no other until its copy is whole"
+		return leader, r.restartOf(short, r.poorest(stream, short, copies))
 	}
 	// ONE THAT NO LONGER WRITES ITS LIST OF STREAMS, in this group or not, refuses every change of a
 	// group at once, and whoever asks sees that alone. It can't be restarted first where it holds
@@ -677,6 +697,45 @@ func (r *record) spare(stream string, own map[string]streamCopy, ends ends, now 
 			"restart this member, which is then filled at its start"
 	}
 	return leader, ""
+}
+
+// shortOf is which of members' copies of stream, a mailbox, were found short of leader's by looks that stand, by name. ONE ASKING TELLS LITTLE
+// of a mailbox, since letters that were read go from each copy at its own time: by that alone a person was told within seconds to restart one
+// member, then the other, and a whole one each time.
+func (r *record) shortOf(stream string, leader peerID, members []peerID) (short []peerID) {
+	for _, member := range members {
+		if member == r.self && r.differs[pair{stream, leader}].stands() || member != r.self && r.lacks(stream, member) {
+			short = append(short, member)
+		}
+	}
+	slices.SortFunc(short, func(a, b peerID) int { return cmp.Compare(r.names.of(a), r.names.of(b)) })
+	return short
+}
+
+// request is that a person restarts member, which was to be done since then, but for less than asksAfter at a time. at is when it last was.
+type request struct {
+	member    peerID
+	since, at time.Time
+}
+
+// wants notes that member is to be restarted now for stream, a mailbox ([mender.spareNow]).
+func (r *record) wants(stream string, member peerID, now time.Time) {
+	is := r.requests[stream]
+	if is.member != member || now.Sub(is.at) > asksAfter {
+		is = request{member: member, since: now}
+	}
+	is.at = now
+	r.requests[stream] = is
+}
+
+// restartOf asks a person for a restart of first, one of short, which its start fills from the leader's copy.
+func (r *record) restartOf(short []peerID, first peerID) string {
+	names := make([]string, len(short))
+	for i, member := range short {
+		names[i] = r.names.of(member)
+	}
+	return "members " + words.And(names) + " have short copies: restart member " + r.names.of(first) +
+		", which is then filled at its start, and no other until its copy is whole"
 }
 
 // poorest is which of the members with short copies is restarted first. Each of them names the
@@ -831,8 +890,9 @@ func (m *mender) spareNow(stream string, own map[string]streamCopy, now time.Tim
 	m.w.mu.Lock()
 	defer m.w.mu.Unlock()
 	leader, why := m.w.record.spare(stream, own, m.ends, now)
-	if why == "" && !m.w.record.shortHere(stream) {
-		why = "the copies are compared for a minute first"
+	is := m.w.record.requests[stream]
+	if why == "" && !m.w.record.shortHere(stream) || is.at.Equal(now) && now.Sub(is.since) < asksAfter {
+		why = comparedFirst
 	}
 	return leader, why
 }
