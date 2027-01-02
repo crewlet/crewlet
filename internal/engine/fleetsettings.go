@@ -304,6 +304,16 @@ func (r *fleetSettingsRaises) saw(want fleetWanted, is coord.FleetSettingsState,
 	r.has, r.want, r.is, r.held = want.given, want.over, is, held
 }
 
+// unclaimed keeps what a look found that couldn't learn whose the duty is: what this node raised as its holder stands.
+func (r *fleetSettingsRaises) unclaimed(want fleetWanted, is coord.FleetSettingsState) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.has = want.given
+	if !r.held {
+		r.want, r.is = want.over, is
+	}
+}
+
 // set is what somebody set for the whole fleet, as this node saw it last.
 func (r *fleetSettingsRaises) set() config.FleetSettings {
 	r.mu.Lock()
@@ -410,10 +420,15 @@ func (f *fleetSettingsDuty) look(ctx context.Context) (time.Duration, error) {
 		return fleetSettingsLook, fmt.Errorf("read how far the fleet's settings have come: %w", err)
 	}
 	held, err := f.holds(ctx)
-	if err != nil || !held {
+	if err != nil {
+		f.seen = nil
+		f.raises.unclaimed(want, state)
+		return fleetSettingsLook, err
+	}
+	if !held {
 		f.seen = nil
 		f.raises.saw(want, state, false)
-		return fleetSettingsLook, err
+		return fleetSettingsLook, nil
 	}
 	onItsWay, state, err := f.bring(ctx, want, state)
 	f.raises.saw(want, state, true)

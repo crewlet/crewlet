@@ -12,10 +12,12 @@ import (
 
 // ownMeasuresAlarming is a reading holding only what a node measures of itself
 // (its store's volume and write-ahead log, its pool's waits, its objective
-// meter's burns, its clock against the fleet's), each past its alarm.
+// meter's burns, its clock against the fleet's), each past its alarm, and that its own event log hasn't answered since.
 func ownMeasuresAlarming() statelog.Reading {
 	fast := objectives.BurnWindows()[0]
 	return statelog.Reading{
+		At:          reportAt,
+		Unread:      map[statelog.Source]statelog.Unread{statelog.SourceSpend: {Kept: true, Since: reportAt.Add(-time.Hour)}},
 		StoreVolume: "/var/lib/crewlet", StoreBytes: 10 << 30, FreeBytes: 1 << 30,
 		WALBytes: 2 << 30, WALFile: "node.db",
 		PoolWaitP95:    time.Second,
@@ -38,7 +40,7 @@ func ownMeasuresAlarming() statelog.Reading {
 
 // EVERY LOCAL RULE FIRES FROM THE NODE'S OWN MEASURES ALONE, both ways: what a
 // node running no state log raises from its own measures is exactly the local
-// kinds, the fourteen a seat-only node can meet, and the whole table raises no
+// kinds, the fifteen a seat-only node can meet, and the whole table raises no
 // other kind from them. A rule marked local that read a log's or the fleet's
 // inputs would never fire on such a node; a rule left unmarked would never be
 // judged there.
@@ -50,7 +52,7 @@ func TestEveryLocalRuleFiresFromTheNodesOwnMeasuresAlone(t *testing.T) {
 	want := []statelog.Kind{statelog.KindVolumeLow, statelog.KindWALLarge, statelog.KindPoolStarved,
 		statelog.KindObjectiveBurn, statelog.KindBoxLineShort, statelog.KindBoxRoomHeld,
 		statelog.KindBoxQuotaHeld, statelog.KindRunHoldTurnedAway, statelog.KindSealedBoxWaits,
-		statelog.KindSpendUnread, statelog.KindReadingCountsOver, statelog.KindClockSkew,
+		statelog.KindSpendUnread, statelog.KindAlarmsUnjudged, statelog.KindReadingCountsOver, statelog.KindClockSkew,
 		statelog.KindFleetSettingWaits, statelog.KindFleetSettingNotSet}
 	slices.Sort(want)
 	local := slices.Sorted(slices.Values(statelog.LocalKinds()))

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -29,10 +30,12 @@ func refsAlarm(alarms []statelog.Alarm) (statelog.Alarm, bool) {
 // THE REFS ALARM IS MEASURED ON THE TRIM'S TICK, never on a report: ten
 // evaluations between two ticks read the rows once, at the tick, and each
 // carries its figure with the bound and window it was judged at. A tick whose
-// read fails leaves the alarm silent, not on the last figure, and logs once.
+// read fails leaves no figure to judge, nor the last one, and logs once: the
+// alarm is unjudged, so it stands as it stood, and so it is before the first tick.
 //
 // Mutation: read the rows in retention.reading rather than on the tick — ten
 // reads, red; keep the last figure when a read fails — the alarm stands, red;
+// don't say that the read failed — the alarm is judged by nothing, red;
 // leave the bound or the window out of the reading — the detail names no
 // bound, red.
 func TestTheRefsAlarmIsMeasuredOnTheTrimTick(t *testing.T) {
@@ -56,16 +59,26 @@ func TestTheRefsAlarmIsMeasuredOnTheTrimTick(t *testing.T) {
 	now := time.Now().UTC()
 	evaluate := func() (alarm statelog.Alarm, firing bool) {
 		for range 10 {
-			alarm, firing = refsAlarm(statelog.Evaluate(r.reading(ctx, now, 0, false, nodesRead{})))
+			alarm, firing = refsAlarm(statelog.Evaluate(r.reading(ctx, now, 0, nil, nodesRead{})))
 		}
 		return alarm, firing
+	}
+	unjudged := func() bool {
+		return slices.Contains(statelog.Unjudged(r.reading(ctx, now, 0, nil, nodesRead{})),
+			statelog.AlarmRef{Kind: statelog.KindCodeRefsNearLimit})
 	}
 
 	if _, firing := evaluate(); firing || reads != 0 {
 		t.Fatalf("before the trim's first tick the alarm fires %v after %d read(s), want silent after none",
 			firing, reads)
 	}
+	if !unjudged() {
+		t.Error("before the trim's first tick the alarm is judged, by nothing")
+	}
 	r.measureRefs(ctx) // the tick
+	if unjudged() {
+		t.Error("after a tick that read the rows the alarm is unjudged")
+	}
 	alarm, firing := evaluate()
 	if !firing || reads != 1 {
 		t.Fatalf("after one tick and ten evaluations the alarm fires %v after %d read(s), want it firing "+
@@ -84,6 +97,9 @@ func TestTheRefsAlarmIsMeasuredOnTheTrimTick(t *testing.T) {
 	if _, firing := evaluate(); firing || reads != 2 {
 		t.Fatalf("after a tick whose read failed the alarm fires %v after %d read(s), want silent after the "+
 			"tick's one more", firing, reads)
+	}
+	if !unjudged() {
+		t.Error("after a tick whose read failed the alarm is judged, by nothing")
 	}
 	if got := strings.Count(logs.String(), `"msg":"code_refs_near_limit_unread"`); got != 1 {
 		t.Errorf("a tick whose read failed, and ten evaluations after it, logged code_refs_near_limit_unread "+

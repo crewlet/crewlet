@@ -44,9 +44,8 @@ const maintenanceDutyTTL = 3 * maintenance.Interval
 func (e *Engine) startMaintenance(ctx context.Context) {
 	e.sweptNative = e.native.Load()
 	w, err := maintenance.New(maintenance.Options{
-		Jobs: e.maintenanceJobs(),
-		ClaimDuty: maintenance.DutyFunc(
-			e.workerDuty(maintenanceDutyName, maintenanceDutyTTL)),
+		Jobs:      e.maintenanceJobs(),
+		ClaimDuty: e.maintenanceDuty(),
 	})
 	if err != nil {
 		// A WIRING BUG, the same on every node, and unswept tables grow with
@@ -63,6 +62,18 @@ func (e *Engine) startMaintenance(ctx context.Context) {
 	// AND THE BOXES NOTHING HERE REMOVES, for whoever reads the log of a start: the
 	// first sweep is an interval away.
 	e.sayLeftBoxes(ctx, time.Now())
+}
+
+// maintenanceDuty is the sweep's claim, which also says whose alarm the harness memory that waits is ([Engine.harnessDuty]).
+func (e *Engine) maintenanceDuty() maintenance.DutyFunc {
+	var leftOver func(context.Context) (bool, error)
+	if holder := e.dutyHolder(maintenanceDutyName); holder != nil && e.node != nil && e.profile.RunsWorkers() {
+		leftOver = func(ctx context.Context) (bool, error) {
+			node, err := holder(ctx)
+			return node == "" || node == e.node.ID(), err // "" is a claim that has lapsed since.
+		}
+	}
+	return e.harnessDuty(maintenance.DutyFunc(e.workerDuty(maintenanceDutyName, maintenanceDutyTTL)), leftOver)
 }
 
 // maintenanceJobs is every job the sweep runs on this node, as it stands now.

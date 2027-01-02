@@ -20,6 +20,9 @@ import (
 // the other hosts their rows name, and pushing their green tips to the hosts
 // their push mirrors name.
 
+// The home loop tells it only if it listens, so its alarm rests on this.
+var _ gitlethome.Placed = (*mirror.Mirrors)(nil)
+
 // buildMirrors builds this node's imports and mirrors and registers them with
 // its home loop, beside Gitlet, which they write through: over the router's
 // code seam, this node's cache and git pool, the fleet's object store and the
