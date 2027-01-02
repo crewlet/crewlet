@@ -630,12 +630,13 @@ func TestAnEvictionStandsAsItsPeersRowGoesBad(t *testing.T) {
 	e, _ := aRunningNode(t)
 	quietRetention(t, e)
 	s := e.core.Load().log
+	holdHeartbeat(t, s) // The beats below are the only ones: one between a peer's row and its eviction refuses over it for good.
 	running := s.Domain(worklet.Domain{}.Name())
 	name := running.domain.Name()
 	mustEvict(t, e, "a write", "op-1", "node-x")
 	barrier := barrierOn(t, running)
 	waitUntil(t, 20*time.Second, "the barrier to be consumed", func() bool { return running.runner.Committed().Seq >= barrier })
-	s.publishPositions(t.Context())
+	s.publish(t.Context())
 	own, _, err := e.Backends().Fleet.PositionsOf(t.Context(), s.nodeID)
 	if err != nil {
 		t.Fatal(err)
@@ -666,7 +667,7 @@ func TestAnEvictionStandsAsItsPeersRowGoesBad(t *testing.T) {
 				Domains: map[string]coord.DomainPosition{name: at}}); err != nil {
 				t.Fatal(err)
 			}
-			s.publishPositions(t.Context())
+			s.publish(t.Context())
 			gone, err := s.goneOn(t.Context(), running.domain, running.spec, running.standing(), []string{tc.node}, false)
 			if refused := running.runner.StreamIdentity(); err != nil || gone[tc.node] != want || want && refused != nil {
 				t.Errorf("%s, %s: it's gone: %v (%v), and this node is refused by %v; want it gone: %v", tc.node, when, gone[tc.node], err, refused, want)
