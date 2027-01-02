@@ -159,6 +159,24 @@ func gateRefusalScenarios() map[string]error {
 	}
 }
 
+// evictionCheckScenarios is what an eviction comes to where no log loses anything, where the second one does and a re-anchor on the node that
+// answers costs more of it, and where that couldn't be read.
+func evictionCheckScenarios() map[string]engine.EvictionCheck {
+	check := func(name string, allRead bool) engine.EvictionCheck {
+		out := engine.EvictionCheck{Node: "node-4", AllRead: allRead, ReadKnown: gateAnswerScenarios()["gives_up"].ReadKnown}
+		for i, d := range gateAnswerScenarios()[name].Domains {
+			d.OpID, d.Outcome, d.Position = "", "", statelog.Position{}
+			if i == 1 && len(d.Lost) > 0 {
+				d.Then = &statelog.ReanchorThen{Stream: d.Stream, Asks: "node-1", Evicts: []string{"node-4"},
+					Void: statelog.VoidedBy{SkippedRecords: statelog.SkippedRecords{Records: 3, Writers: []string{"node-4"}, Newest: &statelog.TailRecord{Seq: 4710}}}}
+			}
+			out.Domains = append(out.Domains, d)
+		}
+		return out
+	}
+	return map[string]engine.EvictionCheck{"nothing": check("applied", true), "lost": check("gives_up_lost", true), "unread": check("gives_up_unread", false)}
+}
+
 // refusalOpID is the operation a refusal scenario was sent under: derived, in
 // the engine's own grammar, for the reason [gateAnswerScenarios] gives.
 func refusalOpID(name string) string {
@@ -192,8 +210,12 @@ func renderGateScenarios(t *testing.T) []byte {
 		}
 		refusals[name] = goldenRefusal{Status: refusal.Status, Body: refusal.Envelope()}
 	}
+	checks := map[string]api.EvictionCheckAnswer{}
+	for name, found := range evictionCheckScenarios() {
+		checks[name] = api.RenderEvictionCheck(found)
+	}
 	out, err := json.MarshalIndent(map[string]any{
-		"answers": answers, "refusals": refusals,
+		"answers": answers, "refusals": refusals, "checks": checks,
 	}, "", "  ")
 	if err != nil {
 		t.Fatalf("encode the gate answers: %v", err)

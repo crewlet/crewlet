@@ -632,8 +632,21 @@ type fakeNodeGate struct {
 	// log applied.
 	result *engine.GateResult
 
-	mu    sync.Mutex
-	asked []engine.GateRequest
+	// checks is what an eviction comes to, its Node aside.
+	checks engine.EvictionCheck
+
+	mu      sync.Mutex
+	asked   []engine.GateRequest
+	checked []string // each node, and whether it was forced
+}
+
+func (f *fakeNodeGate) CheckEviction(_ context.Context, node string, force bool) (engine.EvictionCheck, error) {
+	f.mu.Lock()
+	f.checked = append(f.checked, fmt.Sprint(node, " ", force))
+	f.mu.Unlock()
+	found := f.checks
+	found.Node = node
+	return found, f.evict
 }
 
 func (f *fakeNodeGate) answer(req engine.GateRequest, verb string, refusal error) (engine.GateResult, error) {
@@ -662,6 +675,41 @@ func (f *fakeNodeGate) Evict(_ context.Context, req engine.GateRequest) (engine.
 
 func (f *fakeNodeGate) Readmit(_ context.Context, req engine.GateRequest) (engine.GateResult, error) {
 	return f.answer(req, "readmit", f.readmit)
+}
+
+// WHAT AN EVICTION COMES TO IS ASKED WITHOUT A CONFIRMATION AND EVICTS NOTHING, and is refused where the eviction would be, under no operation.
+// A flag that says neither true nor false is refused before either is asked.
+//
+// Mutations: take the check for the eviction, or a misspelt one; ask for the confirmation; drop force; name an operation.
+func TestAnEvictionIsCheckedWithoutBeingMade(t *testing.T) {
+	t.Parallel()
+	b := closedPosture()
+	gate := &fakeNodeGate{checks: evictionCheckScenarios()["lost"]}
+	a := newApp(t, api.Options{Bootstrap: &b, Nodes: gate})
+	const path = "/worklet/retention/evict/node-4?dry_run="
+	code, body := postAck(t, a, path+"true&force=true")
+	if code != http.StatusOK || body["all_read"] != true || body["node"] != "node-4" || body["op_id"] != nil {
+		t.Errorf("the check answered %d %v, want what it comes to", code, body)
+	}
+	gate.evict = fmt.Errorf("engine: evict node node-4: %w", statelog.PermitEviction("node-4", statelog.NodeSeen{Live: true}, false))
+	code, body = postAck(t, a, path+"true")
+	if _, named := body["op_id"]; code != http.StatusConflict || body["error"] != "eviction_refused" || named {
+		t.Errorf("the check of a node that runs answered %d %v, want the eviction's refusal, of no operation", code, body)
+	}
+	gate.evict = errors.New("the database is gone")
+	if code, body = postAck(t, a, path+"true"); code != http.StatusInternalServerError || body["error"] != "gate_failed" {
+		t.Errorf("a check that failed answered %d %v, want 500 gate_failed", code, body)
+	}
+	if code, body = postAck(t, a, path+"yes&confirm=node-4"); code != http.StatusBadRequest {
+		t.Errorf("dry_run=yes answered %d %v, want it refused", code, body)
+	}
+	if want := []string{"node-4 true", "node-4 false", "node-4 false"}; !slices.Equal(gate.checked, want) || len(gate.asked) > 0 {
+		t.Errorf("it checked %v and evicted %v, want %v and nothing", gate.checked, gate.asked, want)
+	}
+	gate.evict = nil
+	if code, body = postAck(t, a, path+"false&confirm=node-4"); code != http.StatusOK || len(gate.asked) != 1 {
+		t.Errorf("with dry_run=false it answered %d %v and evicted %v, want one eviction", code, body, gate.asked)
+	}
 }
 
 // A READMISSION REFUSED BELOW THE FLOOR IS A 409 CARRYING BOTH NUMBERS, and a

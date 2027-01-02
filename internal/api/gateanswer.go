@@ -78,6 +78,10 @@ type GateDomainAnswer struct {
 	// next. Absent where there is none.
 	GivesUp string `json:"gives_up,omitempty"`
 
+	// ReanchorGivesUp says what a re-anchor on the node that answers gives up of what this log HOLDS, once the node is evicted. NOT THE
+	// EVICTION'S OWN PRICE, so it stands apart from it. Absent where no re-anchor there waits for that.
+	ReanchorGivesUp string `json:"reanchor_gives_up,omitempty"`
+
 	// Error is why the log gave no outcome, and Reason the refusal's name
 	// in the vocabulary every write refusal uses, so a caller can tell
 	// `log_full` from `evicted` without reading the sentence. Reason is
@@ -96,25 +100,71 @@ type GateDomainAnswer struct {
 	Hint    string                `json:"hint,omitempty"`
 }
 
+// EvictionCheckAnswer is what the eviction route answers `dry_run=true` with: what evicting the node comes to, in the words that the
+// eviction's own answer then says it. Nothing is written for it, and the facts can change until somebody evicts the node.
+type EvictionCheckAnswer struct {
+	Node string `json:"node"`
+
+	// GivesUp is [GateAnswer.GivesUp].
+	GivesUp string `json:"gives_up,omitempty"`
+
+	// AllRead is that everything was read in time, so that a log which names nothing isn't known to lose anything. False says that of none.
+	AllRead bool `json:"all_read"`
+
+	// Domains is every log that the eviction would be written to.
+	Domains []EvictionCheckDomain `json:"domains"`
+}
+
+// EvictionCheckDomain is one log of it, each field as [GateDomainAnswer] has it.
+type EvictionCheckDomain struct {
+	Domain          string `json:"domain"`
+	Stream          string `json:"stream"`
+	GivesUp         string `json:"gives_up,omitempty"`
+	ReanchorGivesUp string `json:"reanchor_gives_up,omitempty"`
+}
+
+// RenderEvictionCheck is the one rendering of what an eviction comes to.
+func RenderEvictionCheck(found engine.EvictionCheck) EvictionCheckAnswer {
+	out := EvictionCheckAnswer{Node: found.Node, GivesUp: readKnown(found.Node, found.ReadKnown), AllRead: found.AllRead,
+		Domains: make([]EvictionCheckDomain, len(found.Domains))}
+	for i, d := range found.Domains {
+		out.Domains[i] = EvictionCheckDomain{Domain: d.Domain, Stream: d.Stream, GivesUp: gaveUp(found.Node, d), ReanchorGivesUp: givenUpThen(d)}
+	}
+	return out
+}
+
+// givenUpThen is [GateDomainAnswer.ReanchorGivesUp] of d.
+func givenUpThen(d engine.DomainGate) string {
+	if d.Then == nil {
+		return ""
+	}
+	return d.Then.String()
+}
+
 // givesUp is [GateAnswer.GivesUp] of result.
 func givesUp(result engine.GateResult) string {
 	if past := result.WentPast; past != nil {
 		return past.Forced()
 	}
-	switch known := result.ReadKnown; {
+	return readKnown(result.Node, result.ReadKnown)
+}
+
+// readKnown says as of when it's known what node had read, or that it isn't, "" for nil.
+func readKnown(node string, known *engine.ReadKnown) string {
+	switch {
 	case known == nil:
 		return ""
 	case known.Unread && !known.Report.IsZero():
 		return fmt.Sprintf("%s's row can't be read, so what it had read is known by as much as this node knows of what that row last "+
-			"said, at %s. Whatever else it read and the logs don't hold is given up too", result.Node, known.Report.Format(time.RFC3339))
+			"said, at %s. Whatever else it read and the logs don't hold is given up too", node, known.Report.Format(time.RFC3339))
 	case known.Unread:
-		return fmt.Sprintf("What %s had read couldn't be looked up. Whatever the logs don't hold of it is given up with it", result.Node)
+		return fmt.Sprintf("What %s had read couldn't be looked up. Whatever the logs don't hold of it is given up with it", node)
 	case known.Report.IsZero():
 		return fmt.Sprintf("%s has no report of what it had read, so that isn't known. Whatever the logs don't hold of it is "+
-			"given up with it", result.Node)
+			"given up with it", node)
 	default:
 		return fmt.Sprintf("What %s had read is known by its report of %s. Whatever it read after that and the logs don't hold "+
-			"is given up too", result.Node, known.Report.Format(time.RFC3339))
+			"is given up too", node, known.Report.Format(time.RFC3339))
 	}
 }
 
@@ -143,7 +193,7 @@ func RenderGate(evict bool, result engine.GateResult) GateAnswer {
 				entry.Position = &position
 			}
 		}
-		entry.GivesUp = gaveUp(result.Node, d)
+		entry.GivesUp, entry.ReanchorGivesUp = gaveUp(result.Node, d), givenUpThen(d)
 		// WHAT TO DO ABOUT A LOG THE GESTURE DID NOT FINISH, or one whose
 		// record waits on a reanchor here — the engine's one judgement, so
 		// this route and the command never advise two different things.
