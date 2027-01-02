@@ -108,10 +108,11 @@ func (f *joining) usesKeys(t *testing.T, ring runtoken.Material) {
 
 // newcomer is a machine that asks with a code.
 type newcomer struct {
-	of   *joining
-	code nodejoin.Code
-	key  nodejoin.Key
-	name string
+	of     *joining
+	code   nodejoin.Code
+	key    nodejoin.Key
+	name   string
+	memory uint64
 }
 
 // joins is a machine with the name that has a code of its own.
@@ -134,7 +135,7 @@ func (f *joining) with(t *testing.T, code nodejoin.Code, name string) *newcomer 
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &newcomer{of: f, code: code, key: key, name: name}
+	return &newcomer{of: f, code: code, key: key, name: name, memory: 32 << 30}
 }
 
 // handedOver is each time that the nodes put on record that a server was given its settings.
@@ -152,7 +153,7 @@ func (f *joining) handedOver(t *testing.T) (out []types.NodeJoinActed) {
 func (m *newcomer) says(t *testing.T) NodeJoinAsk {
 	t.Helper()
 	body, err := json.Marshal(nodejoin.Ask{Key: m.key.Public(), Nonce: nodejoin.NewNonce(),
-		Machine: nodejoin.Machine{Name: m.name, System: "linux", Arch: "amd64", Cores: 8, Memory: 32 << 30, Version: "v0.2.0"},
+		Machine: nodejoin.Machine{Name: m.name, System: "linux", Arch: "amd64", Cores: 8, Memory: m.memory, Version: "v0.2.0"},
 		Wants:   nodejoin.Wants{Address: "https://crewlet.example.com", Dir: "/home/ada/.crewlet", Port: 8001}})
 	if err != nil {
 		t.Fatal(err)

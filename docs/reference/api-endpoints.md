@@ -10045,6 +10045,7 @@ Crewlet on the new server makes this request every 5 seconds, until it is given 
 | `404` | `join_unknown` | As above. No code of the company's signed the request where the answer isn't signed either |
 | `409` | `join_code_used` | Another machine asked with that code first |
 | `409` | `join_no_settings` | No settings can be written for what it asked |
+| `409` | `join_memory_short` | The machine has less memory than the company's agents need of a node ([Memory lines](memory.md)), and `detail` says how much that is. Nobody was asked to let it in, and the code is still good |
 | `503` | `unavailable` | The store gave no answer, or no record could be made of the settings going out. It asks again |
 
 ### The settings there are
