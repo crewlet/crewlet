@@ -241,16 +241,20 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 		if w.wordLook(e, l, ""); e.name == "w:pPr" {
 			w.label(l)
 		}
-	case "w:background":
-		if w.colored {
+	case "w:background": // which is none where it says no color (section 17.2.1)
+		_, isColored := e.said(e.space, "color")
+		isColored = w.colored && (isColored || cmp.Or(e.attr("themeColor"), "none") != "none")
+		if isColored {
 			l.behind = cmp.Or(w.o.inked(e, "color", "themeColor"), l.behind)
 		}
 		w.x.each(func(e *officeTag) {
 			switch {
 			case e.name != "v:background": // one of today, which Word shows on the first page (its notes on section 17.2.1)
 				w.element(e, l)
-			case w.colored: // what lies over that color
-				w.oldShape(e, l)
+			case isColored: // what lies over that color
+				on := *l
+				w.oldShape(e, &on)
+				l.behind = on.behind
 			}
 		})
 		w.paper = l.behind

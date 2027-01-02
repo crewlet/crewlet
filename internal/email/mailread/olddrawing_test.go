@@ -235,6 +235,38 @@ func TestAnOldDrawingHasItsFormFromItsPart(t *testing.T) {
 	})
 }
 
+// TestAnOldDrawingFillsAPageThatHasAColor holds what lies behind a word on a page that says a color, and that one
+// is drawn over it.
+func TestAnOldDrawingFillsAPageThatHasAColor(t *testing.T) {
+	t.Parallel()
+	const secret = `<w:p><w:r><w:rPr><w:color w:val="INK"/></w:rPr><w:t>SECRET</w:t></w:r></w:p>`
+	for name, c := range map[string]struct{ on, color, fill string }{
+		"a page in a color":              {behindIt, `w:color="00B050"`, ""},
+		"one that is drawn over":         {blue, `w:color="00B050"`, `fillcolor="blue"`},
+		"one that leaves it to Word":     {blue, `w:color="auto"`, `fillcolor="blue"`},
+		"one that names one of a theme":  {blue, `w:themeColor="accent1"`, `fillcolor="blue"`},
+		"one that names none":            {white, `w:themeColor="none"`, `fillcolor="blue"`},
+		"one that says nothing":          {white, "", `fillcolor="blue"`},
+		"one of somebody else":           {white, `color="00B050" o:color="00B050"`, `fillcolor="blue"`},
+		"one that is not filled":         {behindIt, `w:color="00B050"`, `fillcolor="blue" filled="f"`},
+		"one that is not, for Office":    {behindIt, `w:color="00B050"`, `fillcolor="blue" fill="f"`},
+		"one that is for others alone":   {behindIt, `w:color="00B050"`, `fillcolor="blue" fill="f" filled="t"`},
+		"one that is for Office":         {blue, `w:color="00B050"`, `fillcolor="blue" filled="f" fill="t"`},
+		"one that is and says no color":  {white, `w:color="00B050"`, `fill="t"`},
+		"one that is only to be seen so": {behindIt, `w:color="00B050"`, `fillcolor="blue" style="visibility:hidden" filled="f"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fill := ""
+			if c.fill != "" {
+				fill = `<v:background ` + c.fill + `/>`
+			}
+			checkStandsOn(t, c.on, `<w:background `+c.color+`>`+fill+`</w:background>`+secret, map[string]string{
+				"word/settings.xml": `<w:settings` + officeNames + `><w:displayBackgroundShape/></w:settings>`})
+		})
+	}
+}
+
 // TestAnOldDrawingIsReadOnceMoreBehindALookAhead holds that no words are lost or said twice because all that stands in
 // a drawing is looked at before its words are read, also where another one stands in it, and whatever is passed over there.
 func TestAnOldDrawingIsReadOnceMoreBehindALookAhead(t *testing.T) {

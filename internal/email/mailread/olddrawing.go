@@ -166,6 +166,9 @@ func (w *officeText) oldLook(e *officeTag) oldLook {
 	}
 	l.isForm = isForm
 	l.read(w.r, "", e)
+	if said, isThere := e.said("", "fill"); isThere && e.name == "v:background" {
+		l.filled = isYes(said) // for that is the name of filled there, as Office has it (its notes on section 19.1.2.2)
+	}
 	w.x.ahead(func(e *officeTag) {
 		l.read(w.r, e.name+" ", e)
 		isHere := w.o.parts[w.uses.part(e.used())] != nil
