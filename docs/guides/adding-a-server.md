@@ -56,7 +56,7 @@ Such a script runs as root. The line then makes an ordinary user, `crewlet`, and
 
 **What an agent's run finds is what your shell found when you ran the line**: the service keeps that `PATH`, with `~/.local/bin` before it, and the proxy that your shell was set to. After you install something in another place, run the line once more.
 
-**Run once more, the line does what is left to do.** With a new line from the dashboard, it also brings a server to the release that the company runs by then. That restarts Crewlet, which has its agents finish first.
+**Run once more, the line does what is left to do.** With a new line from the dashboard, it also brings a server to the release that the company runs by then. That restarts Crewlet, which has its agents finish first. A release that wouldn't start with the server's settings isn't installed: the line says why, and the server goes on with the one it has.
 
 **To take Crewlet off the machine**, [remove the node](fleet.md#removing-a-node), stop it with `systemctl --user disable --now crewlet`, and delete all of the above. As root, leave `--user` out.
 

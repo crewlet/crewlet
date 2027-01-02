@@ -1,6 +1,7 @@
 package nodeprogram_test
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"maps"
@@ -18,7 +19,7 @@ import (
 
 // THE SCRIPT IS RUN HERE AS A NEW SERVER RUNS IT, under each shell that may be one's /bin/sh, on a machine that is a directory: what it asks of the
 // system (who it is, systemd, a user's making) is answered by [standIns], and everything else is this machine's own. The program that it gets is
-// this test's binary, which passes for `crewlet join`.
+// this test's binary, which passes for `crewlet`.
 
 // standIns is every command of the system's that the script is given here, each a link to this one. Each says in the file calls that it was asked, and
 // as whom.
@@ -85,8 +86,8 @@ var standInNames = []string{"chmod", "curl", "getent", "id", "install", "loginct
 var standInDir string
 
 func TestMain(m *testing.M) {
-	if len(os.Args) > 1 && os.Args[1] == "join" {
-		os.Exit(passForJoin(os.Args[1:]))
+	if len(os.Args) > 1 && (os.Args[1] == "join" || os.Args[1] == "run") {
+		os.Exit(passForCrewlet(os.Args[1:]))
 	}
 	os.Exit(withStandIns(m.Run))
 }
@@ -113,8 +114,8 @@ func withStandIns(run func() int) int {
 	return run()
 }
 
-// passForJoin is `crewlet join` as the script runs it: it says what it was asked, and leaves the settings.
-func passForJoin(args []string) int {
+// passForCrewlet is `crewlet` as the script runs it: it says what it was asked, and where that is to join, leaves the settings.
+func passForCrewlet(args []string) int {
 	machine := os.Getenv("MACHINE")
 	calls, err := os.OpenFile(filepath.Join(machine, "calls"), os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0o600)
 	if err != nil {
@@ -125,6 +126,9 @@ func passForJoin(args []string) int {
 	if _, err := os.Stat(filepath.Join(machine, "turned-away")); err == nil {
 		_, _ = fmt.Fprintln(os.Stderr, "crewlet: this machine was turned away")
 		return 1
+	}
+	if args[0] == "run" {
+		return 0
 	}
 	dir := args[slices.Index(args, "-dir")+1]
 	if err := os.WriteFile(filepath.Join(dir, "crewlet.yaml"), []byte(nodejoin.SettingsMark+"\nnode:\n"), 0o600); err != nil {
@@ -178,11 +182,30 @@ func aServer(t *testing.T, shell []string) *newServer {
 // gets makes the company's server give this test's binary, with a note helper that holds helper beside it.
 func (s *newServer) gets(t *testing.T, helper string) {
 	t.Helper()
+	s.getsOf(t, nodeprogram.Self, helper)
+}
+
+// getsNext is gets for another release: the same program, and a word at its end.
+func (s *newServer) getsNext(t *testing.T) {
+	t.Helper()
+	is, err := os.ReadFile(nodeprogram.Self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := filepath.Join(t.TempDir(), "crewlet")
+	if err = os.WriteFile(next, append(is, "the next release"...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.getsOf(t, next, "the helper of the next release")
+}
+
+func (s *newServer) getsOf(t *testing.T, self, helper string) {
+	t.Helper()
 	beside := filepath.Join(t.TempDir(), "notehelper-linux-amd64")
 	if err := os.WriteFile(beside, []byte(helper), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	programs, err := nodeprogram.Open(nodeprogram.Self, beside)
+	programs, err := nodeprogram.Open(self, beside)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -452,6 +475,64 @@ func TestTheLineRunAgainDoesWhatIsLeft(t *testing.T) {
 			t.Errorf("the helper holds %q (%v), want that of the next release", got, err)
 		}
 	})
+}
+
+// A RELEASE THAT DOES NOT START WITH THIS SERVER'S SETTINGS TAKES NO PLACE: the server goes on with the one it has, and whoever ran the line reads
+// why. One that does is put there, and the server started over. It is asked as the user that is to run it.
+//
+// Mutations, each red: put it there unasked; ask it once it is there; ask it as root; keep to oneself what it said.
+func TestAReleaseThatWouldNotStartTakesNoPlace(t *testing.T) {
+	t.Parallel()
+	for name, root := range map[string]bool{"an ordinary user's": false, "root's": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			each(t, func(t *testing.T, s *newServer) {
+				as, held := "", "/home/ada/crewlet"
+				if root {
+					s.has(t, "root", "")
+					s.home, as, held = filepath.Join(s.root, "root"), "as crewlet: ", "/var/lib/crewlet"
+				}
+				if said, _, well := s.runs(t, code); !well {
+					t.Fatalf("it ended with:\n%s", said)
+				}
+				before := s.holds(t)
+				s.getsNext(t)
+				asks := as + "crewlet run " + held + "/crewlet.yaml -check"
+				s.has(t, "turned-away", "")
+				said, calls, well := s.runs(t, code)
+				if well || !strings.Contains(said, "crewlet: this machine was turned away\n") || !strings.Contains(said, "goes on with the one that it has") {
+					t.Errorf("it ended well: %t, and said\n%s\nwant what the new release said, and what follows of it", well, said)
+				}
+				if !slices.Contains(calls, asks) || slices.ContainsFunc(calls, func(c string) bool { return strings.HasPrefix(c, "systemctl ") }) {
+					t.Errorf("it asked\n%s\nwant %s among it, and nothing of systemd", strings.Join(calls, "\n"), asks)
+				}
+				if got := s.holds(t); got != before {
+					t.Error("the server has another program than before")
+				}
+				if err := os.Remove(filepath.Join(s.machine, "turned-away")); err != nil {
+					t.Fatal(err)
+				}
+				said, calls, well = s.runs(t, code)
+				if !well || !slices.Contains(calls, asks) || !strings.HasSuffix(strings.Join(calls, "\n"), "restart crewlet.service") {
+					t.Errorf("of one that starts it ended well: %t, and asked\n%s\nwant %s among it, and a restart at the end\n%s", well, strings.Join(calls, "\n"),
+						asks, said)
+				}
+				if got := s.holds(t); got == before {
+					t.Error("the server has the program from before, want the next release's")
+				}
+			})
+		})
+	}
+}
+
+// holds is the sum of the server's program.
+func (s *newServer) holds(t *testing.T) string {
+	t.Helper()
+	is, err := os.ReadFile(filepath.Join(s.bin(), "crewlet"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(is))
 }
 
 // WHAT CANNOT BECOME A SERVER IS LEFT AS IT WAS, and told why.

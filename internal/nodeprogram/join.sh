@@ -40,6 +40,11 @@ program() {
 	done
 	if [ "$(sum "$bin/$1.new")" != "$2" ]; then die "What came for the program $1 isn't what the company's server runs, so something between this machine and $address changes it."; fi
 	mine chmod 755 "$bin/$1.new"
+	# ASKED BEFORE IT TAKES THE PLACE of the one that runs here, since this server would be left with none that starts.
+	if [ "$1" = crewlet ] && [ -e "$dir/crewlet.yaml" ] && ! said=$(mine "$bin/crewlet.new" run "$dir/crewlet.yaml" -check 2>&1); then
+		die "$said
+The release that the company runs by now doesn't start with this server's settings, so this server goes on with the one that it has."
+	fi
 	mine mv -f "$bin/$1.new" "$bin/$1"
 	changed=yes
 }
