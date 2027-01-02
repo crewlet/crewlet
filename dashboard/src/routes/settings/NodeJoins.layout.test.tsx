@@ -61,7 +61,9 @@ beforeEach(() => {
       : engineAnswer(
           {
             join: OPEN,
-            command: `crewlet join ${ADDRESS} ${code}`,
+            // OVER HTTP THE LINE IS THE LONGEST, since it holds the script's sum.
+            command: `curl -fsSo join.sh ${ADDRESS}/join.sh && echo '${"0".repeat(64)}  join.sh' | sha256sum -c && sh join.sh ${code}`,
+            installs: "x86_64",
             address: ADDRESS,
             code,
             warnings: [WARNING],

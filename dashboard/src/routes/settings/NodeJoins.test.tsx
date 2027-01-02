@@ -46,11 +46,12 @@ function join(step: string, over: Partial<NodeJoin> = {}): NodeJoin {
   };
 }
 
-const LINE = `crewlet join https://crewlet.example.com ${ID}-abcdefgh`;
+const LINE = `curl -fsS https://crewlet.example.com/join.sh | sh -s -- ${ID}-abcdefgh`;
 
 const started = (over: Partial<NodeJoinStarted> = {}): NodeJoinStarted => ({
   join: join("open"),
   command: LINE,
+  installs: "x86_64",
   address: "https://crewlet.example.com",
   code: `${ID}-abcdefgh`,
   warnings: [],
@@ -130,6 +131,26 @@ describe("adding a server", () => {
     await press(button("Done", dialog()));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.body.textContent).not.toContain(LINE);
+  });
+
+  // WHICH MACHINE THE LINE IS FOR IS SAID WITH IT: it installs Crewlet on one kind alone, and where the
+  // company's server has none to give, on none.
+  //
+  // Mutations: say of either what is true of the other; leave the processor out.
+  test("says which machine the line is for", async () => {
+    const line = `crewlet join https://crewlet.example.com ${ID}-abcdefgh`;
+    engine([201, started()], [201, started({ command: line, installs: undefined })]);
+    await open();
+    const dialog = () => screen.getByRole("dialog");
+    await press(button("Add a server"));
+    await press(button("Get the line", dialog()));
+    expect(dialog().textContent).toContain("It’s for Linux on x86_64, and installs Crewlet there.");
+    await press(button("Done", dialog()));
+
+    await press(button("Add a server"));
+    await press(button("Get the line", dialog()));
+    expect(dialog().textContent).toContain("It’s for a server that Crewlet is installed on.");
+    expect(dialog().textContent).not.toContain("installs Crewlet");
   });
 
   // WHAT KEEPS IT FROM BEING MADE IS THE ENGINE'S TO SAY, and the dialog stays for the next try.
