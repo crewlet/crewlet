@@ -95,9 +95,9 @@ type orderRig struct {
 func newOrderRig(t *testing.T, on parkQueue) *orderRig {
 	t.Helper()
 	q := &orderRig{mutedRig: newMutedRig(t, on)}
-	q.route = q.e.seatRoute("swe")
 	q.nodeHoldsSwe(t)
 	q.e.stopRouters()
+	q.route = q.e.seatRoute("swe") // The stop forgets the one before it.
 	q.mail = &pagedReads{EventQueue: q.q, hidden: map[uuid.UUID]bool{}, garbled: map[uuid.UUID]bool{}}
 	q.e.backends.Queue = q.mail
 	return q
