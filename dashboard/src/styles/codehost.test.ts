@@ -63,7 +63,7 @@ const HOSTS: { file: string; names: string[]; why: string }[] = [
     why: "Home's code card lists Gitlet's changes in Gitlet's change row, compact, its halves one peek order.",
   },
   {
-    file: "routes/inbox/InboxPane.tsx",
+    file: "routes/inbox/kinds/review.tsx",
     names: ["ChangeStateTag"],
     why: "A code notice says what became of its change, in Gitlet's state pill.",
   },
