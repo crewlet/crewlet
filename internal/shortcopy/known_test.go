@@ -1,16 +1,19 @@
 package shortcopy
 
 import (
+	"encoding/json"
 	"errors"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 )
 
@@ -386,5 +389,43 @@ func TestTheNoteIsWrittenWhereItTellsSomethingNew(t *testing.T) {
 	clear(w.record.differs)
 	if w.remember(); there(note) {
 		t.Error("nothing is short, and the note is still there")
+	}
+}
+
+// closing is member a's server where it is shut down while an answer is judged: asked for its copies it says so, and once it is gone it
+// tells of none.
+type closing struct{ asked, gone chan struct{} }
+
+func (closing) Name() string                                   { return "a" }
+func (closing) Raftz(*server.RaftzOptions) *server.RaftzStatus { return nil }
+
+func (s closing) Jsz(*server.JSzOptions) (*server.JSInfo, error) {
+	s.asked <- struct{}{}
+	<-s.gone
+	return &server.JSInfo{}, nil
+}
+
+// WHAT A MEMBER KNOWS OF ITS SHORT COPIES AS IT STOPS, ITS NEXT START KNOWS. An answer may still be judged as the comparison ends, and the
+// server that is shut down then tells of no copy, without an error. So nothing goes into the note after [Watch.Close].
+//
+// Mutation: don't seal the note; or write it although it is sealed.
+func TestAnAnswerJudgedAsTheMemberStopsTakesNothingOutOfTheNote(t *testing.T) {
+	t.Parallel()
+	ns := closing{asked: make(chan struct{}, 8), gone: make(chan struct{})}
+	w := &Watch{ns: ns, stopped: writesAll, storeDir: t.TempDir(), record: recordOf("a"), stop: func() {}}
+	w.record.differs[pair{"S", idOf("b")}] = difference{since: noon.Add(-lookEvery), last: noon, missing: 69}
+	w.remember()
+	body, err := json.Marshal(server.ServerAPIJszResponse{Server: &server.ServerInfo{Name: "b"}, Data: &server.JSInfo{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var judging sync.WaitGroup
+	judging.Go(func() { w.answered(&nats.Msg{Data: body}) })
+	<-ns.asked
+	w.Close()
+	close(ns.gone)
+	judging.Wait()
+	if noted, err := readKnown(w.storeDir); len(noted) != 1 || err != nil {
+		t.Errorf("the next start is told of %+v (%v), want the copy of S that lacks 69", noted, err)
 	}
 }

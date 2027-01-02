@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -344,6 +345,11 @@ func TestTheOnlyWholeCopyIsKeptWhereTheListStopped(t *testing.T) {
 		c.restartServer(t, member)
 		opens(member)
 		eventually(t, time.Minute, fmt.Sprintf("member %d's copy whole", member), func() bool { return len(queues[member].ShortCopies()) == 0 })
+		// A silent alarm isn't enough: a start that was told of no short copy fills none, and the alarm takes a minute to find it.
+		dir := filepath.Join(c.Configs[member].StoreDir, "jetstream", "$G", "streams", stream)
+		if got := sequencesIn(t, stream, dir); len(got) != all {
+			t.Errorf("member %d holds %d of the %d letters after its restart", member, len(got), all)
+		}
 		fuller = append(fuller, member)
 	}
 	eventually(t, stepping, name+" aside once the others' copies are whole", func() bool { return queues[whole].SteppedAside().Off })
