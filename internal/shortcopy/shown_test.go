@@ -562,3 +562,36 @@ func TestAnAnswerJudgesOnlyTheCopiesHeldAgainstIt(t *testing.T) {
 		t.Errorf("a whole copy is called %q beside one that holds more than the others", told)
 	}
 }
+
+// A DIFFERENCE ENDS ONCE THE TWO COPIES MET TWICE, whether the other one vouches or not: it may not before it met this one. Where it doesn't,
+// this one isn't whole by that, and has to meet them all. A leader whose copy held more than the others for some minutes left two whole
+// copies called short for twenty.
+//
+// Mutations: wait for the other one to vouch; end it after one meeting; or take this one for done meeting all the same.
+func TestADifferenceEndsWithoutTheOthersWord(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		met, open  bool
+		apart      time.Duration
+		want, done bool // Whether it ends, and this copy has met every other one then.
+	}{
+		"it vouches":                            {met: true, apart: staysFor, want: true, done: true},
+		"it waits for this one":                 {open: true, apart: staysFor, want: true},
+		"it waits for this one, and met once":   {open: true},
+		"it doesn't, and this one met the rest": {met: true, open: true, apart: staysFor, want: true},
+		"it doesn't, and they met once":         {met: true, open: true, done: true},
+	} {
+		now := time.Now()
+		r, own := threeCopies(mail("a", 990), leader(mail("b", 990)), mail("c", 990), now)
+		r.own, r.groups["S"] = own, own["S"].members
+		b := pair{"S", idOf("b")}
+		r.differs[b] = difference{since: now.Add(-3 * lookEvery), last: now.Add(-2 * lookEvery), missing: 2}
+		if r.mending[b] = now.Add(-lookEvery); !tc.met {
+			r.unmeets("S")
+		}
+		r.notes(versus{pair{"S", r.self}, b.member}, proof{since: now.Add(-tc.apart), last: now, open: tc.open})
+		if ends := r.mends(b, true, now); ends != tc.want || r.met["S"] != tc.done {
+			t.Errorf("%s: the difference ends: %t, want %t, and it has met them all: %t, want %t", name, ends, tc.want, r.met["S"], tc.done)
+		}
+	}
+}

@@ -1511,9 +1511,10 @@ func (r *record) weighAnew(stream string) {
 // file lost and entries in its raft log: four starts of eight looked whole a second later,
 // and all eight were short in the end. Inferred: the log is played again, its letters first
 // and their acknowledgements after them. Until then the alarm stands, and a difference that
-// didn't stand yet begins anew: looks between two acknowledgements move no lead, however many. AND IT HAS TO BE
-// PROVEN WHOLE beside that member's as any other in doubt, for these looks go by the counts alone. ANY
-// OTHER COPY'S HAS TO BE FOR staysFor, where this member's own server started after a crash.
+// didn't stand yet begins anew: looks between two acknowledgements move no lead, however many. AND THE TWO HAVE TO MEET TWICE, for
+// these looks go by the counts alone. THE OTHER NEEDN'T VOUCH FOR THAT: it may not before it met every copy, this one too, and each would
+// wait for the other. But then this one has to meet them all itself before it counts as whole. ANY OTHER COPY'S HAS TO BE FOR staysFor,
+// where this member's own server started after a crash.
 func (r *record) mends(p pair, mailbox bool, now time.Time) bool {
 	d, found := r.differs[p]
 	stays := time.Duration(0)
@@ -1534,8 +1535,12 @@ func (r *record) mends(p pair, mailbox bool, now time.Time) bool {
 		if !seen {
 			r.mending[p] = now
 		}
-		if !seen || now.Sub(since) < stays || mailbox && !r.proofs[pair{p.stream, r.self}][p.member].stands() {
+		met := r.proofs[pair{p.stream, r.self}][p.member]
+		if !seen || now.Sub(since) < stays || mailbox && !met.twice() {
 			return false
+		}
+		if mailbox && !met.stands() && r.met[p.stream] {
+			r.unmeets(p.stream)
 		}
 	} else if !d.near.last.IsZero() && now.Sub(d.near.last) <= nearFor {
 		d.since = now // A closer look says more than one asking, and only another one ends what it found ([record.nears]).
