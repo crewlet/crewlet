@@ -692,6 +692,43 @@ func TestACodeIsMadeWhereAServerCanJoin(t *testing.T) {
 	}
 }
 
+// A SERVER THAT NO AGENT WOULD GO TO IS SAID TO BE ONE WITH ITS CODE: where every role asks for a node by its name or its labels, a new one
+// stands idle until it has them, and nothing else says why.
+//
+// Mutations, each red: say it where one agent goes anywhere, or of a company without agents; say it of labels alone, or of names alone.
+func TestACodeSaysThatEveryAgentIsPinnedElsewhere(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		roles string
+		says  bool
+	}{
+		"nobody but people": {"  - {name: Founder, handle: founder, kind: human}\n", false},
+		"one goes anywhere": {"  - {name: CEO, llm: zulu}\n  - {name: Painter, llm: zulu, placement: {labels: {gpu: \"yes\"}}}\n", false},
+		"each is pinned": {"  - {name: CEO, llm: zulu, placement: {node: node-0}}\n  - {name: Painter, llm: zulu, placement: {labels: {gpu: \"yes\"}}}\n",
+			true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := joiningFleet(t)
+			f.epoch.current.Store(companyFor(t, `
+name: Acme
+providers:
+  sandbox: {fake: true}
+  llm:
+    zulu: {model: claude-sonnet-5, auth: {mode: api-key, api_key: key}}
+roles:
+`+tc.roles))
+			made, err := f.NodeJoins().Start(t.Context(), ada)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if said := strings.Join(made.Warnings, " "); strings.Contains(said, "Every agent is pinned") != tc.says || len(made.Warnings) > 1 {
+				t.Errorf("the warnings are %q; want it said that every agent is pinned: %t", made.Warnings, tc.says)
+			}
+		})
+	}
+}
+
 // WHAT THE COMPANY READS FROM THIS MACHINE'S ENVIRONMENT ALONE IS NAMED WITH THE CODE, since a new machine has it nowhere. What the secret
 // store holds every server finds there, and what neither holds no server has now.
 //
