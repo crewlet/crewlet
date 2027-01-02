@@ -722,8 +722,8 @@ func (a answers) with(next answers) answers {
 	return answers{a.given | next.given, a.yes&^next.given | next.yes}
 }
 
-// without are the answers a to all but one of them.
-func (a answers) without(one uint16) answers { return answers{a.given &^ one, a.yes &^ one} }
+// without are the answers a to all but some of them.
+func (a answers) without(some uint16) answers { return answers{a.given &^ some, a.yes &^ some} }
 
 // way is how a text is hidden by where it stands and by how much room it has, or nothing.
 func (a answers) way() SignKind {

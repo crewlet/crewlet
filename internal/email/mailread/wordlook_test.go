@@ -62,12 +62,18 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 	from := func(where, place string) string {
 		return `<wp:positionH relativeFrom="` + where + `"><wp:posOffset>` + place + `</wp:posOffset></wp:positionH>`
 	}
+	down := func(where string) string { return strings.ReplaceAll(from(where, "0"), "positionH", "positionV") }
+	framed := func(frame, drawing string) string { return of(in(`<w:framePr `+frame+`/>`, run("", drawing)), "") }
+	const beside, below = `w:x="-20000"`, `w:y="20000"`
 	table := func(place, row, inside string) string {
 		return `<w:tbl><w:tblPr>` + place + `</w:tblPr><w:tr><w:trPr>` + row + `</w:trPr><w:tc>` + inside + `</w:tc></w:tr></w:tbl>`
 	}
 	// old is a drawing in the form of before 2010.
 	old := func(name, about string) string {
 		return `<w:pict><v:` + name + ` ` + about + `><v:textbox><w:txbxContent>` + secret + `</w:txbxContent></v:textbox></v:` + name + `></w:pict>`
+	}
+	picture := func(place string) string {
+		return `<w:drawing><wp:anchor>` + place + `<wp:docPr id="1" name="x" descr="SECRET"/></wp:anchor></w:drawing>`
 	}
 	grouped := func(about string) string {
 		return strings.NewReplacer(`<w:pict>`, `<w:pict><v:group `+about+`>`, `</w:pict>`, `</v:group></w:pict>`).Replace(old("rect", `style="position:absolute"`))
@@ -152,7 +158,7 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 		"the second word with one in a run":                  {of(backward(white), ""), of(backward(""), ""), same},
 		"one behind a box in that run":                       {of(behind(white), style(paragraph, "S", letters(white))), of(behind(""), style(paragraph, "S", letters(white))), same},
 
-		// A drawing that floats has nothing of where its line stands.
+		// A drawing that floats has nothing of where its line stands, but goes with the frame of its paragraph.
 		"a box on a line without height":         {of(in(flat, run("", box("inline", ""))), ""), of(in(flat, run("", box("anchor", ""))), ""), noRoom},
 		"a box on a line off the page":           {of(in(left, run("", box("inline", ""))), ""), of(in(left, run("", box("anchor", ""))), ""), off},
 		"one that floats beside a letter there":  {of(in(left, run("", box("anchor", from("character", "0")))), ""), of(in(left, run("", box("anchor", from("column", "0")))), ""), off},
@@ -161,6 +167,16 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 		"and by one on a line off the page":      {of(in(left, run(vanish, box("anchor", ""))), ""), of(in(left, run("", box("anchor", ""))), ""), none},
 		"and by one that a list puts there":      {listed(left, run(vanish, box("anchor", ""))), listed(left, run("", box("anchor", ""))), none},
 		"one that floats beside such a letter":   {listed(left, run("", box("anchor", from("character", "0")))), listed("", run("", box("anchor", from("character", "0")))), off},
+		"one that goes with a frame":             {framed(below, box("anchor", "")), framed(`w:y="9"`, box("anchor", "")), off},
+		"one that goes by a paragraph in that":   {framed(below, box("anchor", down("paragraph"))), framed(below, box("anchor", down("page"))), off},
+		"one that goes by a line in it":          {framed(below, box("anchor", down("line"))), framed(below, box("anchor", down("margin"))), off},
+		"one that goes by a column in it":        {framed(beside, box("anchor", from("column", "0"))), framed(beside, box("anchor", from("page", "0"))), off},
+		"one that goes by a letter in it":        {framed(beside, box("anchor", from("character", "0"))), framed(beside, box("anchor", from("margin", "0"))), off},
+		"one in it that only says how far down":  {framed(beside, box("anchor", down("page"))), framed(beside, box("anchor", down("page")+from("page", "0"))), off},
+		"one in it that only says at which side": {framed(below, box("anchor", from("page", "0"))), framed(below, box("anchor", from("page", "0")+down("page"))), off},
+		"one in it that is placed in both ways":  {framed(below, box(`anchor simplePos="0"`, at("0", "0")+down("line"))), framed(below, box(`anchor simplePos="1"`, at("0", "0")+down("line"))), off},
+		"a picture in it":                        {framed(beside, picture("")), framed(beside, picture(from("page", "0"))), off},
+		"an old drawing in it":                   {framed(beside, old("rect", `style="position:absolute"`)), framed(`w:x="9"`, old("rect", `style="position:absolute"`)), off},
 		"one that floats in a table":             {of(table(`<w:tblInd w:w="-20000"/>`, "", in("", run("", box("anchor", "")))), ""), of(table(`<w:tblInd w:w="-108"/>`, "", in("", run("", box("anchor", "")))), ""), off},
 		"one that is placed in the simple way":   {of(in("", run("", box(`anchor simplePos="1"`, at("-20000000", "0")))), ""), of(in("", run("", box(`anchor simplePos="0"`, at("-20000000", "0")))), ""), off},
 		"one that is not, and in the other":      {of(in("", run("", box(`anchor simplePos="0"`, at("0", "0")+from("page", "-20000000")))), ""), of(in("", run("", box(`anchor simplePos="1"`, at("0", "0")+from("page", "-20000000")))), ""), off},

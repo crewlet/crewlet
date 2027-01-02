@@ -271,20 +271,10 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 		w.paper = l.behind
 	case "a:rPr":
 		w.drawnLook(e, l)
-	case "positionH", "positionV", "simplePos": // of a drawing that floats, which says whether the last one counts or the others
-		if (e.name == "simplePos") != w.simple {
-			return
+	case "positionH", "positionV", "simplePos":
+		if (e.name == "simplePos") == w.simple {
+			w.placeFloat(e, l)
 		}
-		const far = farAway * 635 // in parts of which a point has 12,700
-		isFar := max(math.Abs(e.length("x", 12_700, 0)), math.Abs(e.length("y", 12_700, 0))) >= far
-		if isFar || e.attr("relativeFrom") == "character" && w.bare.says.way() == SignOffPage { // as the letter is that it goes by
-			l.way = SignOffPage
-		}
-		w.x.each(func(e *officeTag) {
-			if math.Abs(numberOr(w.x.text(), 0)) >= far {
-				l.way = SignOffPage
-			}
-		})
 	case "nvSpPr", "nvPicPr", "nvGrpSpPr", "nvGraphicFramePr":
 		w.x.each(func(e *officeTag) {
 			if e.name == "cNvPr" {
@@ -374,9 +364,9 @@ func (w *officeText) linkedBy(l *officeLook, picture bool, write func()) {
 	write()
 	if picture && w.seen == seen {
 		alt := w.r.name(l.alt, maxAlt)
-		switch {
-		case l.way != "":
-			w.conceal(l.way, alt)
+		switch way := l.within().way; {
+		case way != "":
+			w.conceal(way, alt)
 		case alt == "":
 			w.mark("picture")
 		default:
@@ -984,13 +974,41 @@ func (w *officeText) paint(isPicture bool, own, l *officeLook) {
 
 // afloat takes from the look l of a drawing what it has of its line where it floats over the page and
 // is only anchored to that (sections 20.4.2.3 and 20.4.2.8 of the format). How high the line is and
-// where it stands says nothing of it. Nor does what lies behind the line, but for the page itself.
+// where it stands says nothing of it, but for the frame that its paragraph stands in: it goes with that
+// until it says another place. Nor does what lies behind the line, but for the page itself.
 func (w *officeText) afloat(l *officeLook) {
 	if l.way == SignNoRoom || l.way == SignOffPage {
 		l.way = w.around.way
 	}
+	l.says = w.bare.says.without(^(frameSide | frameTop))
 	if areApart(l.ground(), cmp.Or(w.paper, &white)) {
 		l.behind = &pattern
+	}
+}
+
+// goesBy are the places of its paragraph that a drawing that floats has too, by what it says that its own
+// goes by (sections 20.4.3.4 and 20.4.3.5 of the format). By the page, or a margin of it, it has none.
+var goesBy = map[string]uint16{
+	"character": leftSide | firstLine | leftLetters | firstLetters | frameSide,
+	"column":    frameSide, "paragraph": frameTop, "line": frameTop,
+}
+
+// placeFloat reads one of the places of a drawing that floats, which has the look l. The simple one counts
+// alone, by the page, where the drawing says so (sections 20.4.2.3 and 20.4.2.13 of the format, of which
+// Microsoft's notes say nothing else). LibreOffice does so with a picture, but takes the others for a box
+// (GraphicImport.cxx).
+func (w *officeText) placeFloat(e *officeTag, l *officeLook) {
+	const far = farAway * 635 // in parts of which a point has 12,700
+	isFar := w.bare.says.is(goesBy[e.attr("relativeFrom")]) || max(math.Abs(e.length("x", 12_700, 0)), math.Abs(e.length("y", 12_700, 0))) >= far
+	w.x.each(func(*officeTag) { isFar = isFar || math.Abs(numberOr(w.x.text(), 0)) >= far })
+	if isFar {
+		l.way = SignOffPage
+	}
+	if e.name != "positionV" {
+		l.says = l.says.without(frameSide)
+	}
+	if e.name != "positionH" {
+		l.says = l.says.without(frameTop)
 	}
 }
 
