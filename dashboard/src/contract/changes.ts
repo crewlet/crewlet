@@ -12,7 +12,7 @@ import type { Coverage } from "./coverage.ts";
 /**
  * `company`: a revision of the configuration began to serve. `node`: a node's release, a
  * setting of its own file, or a harness's release on it. `start`: a node started. `order`:
- * a person told a node to restart, to drain or to start. `fleet`: a person changed what the
+ * a person told a node to restart, to drain or to start, or let a server join. `fleet`: a person changed what the
  * whole fleet has one value of. `key`: somebody asked for another key to encrypt under, or one
  * came into use.
  */

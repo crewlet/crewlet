@@ -41,7 +41,9 @@ type entryInputs struct {
 	grants map[string]coord.OAuthGrant
 	// runs is the fleet's active runs, read for the calls they hold for a
 	// person's approval ([heldConditions]).
-	runs []sandbox.PendingRun
+	// runsRead is that they were ever read: until then there is no last word of them.
+	runs     []sandbox.PendingRun
+	runsRead bool
 	// unserved is since when agents that use an entry have waited for a node
 	// that can run it, by its key, as far back as this node has judged it.
 	unserved map[string]time.Time
@@ -51,16 +53,28 @@ type entryInputs struct {
 // entry's condition and each MCP server's, across the fleet.
 func (e *Engine) entriesReading(ctx context.Context, now time.Time, out *statelog.Reading) {
 	c := e.Company()
-	if c == nil || c.Config == nil || (len(c.Config.Providers.LLM) == 0 && len(c.Config.MCPServers) == 0) {
+	if c == nil || c.Config == nil {
+		return
+	}
+	// A COMPANY THAT HAS NONE IS AN ANSWER, which ends the alarms about the last one it had: only a zero instant says that
+	// nobody gathered them, and leaves them standing.
+	models, servers := len(c.Config.Providers.LLM) > 0, len(c.Config.MCPServers) > 0
+	if !models {
+		out.ModelsAt = now
+	}
+	if !servers {
+		out.MCPServersAt = now
+	}
+	if !models && !servers {
 		return
 	}
 	in := &e.entryInputs
-	leases, records, err := e.statusListings(ctx, coord.NodeStatusRead{MCP: len(c.Config.MCPServers) > 0,
-		Models: len(c.Config.Providers.LLM) > 0})
+	leases, records, err := e.statusListings(ctx, coord.NodeStatusRead{MCP: servers, Models: models})
 	in.mu.Lock()
 	if err != nil {
 		log.WarnContext(ctx, "entry_alarms_status_unread", "error", err,
 			"detail", "the model and MCP alarms are judged on the last status records this node read")
+		out.Misses(statelog.SourceStatuses, in.statuses != nil)
 	} else {
 		// NEVER THIS NODE'S OWN, which its memory answers below.
 		last := maps.Clone(in.statuses)
@@ -86,7 +100,7 @@ func (e *Engine) entriesReading(ctx context.Context, now time.Time, out *statelo
 		statuses[e.selfNode()] = coord.NodeStatusRecord{Node: e.selfNode(),
 			Models: e.modelStatus(ctx), MCP: e.mcpStatus(ctx)}
 	}
-	if len(c.Config.Providers.LLM) > 0 {
+	if models {
 		// THE BUCKET'S CLOCK, read after the rows it judges, and this node's
 		// own instant right after it (fleettime's package doc):
 		statusNow, err := e.statusClock(ctx)
@@ -95,14 +109,24 @@ func (e *Engine) entriesReading(ctx context.Context, now time.Time, out *statelo
 		if err != nil {
 			log.WarnContext(ctx, "model_alarms_status_clock_unread", "error", err,
 				"detail", "the model alarms stand as last judged; no other clock judges the rows")
+			out.Misses(statelog.SourceStatusClock, false)
 		} else {
 			e.modelsReading(c, statuses, profiles, statusNow, heard, now, out)
 		}
 	}
-	if len(c.Config.MCPServers) > 0 {
-		out.MCPServers = mcpConditions(c, statuses, e.grantsReading(ctx, c), now)
-		heldConditions(out.MCPServers, e.heldRuns(ctx))
-		e.changedConditions(ctx, c, out.MCPServers)
+	if servers {
+		out.MCPServers = mcpConditions(c, statuses, e.grantsReading(ctx, c, out), now)
+		if grants, missed := out.Unread[statelog.SourceGrants]; missed && !grants.Kept {
+			for _, s := range out.MCPServers {
+				if s.SignIn != nil {
+					s.SignIn.Unread = true
+				}
+			}
+		}
+		heldConditions(out.MCPServers, e.heldRuns(ctx, out))
+		if !e.changedConditions(ctx, c, out.MCPServers) {
+			out.Misses(statelog.SourceToolLists, false)
+		}
 		out.MCPServersAt = now
 	}
 }
@@ -111,7 +135,7 @@ func (e *Engine) entriesReading(ctx context.Context, now time.Time, out *statelo
 // approval: the last good read where this one fails, as the status records are,
 // so a blip neither clears a standing `mcp_approval_waiting` nor raises it
 // again on the next tick.
-func (e *Engine) heldRuns(ctx context.Context) []sandbox.PendingRun {
+func (e *Engine) heldRuns(ctx context.Context, out *statelog.Reading) []sandbox.PendingRun {
 	in := &e.entryInputs
 	if e.backends == nil || e.backends.Fleet == nil {
 		return nil
@@ -122,9 +146,10 @@ func (e *Engine) heldRuns(ctx context.Context) []sandbox.PendingRun {
 	if err != nil {
 		log.WarnContext(ctx, "entry_alarms_runs_unread", "error", err,
 			"detail", "the calls waiting for approval are judged on the runs this node last read")
+		out.Misses(statelog.SourceRuns, in.runsRead)
 		return in.runs
 	}
-	in.runs = runs
+	in.runs, in.runsRead = runs, true
 	return runs
 }
 

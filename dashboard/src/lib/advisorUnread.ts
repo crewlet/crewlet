@@ -55,6 +55,8 @@ const UNREAD_WORDS: Readonly<Record<string, string>> = {
     "The company's OAuth sign-ins couldn't be read, so a client that still lists an earlier address of this engine may be missing.",
   emails:
     "The company's emails couldn't be read, so an email budget that is used up may be missing.",
+  node_joins:
+    "Which servers join the company couldn't be read, so one that waits to be let in may be missing.",
 };
 
 /** What each unread source is called in a sentence that names it. */
@@ -88,6 +90,7 @@ const UNREAD_NAMES: Readonly<Record<string, string>> = {
   clocks: "the nodes' clocks",
   oauth_grants: "the company's OAuth sign-ins",
   emails: "the company's emails",
+  node_joins: "which servers join the company",
 };
 
 /**

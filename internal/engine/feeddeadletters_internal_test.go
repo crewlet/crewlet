@@ -625,7 +625,7 @@ func TestTheAlarmReadsAFeedsDeadLettersOnEveryBeat(t *testing.T) {
 		queue.Kept{Seq: 9, StoredAt: now.Add(-2 * time.Hour), Expires: now.Add(30*day - 2*time.Hour)})
 	w := newDeadLetterWatch(newDeadLetterLedger(box, nil), nil, nil)
 
-	letters := w.read(t.Context(), boxFeeds, now)["tracker"]
+	letters := w.read(t.Context(), boxFeeds, now, new(statelog.Reading))["tracker"]
 	want := []statelog.FeedDeadLetter{{Age: 29*day + 12*time.Hour, ExpiresIn: 12 * time.Hour},
 		{Age: 2 * time.Hour, ExpiresIn: 30*day - 2*time.Hour}}
 	if fmt.Sprint(letters) != fmt.Sprint(want) {
@@ -642,14 +642,14 @@ func TestTheAlarmReadsAFeedsDeadLettersOnEveryBeat(t *testing.T) {
 	// past its expiry by one.
 	box.failing(errors.New("nats: no responders available for request"))
 	later := now.Add(13 * time.Hour)
-	letters = w.read(t.Context(), boxFeeds, later)["tracker"]
+	letters = w.read(t.Context(), boxFeeds, later, new(statelog.Reading))["tracker"]
 	if len(letters) != 2 || letters[0].ExpiresIn != -time.Hour || letters[1].Age != 15*time.Hour {
 		t.Fatalf("a failed read carries %v, want the last listing that answered aged thirteen hours", letters)
 	}
 
 	// AND ONCE THE ENTRIES ARE GONE the alarm clears.
 	box.set(nil)
-	if letters = w.read(t.Context(), boxFeeds, later.Add(time.Minute))["tracker"]; len(letters) != 0 {
+	if letters = w.read(t.Context(), boxFeeds, later.Add(time.Minute), new(statelog.Reading))["tracker"]; len(letters) != 0 {
 		t.Fatalf("an empty subject carries %v", letters)
 	}
 	if a, raised := deadLetterAlarm(later, letters); raised {
@@ -678,7 +678,7 @@ func TestABeatWhoseMarksDidNotMoveListsNothing(t *testing.T) {
 
 	for beat := range 3 {
 		at := now.Add(time.Duration(beat) * statelog.AlarmInterval)
-		letters := w.read(t.Context(), boxFeeds, at)["tracker"]
+		letters := w.read(t.Context(), boxFeeds, at, new(statelog.Reading))["tracker"]
 		if len(letters) != 2 || letters[0].Age != time.Hour+time.Duration(beat)*statelog.AlarmInterval {
 			t.Fatalf("beat %d reads %v, want both entries aged to the beat", beat, letters)
 		}
@@ -689,7 +689,7 @@ func TestABeatWhoseMarksDidNotMoveListsNothing(t *testing.T) {
 	}
 
 	box.keepElsewhere(7)
-	w.read(t.Context(), boxFeeds, now.Add(3*statelog.AlarmInterval))
+	w.read(t.Context(), boxFeeds, now.Add(3*statelog.AlarmInterval), new(statelog.Reading))
 	if _, listed, _ := box.reads(); listed != 2 {
 		t.Errorf("a keep beside the feed's entries moved the last sequence and the feed was listed "+
 			"%d times in all, want it listed again", listed)
@@ -713,11 +713,11 @@ func TestAKeepAndAnExpiryInOneBeatAreBothSeen(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := newDeadLetterWatch(newDeadLetterLedger(box, nil), nil, rec)
-	w.read(t.Context(), boxFeeds, now)
+	w.read(t.Context(), boxFeeds, now, new(statelog.Reading))
 
 	beat := now.Add(statelog.AlarmInterval)
 	box.set(nil, queue.Kept{Seq: 5, StoredAt: beat.Add(-time.Second), Expires: beat.Add(month)})
-	letters := w.read(t.Context(), boxFeeds, beat)["tracker"]
+	letters := w.read(t.Context(), boxFeeds, beat, new(statelog.Reading))["tracker"]
 	if len(letters) != 1 || letters[0].Age != time.Second {
 		t.Errorf("the beat after a keep and an expiry reads %v, want the new entry alone", letters)
 	}
@@ -748,7 +748,7 @@ func TestAnEntryThatGoesWhileNothingIsKeptLeavesTheReading(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := newDeadLetterWatch(newDeadLetterLedger(box, claims), claims, rec)
-	w.read(t.Context(), boxFeeds, now)
+	w.read(t.Context(), boxFeeds, now, new(statelog.Reading))
 
 	// A PEER'S REPLAY DROPS THE MIDDLE ENTRY, taking the claim on its going,
 	// and the retention takes the oldest.
@@ -758,7 +758,7 @@ func TestAnEntryThatGoesWhileNothingIsKeptLeavesTheReading(t *testing.T) {
 		t.Fatal(err)
 	}
 	box.set(nil, young)
-	letters := w.read(t.Context(), boxFeeds, now.Add(statelog.AlarmInterval))["tracker"]
+	letters := w.read(t.Context(), boxFeeds, now.Add(statelog.AlarmInterval), new(statelog.Reading))["tracker"]
 	if len(letters) != 1 || letters[0].Age != time.Minute+statelog.AlarmInterval {
 		t.Errorf("the beat after two entries went reads %v, want the young entry alone", letters)
 	}
@@ -784,13 +784,13 @@ func TestAListingThatDisagreesWithTheMarksIsListedAgain(t *testing.T) {
 	box.lagging(1)
 	w := newDeadLetterWatch(newDeadLetterLedger(box, nil), nil, nil)
 
-	if letters := w.read(t.Context(), boxFeeds, now)["tracker"]; len(letters) != 1 {
+	if letters := w.read(t.Context(), boxFeeds, now, new(statelog.Reading))["tracker"]; len(letters) != 1 {
 		t.Fatalf("the lagging listing reads %v, want the one entry it held", letters)
 	}
-	if letters := w.read(t.Context(), boxFeeds, now.Add(statelog.AlarmInterval))["tracker"]; len(letters) != 2 {
+	if letters := w.read(t.Context(), boxFeeds, now.Add(statelog.AlarmInterval), new(statelog.Reading))["tracker"]; len(letters) != 2 {
 		t.Errorf("the beat after a lagging listing reads %v, want both entries the marks count", letters)
 	}
-	if letters := w.read(t.Context(), boxFeeds, now.Add(2*statelog.AlarmInterval))["tracker"]; len(letters) != 2 {
+	if letters := w.read(t.Context(), boxFeeds, now.Add(2*statelog.AlarmInterval), new(statelog.Reading))["tracker"]; len(letters) != 2 {
 		t.Errorf("the beat after an agreeing listing reads %v, want both entries", letters)
 	}
 	if _, listed, _ := box.reads(); listed != 2 {
@@ -834,8 +834,8 @@ func TestAnEntryThatVanishesAtItsExpiryIsCountedOnceAsALostWake(t *testing.T) {
 	here.now = func() time.Time { return now }
 	watchHere := newDeadLetterWatch(here, claims, recHere)
 	watchPeer := newDeadLetterWatch(newDeadLetterLedger(box, claims), claims, recPeer)
-	watchHere.read(t.Context(), boxFeeds, now)
-	watchPeer.read(t.Context(), boxFeeds, now)
+	watchHere.read(t.Context(), boxFeeds, now, new(statelog.Reading))
+	watchPeer.read(t.Context(), boxFeeds, now, new(statelog.Reading))
 
 	// THIS NODE'S REPLAY DROPS ONE, A PEER'S ANOTHER, AND THE RETENTION
 	// TAKES THE THIRD.
@@ -844,8 +844,8 @@ func TestAnEntryThatVanishesAtItsExpiryIsCountedOnceAsALostWake(t *testing.T) {
 	}
 	box.set(nil)
 	beat := now.Add(statelog.AlarmInterval)
-	watchHere.read(t.Context(), boxFeeds, beat)
-	watchPeer.read(t.Context(), boxFeeds, beat)
+	watchHere.read(t.Context(), boxFeeds, beat, new(statelog.Reading))
+	watchPeer.read(t.Context(), boxFeeds, beat, new(statelog.Reading))
 
 	if got := expiredCount(recHere) + expiredCount(recPeer); got != 1 {
 		t.Errorf("the fleet counted %d lost wake(s), want the one entry the retention took, once "+
@@ -875,14 +875,14 @@ func TestAnEntryThatExpiresWhileTheListingsFailIsStillCounted(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := newDeadLetterWatch(newDeadLetterLedger(box, nil), nil, rec)
-	w.read(t.Context(), boxFeeds, now)
+	w.read(t.Context(), boxFeeds, now, new(statelog.Reading))
 
 	// THREE HOURS THE BROKER DOES NOT ANSWER, while the retention takes one
 	// entry and a peer's replay the other.
 	box.failing(errors.New("nats: no responders available for request"))
-	w.read(t.Context(), boxFeeds, now.Add(time.Hour))
+	w.read(t.Context(), boxFeeds, now.Add(time.Hour), new(statelog.Reading))
 	box.set(nil)
-	w.read(t.Context(), boxFeeds, now.Add(3*time.Hour))
+	w.read(t.Context(), boxFeeds, now.Add(3*time.Hour), new(statelog.Reading))
 
 	if got := expiredCount(rec); got != 1 {
 		t.Errorf("counted %d lost wake(s) across the outage, want the one entry whose expiry "+
@@ -943,7 +943,7 @@ func TestTheAlarmReadsTheInboundGroupsUnhandledDeliveries(t *testing.T) {
 	}
 	w := newDeadLetterWatch(newDeadLetterLedger(box, claims), claims, rec)
 
-	letters := w.readInbound(t.Context(), now)
+	letters := w.readInbound(t.Context(), now, new(statelog.Reading))
 	if len(letters) != 3 || letters[2].Age != 2*time.Hour {
 		t.Fatalf("the reading carries %v, want the three entries aged to now", letters)
 	}
@@ -961,7 +961,7 @@ func TestTheAlarmReadsTheInboundGroupsUnhandledDeliveries(t *testing.T) {
 		t.Fatal(err)
 	}
 	box.set(nil, waiting)
-	letters = w.readInbound(t.Context(), now.Add(statelog.AlarmInterval))
+	letters = w.readInbound(t.Context(), now.Add(statelog.AlarmInterval), new(statelog.Reading))
 	if len(letters) != 1 {
 		t.Errorf("the beat after two entries went reads %v, want the waiting one alone", letters)
 	}

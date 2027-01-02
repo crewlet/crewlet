@@ -1501,7 +1501,7 @@ func (r *Runner) ObserveFleetGeneration(fleet uint32) bool {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.passedLocked(passedGeneration{fleet: fleet})
+	return r.passedLocked(passedGeneration{passedJudged: passedJudged{fleet: fleet}})
 }
 
 // passedLocked records that the log is on generation p.fleet — by p.writer's
@@ -1593,8 +1593,8 @@ func (r *Runner) RecheckPassed(ctx context.Context, now GenerationHolders) (chan
 	if held == nil {
 		return false, false, nil
 	}
-	next := *held
-	next.holder, next.vanished, next.unread, next.said = passedByEvicted, false, failures{}, PeerSaid{}
+	next := held.passedJudged
+	next.holder, next.vanished, next.said = passedByEvicted, false, PeerSaid{}
 	attempt := held.holder == passedByOwnAttempt
 	if attempt || now.Fleet < held.fleet && now.Evicted < held.fleet {
 		openers, err := now.Openers(ctx, own)
@@ -1627,7 +1627,7 @@ func (r *Runner) RecheckPassed(ctx context.Context, now GenerationHolders) (chan
 		if next.fleet <= own {
 			r.mu.Lock()
 			defer r.mu.Unlock()
-			if r.passed != held {
+			if !r.judgedAsLocked(held) {
 				return false, false, nil
 			}
 			r.passed = nil
@@ -1661,11 +1661,23 @@ func (r *Runner) RecheckPassed(ctx context.Context, now GenerationHolders) (chan
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.passed != held || next == *held {
+	if !r.judgedAsLocked(held) {
 		return false, false, nil
 	}
-	r.passed = &next
+	again := passedGeneration{passedJudged: next, passedAsks: r.passed.passedAsks}
+	again.unread = failures{} // this beat did read who holds it
+	if again == *r.passed {
+		return false, false, nil
+	}
+	r.passed = &again
 	return next.holder != held.holder || next.vanished != held.vanished || next.fleet != held.fleet, false, nil
+}
+
+// judgedAsLocked is whether the passed verdict is still the one that held was, whatever this node's asks for a snapshot came to since. NOT
+// BY THE POINTER, which each word of an ask replaces ([Runner.updatePassed]): an answer dropped for one leaves the node refusing for
+// another heartbeat. The caller holds mu.
+func (r *Runner) judgedAsLocked(held *passedGeneration) bool {
+	return r.passed != nil && r.passed.passedJudged == held.passedJudged
 }
 
 // StopLifted is whether this applier is stopped over a passed generation that no
@@ -2912,7 +2924,7 @@ func (r *Runner) decode(ctx context.Context, batch []Message) ([]Record, error) 
 		if passed || (env.Gen > gen && r.domain.ClaimsIdentity()) {
 			// Who holds it decides the remedy the stop names, so ask before
 			// writing the line an operator is sure to read.
-			observed := passedGeneration{fleet: env.Gen, writer: env.Writer, seq: m.Seq, stored: m.StoredAt}
+			observed := passedGeneration{passedJudged: passedJudged{fleet: env.Gen, writer: env.Writer, seq: m.Seq, stored: m.StoredAt}}
 			if env.Gen > gen && r.domain.ClaimsIdentity() {
 				observed.holder = r.holderOf(ctx, env.Writer)
 			}

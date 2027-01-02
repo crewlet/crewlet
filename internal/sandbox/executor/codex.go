@@ -265,7 +265,7 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	b.WriteString(serversReady(paths, paths.CodexNoteHelper(), req.MCPServers))
 	line(`set -- %s ${mt:+-c "$mt"} ${tv:+-c "$tv"} ${rl:+-c "$rl"} ${lf:+-c "$lf"} ${pn:+-c "$pn" -c "$pb"}`, strings.Join(codexPosture(req), " "))
 	b.WriteString(codexPluginsBring(paths))
-	b.WriteString(codexHooksAsk(h.skipped(), times.listen))
+	b.WriteString(codexHooksAsk(h.skipped(), times.listen, paths))
 	line(`RUST_LOG="${RUST_LOG:-error},%s,%s" LOG_FORMAT=json codex app-server --listen %s "$@" ${hk:+-c "$hp"} ${hj:+-c "$hj"} ${hs:+-c "$hs"} < /dev/null > %s 2>&1 &`,
 		codexFrameLog, codexRetryLog, q("unix://"+paths.CodexSocket()), serverLog)
 	line(`apid=$!`)
@@ -314,7 +314,7 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	b.WriteString(codexRun(paths, req.Limits.MaxTurns, req.Hold != "", times.memory))
 	b.WriteString(recordsDue())
 	b.WriteString(codexPluginsSaid)
-	b.WriteString(launchHarness(`codexrun "$@"`, paths))
+	b.WriteString(launchFunction(`codexrun "$@"`, "", paths))
 	// The guard first, so a helper stopped below is never taken for lost.
 	line(`end "$gpid"; gpid=`)
 	line(`if [ -e %s ]; then printf '{"type":"%s"}\n'; code=1; elif [ -e %s ]; then printf '{"type":"%s"}\n'; fi`,
@@ -483,7 +483,7 @@ func codexBridgeCheck(req sandbox.RunRequest, paths Paths) string {
 		}
 		bridges = append(bridges, b)
 	}
-	return codexAsk("codex-bridge", map[string]any{"socket": paths.CodexSocket(),
+	return codexAsk(paths, "codex-bridge", map[string]any{"socket": paths.CodexSocket(),
 		"wait_seconds": waitSeconds(codexAskWait), "servers_wait_seconds": waitSeconds(codexServersWait(req.MCPServers)),
 		"bridges": bridges},
 		"Codex would not hand its model the engine's own tools under their own names, or that could not be checked")
@@ -509,7 +509,7 @@ const codexMemoryStore = `cli_auth_credentials_store="ephemeral"`
 // the sign-in ends with the server; a run it refuses is not started.
 func codexSignIn(paths Paths) string {
 	return `if [ -n "${` + codexKeyEnv + `-}" ]; then
-` + codexAsk("codex-sign-in", map[string]any{"socket": paths.CodexSocket(), "wait_seconds": waitSeconds(codexAskWait),
+` + codexAsk(paths, "codex-sign-in", map[string]any{"socket": paths.CodexSocket(), "wait_seconds": waitSeconds(codexAskWait),
 		"key_env": codexKeyEnv}, "Codex was not signed in with the run's API key") + `fi
 `
 }
@@ -522,7 +522,7 @@ func codexSignIn(paths Paths) string {
 // earlier one. A run that cannot is not started, never run on the earlier one.
 func codexResume(paths Paths, thread string, servers map[string]sandbox.MCPServer) string {
 	return `if [ "$k" = yes ]; then
-` + askSession(paths) + codexAsk("codex-resume", map[string]any{"socket": paths.CodexSocket(),
+` + askSession(paths) + codexAsk(paths, "codex-resume", map[string]any{"socket": paths.CodexSocket(),
 		"wait_seconds": waitSeconds(codexServersWait(servers)),
 		"thread":       thread}, "Codex would not resume the session on this launch's model") + `fi
 `
@@ -532,13 +532,13 @@ func codexResume(paths Paths, thread string, servers map[string]sandbox.MCPServe
 // adapter, handed config, ask the app-server before the thread starts: in the
 // background, so an end request is taken while it waits. The run does not
 // start unless it exits 0, why after the helper's own words.
-func codexAsk(adapter string, config map[string]any, why string) string {
+func codexAsk(paths Paths, adapter string, config map[string]any, why string) string {
 	raw, _ := json.Marshal(config) // strings and ints cannot fail to encode
 	q := shellword.Quote
 	return fmt.Sprintf(`printf '%%s\n' %[1]s > "$rr/%[2]s.json" || exit 1
-"$rh" -adapter %[2]s -config "$rr/%[2]s.json" < /dev/null &
 %[4]swait "$cpid" || { echo %[3]s >&2; exit 1; }
-`, q(string(raw)), adapter, q("crewlet: the run does not start: "+why+" (above)"), awaited("endbefore"))
+`, q(string(raw)), adapter, q("crewlet: the run does not start: "+why+" (above)"),
+		awaited(fmt.Sprintf(`"$rh" -adapter %[1]s -config "$rr/%[1]s.json" < /dev/null`, adapter), "endbefore", paths))
 }
 
 // codexAskWait bounds each answer [codexAsk] waits for: a tool listing starts

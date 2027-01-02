@@ -38,9 +38,9 @@ func (e *Engine) refsNearLimit(ctx context.Context, now time.Time) (gitlet.RefsN
 // alarm beat, operator request and dashboard poll, and the figure moves over
 // days, so a quarter-hour resolution is honest.
 //
-// A FAILED MEASUREMENT LEAVES NOTHING rather than the last figure, logged once
-// a tick (`code_refs_near_limit_unread`): an unread estate is not one near the
-// bound, and the push decide refuses a create at it (repo_refs) regardless.
+// A FAILED MEASUREMENT LEAVES NO FIGURE, and the alarm as it stands ([statelog.SourceCodeRefs]), logged once
+// a tick (`code_refs_near_limit_unread`): an unread estate is neither near the
+// bound nor clear of it, and the push decide refuses a create at it (repo_refs) regardless.
 func (r *retention) measureRefs(ctx context.Context) {
 	if r.refs == nil {
 		return
@@ -48,21 +48,25 @@ func (r *retention) measureRefs(ctx context.Context) {
 	near, known, err := r.refs(ctx, r.clock())
 	if err != nil {
 		r.logs().WarnContext(ctx, "code_refs_near_limit_unread", "error", err.Error(),
-			"detail", "code_refs_near_limit is not raised until the next trim tick reads the rows again")
+			"detail", "an alarm code_refs_near_limit stands or doesn't as it did until the next trim tick reads the rows again")
 		near, known = gitlet.RefsNear{}, false
 	}
 	r.mu.Lock()
-	r.refsNear, r.refsNearKnown = near, known
+	r.refsNear, r.refsNearKnown, r.refsRead = near, known, err == nil
 	r.mu.Unlock()
 }
 
 // refsReading copies the tick's code_refs_near_limit figure into out, with the
 // bound and the lifecycle's window it was judged at, which the detail names
-// and statelog cannot import. Nothing where the tick measured none.
+// and statelog cannot import. Nothing where the tick measured none, which is
+// unread where it failed or hasn't come yet.
 func (r *retention) refsReading(out *statelog.Reading) {
 	r.mu.Lock()
-	near, known := r.refsNear, r.refsNearKnown
+	near, known, read := r.refsNear, r.refsNearKnown, r.refsRead
 	r.mu.Unlock()
+	if r.refs != nil && !read {
+		out.Misses(statelog.SourceCodeRefs, false)
+	}
 	if !known {
 		return
 	}

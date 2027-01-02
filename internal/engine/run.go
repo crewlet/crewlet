@@ -61,6 +61,7 @@ import (
 	"github.com/crewlet/crewlet/internal/issuercheck"
 	"github.com/crewlet/crewlet/internal/issuereport"
 	"github.com/crewlet/crewlet/internal/keylock"
+	"github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/maintenance"
 	"github.com/crewlet/crewlet/internal/mcp"
@@ -1190,6 +1191,10 @@ type Engine struct {
 	// harnessWaiting is this node's last sample of the harness memory that
 	// waits, nil where it takes none ([Engine.harnessPendingWaits]).
 	harnessWaiting atomic.Pointer[harnessPendingSample]
+	// harnessSweepWent is how its last sweep for them went ([harnessSweep]), and
+	// harnessAsked when their alarms were first judged.
+	harnessSweepWent atomic.Int32
+	harnessAsked     atomic.Pointer[time.Time]
 
 	// machineHistory keeps what every node's machine did, where this node holds that
 	// duty ([Engine.startMachineHistory]): nil on a node that may not.
@@ -1338,6 +1343,9 @@ type Engine struct {
 	// codeRepairWire is this node's envelopes of the ask that has the fleet's
 	// Gitlet nodes repair their damaged copies, both halves (coderepair.go).
 	codeRepairWire *codeRepairWireT
+
+	// joinCodes is the keys that the codes are made of with which servers join (nodejoin.go).
+	joinCodes *keyring.Derived[runtoken.Material, runtoken.DomainKeys]
 
 	// presenceWire seals this node's presence frames and opens its peers', and
 	// presence is the hub holding its rooms; peopleWire and people are the same

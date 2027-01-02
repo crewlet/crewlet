@@ -3,9 +3,9 @@
  * engine bounds them: the kinds a node's broker can be and the disagreements
  * named between the two records of its membership, how long a removal may take,
  * why a node is away and how far it has got, how far one is that somebody
- * removed, the states of the object store's report, and what its audit finds
- * of a file; what a node keeps on its machine's volumes, and how far back its
- * history is read at once.
+ * removed and one that joins, the states of the object store's report, and what
+ * its audit finds of a file; what a node keeps on its machine's volumes, and how
+ * far back its history is read at once.
  *
  * Each is a COPY of something the engine owns, because this is a separate
  * build that cannot import a Go identifier — held to the engine's in both
@@ -187,6 +187,60 @@ export interface NodeRemovalSaid {
   /** What the copies hold that others are to be given. */
   bytes: number;
   /** What to know beforehand, a sentence each. */
+  warnings: string[];
+}
+
+/**
+ * How far a server is that joins with a code, `nodejoin.Steps`, in order: none has asked with it
+ * yet, one has and waits for somebody, it was let in, and it has its settings. And the one of a
+ * server that was turned away.
+ */
+export const JOIN_STEPS = ["open", "asked", "approved", "given", "refused"] as const;
+
+/** What a machine that asks to join says of itself, `nodejoin.Machine`: NOTHING CHECKED IT. */
+export interface JoinMachine {
+  name: string;
+  /** As Go names them: "linux", "arm64". */
+  system: string;
+  arch: string;
+  /** 0 where it couldn't tell, as the bytes of its memory. */
+  cores: number;
+  memory: number;
+  /** Of Crewlet there. */
+  version: string;
+}
+
+/** A server that joins, `engine.NodeJoinView`. */
+export interface NodeJoin {
+  /** Of its code, which it doesn't tell. */
+  id: string;
+  /** One of [JOIN_STEPS], a string so that a newer node's is still shown. */
+  step: string;
+  /** Who made the code, or has decided since, and when. */
+  by: string;
+  by_kind: string;
+  operator_id?: string;
+  at: string;
+  /** When it is over by itself. */
+  until: string;
+  /** Who asked with the code, from which address, and when it first did. */
+  machine?: JoinMachine;
+  from?: string;
+  asked_at?: string;
+  /** What its own screen shows too, by which a person knows it again. */
+  characters?: string;
+  /** What it was let in as, or while it waits an id that is free, where one could be told. */
+  node?: string;
+}
+
+/** What asking for a code is answered with, `engine.NodeJoinStarted`. */
+export interface NodeJoinStarted {
+  join: NodeJoin;
+  /** The line to run there: it asks at `address` with `code`. In no other answer. */
+  command: string;
+  address: string;
+  code: string;
+  /** What would keep a server from joining, or from its work then, a sentence each. */
   warnings: string[];
 }
 

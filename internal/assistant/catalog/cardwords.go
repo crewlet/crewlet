@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/assistant/cards"
@@ -44,16 +45,16 @@ var (
 	priorities = []string{"none", "low", "normal", "high", "urgent"}
 )
 
+// anyRow reports whether any row of answer at rows is one of those that is says.
+func anyRow(answer any, rows string, is func(row any) bool) bool {
+	list, _ := cards.Lookup(answer, rows).([]any)
+	return slices.ContainsFunc(list, is)
+}
+
 // carriesRunAsk reports whether any row of answer at rows carries an executor's
 // question at field.
 func carriesRunAsk(answer any, rows, field string) bool {
-	list, _ := cards.Lookup(answer, rows).([]any)
-	for _, row := range list {
-		if strings.TrimSpace(cards.Text(cards.Lookup(row, field))) != "" {
-			return true
-		}
-	}
-	return false
+	return anyRow(answer, rows, func(row any) bool { return strings.TrimSpace(cards.Text(cards.Lookup(row, field))) != "" })
 }
 
 // knowledgeTrust is a knowledge search's trust, as each backend labels its own

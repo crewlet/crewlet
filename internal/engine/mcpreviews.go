@@ -9,11 +9,13 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/operator"
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/mcpreview"
+	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -425,14 +427,16 @@ func (e *Engine) sweepMCPAccepted(ctx context.Context, accepted []coord.MCPAccep
 // A REMOVAL OR A CHANGE THAT HOLDS NOTHING (a tool that already asks, or is
 // blocked) is not counted: nothing waits on its review. Nor is a change its
 // server's `tools.auto_accept_changes` accepts at the next beat.
-func (e *Engine) changedConditions(ctx context.Context, c *Company, conds []statelog.MCPServerCondition) {
+//
+// It reports whether the listings and the accepted copy were read at all.
+func (e *Engine) changedConditions(ctx context.Context, c *Company, conds []statelog.MCPServerCondition) bool {
 	live, ok := e.LiveMCPListings()
 	index, answered := e.reviewIndex()
 	if !ok || !answered {
 		for i := range conds {
 			conds[i].ChangesUnread = true
 		}
-		return
+		return false
 	}
 	at := make(map[string]int, len(conds))
 	for i := range conds {
@@ -456,8 +460,9 @@ func (e *Engine) changedConditions(ctx context.Context, c *Company, conds []stat
 		}
 		if len(byServer[entry.Name]) == 0 {
 			// NO LIVE NODE LISTS IT: a server stopped or not yet started, not
-			// one whose changes were accepted.
-			conds[j].ChangesUnread = true
+			// one whose changes were accepted. One that runs for each agent by
+			// itself, and that no agent gets, runs nowhere: it has none.
+			conds[j].ChangesUnread = entry.IsShared() || anAgentGets(c.Org, entry)
 			continue
 		}
 		auto := map[string]bool{}
@@ -492,6 +497,17 @@ func (e *Engine) changedConditions(ctx context.Context, c *Company, conds []stat
 				Loosened: p.change.Loosened}
 		}
 	}
+	return true
+}
+
+// anAgentGets reports whether any agent of o is granted server.
+func anAgentGets(o *org.Organization, server *config.MCPServer) bool {
+	for seat := range o.AllRoles() {
+		if seat.IsAgent() && server.Grants(seat) {
+			return true
+		}
+	}
+	return false
 }
 
 // seenAt is when the fleet first stored each definition digest names, by its

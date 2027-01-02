@@ -60,8 +60,8 @@
  * a verb that changes no tracker or wiki record at all — a backup — left
  * nothing anywhere. The runtime audit is that record (`operator_acted`, and
  * `own_record_marked` for a call that kept the caller's own bookkeeping,
- * `backup_requested`, `code_repair_requested`, `node_ordered`, `fleet_settings_changed`,
- * `object_store_given_up`, `fleet_key_acted`, `model_acted`, `mcp_server_acted`,
+ * `backup_requested`, `code_repair_requested`, `node_ordered`, `node_join_acted`,
+ * `fleet_settings_changed`, `object_store_given_up`, `fleet_key_acted`, `model_acted`, `mcp_server_acted`,
  * the Dashboard Assistant's `assistant_turn_completed` and
  * `assistant_conversation_read`, `executor_browser_watched` for a watch of an agent's browser, and
  * `executor_browser_controlled` for a take of one and its end, a hand-back among them, and
@@ -281,6 +281,7 @@ export function runtimeWhere(row: Pick<FeedRow, "type" | "tags">): Where {
     case "code_repair_requested":
       return "gitlet";
     case "node_ordered":
+    case "node_join_acted":
     case "fleet_settings_changed":
     case "object_store_given_up":
       return "nodes";
@@ -385,6 +386,16 @@ const RUNTIME_ROW: Record<
       ? ["settings", "nodes", row.tags.ordered_node]
       : ["settings", "nodes"],
     noSubject: "No node recorded",
+  }),
+  // WHAT WAS DONE ABOUT A SERVER THAT JOINS NAMES THE NODE THAT IT BECAME, once somebody let it in:
+  // until then it has no page.
+  node_join_acted: (row) => ({
+    kind: "server joining",
+    subject: row.tags?.ordered_node ?? "",
+    path: row.tags?.ordered_node
+      ? ["settings", "nodes", row.tags.ordered_node]
+      : ["settings", "nodes"],
+    noSubject: "No node yet",
   }),
   // A CHANGE OF WHAT THE WHOLE FLEET HAS ONE VALUE OF IS ABOUT ALL OF THEM: the row's own node is
   // the one that took the request, and which settings moved is the detail.

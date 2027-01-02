@@ -1799,6 +1799,7 @@ type Fleet interface {
 	FeedMarkRegister
 	BackupRegister
 	NodeRemovals
+	NodeJoins
 	CaptureStampRecords
 	RecordReadsRegister
 	ClockRegister

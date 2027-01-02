@@ -76,7 +76,7 @@ func (d Dialer) open(ctx context.Context, address string) (*conn, error) {
 		return nil, err
 	}
 	client := *d.Client
-	// Nobody else is asked, and shown the pass, because this address says so ([refusal]).
+	// Nobody else is asked, and shown the pass, because this address says so ([Refusal]).
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	ws, answer, err := websocket.Dial(ctx, at.JoinPath(Path).String(), &websocket.DialOptions{
 		HTTPClient: &client, HTTPHeader: http.Header{PassHeader: {d.Identity.Pass()}},
@@ -89,7 +89,7 @@ func (d Dialer) open(ctx context.Context, address string) (*conn, error) {
 	}
 	switch {
 	case errors.Is(err, websocket.ErrBadStatus):
-		return nil, refusal(answer, said)
+		return nil, Refusal(answer, said, Path, Path)
 	case err != nil:
 		return nil, bare(err)
 	}
@@ -105,9 +105,10 @@ func bare(err error) error {
 	return err
 }
 
-// refusal is an answer that opened no link: in the words of the node that gave it ([httpjson.Marked]), and else as the
-// answer of something in front of one, or in its place, with what to do about it.
-func refusal(answer *http.Response, said []byte) error {
+// Refusal is an answer to what was asked at path, for which nothing came of it: in the words of the node that gave it
+// ([httpjson.Marked]), and else as the answer of something in front of one, or in its place, with what to do about it. opens is
+// what something in front of the node is to let through.
+func Refusal(answer *http.Response, said []byte, path, opens string) error {
 	if httpjson.Marked(answer.Header) {
 		var refused struct {
 			Error   string `json:"error"`
@@ -121,12 +122,12 @@ func refusal(answer *http.Response, said []byte) error {
 	}
 	to, _ := answer.Location()
 	switch status := answer.StatusCode; {
-	case to != nil && strings.HasSuffix(to.Path, Path):
+	case to != nil && strings.HasSuffix(to.Path, path):
 		return fmt.Errorf("it sends whoever asks on to %s://%s%s: name that address in its place",
-			to.Scheme, to.Host, strings.TrimSuffix(to.Path, Path))
+			to.Scheme, to.Host, strings.TrimSuffix(to.Path, path))
 	case to != nil, status == http.StatusUnauthorized, status == http.StatusForbidden:
 		return fmt.Errorf("it answers %s, as something in front of the node does that wants a sign-in of its own: "+
-			"have it let %s through without one", answer.Status, Path)
+			"have it let %s through without one", answer.Status, opens)
 	case status == http.StatusBadGateway, status == http.StatusServiceUnavailable, status == http.StatusGatewayTimeout:
 		return fmt.Errorf("it answers %s: just now no node answers behind it", answer.Status)
 	}

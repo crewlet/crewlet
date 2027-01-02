@@ -85,8 +85,8 @@ const (
 	ExplainsFor = errorcount.Within + 5*time.Minute
 
 	// FloorCacheStale is how old a cached trim floor may be before the node
-	// stops answering from it: four heartbeats, as every cached coordination
-	// fact.
+	// stops answering from it: a minute, four of the intervals that a node
+	// renews its leases at, as every cached coordination fact.
 	FloorCacheStale = 4 * coord.ReconcileInterval
 
 	// ReadBudget is what a linearizable read was promised; the barrier alarm
@@ -402,6 +402,9 @@ const (
 	// KindSpendUnread is the node's event log's: a launch whose spend Crewlet
 	// could not read whole, counted short against its seat's cap.
 	KindSpendUnread Kind = "spend_unread"
+
+	// KindAlarmsUnjudged is part of what the alarms are judged by going unread.
+	KindAlarmsUnjudged Kind = "alarms_unjudged"
 	// KindFleetSettingWaits is the fleet's, on the node that brings its settings about: one that some streams
 	// don't come to have. KindFleetSettingNotSet is the node's: its file asks for one that nobody set for the
 	// fleet, and that the streams don't have.
@@ -471,15 +474,15 @@ type Reading struct {
 	// is judged by it.
 	Up []Kind
 
+	// At is when it was gathered, and Unread every source that didn't answer then ([Reading.Misses]).
+	At     time.Time
+	Unread map[Source]Unread
+
 	// ApplyLag is how far this node's furthest-behind log is behind, by the
 	// figure a request is refused on: the backlog over the drain rate, or how
 	// long the checkpoint has been frozen while it owed work, whichever is
 	// larger. A log Stopped names is left out of it.
 	ApplyLag time.Duration
-	// ApplyLagUnread is that one of those logs could not be asked how far it goes, as while it has
-	// no leader: this node may be further behind than ApplyLag, so what stood goes on standing
-	// ([Unjudged]).
-	ApplyLagUnread bool
 
 	// Stopped is the stop one log's applier stays at until somebody acts
 	// ([Runner.Halted]), nil while it runs or its stop needs nobody. Per DOMAIN:
@@ -758,6 +761,8 @@ type Reading struct {
 	HarnessMemoryUnread                       int
 	HarnessMemoryUnreadSeat                   string
 	HarnessMemoryMissingKey                   string
+	// HarnessMemoryUnasked is a node that hasn't run long enough to know whether counting it is its duty.
+	HarnessMemoryUnasked bool
 
 	// ObjectiveBurns is every service objective this node is spending the error
 	// budget of too fast, each over the fastest pair of windows that fires
@@ -975,9 +980,6 @@ type Reading struct {
 	CodeChecksBacklogMore   bool
 	CodeChecksBacklogOldest time.Duration
 	CodeChecksBacklogCheck  string
-	// CodeChecksUnread is that nobody could count them, as while the code log has no leader: what
-	// stood goes on standing ([Unjudged]).
-	CodeChecksUnread bool
 
 	// CodeMergeRateOver is how many merge queues this node is the home of were
 	// asked to land more changes within CodeMergeRateWindow (internal/gitlet's
@@ -1054,8 +1056,8 @@ type Reading struct {
 
 	// Models is each configured model entry's condition across the fleet, and
 	// ModelsAt the instant it was gathered, which expiry and waiting are
-	// measured against. A zero ModelsAt gathered none and evaluates no model
-	// alarm.
+	// measured against. A zero ModelsAt gathered none and leaves every model
+	// alarm as it stands; a company with no model has the instant and no entry.
 	//
 	// Fleet-wide, as a limit met on one node and a refusal on another are both
 	// the entry's: every data node reads the live leases' model rows and the
@@ -1065,7 +1067,7 @@ type Reading struct {
 
 	// MCPServers is each MCP server the active configuration runs, its condition
 	// joined across the fleet's live nodes, and MCPServersAt the instant it was
-	// gathered. A zero MCPServersAt gathered none and evaluates no MCP alarm.
+	// gathered, both read as [Reading.Models] and ModelsAt are.
 	// Fleet-wide, like [Reading.Models], so the alarm reads the same on every
 	// node.
 	MCPServers   []MCPServerCondition
@@ -1254,6 +1256,9 @@ type MCPApprovalNote struct {
 // MCPSignInCondition is an MCP server's OAuth sign-in, as the fleet's record
 // of its grant holds it ([coord.OAuthGrant]): never a token.
 type MCPSignInCondition struct {
+	// Unread is that the record could not be read, nor ever was: the rest is then no answer.
+	Unread bool
+
 	// Held is whether anybody holds a grant for the server.
 	Held bool
 	// Failure is its vendor's words for the renewal it refused for good,
@@ -1263,6 +1268,11 @@ type MCPSignInCondition struct {
 	// Expiry is when the grant runs out where its vendor said, zero where
 	// it did not.
 	Expiry time.Time
+}
+
+// downUnread reports whether s is down somewhere, and nobody could read whether that is for its sign-in.
+func (s MCPServerCondition) downUnread() bool {
+	return s.Failed > 0 && s.SignIn != nil && s.SignIn.Unread
 }
 
 // needsSignIn reports whether s is a server nobody is signed in to, whose vendor
@@ -1398,9 +1408,16 @@ type rule struct {
 	// standing: a wider condition than fires, so a reading hovering at the
 	// raise threshold does not flap.
 	stays func(Reading) (string, bool)
-	// unread, where set, reports that what a node-wide condition is judged by could not be read,
-	// so an alarm that is up stands ([Unjudged]).
+	// unread, where set, reports that this node hasn't asked yet what a node-wide condition is
+	// judged by, so an alarm that is up stands ([Unjudged]).
 	unread func(Reading) bool
+	// from is the sources it is judged by, where one of them may not answer, beside those of each's
+	// family: unread, the rule neither raises nor clears ([rule.silent]).
+	from []Source
+	// partly is the sources that answer for a part of it: with one unread the rule is judged by the rest,
+	// which can raise it and not end it ([rule.lacks]). A per-entry rule says which entries that leaves
+	// ([eachOf.unless]).
+	partly []Source
 	// remedy is what an operator does about it.
 	remedy string
 	// onNode, where set, ends an alarm's remedy with figures of the node it
@@ -1471,7 +1488,8 @@ var table = []rule{
 			return fmt.Sprintf("this node is %s behind the log", spoken(r.ApplyLag)),
 				r.ApplyLag > StallGrace
 		},
-		unread: func(r Reading) bool { return r.ApplyLagUnread },
+		// A log that couldn't be asked how far it goes may be the one furthest behind.
+		partly: []Source{SourceLogStreams},
 		remedy: "Check this node's applier: `crewlet retention status` names the " +
 			"domain and its position. A node that is behind keeps the seats it " +
 			"holds and claims no new ones. Only if its position stops moving for " +
@@ -1630,6 +1648,7 @@ var table = []rule{
 		// THE POLICY is owed none yet: raised at once, every new company opened on
 		// an alarm its schedule clears within the hour, and a real one reads alike.
 		kind:  KindBackupAge,
+		from:  []Source{SourceBackups},
 		title: "No recent backup",
 		person: "Without a recent verified backup, " +
 			"data logs are not cleaned up and grow until they refuse changes. " +
@@ -1680,6 +1699,7 @@ var table = []rule{
 		// held by different terms. A trim that does not run, or removes nothing,
 		// is judged first and at once whatever the log holds: its row is old news.
 		kind:  KindTrimBlocked,
+		from:  []Source{SourceFloors},
 		title: "Log cleanup is stuck",
 		person: "A data log's cleanup has stalled, so the log keeps growing toward its size limit. " +
 			"Fix what is holding it.",
@@ -1899,8 +1919,9 @@ var table = []rule{
 		// able to read it replays it, an operator discards it, or retention lets
 		// it go. Raised from the first entry, per log (each feed has its own
 		// subject); the expiring count is taken every beat.
-		kind:  KindFeedDeadLettered,
-		title: "Some agents were never woken",
+		kind:   KindFeedDeadLettered,
+		partly: []Source{SourceDeadLetters}, // One feed's that were read are told whatever the others' are.
+		title:  "Some agents were never woken",
 		person: "Some changes no server could read have not woken their agents, and will expire unread. " +
 			"Upgrade a server or restore the missing encryption key.",
 		perLog: true,
@@ -1935,8 +1956,9 @@ var table = []rule{
 		// for the fleet). A running node of the reading build delivers within a
 		// beat or two; otherwise it waits for one to start, which a roll paused
 		// for good never brings.
-		kind:  KindInboundDeadLettered,
-		title: "Messages to agents wait for an upgrade",
+		kind:   KindInboundDeadLettered,
+		partly: []Source{SourceDeadLetters}, // As above.
+		title:  "Messages to agents wait for an upgrade",
 		person: "Some messages from connected apps wait for a server on the newer version, " +
 			"and are lost if none delivers them. " +
 			"Finish the upgrade.",
@@ -2012,6 +2034,7 @@ var table = []rule{
 	},
 	{
 		kind:        KindWALLarge,
+		partly:      []Source{SourceStoreFile},
 		environment: true,
 		local:       true,
 		title:       "A database file has grown large",
@@ -2284,6 +2307,8 @@ var table = []rule{
 		// whose memory is not applied meets, the company's what many do), or a
 		// record nobody reads, which no drain ends.
 		kind:     KindHarnessMemoryHeldUp,
+		from:     []Source{SourceHarness},
+		unread:   func(r Reading) bool { return r.HarnessMemoryUnasked },
 		explains: []string{"harness_memory_unread"},
 		title:    "Saved agent memory is waiting",
 		person: "Memory your agents saved has not been stored yet, and some may be lost. Check that every " +
@@ -2362,6 +2387,7 @@ var table = []rule{
 		// the one to fix; measured against the member alone, a node read the
 		// member's drift as its own.
 		kind:        KindClockSkew,
+		from:        []Source{SourceFleetClock},
 		environment: true,
 		local:       true,
 		title:       "A server clock is wrong",
@@ -2668,8 +2694,28 @@ var table = []rule{
 			"issuer is asked again every hour.",
 	},
 	{
+		kind:  KindAlarmsUnjudged,
+		local: true,
+		title: "Some alarms can't be judged",
+		person: "A server can't read what some alarms are judged by, so a new problem may not be told. " +
+			"Follow the steps in its details.",
+		fires: func(r Reading) (string, bool) {
+			longest, which := r.unjudgedFor()
+			return fmt.Sprintf("this node has had no answer for %s: %s", spoken(longest), strings.Join(which, ", ")),
+				len(which) > 0
+		},
+		remedy: "`crewlet retention status` names, under \"not read\", each alarm that is judged by what didn't answer. Meanwhile " +
+			"such an alarm stands as it stood, or is judged on what was last said, and a new condition may not be raised. " +
+			"Log evictions are read from this node's own copies of the logs: where `log_stopped` or another alarm stands about one " +
+			"of them, see to that one first, and this one clears once the copy reads again. The code checks, the code refs, the " +
+			"agents' spend and the store's files are this node's own databases and disk, and its log says why each couldn't be read. " +
+			"Everything else is read from the broker: look at its health and at how long its answers take. " +
+			"It clears with the first heartbeat that reads them.",
+	},
+	{
 		// Either kind: a cut figure counts against the cap short too.
 		kind:   KindSpendUnread,
+		from:   []Source{SourceSpend},
 		local:  true,
 		title:  "Some agent spend could not be read",
 		person: types.SpendUnreadWords + " Check spend.",
@@ -2978,7 +3024,7 @@ var table = []rule{
 					count, r.CodeChecksBacklogCheck, spoken(r.CodeChecksBacklogOldest)),
 				r.CodeChecksBacklog > 0
 		},
-		unread: func(r Reading) bool { return r.CodeChecksUnread },
+		from: []Source{SourceCodeChecks},
 		remedy: "A queued attempt waits for a Gitlet node that runs checks to " +
 			"claim it, so the backlog is no Gitlet node claiming: the fleet's Gitlet " +
 			"nodes gone, stopped or failing their checks' boxes, or none able to make a " +
@@ -3039,6 +3085,7 @@ var table = []rule{
 		// delete. Every data node's reader judges each repository, so the rule
 		// fires at any count, before the first create is refused.
 		kind:  KindCodeRefsNearLimit,
+		from:  []Source{SourceCodeRefs},
 		title: "A repository is near its branch limit",
 		person: "A repository creates branches and tags so fast it will reach its limit, " +
 			"and then new ones are refused. " +
@@ -3263,6 +3310,7 @@ var table = []rule{
 		// failure, so the rule fires at any count (ADR-0015). Read fleet-wide off
 		// the heartbeat of the node holding the seat, which may evaluate no table.
 		kind:     KindExecutorResumeBlocked,
+		partly:   []Source{SourceStatuses}, // This node's own runs are in its memory.
 		explains: []string{"sandbox_resume_failed"},
 		halts:    true,
 		title:    "An agent's finished work is stuck",
@@ -3294,8 +3342,9 @@ var table = []rule{
 		// THAT NAMES ITS CAUSE, where one does: whether a stopped stream or log is the
 		// one that this run needs isn't known here. None that halts work, since a store
 		// that answers again ends it without a person.
-		kind:  KindExecutorEndingWaits,
-		title: "An agent's finished run can't be closed",
+		kind:   KindExecutorEndingWaits,
+		partly: []Source{SourceStatuses}, // As above.
+		title:  "An agent's finished run can't be closed",
 		person: "Each finished run that can't be closed takes up a slot of its agent or keeps messages waiting. " +
 			"Follow the steps in its details.",
 		fires: func(r Reading) (string, bool) {
@@ -3320,8 +3369,9 @@ var table = []rule{
 		// the grace again would clear `mcp_server_partial` and say nothing while
 		// matters got worse. A server nobody is signed in to is
 		// `mcp_oauth_needs_sign_in`'s: no restart ends that.
-		kind:  KindMCPServerFailing,
-		title: "A tool server is down",
+		kind:   KindMCPServerFailing,
+		partly: []Source{SourceGrants},
+		title:  "A tool server is down",
 		person: "A tool server is not running, so no agent can use its tools. " +
 			"Fix the error it reports, then try it again.",
 		each: toolServers.each(func(s MCPServerCondition, now time.Time) (AlarmEntry, bool) {
@@ -3331,7 +3381,7 @@ var table = []rule{
 			return AlarmEntry{Detail: fmt.Sprintf("no instance of %s is serving, and one has been down "+
 				"for %s%s", s.Server, spoken(now.Sub(s.DownSince)), noted(s.Down)),
 				Since: s.DownSince, Seat: s.Down.Seat}, true
-		}),
+		}).unless(MCPServerCondition.downUnread),
 		remedy: mcpRemedy("No agent is offered the server's tools until an instance serves. " +
 			"Fix what the failure names (its address, its command, or the credentials it " +
 			"reads); the engine keeps trying every five minutes, and Try again on the " +
@@ -3340,8 +3390,9 @@ var table = []rule{
 	{
 		// Some instances serving and some not, past the same ceiling: a node's
 		// environment, one agent's credentials or one child that keeps dying.
-		kind:  KindMCPServerPartial,
-		title: "A tool server is down for some agents",
+		kind:   KindMCPServerPartial,
+		partly: []Source{SourceGrants},
+		title:  "A tool server is down for some agents",
 		person: "A tool server is not running everywhere, so some agents cannot use its tools. " +
 			"Fix the error it reports, then try it again.",
 		each: toolServers.each(func(s MCPServerCondition, now time.Time) (AlarmEntry, bool) {
@@ -3355,7 +3406,7 @@ var table = []rule{
 			return AlarmEntry{Detail: fmt.Sprintf("%d of %d instances of %s %s not serving, and one has "+
 				"been down for %s%s", s.Failed, s.Started+s.Failed, s.Server, verb,
 				spoken(now.Sub(s.DownSince)), noted(s.Down)), Since: s.DownSince, Seat: s.Down.Seat}, true
-		}),
+		}).unless(MCPServerCondition.downUnread),
 		remedy: mcpRemedy("The agents and nodes whose instance serves are not affected. Fix " +
 			"what the failure names, usually one node's environment or one agent's " +
 			"credentials; Try again on the alarm (`POST /mcp-servers/<name>/retry`) tries " +
@@ -3407,6 +3458,7 @@ var table = []rule{
 		// its grant (in the vendor's words). Raised at once: it is a person's
 		// step and no wait ends it.
 		kind:  KindMCPOAuthNeedsSignIn,
+		from:  []Source{SourceGrants},
 		known: true,
 		title: "A tool server needs a sign-in",
 		person: "A tool server's sign-in is missing or can no longer be renewed, " +
@@ -3435,6 +3487,7 @@ var table = []rule{
 		// A grant running out within [MCPSignInNotice], where its vendor said
 		// when: nothing renews the grant itself but a person signing in again.
 		kind:  KindMCPOAuthExpiring,
+		from:  []Source{SourceGrants},
 		known: true,
 		title: "A tool server sign-in runs out soon",
 		person: "A tool server's sign-in is running out, and agents lose its tools when it does. " +
@@ -3461,6 +3514,7 @@ var table = []rule{
 		// A call waiting on a person past the grace: its run is parked and its
 		// seat free, so nothing fails, but the work waits on somebody.
 		kind:  KindMCPApprovalWaiting,
+		from:  []Source{SourceRuns},
 		known: true,
 		title: "A tool call waits for approval",
 		person: "An agent's work is paused until someone answers a tool call it asked to make. " +
@@ -3486,6 +3540,7 @@ var table = []rule{
 		// person before every call, which nobody is told otherwise until a call is
 		// held. No span: a definition is changed or it is not.
 		kind:  KindMCPToolsChanged,
+		from:  []Source{SourceToolLists},
 		known: true,
 		title: "A tool changed and needs review",
 		person: "A tool server changed or added tools, which now ask a person before every call. " +
@@ -3927,6 +3982,9 @@ func EvaluateLocal(r Reading) []Alarm {
 // judge is a node-wide rule over r: its stays condition while it is up
 // ([Reading.Up]), else its fires condition.
 func (rule rule) judge(r Reading) (Alarm, bool) {
+	if rule.silent(r) {
+		return Alarm{}, false
+	}
 	judge := rule.fires
 	if rule.stays != nil && slices.Contains(r.Up, rule.kind) {
 		judge = rule.stays
@@ -3942,6 +4000,9 @@ func (rule rule) judge(r Reading) (Alarm, bool) {
 // listing the entries it holds for, ordered by key, leading with the
 // longest-standing entry's detail (the earliest Since, ties to the lower key).
 func (rule rule) evaluateEntries(r Reading) (Alarm, bool) {
+	if rule.silent(r) {
+		return Alarm{}, false
+	}
 	entries := rule.each.holds(r)
 	if len(entries) == 0 {
 		return Alarm{}, false
@@ -3979,13 +4040,17 @@ type AlarmRef struct {
 // Unjudged is every instance r cannot judge, which [Tracker.Observe] keeps as it
 // stands rather than clearing: a kind whose rows r did not gather at all, a row a
 // rule cannot read ([MCPServerCondition.ChangesUnread]) or not judge yet
-// ([NodeCondition.unheard]), and a node-wide condition whose figures nobody could
-// read ([Reading.ApplyLagUnread]). A source unread, at a boot or a stop too, is
-// not a condition cleared, so a standing alarm is not raised again after it.
+// ([NodeCondition.unheard]), and one whose source didn't answer ([rule.from]), or
+// answered for a part of it alone ([rule.partly]). A source unread, at a boot or a
+// stop too, is not a condition cleared, so a standing alarm is not raised again after it.
 func Unjudged(r Reading) []AlarmRef {
 	var out []AlarmRef
 	for _, rule := range table {
-		if rule.unread != nil && rule.unread(r) {
+		if rule.silent(r) {
+			out = append(out, AlarmRef{Kind: rule.kind})
+			continue
+		}
+		if rule.each == nil && rule.lacks(r) || rule.unread != nil && rule.unread(r) {
 			out = append(out, AlarmRef{Kind: rule.kind})
 		}
 		if rule.each == nil {

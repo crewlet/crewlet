@@ -89,6 +89,9 @@ func everyKind() []endedAt {
 		{"order", backupNow.Add(-2*time.Hour - time.Minute), ordered("restart", types.AuditApplied), "node-a"},
 		{"refused-order", backupNow.Add(-2*time.Hour - 2*time.Minute), ordered("restart", types.AuditRefused), "node-a"},
 		{"old-order", backupNow.Add(-50*time.Hour - time.Minute), ordered("drain", types.AuditUnknown), "node-a"},
+		{"join", backupNow.Add(-2*time.Hour - 2*time.Minute - 30*time.Second), letIn(types.AuditApplied), "node-a"},
+		{"refused-join", backupNow.Add(-2*time.Hour - 2*time.Minute - 45*time.Second), letIn(types.AuditRefused), "node-a"},
+		{"old-join", backupNow.Add(-50*time.Hour - 90*time.Second), letIn(types.AuditUnknown), "node-a"},
 		{"fleet", backupNow.Add(-2*time.Hour - 3*time.Minute), copiesSet(types.AuditApplied), "node-a"},
 		{"refused-fleet", backupNow.Add(-2*time.Hour - 4*time.Minute), copiesSet(types.AuditRefused), "node-a"},
 		{"old-fleet", backupNow.Add(-50*time.Hour - 2*time.Minute), copiesSet(types.AuditUnknown), "node-a"},
@@ -99,6 +102,12 @@ func everyKind() []endedAt {
 		{"refused-key", backupNow.Add(-2*time.Hour - 8*time.Minute), keyRenewed(types.AuditRefused), "node-a"},
 		{"old-key", backupNow.Add(-50*time.Hour - 4*time.Minute), keyRenewed(types.AuditUnknown), "node-a"},
 	}
+}
+
+// letIn is a server that ada let in as node-d, through whichever node took it.
+func letIn(outcome types.AuditOutcome) types.NodeJoinActed {
+	return types.NewNodeJoinActed(types.NodeJoinActed{ActorName: "ada", Action: types.NodeJoinApprove, Machine: "build-box", Node: "node-d",
+		Outcome: outcome})
 }
 
 // keyRenewed is another key for the whole fleet that ada asked for, through whichever node took it.
@@ -124,8 +133,8 @@ func ordered(action string, outcome types.AuditOutcome) types.NodeOrdered {
 
 // WHAT CHANGED IS ONE LIST, newest first: the company's own changes and the whole fleet's
 // with whose they are, and each node's, by the node. With no window it is the day before
-// now. What was refused changed nothing, and an order is of the node that was told, not of
-// the one that took it; a change of the whole fleet's is of none.
+// now. What was refused changed nothing, and an order is of the node that was told, or that
+// was let in, not of the one that took it; a change of the whole fleet's is of none.
 //
 // Mutations: leave a kind out; keep each kind's own order; read the author or the node
 // off the other; answer the whole log where no window is given; list a refused order, or
@@ -141,6 +150,8 @@ func TestWhatChangedIsOneListOfTheCompanysAndEachNodes(t *testing.T) {
 		{ID: "start", At: backupNow.Add(-2 * time.Hour), Kind: queries.ChangeStart, Node: "node-b", Said: "Started"},
 		{ID: "order", At: backupNow.Add(-2*time.Hour - time.Minute), Kind: queries.ChangeOrder, Node: "node-b", Author: "ada",
 			Said: "ada told node-b to restart"},
+		{ID: "join", At: backupNow.Add(-2*time.Hour - 2*time.Minute - 30*time.Second), Kind: queries.ChangeOrder, Node: "node-d", Author: "ada",
+			Said: "ada let a server join as node-d"},
 		{ID: "fleet", At: backupNow.Add(-2*time.Hour - 3*time.Minute), Kind: queries.ChangeFleet, Author: "ada",
 			Said: "ada changed for the whole fleet: stream.replicas from 1 to 3"},
 		{ID: "store", At: backupNow.Add(-2*time.Hour - 5*time.Minute), Kind: queries.ChangeFleet, Author: "ada",
@@ -174,10 +185,10 @@ func TestAWindowOfChangesIsTheOneAskedFor(t *testing.T) {
 		params map[string]any
 		want   []string
 	}{
-		"up to an instant": {map[string]any{"until": at(2 * time.Hour)}, []string{"order", "fleet", "store", "key", "revision"}},
+		"up to an instant": {map[string]any{"until": at(2 * time.Hour)}, []string{"order", "join", "fleet", "store", "key", "revision"}},
 		"from an instant":  {map[string]any{"since": at(2 * time.Hour)}, []string{"setting", "start"}},
 		"between two": {map[string]any{"since": at(51 * time.Hour), "until": at(49 * time.Hour)},
-			[]string{"old-start", "old-order", "old-fleet", "old-store", "old-key", "old-revision"}},
+			[]string{"old-start", "old-order", "old-join", "old-fleet", "old-store", "old-key", "old-revision"}},
 	} {
 		if got := idsOf(askChanges(t, s, tc.params).Changes); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: %v, want %v", name, got, tc.want)
@@ -252,8 +263,8 @@ func TestEveryKindOfChangeIsReadAtOneInstant(t *testing.T) {
 	spy := &askedOf{FleetEvents: s.Events}
 	s.Events = spy
 	askChanges(t, s, nil)
-	if len(spy.asked) != len(queries.ChangeKinds)+1 {
-		t.Fatalf("it asked %d times, want once a kind, and twice for the whole fleet's", len(spy.asked))
+	if len(spy.asked) != len(queries.ChangeKinds)+2 {
+		t.Fatalf("it asked %d times, want once a kind, and twice for what a node was told and for the whole fleet's", len(spy.asked))
 	}
 	for _, q := range spy.asked[1:] {
 		if q.At.IsZero() || !q.At.Equal(spy.answered[0].At) || !q.FloorAt.Equal(spy.answered[0].FloorAt) {
@@ -283,7 +294,7 @@ func (a *askedOf) List(ctx context.Context, q store.ListQuery) (eventfan.Listing
 func TestChangesMissingAnyKindNameTheNode(t *testing.T) {
 	t.Parallel()
 	for _, kind := range []events.Payload{types.ConfigRevisionActivated{}, types.NodeChanged{}, types.OrgStarted{},
-		types.NodeOrdered{}, types.FleetSettingsChanged{}, types.ObjectStoreGivenUp{}, types.FleetKeyActed{}} {
+		types.NodeOrdered{}, types.NodeJoinActed{}, types.FleetSettingsChanged{}, types.ObjectStoreGivenUp{}, types.FleetKeyActed{}} {
 		s := changed(t, everyKind()...)
 		s.Events = halfHeard{FleetEvents: s.Events, lost: kind.EventType()}
 		if got := askChanges(t, s, nil).Coverage; got.Complete || !slices.ContainsFunc(got.Nodes,

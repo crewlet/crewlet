@@ -118,7 +118,7 @@ func codexRun(paths Paths, limit int, hold bool, wait codexMemoryWait) string {
 		lost = codexTurnLost(paths)
 	}
 	b.WriteString(codexHooksKept)
-	line(`codexrun() { cp=; trap '%send "$cp" again; exit 143' TERM`, trap)
+	line(`codexrun() { cp=; trap '%send "$cp" again; exit 143' TERM; %s`, trap, unlessAsked(paths))
 	line(`exec 3<&0`)
 	line(`%scodex exec --json --remote %s "$@" - <&3 3<&- & cp=$!`, codexTurnDue(paths, wait), sock)
 	line(`exec 3<&-`)

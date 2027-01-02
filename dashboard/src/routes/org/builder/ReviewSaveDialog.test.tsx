@@ -591,6 +591,7 @@ describe("a save whose answer never arrives", () => {
             unmanned_roles: [],
             away: [],
             removals: [],
+            joins: [],
             this_node: "a",
             target_epoch: activation.epoch,
             activation,

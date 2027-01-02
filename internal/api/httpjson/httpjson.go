@@ -920,6 +920,28 @@ const (
 	// lost.
 	CodeBrokerRemoveFailed Code = "broker_remove_failed"
 
+	// A SERVER THAT JOINS WITH A CODE (/fleet/joins, and /fleet/join, which the server asks itself). Each refusal carries `detail` and
+	// `hint`.
+
+	// CodeJoinUnknown is a code that nobody made, or whose join is over. 404.
+	CodeJoinUnknown Code = "join_unknown"
+	// CodeJoinCodeUsed is a code that another machine asked with. 409.
+	CodeJoinCodeUsed Code = "join_code_used"
+	// CodeJoinNotWaiting is an approval where no machine waits for one. 409.
+	CodeJoinNotWaiting Code = "join_not_waiting"
+	// CodeInvalidNodeID is an approval under an id that no node can have. 400.
+	CodeInvalidNodeID Code = "invalid_node_id"
+	// CodeJoinNodeTaken is one under an id that another node has, had or is about to have. 409.
+	CodeJoinNodeTaken Code = "join_node_taken"
+	// CodeJoinKeysInVault is a code asked for where the company's keys are in Vault. 409.
+	CodeJoinKeysInVault Code = "join_keys_in_vault"
+	// CodeJoinNoSettings is one asked for where no settings can be written that another server starts with. 409.
+	CodeJoinNoSettings Code = "join_no_settings"
+	// CodeJoinTooMany is one more than may be under way at once. 409.
+	CodeJoinTooMany Code = "join_too_many"
+	// CodeJoinFailed is a request about a join that failed otherwise. 500.
+	CodeJoinFailed Code = "join_failed"
+
 	// A NODE TOLD TO RESTART, TO DRAIN, TO STOP OR TO START (/fleet/restart, /fleet/drain,
 	// /fleet/stop, /fleet/start). Each refusal carries `detail` and `hint`; the four
 	// `crewlet fleet` commands read them.
@@ -1681,6 +1703,22 @@ var codes = map[Code]string{
 		"one, or ask again once one answers.",
 	CodeBrokerRemoveFailed: "The removal failed. Read the broker listing before " +
 		"asking again: it may have been made although its answer was lost.",
+
+	CodeJoinUnknown: "No server can join with that code: nobody made it, or it is over.",
+	CodeJoinCodeUsed: "Another machine asked with that code already, and each is good for " +
+		"one.",
+	CodeJoinNotWaiting: "No machine waits to be let in with that code, so nothing was " +
+		"decided.",
+	CodeInvalidNodeID: "No node can have that id, so nobody was let in.",
+	CodeJoinNodeTaken: "Another node has that id, had it, or was let in under it, so " +
+		"nobody was let in.",
+	CodeJoinKeysInVault: "This company's keys are kept in Vault, so no server can be given " +
+		"them with a code.",
+	CodeJoinNoSettings: "No settings can be written here that another server would start " +
+		"with, so no code was made. The detail says why.",
+	CodeJoinTooMany: "As many servers are joining as may at once, so no code was made.",
+	CodeJoinFailed: "The request failed, and this node's log says why. Read the fleet's " +
+		"joins before asking again.",
 
 	CodeNodeOrderInvalid: "That order names no node, or a mode no node runs in, " +
 		"so nothing was asked of anything. The detail says which.",
