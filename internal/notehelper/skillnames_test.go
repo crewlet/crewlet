@@ -23,9 +23,6 @@ var nestedAnswers = map[string]nestedAnswer{
 	"kimi-nested":     listedWithin(maxListing, kimiNestedText),
 	"opencode-nested": listedWithin(maxListing, openCodeNestedText),
 	"qwen-nested":     listedWithin(maxListing, qwenNestedContext),
-	"pi-nested": listedWithin(1000, func(handed []handedCheckout, skipped []string) string {
-		return piNestedText(handed, skipped, 1000)
-	}),
 	"grok-nested": func(_ *testing.T, handed []handedCheckout, skipped []string) (string, int, int) {
 		answer := grokNestedContext(handed, skipped)
 		return answer, units(answer), grokNestedChars
@@ -147,12 +144,12 @@ func TestSkillsAnAnswerCannotNameWaitForTheNext(t *testing.T) {
 		fire  func(t *testing.T, r repoRun) string
 	}{
 		"codex": {maxListing, func(t *testing.T, r repoRun) { r.launch(t, nil) }, func(t *testing.T, r repoRun) string { return r.fire(t) }},
+		"opencode": {maxListing, func(t *testing.T, r repoRun) { r.openCodeLaunch(t) },
+			func(t *testing.T, r repoRun) string { out, _ := r.openCodeFire(t); return out }},
 		"grok": {grokNestedChars, func(t *testing.T, r repoRun) { r.grokLaunch(t) },
 			func(t *testing.T, r repoRun) string { return r.grokFire(t, grokMainCall) }},
 		"muse": {museAnswerBytes, func(t *testing.T, r repoRun) { r.museLaunch(t, "") },
 			func(t *testing.T, r repoRun) string { return museContext(t, r.museFire(t, "s", "s")) }},
-		"pi": {maxListing, func(t *testing.T, r repoRun) { r.piLaunch(t) },
-			func(t *testing.T, r repoRun) string { out, _ := r.piFire(t); return out }},
 	} {
 		for tenths, long := range map[int]bool{6: false, 13: true} {
 			t.Run(fmt.Sprintf("%s, lists of %d tenths of an answer", name, tenths), func(t *testing.T) {
@@ -201,25 +198,35 @@ func TestSkillsAnAnswerCannotNameWaitForTheNext(t *testing.T) {
 	}
 }
 
-// SKILLS THAT WAIT ARE NOT COPIED YET: no skill lies in the home that no answer named.
+// SKILLS THAT WAIT ARE NOT COPIED YET: of two clones whose lists fit an answer one at
+// a time, no skill of the one that the first answer leaves waiting lies in the home.
 //
 // Mutation: copy the skills of a clone whose list waits.
 func TestSkillsThatWaitAreNotCopiedYet(t *testing.T) {
 	t.Parallel()
 	r := newRepoRun(t, nil)
-	r.piLaunch(t)
-	r.add(t, map[string]string{"late/.git/": "",
-		"late/.agents/skills/s/SKILL.md": "---\nname: s\ndescription: " + strings.Repeat("d", 900) + "\n---\n"})
-	if out, _ := r.piFireWithin(t, 1000); out != "" {
-		t.Errorf("a room too small for the list answers %q", out)
+	r.openCodeLaunch(t)
+	files := map[string]string{}
+	for _, clone := range []string{"a", "b"} {
+		files[clone+"/.git/"] = ""
+		for i := range maxListing * 6 / 10 / 700 {
+			files[fmt.Sprintf("%s/.agents/skills/s%03d/SKILL.md", clone, i)] =
+				fmt.Sprintf("---\nname: s%03d\ndescription: %s\n---\n", i, strings.Repeat("d", 600))
+		}
 	}
-	if _, err := os.Lstat(filepath.Join(r.skills, "late:s")); !os.IsNotExist(err) {
-		t.Errorf("the skill is copied and nothing named it (%v)", err)
+	r.add(t, files)
+	named := func(out, clone string) bool { return strings.Contains(out, "\n- "+clone+":s000: ddd") }
+	first, _ := r.openCodeFire(t)
+	if !named(first, "a") || named(first, "b") {
+		t.Fatalf("the first answer names a's skills %v and b's %v, want a's alone", named(first, "a"), named(first, "b"))
 	}
-	if out, _ := r.piFire(t); !strings.Contains(out, "\n- late:s: ddd") {
-		t.Errorf("an answer with room does not name the skill that waited: %.300q", out)
+	if copied, _ := filepath.Glob(filepath.Join(r.skills, "b:s*")); len(copied) != 0 {
+		t.Errorf("%d skills of b are copied and nothing named them", len(copied))
 	}
-	if out, _ := r.piFire(t); out != "" {
+	if second, _ := r.openCodeFire(t); !named(second, "b") {
+		t.Errorf("the next answer does not name the skills that waited: %.300q", second)
+	}
+	if out, _ := r.openCodeFire(t); out != "" {
 		t.Errorf("a later firing answers %.200q", out)
 	}
 }

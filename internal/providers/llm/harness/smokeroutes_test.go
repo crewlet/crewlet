@@ -23,7 +23,6 @@ func TestTheSmokeTestCertifiesEveryShippedToolRoute(t *testing.T) {
 		"opencode":  "joined to its record by name and arguments",
 		"copilot":   "joined to its record by the id it sends in _meta com.github.copilot/toolCallId",
 		"grok":      "joined to its record by name and arguments",
-		"pi":        "joined to its record by name and arguments",
 		"kimi-code": "joined to its record by name and arguments",
 		"muse-code": "joined to its record by the id it sends in _meta idempotencyKey",
 		"hermes":    "joined to its record by name and arguments",

@@ -56,7 +56,6 @@ var oneShots = map[string]oneShot{
 	"codex-hooks":       {run: runCodexHooks, config: true, args: true},
 	"codex-plugins":     {run: runCodexPlugins, config: true, args: true},
 	"grok-nested":       {run: runGrokNested, config: true},
-	"pi-nested":         {run: runPiNested, config: true},
 	"muse-nested":       {run: runMuseNested, config: true},
 	"hermes-peek":       {run: runHermesPeek, config: true},
 	"hermes-nested":     {run: runHermesNested, config: true},

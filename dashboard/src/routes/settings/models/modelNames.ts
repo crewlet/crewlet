@@ -17,8 +17,8 @@ import type { ModelSignInRoute } from "~/contract/models.ts";
 import { useClient } from "~/lib/store-hooks.ts";
 import type { ModelsAnswer } from "~/protocol/models.ts";
 
-/** The harnesses that name their provider in the model id (`<provider>/<model>`), which `llm_models` asks for. */
-const NAMED_PROVIDER: ReadonlySet<string> = new Set(["opencode", "pi"]);
+/** Whether the harness's model names its provider first, `<provider>/<model>`. */
+export const namesProvider = (harness: string): boolean => harness === "opencode";
 
 /** The `llm_models` question that names a model on a harness, or null where none can. */
 export function catalogueOf(
@@ -26,7 +26,7 @@ export function catalogueOf(
   id: string,
 ): { harness: string; provider?: string } | null {
   if (!harness || harness === "custom" || !id) return null;
-  if (!NAMED_PROVIDER.has(harness)) return { harness };
+  if (!namesProvider(harness)) return { harness };
   const slash = id.indexOf("/");
   return slash > 0 ? { harness, provider: id.slice(0, slash) } : null;
 }

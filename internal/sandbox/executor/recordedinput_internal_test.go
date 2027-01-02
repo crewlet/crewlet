@@ -52,10 +52,6 @@ var keptCall = map[string]func(t *testing.T, server, tool, input string) []byte{
 			`"time":{"created":1793361601000},"content":[{"type":"tool","id":"call_1","name":"`+server+`_`+tool+
 			`","state":{"status":"running","input":`+input+`}}]}]}`)
 	},
-	PiName: func(t *testing.T, server, tool, input string) []byte {
-		return boundedArchiveOf(t, piMembers([]string{`{"type":"message","id":"m1","message":{"role":"assistant","content":[` +
-			`{"type":"toolCall","id":"c1","name":"mcp__` + server + `__` + tool + `","arguments":` + input + `}]}}`})...)
-	},
 	QwenCodeName: func(t *testing.T, server, tool, input string) []byte {
 		return boundedArchiveOf(t, qwenMembers([]string{qwenRecord("assistant",
 			`{"functionCall":{"id":"c1","name":"mcp__`+server+`__`+tool+`","args":`+input+`}}`)})...)
@@ -145,9 +141,6 @@ var briefLine = map[string]func(brief string) []boundedMember{
 	},
 	MuseName: func(brief string) []boundedMember {
 		return museMembers([]string{museEventLine(`{"kind":"started","prompt":` + brief + `}`)})
-	},
-	PiName: func(brief string) []boundedMember {
-		return piMembers([]string{`{"type":"message","id":"m1","message":{"role":"user","content":` + brief + `}}`})
 	},
 	QwenCodeName: func(brief string) []boundedMember {
 		return qwenMembers([]string{qwenRecord("user", `{"text":`+brief+`}`)})

@@ -74,10 +74,6 @@ type SignInRoute struct {
 	// a cloud's keys (CLAUDE_CODE_SKIP_BEDROCK_AUTH); empty for none.
 	Skip string `yaml:"skip,omitempty"`
 
-	// SkipValue is the one value of Skip the harness takes as on, where it takes
-	// one (pi's 1); empty for one that takes any but an off ([switchedOn]).
-	SkipValue string `yaml:"skip_value,omitempty"`
-
 	// Hosts is the service names its calls go to where nothing else names an
 	// address, which a private network may answer for itself (a VPC endpoint), so
 	// the engine's proxy admits them wherever they resolve ([Profile.RouteHosts]).
@@ -710,18 +706,10 @@ func (s SignIns) displaces(r SignInRoute, name string) bool {
 // entrySkips reports whether the entry turns off the signing of r's calls, and the
 // agent does not turn it on again.
 func (s SignIns) entrySkips(r SignInRoute) bool {
-	if value, set := s.own[r.Skip]; set && !r.skips(value) {
+	if value, set := s.own[r.Skip]; set && !switchedOn(value) {
 		return false
 	}
-	return r.Skip != "" && r.skips(s.entry[r.Skip])
-}
-
-// skips reports whether value, of r's Skip, turns the signing off.
-func (r SignInRoute) skips(value string) bool {
-	if r.SkipValue != "" {
-		return value == r.SkipValue
-	}
-	return switchedOn(value)
+	return r.Skip != "" && switchedOn(s.entry[r.Skip])
 }
 
 // signsIn reports whether name, one of the agent's, would sign r's calls in as
@@ -882,9 +870,6 @@ func (p *Profile) validateSignInRoutes(add func(string, ...any)) {
 		}
 		if r.StatedBy != "" && (len(r.Address) == 0 || !slices.Contains(r.Signs, r.StatedBy)) {
 			add("sign_in_routes[%d] stated_by needs an address, and is one of the route's signs", i)
-		}
-		if r.SkipValue != "" && r.Skip == "" {
-			add("sign_in_routes[%d] skip_value is set without skip", i)
 		}
 		r.validateReach(fmt.Sprintf("sign_in_routes[%d]", i), add)
 		if r.Switch != "" && !envref.ValidName(r.Switch) {

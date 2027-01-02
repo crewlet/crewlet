@@ -57,11 +57,6 @@ var longForms = map[string][]longForm{
 		return fmt.Sprintf(`{"type":"tool_use","part":{"messageID":"msg_1","type":"tool","id":"call_1","tool":"shell","state":{"status":"completed","input":{"command":"make test"},"output":%s,"metadata":{"metadata":{"status":"completed","truncated":true,"exit":3}}}}}`,
 			quoted(end[strings.IndexByte(end, '\n')+1:]+"\n\n[showing lines 2003-4002 of 4002; full output saved to /home/.local/share/opencode/shell/sh_1.out]"))
 	}, told: "exit code 3: "}},
-	executor.PiName: {{events: func(printed string) string {
-		return fmt.Sprintf(`{"type":"tool_execution_start","toolCallId":"call_1","toolName":"bash","args":{"command":"make test"}}`+"\n"+
-			`{"type":"tool_execution_end","toolCallId":"call_1","toolName":"bash","result":{"content":[{"type":"text","text":%s}],"structuredContent":{"output":%s,"truncated":false,"exit_code":3}},"isError":true}`,
-			quoted(tail(printed, 5000)+"\n\n[Showing lines 2003-4002 of 4002. Full output: /home/.tmp/pi-bash-1.log]\n\nCommand exited with code 3"), quoted(printed))
-	}}},
 	executor.MuseName: {{events: func(printed string) string {
 		return asShort(executor.MuseName)("<persisted-output>\nOutput too large (97.7KB). Full output saved to: " +
 			"/home/.local/share/muse/tool-results/call_1.txt\n\nPreview (first 38.8KB):\n" + printed[:38_800] + "\n...\n</persisted-output>")

@@ -702,7 +702,7 @@ func (p *Provider) diagnose(ctx context.Context, opts DiagnoseOptions, refused [
 
 	// NOTHING THE ENGINE HANDS THE HARNESS SIGNS IT IN — which is a problem
 	// unless the harness answered anyway. A model served by an endpoint that
-	// takes no key (a hermes or pi entry pointed at a local server through
+	// takes no key (a hermes entry pointed at a local server through
 	// env) is signed in to nothing and works, and so is a harness holding a
 	// key in a configuration file of its own that no profile names. The
 	// configuration cannot tell those from a missing key; the smoke test's

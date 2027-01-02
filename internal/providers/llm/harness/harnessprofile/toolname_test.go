@@ -113,7 +113,7 @@ func TestABridgeToolNameIsOneNoOtherServerSpells(t *testing.T) {
 	for name, want := range map[string]bool{
 		"submit_work": true, "ask_and_wait": true, "x": true, "Read2_file": true,
 		"_x": false, "dup__x": false, "a-b": false, "x_": false, "": false, "a.b": false,
-		// Pi 1.6.0 cuts `mcp__crewlet__dup__…` (64 and over) to 55, `_` and 8 hex:
+		// A harness may cut `mcp__crewlet__dup__…` (64 and over) to 55, `_` and 8 hex:
 		// a 50-character bridge name could be that cut name.
 		strings.Repeat("a", ToolNameMax()-1): true, strings.Repeat("a", ToolNameMax()): false,
 	} {

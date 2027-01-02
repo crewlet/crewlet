@@ -2,8 +2,12 @@ package executor_test
 
 import (
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,6 +18,89 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
+
+// copilotHoldEngine is the hold route a run asks, answering by the engine's own rule
+// ([sandbox.RunHold.Next]) or, where silent, never.
+type copilotHoldEngine struct {
+	*httptest.Server
+	mu      sync.Mutex
+	hold    sandbox.RunHold
+	reports []sandbox.HoldReport
+	asked   chan struct{} // holds one word for the first report
+	kept    chan struct{} // closed once a run is held on after its agent's answer
+	keep    func()        // closes kept, once
+}
+
+// copilotHoldNote is a person's note, there for a run once it is held on.
+const copilotHoldNote = "a person's note"
+
+// notes answers a poll of the notes route.
+func (e *copilotHoldEngine) notes(w http.ResponseWriter, r *http.Request) {
+	ready := e.kept
+	if r.URL.Query().Get("after") != "0" {
+		ready = nil // it has the one there is: the poll waits until it is given up
+	}
+	select {
+	case <-ready:
+		_, _ = io.WriteString(w, `{"notes":[{"seq":1,"id":"r1","inbox":"i1","message":"`+copilotHoldNote+`"}]}`)
+	case <-r.Context().Done():
+	}
+}
+
+func newCopilotHoldEngine(t *testing.T, silent bool, choose func(sandbox.RunHold, coord.StoreNow[coord.InRuns]) sandbox.RunHold) *copilotHoldEngine {
+	t.Helper()
+	e := &copilotHoldEngine{asked: make(chan struct{}, 1), kept: make(chan struct{})}
+	e.keep = sync.OnceFunc(func() { close(e.kept) })
+	e.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Work      []sandbox.HeldWork `json:"work"`
+			Said      int                `json:"said"`
+			Tells     bool               `json:"tells"`
+			Working   bool               `json:"working"`
+			StepsLeft *int               `json:"steps_left"`
+		}
+		if strings.HasSuffix(r.URL.Path, "/notes") {
+			e.notes(w, r)
+			return
+		}
+		raw, _ := io.ReadAll(r.Body)
+		if err := json.Unmarshal(raw, &in); err != nil {
+			t.Errorf("a report reads %s: %v", raw, err)
+		}
+		report := sandbox.HoldReport{Work: in.Work, Said: in.Said, Tells: in.Tells, Working: in.Working, StepsLeft: -1,
+			TurnAges: map[string]time.Duration{}}
+		for id, ms := range turnAges(raw) {
+			report.TurnAges[id] = time.Duration(ms) * time.Millisecond
+		}
+		if in.StepsLeft != nil {
+			report.StepsLeft = *in.StepsLeft
+		}
+		w.Header().Set("X-Crewlet-Engine", "1")
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		e.reports = append(e.reports, report)
+		if report.Said > 0 && !report.Working {
+			e.keep()
+		}
+		select {
+		case e.asked <- struct{}{}:
+		default:
+		}
+		if silent {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		now := coord.StoreNowOn[coord.InRuns](time.Now())
+		var answer sandbox.HoldAnswer
+		if e.hold, answer = e.hold.Next(report, 2*time.Hour, now); answer.Do == sandbox.HoldSay && choose != nil {
+			e.hold = choose(e.hold, now)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"do": answer.Do, "said": answer.Said, "why": answer.Why,
+			"say": "asked: " + string(answer.Why), "wait_seconds": int(answer.Wait / time.Second)})
+	}))
+	t.Cleanup(e.Close)
+	return e
+}
 
 // copilotHoldSDK is the extension SDK [copilotHoldStandIn] serves the run's
 // extension, a process of its own as Copilot's are: every call goes to the
@@ -227,7 +314,7 @@ func TestACopilotRunAsksWhatBecomesOfTheWorkItsAgentLeft(t *testing.T) {
 		"a sub-agent's shell, its end told nobody": {calls: []call{{Command: "sleep 4", Sub: true}}, choose: keep,
 			handed: []string{asked, "crewlet-ended Background work left running has ended: - shell 0: sleep 4"}, why: sandbox.WhyFinished},
 		"a person's note while it is held": {calls: []call{{Command: "sleep 6"}}, choose: keep, note: true,
-			handed: []string{asked, "crewlet-note " + piHoldNote, "told sleep 6"}, why: sandbox.WhyFinished},
+			handed: []string{asked, "crewlet-note " + copilotHoldNote, "told sleep 6"}, why: sandbox.WhyFinished},
 		"a cap spent as its agent stops": {calls: []call{{Command: "sleep 302", Detach: true}}, cap: 2,
 			stopped: []string{"sleep 302"}, why: sandbox.WhyDefault},
 		"a cap spent while it is held": {calls: []call{{Command: "sleep 3"}, {Command: "sleep 6"}}, choose: keep, cap: 5,
@@ -266,7 +353,7 @@ func TestACopilotRunAsksWhatBecomesOfTheWorkItsAgentLeft(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			engine := newPiHoldEngine(t, c.silent, c.choose)
+			engine := newCopilotHoldEngine(t, c.silent, c.choose)
 			runner, box := standInBox(t, executor.NewCopilot(), nil)
 			p := executor.PathsFor(box)
 			writeBoxStandIn(t, box, p.BinDir()+"/copilot-standin.mjs", copilotHoldStandIn)

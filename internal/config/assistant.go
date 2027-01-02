@@ -26,7 +26,7 @@ type Assistant struct {
 	// of its own and no web tool, so its only tool source on the engine host
 	// is the engine's `crewlet` server, serving the person's own requests
 	// (ADR-0050). [Company.AssistantModel] hands it out.
-	Model string `yaml:"model,omitempty" json:"model,omitempty" desc:"The providers.llm key Ask Crewlet runs on: any entry on a harness the engine can run with no tool of its own (Claude Code, OpenCode or pi), which turns the harness's own web tools off for Ask Crewlet whatever the entry says. Absent: Ask Crewlet is off."`
+	Model string `yaml:"model,omitempty" json:"model,omitempty" desc:"The providers.llm key Ask Crewlet runs on: any entry on a harness the engine can run with no tool of its own (Claude Code or OpenCode), which turns the harness's own web tools off for Ask Crewlet whatever the entry says. Absent: Ask Crewlet is off."`
 
 	// TokenBudget is each PERSON's ceiling per calendar window, in the shape
 	// a seat's budget takes, charged on top of the company's own.

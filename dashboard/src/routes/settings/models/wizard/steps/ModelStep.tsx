@@ -39,15 +39,8 @@ import {
 import { useQuery } from "~/lib/useQuery.ts";
 import type { ModelAlias, ModelsAnswer } from "~/protocol/models.ts";
 import { product } from "../../words.ts";
-import { nameIn } from "../../modelNames.ts";
-import {
-  catalogueModel,
-  factsOf,
-  modelId,
-  namesProvider,
-  signsInElsewhere,
-  type Draft,
-} from "../draft.ts";
+import { nameIn, namesProvider } from "../../modelNames.ts";
+import { catalogueModel, factsOf, modelId, signsInElsewhere, type Draft } from "../draft.ts";
 import { modelExample } from "../examples.ts";
 
 /** What an alias runs: the model by name where the sign-in reaches the vendor's own service, else whose choice it is. */

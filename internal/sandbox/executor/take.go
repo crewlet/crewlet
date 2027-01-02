@@ -863,7 +863,6 @@ func (r *Runner) PackSave(ctx context.Context, box sandbox.Sandbox, taker, sessi
 		r.dropPack(ctx, box, append([]string{staged}, packFiles(dest)...)...)
 		return sandbox.SessionArchive{}, err
 	}
-	described.Unchecked = rec.unchecked
 	return *described, nil
 }
 
@@ -964,10 +963,10 @@ func savePath(paths Paths, path string) bool {
 
 // packNow runs pack, a harness's script that packs a session now, for the session the
 // box's record names, in a login shell with the box's bin directory first on PATH,
-// within [sandbox.SessionPackWait]. Packed says it made its archive (what it could not
-// check in the record, [packUnchecked]); not packed and no error, that there is nothing
-// to pack ([packNothing]); an error is a refused record or session
-// ([sandbox.UnrestorableError]), a failed pack, or no room ([sandbox.ErrSaveNoRoom]).
+// within [sandbox.SessionPackWait]. Packed says it made its archive; not packed and no
+// error, that there is nothing to pack ([packNothing]); an error is a refused record or
+// session ([sandbox.UnrestorableError]), a failed pack, or no room
+// ([sandbox.ErrSaveNoRoom]).
 //
 // ITS SCRIPT IS A FILE, at at, for [Paths.Launch]'s reason (Qwen Code's passes one
 // argument under a home of 1,000 bytes). It removes itself first, IN ONE GROUP the shell
@@ -1013,8 +1012,6 @@ func (r *Runner) packNow(ctx context.Context, box sandbox.Sandbox, bound, at str
 	}
 	switch res.ExitCode {
 	case 0:
-		said, _ := shellword.LoginSaid(res.Stdout)
-		rec.unchecked = packUnchecked(said)
 		return rec, true, nil
 	case packNothing:
 		return sessionRecord{}, false, nil
@@ -1076,20 +1073,6 @@ const (
 	packNothing = 3
 	packNoRoom  = 4
 )
-
-// packUncheckedMark begins the line of a made pack's stdout that says what the pack
-// could not check of the session, and why: a session it packed all the same.
-const packUncheckedMark = "crewlet-unchecked "
-
-// packUnchecked is that line's words in what a pack said, "" where it checked all it does.
-func packUnchecked(stdout string) string {
-	for line := range strings.Lines(stdout) {
-		if why, ok := strings.CutPrefix(line, packUncheckedMark); ok {
-			return sandbox.BoundFellBack(strings.TrimSpace(why))
-		}
-	}
-	return ""
-}
 
 // packDigest is the part of every pack (the run's own, on demand, a save) that
 // records the digest of the archive at staged/capture as one of the session the

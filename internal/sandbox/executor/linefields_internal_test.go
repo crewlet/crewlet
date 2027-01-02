@@ -33,10 +33,6 @@ func TestABoundedRecordsKeyIsItsExactNameAndItsLastValue(t *testing.T) {
 		{"a Copilot type in another case", Copilot{}, copilotMembers([]string{`{"TYPE":"user.message",` +
 			`"data":{"content":"cased"}}`}), "unread:a line of 50 bytes of the harness's record is not a " +
 			"record, and was not read"},
-		{"a Pi message written twice", Pi{}, piMembers([]string{`{"type":"message","message":{"role":"user",` +
-			`"content":"first"},"message":{"content":"merged"}}`}), ""},
-		{"a Pi block written twice", Pi{}, piMembers([]string{`{"type":"message","message":{"role":"user",` +
-			`"content":[{"type":"text","text":"first","text":"last"}]}}`}), "brief:last"},
 	} {
 		b := newTranscriptBuilder(0, TranscriptReadBounds(), TranscriptFilter{})
 		page, err := b.decode(t.Context(), c.carrier, bytes.NewReader(boundedArchiveOf(t, c.members...)))

@@ -41,8 +41,8 @@ var bridgeToolName = regexp.MustCompile(`^[A-Za-z0-9]+(_[A-Za-z0-9]+)*$`)
 // NAMED LIKE in a harness that joins server and tool with `__` or `-`. Another
 // server spells `<prefix>crewlet<sep>x` only by a name opening `crewlet_`, and
 // then the part after the bridge's prefix opens with `_` or holds `__` (or
-// `-`), which this grammar never holds. One shorter than [ToolNameMax]: Pi
-// and Kimi Code cut a longer name to 55 characters, `_` and a hash, exactly
+// `-`), which this grammar never holds. One shorter than [ToolNameMax]:
+// Kimi Code cuts a longer name to 55 characters, `_` and a hash, exactly
 // 64, which a 50-character name beside `mcp__crewlet__` would equal. Each
 // runner's docs section names its grammar; one joining with a single `_`
 // (OpenCode) is checked at run time.

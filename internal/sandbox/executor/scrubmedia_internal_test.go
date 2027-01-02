@@ -723,7 +723,7 @@ func TestOnlyClaudeCodesTakeCutsALoadedDefinition(t *testing.T) {
 	archive := claudeArchive(t, record)
 	for name, c := range map[string]carrier{"Claude Code": ClaudeCode{}, "Codex": Codex{}, "Copilot": Copilot{},
 		"Grok": Grok{}, "Hermes": Hermes{}, "Kimi": Kimi{}, "Muse": Muse{},
-		"OpenCode": OpenCode{}, "Pi": Pi{}, "Qwen Code": QwenCode{}} {
+		"OpenCode": OpenCode{}, "Qwen Code": QwenCode{}} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			claude := name == "Claude Code"

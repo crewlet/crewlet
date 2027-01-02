@@ -54,7 +54,6 @@ export const HARNESS_PRODUCTS: Readonly<Record<string, string>> = {
   "kimi-code": "Kimi Code",
   "muse-code": "Muse Code",
   opencode: "OpenCode",
-  pi: "Pi",
   "qwen-code": "Qwen Code",
 };
 

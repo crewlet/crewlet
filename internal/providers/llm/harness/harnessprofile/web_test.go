@@ -1,7 +1,6 @@
 package harnessprofile
 
 import (
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -83,13 +82,18 @@ func TestWebDeniedIsRefusedOnAProfileWithNoDenial(t *testing.T) {
 // and the profile counts as one that can run without the web.
 //
 // Mutation: refuse denied on a profile with no web_denial whatever it says, and
-// both cases go red.
+// this goes red.
 func TestWebDeniedRunsAProfileWithNoWebToolAsItStands(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"antigravity-cli", "pi"} {
+	ran := 0
+	for _, name := range BuiltinNames() {
 		seat, _ := Builtin(name)
-		if !seat.NoWebTools || !seat.CanDenyWeb() {
-			t.Errorf("%s: no_web_tools %v, CanDenyWeb %v, want both", name, seat.NoWebTools, seat.CanDenyWeb())
+		if !seat.NoWebTools {
+			continue
+		}
+		ran++
+		if !seat.CanDenyWeb() {
+			t.Errorf("%s has no web tool and cannot run without the web", name)
 		}
 		denied, err := Load(name, map[string]any{"web_tools": "denied"})
 		if err != nil {
@@ -102,49 +106,8 @@ func TestWebDeniedRunsAProfileWithNoWebToolAsItStands(t *testing.T) {
 				denied.EffectiveWebTools())
 		}
 	}
-}
-
-// PI RUNS BYTE FOR BYTE AS IT DID when it said it had no web tool with a
-// web_denial restating its own argv: under either stance its argv, seeded
-// files and mcp block's run are those of the old spelling, rebuilt here as an
-// override, and it stays web-deniable and helper-eligible.
-//
-// Mutations, each red: CanDenyWeb ignores no_web_tools; Load refuses denied
-// on a profile with no web_denial whatever it says.
-func TestPiRunsAsItDidWithItsWebDenial(t *testing.T) {
-	t.Parallel()
-	seat, _ := Builtin("pi")
-	if seat.MCP == nil {
-		t.Fatal("pi has no mcp block")
-	}
-	strs := func(in []string) []any {
-		out := make([]any, len(in))
-		for i, s := range in {
-			out[i] = s
-		}
-		return out
-	}
-	for _, stance := range []string{"allowed", "denied"} {
-		now, err := Load("pi", map[string]any{"web_tools": stance})
-		if err != nil {
-			t.Fatalf("%s: %v", stance, err)
-		}
-		before, err := Load("pi", map[string]any{"web_tools": stance, "no_web_tools": false,
-			"web_denial": map[string]any{"complete_args": strs(seat.CompleteArgs),
-				"mcp": map[string]any{"complete_args": strs(seat.MCP.CompleteArgs)}}})
-		if err != nil {
-			t.Fatalf("%s, the old spelling: %v", stance, err)
-		}
-		if !reflect.DeepEqual(now.CompleteArgs, before.CompleteArgs) ||
-			!reflect.DeepEqual(now.SeedFiles, before.SeedFiles) ||
-			!reflect.DeepEqual(now.MCP.CompleteArgs, before.MCP.CompleteArgs) ||
-			!reflect.DeepEqual(now.MCP, before.MCP) {
-			t.Errorf("%s: pi runs %q (mcp %q), the old spelling %q (mcp %q)", stance, now.CompleteArgs,
-				now.MCP.CompleteArgs, before.CompleteArgs, before.MCP.CompleteArgs)
-		}
-	}
-	if !slices.Contains(WebDeniable(), "pi") || !slices.Contains(HelperEligible(), "pi") {
-		t.Errorf("pi: web-deniable %v, helper-eligible %v", WebDeniable(), HelperEligible())
+	if ran == 0 {
+		t.Error("no shipped profile says that it has no web tool, so this held nothing")
 	}
 }
 

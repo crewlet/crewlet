@@ -179,3 +179,37 @@ func TestAnOpenCodeAnswerKeepsWhatItLeftOutBeforeItsSkills(t *testing.T) {
 			answer[max(len(answer)-300, 0):])
 	}
 }
+
+// TWO SKILLS OF ONE NAME IN ONE WALK ARE SAID: a walk reaching web/deploy and
+// infra/deploy copies the first as `late:deploy` and leaves the second out,
+// saying so with both paths (in the firing's answer and in the run's skip log,
+// never on stderr), since no precedence of OpenCode's picks one; a name that
+// .agents/skills loses to .opencode/skills is OpenCode's own order, and silent.
+//
+// Mutation: say nothing, say the cross-directory clash, or leave the line
+// out of the answer or the log, and this goes red.
+func TestTwoSkillsOfOneNameInOneWalkAreSaid(t *testing.T) {
+	t.Parallel()
+	r := newRepoRun(t, nil)
+	r.openCodeLaunch(t)
+	skill := "---\nname: deploy\ndescription: Deploys.\n---\n"
+	r.add(t, map[string]string{"late/.git/": "",
+		"late/.opencode/skills/infra/deploy/SKILL.md": skill, "late/.opencode/skills/web/deploy/SKILL.md": skill,
+		"late/.agents/skills/deploy/SKILL.md": skill})
+	root := filepath.Join(r.workdir(t), "late")
+	out, said := r.openCodeFire(t)
+	if !strings.Contains(out, "- late:deploy: Deploys. (file: "+r.skills+"/late:deploy/SKILL.md)") {
+		t.Errorf("the firing printed %q, want late:deploy listed", out)
+	}
+	line := "the skill " + root + "/.opencode/skills/web/deploy is left out: " + root +
+		"/.opencode/skills/infra/deploy, found first, takes its name late:deploy"
+	if said != "" {
+		t.Errorf("the firing said %q on stderr, want the line in its log alone", said)
+	}
+	if strings.Count(out, "# Left out of the repositories in the workspace\n\n- "+line) != 1 {
+		t.Errorf("the firing printed %q, want the line once", out)
+	}
+	if got := read(t, filepath.Join(r.state, "skipped")); got != "notehelper: "+line+"\n" {
+		t.Errorf("the run's skip log holds %q, want the line once", got)
+	}
+}

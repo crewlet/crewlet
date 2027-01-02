@@ -106,7 +106,7 @@ func boxHome(t *testing.T, box sandbox.Sandbox) string {
 // name, hand to a subagent, or keep the copies, and a check goes red.
 func TestWhatACheckoutBringsAGrokRun(t *testing.T) {
 	t.Parallel()
-	repo := piCheckout("workspace/repo", map[string]string{
+	repo := clonedRepo("workspace/repo", map[string]string{
 		"Agents.md": "REPO-AGENTS-CAMEL\n", "CLAUDE.md": "REPO-CLAUDE\n", "CLAUDE.local.md": "REPO-LOCAL\n",
 		"AGENTS.md": "REPO-AGENTS\n", ".claude/CLAUDE.md": "REPO-DOT-CLAUDE\n", ".grok/rules/style.md": "REPO-RULE\n",
 		".claude/rules/c.md":                 "REPO-CLAUDE-RULE\n",
@@ -137,7 +137,7 @@ func TestWhatACheckoutBringsAGrokRun(t *testing.T) {
 				plant(t, box, map[string]string{".grok/AGENTS.md": own})
 			}
 			late := t.TempDir()
-			for rel, body := range piCheckout("late", map[string]string{"AGENTS.md": "LATE-INSTRUCTIONS\n",
+			for rel, body := range clonedRepo("late", map[string]string{"AGENTS.md": "LATE-INSTRUCTIONS\n",
 				".grok/skills/fix/SKILL.md": "---\nname: fix\ndescription: Fixes late.\n---\nFix.\n",
 				".grok/config.toml":         "[mcp_servers.late]\nurl = \"http://127.0.0.1:9/LATE-MCP\"\n"}) {
 				plantFile(t, filepath.Join(late, rel), body)
@@ -259,7 +259,7 @@ func TestAGrokRunPutsTheHomeBackHoweverItEnds(t *testing.T) {
 				t.Parallel()
 				runner, box := standInBox(t, executor.NewGrok(), map[string]string{"grok": grokCheckoutStandIn})
 				p := executor.PathsFor(box)
-				plant(t, box, piCheckout("workspace/repo", map[string]string{"AGENTS.md": "REPO\n",
+				plant(t, box, clonedRepo("workspace/repo", map[string]string{"AGENTS.md": "REPO\n",
 					".grok/skills/s/SKILL.md": "---\nname: s\ndescription: S.\n---\n"}))
 				const settings = "[compat.claude]\nmcps = false\n"
 				plant(t, box, map[string]string{"mode": mode, ".grok/config.toml": settings})
@@ -330,7 +330,7 @@ func TestAGrokCopyAHomeSkillHidesIsSaidOnce(t *testing.T) {
 	homeSkill := "---\nname: late-deploy\ndescription: The person's.\n---\n"
 	plant(t, box, map[string]string{".grok/skills/late-deploy/SKILL.md": homeSkill})
 	late := t.TempDir()
-	for rel, body := range piCheckout("late", map[string]string{
+	for rel, body := range clonedRepo("late", map[string]string{
 		".grok/skills/deploy/SKILL.md": "---\nname: deploy\ndescription: Deploys.\n---\n"}) {
 		plantFile(t, filepath.Join(late, rel), body)
 	}

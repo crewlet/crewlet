@@ -119,9 +119,9 @@ func TestAHarnessCredentialWithNowhereToGoIsRefused(t *testing.T) {
 		},
 		{
 			name:  "inherit-env on a harness that names neither variable",
-			lines: []string{"harness: pi", "auth: {mode: inherit-env}"},
+			lines: []string{"harness: opencode", "auth: {mode: inherit-env}"},
 			path:  "providers.llm.sub.auth.mode", kind: ErrConflict,
-			says: `the "pi" profile names neither`,
+			says: `the "opencode" profile names neither`,
 		},
 		{
 			name:  "the key variable written into env",

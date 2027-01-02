@@ -424,15 +424,15 @@ func TestAnEntryThatCannotBeBoxedSaysWhy(t *testing.T) {
 		env            map[string]string
 		want           string
 	}{
-		"a login":                     {"claude-code", "", nil, ""},
-		"no run in a box":             {"codex", "", nil, "has no measured run with its own tools in a closed box"},
-		"the machine's own identity":  {"claude-code", "", bedrock, "signs in as the machine that it runs on"},
-		"a cloud's keys":              {"claude-code", "", with(map[string]string{"AWS_ACCESS_KEY_ID": "AKIAIOSFODNN7EXAMPLE"}), ""},
-		"a cloud's keys in a file":    {"claude-code", "", with(map[string]string{"AWS_SHARED_CREDENTIALS_FILE": keyFile}), ""},
-		"a file that is not there":    {"claude-code", "", with(map[string]string{"AWS_SHARED_CREDENTIALS_FILE": keyFile + "-gone"}), "signs in as the machine"},
-		"a provider's own address":    {"pi", "groq/llama-5-70b", nil, ""},
-		"a provider without one":      {"pi", "llama.cpp/mine", nil, "nothing says which address the calls of providers.llm.seat-llm go to"},
-		"that provider at an address": {"pi", "llama.cpp/mine", map[string]string{"LLAMA_BASE_URL": "http://models.internal:8080"}, ""},
+		"a login":                    {"claude-code", "", nil, ""},
+		"no run in a box":            {"codex", "", nil, "has no measured run with its own tools in a closed box"},
+		"the machine's own identity": {"claude-code", "", bedrock, "signs in as the machine that it runs on"},
+		"a cloud's keys":             {"claude-code", "", with(map[string]string{"AWS_ACCESS_KEY_ID": "AKIAIOSFODNN7EXAMPLE"}), ""},
+		"a cloud's keys in a file":   {"claude-code", "", with(map[string]string{"AWS_SHARED_CREDENTIALS_FILE": keyFile}), ""},
+		"a file that is not there":   {"claude-code", "", with(map[string]string{"AWS_SHARED_CREDENTIALS_FILE": keyFile + "-gone"}), "signs in as the machine"},
+		"a gateway at no address":    {"claude-code", "", map[string]string{"CLAUDE_CODE_USE_GATEWAY": "1"}, "nothing says which address the calls of providers.llm.seat-llm go to"},
+		"that gateway at an address": {"claude-code", "", map[string]string{"CLAUDE_CODE_USE_GATEWAY": "1",
+			"ANTHROPIC_BASE_URL": "http://models.internal:8080"}, ""},
 	} {
 		p, err := New(Config{Key: "seat-llm", Harness: one.harness, Model: one.model, StateDir: t.TempDir(), Timeout: time.Minute, Env: one.env})
 		if err != nil {
@@ -495,7 +495,6 @@ func TestABoxReachesItsModelAlone(t *testing.T) {
 		"Vertex": {"claude-code", "", map[string]string{"CLAUDE_CODE_USE_VERTEX": "1", "GOOGLE_APPLICATION_CREDENTIALS": "/nowhere/key.json"},
 			[]string{"*-aiplatform.googleapis.com", "aiplatform.googleapis.com", "oauth2.googleapis.com", "sts.googleapis.com",
 				"iamcredentials.googleapis.com"}, ""},
-		"one of many": {"pi", "deepseek/deepseek-v5", nil, []string{"api.deepseek.com"}, ""},
 	} {
 		p, err := New(Config{Key: "seat-llm", Harness: one.harness, Model: one.model, StateDir: t.TempDir(), Timeout: time.Minute, Env: one.env})
 		if err != nil {
@@ -663,37 +662,26 @@ func TestABoxsFilesAreNotItsHomes(t *testing.T) {
 	}
 }
 
-// THE RECORD THAT A HARNESS KEEPS IN A FILE COMES OUT AS IT GROWS, and is read here: Pi's
-// session, which says what its own tools answered.
+// THE RECORD THAT A HARNESS KEEPS IN A FILE COMES OUT AS IT GROWS, and is read here, with
+// what its own tools answered.
 //
 // Mutation: ask the box for no copy of it.
 func TestABoxsRecordIsFollowed(t *testing.T) {
 	t.Parallel()
-	p, err := New(Config{Key: "seat-llm", Harness: "pi", Model: "groq/llama-5-70b", StateDir: t.TempDir(), Timeout: time.Minute})
-	if err != nil {
-		t.Fatal(err)
-	}
+	p := fakeClaude(t, fakeScript{}, func(c *Config) {
+		c.Overrides["requests"] = map[string]any{"source": "file", "file": ".session/*.jsonl", "in": "work"}
+	})
 	b := inBox(t, p, &boxFiles{}, func(ctx context.Context, job boxrun.Job) (*boxrun.Outcome, error) {
-		cs, err := toolsOf(ctx, job)
+		at := slices.IndexFunc(job.Copies, func(c boxrun.Copy) bool { return c.Grows })
+		if at < 0 || !strings.HasSuffix(job.Copies[at].At, ".session/*.jsonl") {
+			return nil, errors.New("the box was not asked for the record")
+		}
+		res, err := harnessIn(ctx, job, fakeScript{Responses: []fakeResponse{
+			{Calls: []fakeCall{{Name: "Bash", Own: true, Answer: "Sunday"}}}, {Text: "It is Sunday."}}})
 		if err != nil {
 			return nil, err
 		}
-		defer func() { _ = cs.Close() }()
-		if _, err := cs.ListTools(ctx, nil); err != nil {
-			return nil, err
-		}
-		job.Child.Started()
-		at := slices.IndexFunc(job.Copies, func(c boxrun.Copy) bool { return c.Grows })
-		if at < 0 || !strings.HasSuffix(job.Copies[at].At, ".crewlet-pi-session/*.jsonl") {
-			return nil, errors.New("the box was not asked for the record")
-		}
-		record := `{"type":"message","id":"a1","message":{"role":"assistant","model":"llama","stopReason":"toolUse","content":[` +
-			`{"type":"toolCall","id":"c1","name":"bash","arguments":{"command":"date"}}]}}` + "\n" +
-			`{"type":"message","id":"r1","message":{"role":"toolResult","toolCallId":"c1","toolName":"bash","isError":false,` +
-			`"content":[{"type":"text","text":"Sunday"}]}}` + "\n" +
-			`{"type":"message","id":"a2","message":{"role":"assistant","model":"llama","stopReason":"stop","content":[{"type":"text","text":"It is Sunday."}]}}` + "\n"
-		err = os.WriteFile(filepath.Join(job.Copies[at].To, "one.jsonl"), []byte(record), 0o600)
-		return &boxrun.Outcome{Result: childrun.Result{Stdout: "It is Sunday.\n", Exited: true}}, err
+		return &boxrun.Outcome{Result: res}, os.WriteFile(filepath.Join(job.Copies[at].To, "one.jsonl"), []byte(res.Stdout), 0o600)
 	})
 	host := newTestHost(t)
 	comp, err := b.Complete(t.Context(), phase(host))

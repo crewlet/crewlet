@@ -436,7 +436,6 @@ var lostOnStream = map[string]string{
 	executor.ClaudeCodeName:     `{"type":"system","subtype":"api_retry","attempt":1,"max_retries":10,"retry_delay_ms":507,"error_status":null,"error":"unknown"}`,
 	executor.CodexName:          `{"type":"error","message":"Reconnecting... 1/5 (stream disconnected before completion: idle timeout waiting for SSE)"}`,
 	executor.CopilotName:        `{"type":"model.call_failure","data":{"failureKind":"transport","errorMessage":"unexpected EOF"}}`,
-	executor.PiName:             `{"type":"auto_retry_start","attempt":1,"maxAttempts":3,"delayMs":2000,"errorMessage":"terminated: other side closed (UND_ERR_SOCKET)"}`,
 }
 
 // EVERY REGISTERED RUNNER'S LOST REQUEST IS DRIVEN HERE, through its whole
@@ -838,9 +837,9 @@ func TestARunOnAReleaseNotMeasuredSaysItsLostRequestsWereNotRead(t *testing.T) {
 	elsewhere := map[string][2]types.SpendGapWhy{
 		executor.AntigravityCLIName: {"", lost}, executor.ClaudeCodeName: {"", lost},
 		executor.CodexName: {"", lost}, executor.CopilotName: {"", lost},
-		executor.HermesName: {unread, lost}, executor.MuseName: {"", lost}, executor.PiName: {"", lost},
+		executor.HermesName: {unread, lost}, executor.MuseName: {"", lost},
 	}
-	chargeNone := []string{executor.HermesName, executor.MuseName, executor.PiName}
+	chargeNone := []string{executor.HermesName, executor.MuseName}
 	for _, name := range executor.Names() {
 		h := harnessOf(t, name)
 		marked := func(release, mark string) (types.SpendGap, types.SpendGapWhy) {

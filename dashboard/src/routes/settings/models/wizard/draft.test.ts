@@ -317,12 +317,12 @@ describe("a changed choice", () => {
 
 // WHICH HARNESS RUNS CODING IS THE ENGINE'S ANSWER (`executor_harnesses`), never
 // a list compiled into the page: a runner a build adds is offered with no
-// dashboard rebuild. Mutation: read a compiled list and pi stays host-only.
+// dashboard rebuild. Mutation: read a compiled list and grok stays host-only.
 describe("the harnesses that run coding", () => {
   test("are the ones the engine serves, whatever the page was built with", () => {
-    const pi = { ...draft({ harness: "pi" }) };
-    expect(stepsFor(pi)).not.toContain("runs");
-    const served = { ...pi, executors: [...EXECUTORS, "pi"] };
+    const grok = draft({ harness: "grok" });
+    expect(stepsFor(grok)).not.toContain("runs");
+    const served = { ...grok, executors: [...EXECUTORS, "grok"] };
     expect(stepsFor(served)).toContain("runs");
     expect(stepsFor({ ...draft(), executors: [] })).not.toContain("runs");
   });
@@ -331,7 +331,7 @@ describe("the harnesses that run coding", () => {
 // WHO RUNS ON A MODEL IS CHOSEN UNDER WHO RUNS ON WHICH MODEL, never in the
 // wizard. Mutation: put "assign" back in WIZARD_STEPS and it is offered again.
 test("no harness's wizard asks what the model is used for", () => {
-  for (const harness of [...EXECUTORS, "pi"])
+  for (const harness of [...EXECUTORS, "grok"])
     expect(stepsFor(draft({ harness }))).toEqual(expect.not.arrayContaining(["assign" as never]));
   expect(stepsFor(draft())).toEqual(["harness", "signin", "model", "runs", "limits", "review"]);
 });

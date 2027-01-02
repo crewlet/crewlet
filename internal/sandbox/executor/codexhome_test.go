@@ -284,7 +284,7 @@ func TestAStartDirectoryWithInstructionsOfItsOwnStaysAsItIs(t *testing.T) {
 			p := executor.PathsFor(box)
 			plantFile(t, filepath.Join(record, "config-read"), `{"id":2,"result":{"config":{"project_doc_fallback_filenames":["PERSON.md"]},`+
 				`"layers":[{"name":{"type":"user","file":"/h/config.toml"},"config":{"project_doc_fallback_filenames":["PERSON.md"]}}]}}`)
-			plant(t, box, piCheckout("workspace/repo", map[string]string{"AGENTS.md": "REPO-INSTRUCTIONS\n"}))
+			plant(t, box, clonedRepo("workspace/repo", map[string]string{"AGENTS.md": "REPO-INSTRUCTIONS\n"}))
 			req := sandbox.RunRequest{Brief: "go", System: "STANDING"}
 			if seats {
 				req.MemorySetup = sandbox.MemorySetup{Made: true}

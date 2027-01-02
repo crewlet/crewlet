@@ -496,7 +496,6 @@ func TestEachProfileNamesTheVariablesItsHarnessReads(t *testing.T) {
 		"muse-code":       {"META_API_KEY", ""},
 		"kimi-code":       {"KIMI_MODEL_API_KEY", ""},
 		"hermes":          {"", ""},
-		"pi":              {"", ""},
 		"custom":          {"", ""},
 		"antigravity-cli": {"GEMINI_API_KEY", ""},
 	}
@@ -522,7 +521,7 @@ func TestEachProfileNamesTheVariablesItsHarnessReads(t *testing.T) {
 // suffered.
 func TestEnvSignInIsDeclaredExactlyWhereTheHarnessReadsItsKeyFromItsEnvironment(t *testing.T) {
 	t.Parallel()
-	reads := []string{"hermes", "opencode", "pi"}
+	reads := []string{"hermes", "opencode"}
 	for _, name := range BuiltinNames() {
 		p, _ := Builtin(name)
 		if got, want := p.EnvSignIn, slices.Contains(reads, name); got != want {
@@ -545,9 +544,9 @@ func TestEnvSignInIsDeclaredExactlyWhereTheHarnessReadsItsKeyFromItsEnvironment(
 
 // Which harnesses read their model as `<provider>/<model>` split at the first
 // slash, as measured from each harness's own source. Declared where it is not
-// true, config refuses a model the harness accepts; hermes and pi document a
-// `provider/id` model too, but whether they REFUSE a bare one is unmeasured,
-// so they do not declare it and a bare model is theirs to judge.
+// true, config refuses a model the harness accepts; hermes documents a
+// `provider/id` model too, but whether it REFUSES a bare one is unmeasured,
+// so it does not declare it and a bare model is its own to judge.
 func TestModelNamesProviderIsDeclaredOnlyWhereItIsMeasured(t *testing.T) {
 	t.Parallel()
 	for _, name := range BuiltinNames() {

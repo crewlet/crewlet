@@ -34,12 +34,6 @@ func TestHostToolsStateWhatTheProfileAllows(t *testing.T) {
 			}
 			return routes
 		},
-		"pi": func(t *testing.T, p Profile) [][]string {
-			if !slices.Contains(p.CompleteArgs, "--no-tools") {
-				t.Errorf("complete_args = %v, want --no-tools", p.CompleteArgs)
-			}
-			return [][]string{nil}
-		},
 		"qwen-code": func(t *testing.T, p Profile) [][]string {
 			var settings struct {
 				Tools struct{ Core []string }
@@ -215,7 +209,6 @@ func TestHostToolNamesFollowTheWebStance(t *testing.T) {
 		{"kimi-code", WebToolsAllowed, []string{"WebSearch", "select_tools"}},
 		{"kimi-code", WebToolsDenied, []string{"select_tools"}},
 		{"qwen-code", WebToolsAllowed, []string{"web_fetch", "web_search", "get_context_remaining"}},
-		{"pi", WebToolsAllowed, nil},
 	} {
 		p, err := Load(c.name, map[string]any{"web_tools": string(c.web)})
 		if err != nil {
@@ -245,7 +238,7 @@ func TestABrokenHostToolsStatementIsRefused(t *testing.T) {
 		"names no tool":   {"claude-code", left(nil, "it reaches nothing")},
 		"an empty name":   {"claude-code", left([]any{""}, "it reaches nothing")},
 		"names already":   {"claude-code", left([]any{"x", "x"}, "it reaches nothing")},
-		"has no web tool": {"pi", map[string]any{"web": []any{"fetch"}}},
+		"has no web tool": {"antigravity-cli", map[string]any{"web": []any{"fetch"}}},
 	} {
 		if _, err := Load(c.harness, map[string]any{"host_tools": c.stated}); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: err = %v, want it to say %q", c.harness, err, want)
@@ -277,7 +270,7 @@ func TestEveryWebFetchSaysWhatHoldsIt(t *testing.T) {
 		}
 	}
 	for value, want := range map[string]string{"open": "host_tools.fetch is", "proxied": "names no web tool"} {
-		_, err := Load("pi", map[string]any{"host_tools": map[string]any{"fetch": value}})
+		_, err := Load("antigravity-cli", map[string]any{"host_tools": map[string]any{"fetch": value}})
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("fetch %q of a harness with no web tool loaded: %v", value, err)
 		}

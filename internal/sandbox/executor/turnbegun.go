@@ -30,7 +30,6 @@ var (
 	_ turnOpener = AntigravityCLI{}
 	_ turnOpener = Grok{}
 	_ turnOpener = Hermes{}
-	_ turnOpener = Pi{}
 )
 
 // beforeTurn implements [turnOpener]: its turn begins at `turn.started`.
@@ -47,9 +46,6 @@ func (Grok) beforeTurn() []string { return []string{"error"} }
 // beforeTurn implements [turnOpener]: its requests are its plugin's record's to
 // show, since a request its provider refused prints no more than these.
 func (Hermes) beforeTurn() []string { return []string{"system", "result"} }
-
-// beforeTurn implements [turnOpener]: its turn begins at `agent_start`.
-func (Pi) beforeTurn() []string { return []string{"session"} }
 
 // turnBegins implements [turnNamer]: the helper prints it once Qwen Code opened or
 // loaded the session, and the prompt is next. QWEN CODE NOTIFIES OF ITS SESSION

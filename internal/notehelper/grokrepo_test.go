@@ -435,7 +435,7 @@ func prefixed(dir string, files map[string]string) map[string]string {
 	return out
 }
 
-// GROK'S FORMS KEEP THEIR SHAPE ON THE WIRE, and Codex's and Pi's theirs: a
+// GROK'S FORMS KEEP THEIR SHAPE ON THE WIRE, and Codex's theirs: a
 // list of names stays a list unless an option is set, a tree's and a skill
 // directory's options appear only when set.
 //
@@ -452,7 +452,7 @@ func TestGroksFormsKeepTheirShapeOnTheWire(t *testing.T) {
 	if again, err := json.Marshal(slots); err != nil || string(again) != wire {
 		t.Errorf("the slots read back as %s (%v), want %s", again, err, wire)
 	}
-	dirsWire := `[".codex/skills",{"dir":".pi/skills","recursive":true},` +
+	dirsWire := `[".codex/skills",{"dir":".claude/skills","recursive":true},` +
 		`{"dir":".grok/skills","recursive":true,"through":true,"every":true,"depth":6},{"dir":".grok/commands","commands":true}]`
 	var dirs []skillDirSlot
 	if err := json.Unmarshal([]byte(dirsWire), &dirs); err != nil {
@@ -502,9 +502,8 @@ func manyFiles(dir string, n int) map[string]string {
 }
 
 // A SKILL WALK COUNTS DIRECTORIES AND SKILLS, NEVER THE FILES BESIDE THEM:
-// a Grok skill holding 1,100 files (a package's node_modules) and a Pi tree
-// with a directory of 1,100 files are walked whole, their skills found, as
-// Grok and Pi list them; a tree past 4,096 directories is left out whole,
+// a Grok skill holding 1,100 files (a package's node_modules) and another tree
+// with a directory of 1,100 files are walked whole, their skills found; a tree past 4,096 directories is left out whole,
 // said, its bound named.
 //
 // Mutation: count every entry again, or drop the directory bound, and a row
@@ -514,9 +513,9 @@ func TestASkillWalkCountsDirectoriesNotFiles(t *testing.T) {
 	root := t.TempDir()
 	sk := "---\nname: s\ndescription: S.\n---\n"
 	files := map[string]string{".grok/skills/big/SKILL.md": sk, ".grok/skills/small/SKILL.md": sk,
-		".pi/skills/assets/readme.md": "x\n", ".pi/skills/kept/SKILL.md": sk}
+		".claude/skills/assets/readme.md": "x\n", ".claude/skills/kept/SKILL.md": sk}
 	maps.Copy(files, manyFiles(".grok/skills/big/node_modules/pkg", 1100))
-	maps.Copy(files, manyFiles(".pi/skills/assets", 1100))
+	maps.Copy(files, manyFiles(".claude/skills/assets", 1100))
 	writeTree(t, root, files)
 	grok := []skillDirSlot{{Dir: ".grok/skills", Recursive: true, skillWalkOptions: grokHomeWalk}}
 	dirs, over := checkoutSkillDirs(root, checkoutSpec{SkillDirs: grok})
@@ -524,18 +523,18 @@ func TestASkillWalkCountsDirectoriesNotFiles(t *testing.T) {
 		len(over) > 0 {
 		t.Errorf("Grok's walk found %q (said %q), want big and small", got, over)
 	}
-	dirs, over = checkoutSkillDirs(root, checkoutSpec{SkillDirs: piSkillDirs})
-	if got := skillNames(t, root, dirs); !slices.Equal(got, []string{"kept=.pi/skills/kept"}) || len(over) > 0 {
-		t.Errorf("Pi's walk found %q (said %q), want kept", got, over)
+	dirs, over = checkoutSkillDirs(root, checkoutSpec{SkillDirs: walkedDirs})
+	if got := skillNames(t, root, dirs); !slices.Equal(got, []string{"kept=.claude/skills/kept"}) || len(over) > 0 {
+		t.Errorf("the plain walk found %q (said %q), want kept", got, over)
 	}
 	wide := t.TempDir()
 	for i := range maxWalkDirs + 1 {
-		if err := os.MkdirAll(filepath.Join(wide, ".pi/skills/d"+strconv.Itoa(i/64), strconv.Itoa(i%64)), 0o700); err != nil {
+		if err := os.MkdirAll(filepath.Join(wide, ".claude/skills/d"+strconv.Itoa(i/64), strconv.Itoa(i%64)), 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	writeTree(t, wide, map[string]string{".pi/skills/a/SKILL.md": sk})
-	dirs, over = checkoutSkillDirs(wide, checkoutSpec{SkillDirs: piSkillDirs})
+	writeTree(t, wide, map[string]string{".claude/skills/a/SKILL.md": sk})
+	dirs, over = checkoutSkillDirs(wide, checkoutSpec{SkillDirs: walkedDirs})
 	if len(dirs) != 0 || len(over) != 1 || !strings.Contains(over[0], "passes the bound of 4096 directories read") {
 		t.Errorf("a walk past the directory bound found %d skills and said %q, want it left out whole", len(dirs), over)
 	}

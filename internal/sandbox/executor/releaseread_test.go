@@ -72,7 +72,7 @@ func TestEveryReleaseReadRunsUnderItsLaunchsSwitches(t *testing.T) {
 	for h, binary := range map[releaseTeller]string{executor.ClaudeCode{}: "claude", executor.Codex{}: "codex",
 		executor.QwenCode{}: "qwen", executor.OpenCode{}: "opencode",
 		executor.Copilot{}: "copilot", executor.Grok{}: "grok", executor.Muse{}: "muse", executor.Kimi{}: "kimi",
-		executor.Hermes{}: "hermes", executor.Pi{}: "pi"} {
+		executor.Hermes{}: "hermes"} {
 		// Each read, and whether the runner says it asked the box's release:
 		// a copy-continue check of a harness that holds no release to its copy
 		// continues it unasked, and a box that says no point is not read.

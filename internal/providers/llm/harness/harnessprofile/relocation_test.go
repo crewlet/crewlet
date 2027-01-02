@@ -268,13 +268,6 @@ func TestAMovedRelocationTakesWhatItKeepsWithIt(t *testing.T) {
 				"volatile_paths":   []any{".codex/inner/sessions"},
 			},
 		},
-		// The parent of pi's .pi/agent holds every path pi kept there, and pi
-		// reads none of them: it looks for $PI_CODING_AGENT_DIR/auth.json.
-		"pi's directory moved to its parent": {
-			agent:     "pi",
-			overrides: map[string]any{"config_env": map[string]any{"PI_CODING_AGENT_DIR": ".pi"}},
-			left:      []string{`config_env moves PI_CODING_AGENT_DIR from .pi/agent to .pi`},
-		},
 		"opencode's directory moved to the call's directory itself": {
 			agent:     "opencode",
 			overrides: map[string]any{"work_config_env": map[string]any{"OPENCODE_CONFIG_DIR": "."}},

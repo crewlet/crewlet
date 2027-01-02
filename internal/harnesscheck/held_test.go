@@ -58,7 +58,7 @@ type holding struct {
 // gated is a command that ends once gate is there, and after a minute whatever becomes of its
 // run. Began is there once it runs, the pid of its shell in it, and over once it has come to
 // its end: a claim rests on them, never on time having passed. A child says the pid, its
-// parent's: `$$` is another's where an agent leaves a command in a subshell (Pi's), and Hermes
+// parent's: `$$` is another's where an agent leaves a command in a subshell, and Hermes
 // refuses its agent a `sh -c`.
 type gated struct{ gate, began, over string }
 

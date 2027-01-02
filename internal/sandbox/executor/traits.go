@@ -54,7 +54,7 @@ func (r *Runner) NotesOffWhy() string {
 // OpenCode's. No other exports by what a run hands it: Claude Code only under
 // CLAUDE_CODE_ENABLE_TELEMETRY, Codex only under its configuration's `otel`,
 // Qwen Code and Muse Code only with their telemetry setting on, which a run
-// never turns on, Kimi Code and pi read no OTEL_ variable, and the engine
+// never turns on, Kimi Code reads no OTEL_ variable, and the engine
 // reads no span of Grok Build's or Hermes Agent's.
 type telemetryHarness interface{ exportsTelemetry() bool }
 
@@ -215,7 +215,7 @@ type homeKeeper interface {
 
 // artifactDirHolder is a harness whose runs leave directories of their own in
 // a box ([Runner.ClearArtifacts]), removed whole: apart from [artifactHolder],
-// since a harness may leave directories alone (Pi).
+// since a harness may leave files alone (Kimi Code).
 type artifactDirHolder interface {
 	artifactDirs(p Paths) []string
 }

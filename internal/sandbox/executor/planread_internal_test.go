@@ -165,7 +165,7 @@ func TestANoPlansSessionIsAnsweredWithoutItsArchive(t *testing.T) {
 		t.Error("a PlanNone session's archive was opened")
 		return io.NopCloser(bytes.NewReader(nil)), nil
 	}
-	plans, err := ReadPlans(t.Context(), ReadByPerson, PiName, piArchiveFormat, open)
+	plans, err := ReadPlans(t.Context(), ReadByPerson, OpenCodeName, openCodeArchiveFormat, open)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -111,7 +111,7 @@
 //     project_doc_max_bytes), omitted for a harness with none, a file the limit
 //     cuts spending all of it; `firingLimit`, a nested firing's bound on its
 //     checkouts' files, each framed, those that fit handed whole, the rest left
-//     out whole and named for the model (Grok and Pi set none). A list of file
+//     out whole and named for the model (Grok sets none). A list of file
 //     names relative to a checkout's root hands its first regular file (Codex:
 //     [["AGENTS.override.md","AGENTS.md"]]). A tree, {"tree": <dir>, "suffix":
 //     <s>, "form": <harness>, "scoped": {"keys": [...], "whole": [...]}}, hands
@@ -149,15 +149,11 @@
 //     (checkoutimport.go);
 //   - `skillDirs`: the checkout's skill directories, an earlier one winning a
 //     name (Codex: [".codex/skills",".agents/skills"]), each skill a
-//     directory directly in one. {"dir": <d>, "recursive": true} walks d as
-//     Pi 1.6.0 does (measured): a directory holding SKILL.md is a skill and
-//     ends the descent, dot directories and node_modules are skipped, and a
+//     directory directly in one. {"dir": <d>, "recursive": true} walks d:
+//     a directory holding SKILL.md is a skill and ends the descent, dot directories and node_modules are skipped, and a
 //     skill reached twice, by real path, is copied once, and of two of one
 //     name, the first, the other left out, said; past 8 directories deep,
-//     4,096 directories read or 1,024 skills it is left out whole, said. Pi
-//     also follows a link out of the checkout, lists a loose root `.md` skill,
-//     and honours .gitignore, .ignore and .fdignore; the walk does none of
-//     these. As Grok 1.0 walks: "through" on below a skill, "every" into
+//     4,096 directories read or 1,024 skills it is left out whole, said. As Grok 1.0 walks: "through" on below a skill, "every" into
 //     dot directories and node_modules, "depth" N no deeper (6 for Grok and
 //     OpenCode);
 //     {"dir": <d>, "commands": true} each `*.md` directly in d, dot files
@@ -212,13 +208,10 @@
 // while they fit, the rest named by path; agy-nested each in agy's
 // `<RULE[path]>`, as a system message; muse-nested as codex-nested in Muse's
 // rules-file wrap, in its 16,384-byte hook bound, main loop only (muserepo.go);
-// pi-nested as codex-nested with each file in Pi's
-// `<project_instructions path=...>`, on stdout for the run's extension to add
-// to the tool's result (Pi lists no skill it did not start with and loads
-// instructions only as it starts, measured on 1.6.0), within -room (pirepo.go);
-// copilot-nested the listing alone, added the same way; kimi-nested as
-// pi-nested, for Kimi's `<!-- From: ... -->`, steered in by the run's driver;
-// opencode-nested as pi-nested, after OpenCode's `Instructions from: <path>`. A
+// copilot-nested the listing alone, on stdout for the run's extension to add to
+// the tool's result; kimi-nested as codex-nested with each file under Kimi's
+// `<!-- From: ... -->`, on stdout for the run's driver to steer in;
+// opencode-nested the same, after OpenCode's `Instructions from: <path>`. A
 // nested hook only adds to the launch: a run whose settings switch it off
 // starts, its skip log saying so once; only losing a contract hook (notes,
 // skill loads) refuses. Grok's stays registered, as Grok 1.0 skips it itself
@@ -386,8 +379,7 @@ type flags struct {
 	config                string
 	skillLoads, loadsOnly bool
 	slot                  int
-	// pi-nested's and hermes-nested's: the characters the answer, or the
-	// tool's result, has left; hermes-peek's: the skip log's line for each
+	// hermes-nested's: the characters the tool's result has left; hermes-peek's: the skip log's line for each
 	// checkout still waiting as the run ends.
 	room int
 	left bool

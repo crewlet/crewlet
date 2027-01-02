@@ -236,67 +236,6 @@ var namedRoutes = map[string]map[string]namedRoute{
 			signs:   "AZURE_FOUNDRY_API_KEY AZURE_OPENAI_API_KEY AZURE_ANTHROPIC_KEY ANTHROPIC_FOUNDRY_API_KEY",
 		},
 	},
-	// 1.6.0's getApiKeyEnvVars and provider modules.
-	"pi": {
-		"anthropic": {
-			signs:   "ANTHROPIC_API_KEY ANTHROPIC_OAUTH_TOKEN ANTHROPIC_AUTH_TOKEN ANTHROPIC_FEDERATION_RULE_ID ANTHROPIC_IDENTITY_TOKEN_FILE",
-			maySign: "ANTHROPIC_ORGANIZATION_ID ANTHROPIC_SERVICE_ACCOUNT_ID ANTHROPIC_WORKSPACE_ID",
-		},
-		"openai":     {signs: "OPENAI_API_KEY"},
-		"google":     {signs: "GEMINI_API_KEY"},
-		"openrouter": {signs: "OPENROUTER_API_KEY"},
-		"azure":      {address: "AZURE_OPENAI_BASE_URL AZURE_OPENAI_RESOURCE_NAME", signs: "AZURE_OPENAI_API_KEY"},
-		"amazon-bedrock": {
-			endpoint: "AWS_ENDPOINT_URL AWS_ENDPOINT_URL_BEDROCK_RUNTIME",
-			place:    "AWS_REGION AWS_DEFAULT_REGION AWS_PROFILE AWS_CONFIG_FILE",
-			signs:    "AWS_BEARER_TOKEN_BEDROCK",
-			maySign:  "AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_BEDROCK_SKIP_AUTH",
-			skip:     "AWS_BEDROCK_SKIP_AUTH 1",
-		},
-		"google-vertex": {
-			endpoint: "GOOGLE_VERTEX_BASE_URL",
-			place:    "GOOGLE_CLOUD_PROJECT GCLOUD_PROJECT GOOGLE_CLOUD_LOCATION",
-			signs:    "GOOGLE_CLOUD_API_KEY",
-			maySign:  "GOOGLE_APPLICATION_CREDENTIALS",
-		},
-		"cloudflare-workers-ai":         {place: "CLOUDFLARE_ACCOUNT_ID", signs: "CLOUDFLARE_API_KEY"},
-		"cloudflare-ai-gateway":         {place: "CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_GATEWAY_ID", signs: "CLOUDFLARE_API_KEY"},
-		"kimi-coding":                   {address: "KIMI_CODE_OAUTH_HOST KIMI_OAUTH_HOST", signs: "KIMI_API_KEY"},
-		"github-copilot":                {signs: "COPILOT_GITHUB_TOKEN"},
-		"ant-ling":                      {signs: "ANT_LING_API_KEY"},
-		"qwen-token-plan":               {signs: "QWEN_TOKEN_PLAN_TEAM_API_KEY QWEN_TOKEN_PLAN_API_KEY"},
-		"qwen-token-plan-cn":            {signs: "QWEN_TOKEN_PLAN_TEAM_CN_API_KEY QWEN_TOKEN_PLAN_CN_API_KEY"},
-		"qwen-token-plan-individual":    {signs: "QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY QWEN_TOKEN_PLAN_API_KEY"},
-		"qwen-token-plan-individual-cn": {signs: "QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY QWEN_TOKEN_PLAN_CN_API_KEY"},
-		"nvidia":                        {signs: "NVIDIA_API_KEY"},
-		"deepseek":                      {signs: "DEEPSEEK_API_KEY"},
-		"groq":                          {signs: "GROQ_API_KEY"},
-		"cerebras":                      {signs: "CEREBRAS_API_KEY"},
-		"xai":                           {signs: "XAI_API_KEY"},
-		"typesafe":                      {signs: "TYPESAFE_API_KEY"},
-		"radius":                        {signs: "RADIUS_API_KEY"},
-		"vercel-ai-gateway":             {signs: "AI_GATEWAY_API_KEY"},
-		"zai":                           {signs: "ZAI_API_KEY"},
-		"zai-coding-cn":                 {signs: "ZAI_CODING_CN_API_KEY"},
-		"mistral":                       {signs: "MISTRAL_API_KEY"},
-		"minimax":                       {signs: "MINIMAX_API_KEY"},
-		"minimax-cn":                    {signs: "MINIMAX_CN_API_KEY"},
-		"moonshotai":                    {signs: "MOONSHOT_API_KEY"},
-		"moonshotai-cn":                 {signs: "MOONSHOT_API_KEY"},
-		"huggingface":                   {signs: "HF_TOKEN"},
-		"fireworks":                     {signs: "FIREWORKS_API_KEY"},
-		"together":                      {signs: "TOGETHER_API_KEY"},
-		"baseten":                       {signs: "BASETEN_API_KEY"},
-		"opencode":                      {signs: "OPENCODE_API_KEY"},
-		"opencode-go":                   {signs: "OPENCODE_API_KEY"},
-		"meta":                          {signs: "META_API_KEY"},
-		"xiaomi":                        {signs: "XIAOMI_API_KEY"},
-		"xiaomi-token-plan-cn":          {signs: "XIAOMI_TOKEN_PLAN_CN_API_KEY"},
-		"xiaomi-token-plan-ams":         {signs: "XIAOMI_TOKEN_PLAN_AMS_API_KEY"},
-		"xiaomi-token-plan-sgp":         {signs: "XIAOMI_TOKEN_PLAN_SGP_API_KEY"},
-		"llama.cpp":                     {address: "LLAMA_BASE_URL", signs: "LLAMA_API_KEY"},
-		"openai-codex":                  {}, // a kept sign-in alone
-	},
 	// 1.5.30, measured.
 	"antigravity-cli": {
 		"gemini": {address: "GOOGLE_GEMINI_BASE_URL", signs: "GEMINI_API_KEY"},
@@ -324,7 +263,7 @@ func TestEveryRouteHoldsTheNamesItsReleaseReads(t *testing.T) {
 			}
 			held[r.ID] = namedRoute{address: strings.Join(r.Address, " "), endpoint: strings.Join(r.Endpoint, " "),
 				regional: regional, place: strings.Join(r.Place, " "), signs: strings.Join(r.Signs, " "), maySign: strings.Join(r.MaySign, " "),
-				skip: strings.TrimSpace(r.Skip + " " + r.SkipValue)}
+				skip: r.Skip}
 		}
 		for id := range maps.Keys(held) {
 			if _, named := routes[id]; !named {

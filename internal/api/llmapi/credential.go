@@ -574,7 +574,6 @@ var harnessProducts = map[config.Harness]string{
 	config.HarnessOpenCode: "OpenCode", config.HarnessCopilot: "GitHub Copilot",
 	config.HarnessGrok: "Grok", config.HarnessMuseCode: "Muse Code",
 	config.HarnessKimiCode: "Kimi Code", config.HarnessHermes: "Hermes",
-	config.HarnessPi: "Pi",
 }
 
 // agentName is an entry's harness in a sentence.

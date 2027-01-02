@@ -533,12 +533,6 @@ await joinSession({ hooks: { onPreToolUse: ({ toolName }) => String(toolName).st
 		handsUnseen:    true,
 		installsItself: true,
 	},
-	executor.PiName: {
-		model: "standin/stand-in",
-		home: map[string]string{".pi/agent/models.json": `{"providers":{"standin":{"baseUrl":"{URL}",` +
-			`"api":"anthropic-messages","apiKey":"` + key + `","models":[{"id":"stand-in","name":"stand-in",` +
-			`"contextWindow":100000,"maxTokens":8000,"cost":{"input":1,"output":1,"cacheRead":0,"cacheWrite":0}}]}}}`},
-	},
 	executor.AntigravityCLIName: {
 		auth:        harness.Auth{Mode: harness.AuthAPIKey, APIKey: key},
 		env:         map[string]string{"GOOGLE_GEMINI_BASE_URL": "{URL}"},

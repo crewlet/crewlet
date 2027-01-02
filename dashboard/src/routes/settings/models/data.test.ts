@@ -49,18 +49,18 @@ describe("a model's coding", () => {
           reading: "admin",
           node: "node-1",
           nodes: [{ id: "node-1", reported: true }],
-          entries: [modelEntry({ key: "p", harness: "pi" }), modelEntry({ key: "c" })],
+          entries: [modelEntry({ key: "g", harness: "grok" }), modelEntry({ key: "c" })],
           alarms: [],
           executor_harnesses: executors,
         },
         null,
       ).map((m) => [m.key, m.executor]);
     expect(views(["claude-code", "opencode"])).toEqual([
-      ["p", false],
+      ["g", false],
       ["c", true],
     ]);
-    expect(views(["claude-code", "opencode", "pi"])).toEqual([
-      ["p", true],
+    expect(views(["claude-code", "opencode", "grok"])).toEqual([
+      ["g", true],
       ["c", true],
     ]);
   });

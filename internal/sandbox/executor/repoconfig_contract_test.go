@@ -122,7 +122,6 @@ var trustRows = map[string]trustRow{
 		return slices.Contains(run.argv, "--yolo")
 	})},
 	executor.OpenCodeName: {},
-	executor.PiName:       {},
 	executor.QwenCodeName: {},
 }
 

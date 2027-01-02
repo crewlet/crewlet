@@ -362,8 +362,8 @@ func testAHomeFileIsReadAndWrittenWhereItsLinkLeads(t *testing.T, box sandbox.Sa
 			"dotfiles/codex/config.toml"},
 		{"relative, on the way", [][2]string{{".grok", "dotfiles/grok"}}, ".grok/config.json",
 			"dotfiles/grok/config.json"},
-		{"a chain", [][2]string{{".pi/agent.json", "../.pi-old/agent.json"},
-			{".pi-old/agent.json", abs("dotfiles/pi/agent.json")}}, ".pi/agent.json", "dotfiles/pi/agent.json"},
+		{"a chain", [][2]string{{".grok/chain.json", "../.grok-old/chain.json"},
+			{".grok-old/chain.json", abs("dotfiles/grok-chain/chain.json")}}, ".grok/chain.json", "dotfiles/grok-chain/chain.json"},
 	} {
 		write(t, box, abs(c.file), []byte("seed"))
 		for _, link := range c.links {

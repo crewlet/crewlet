@@ -2347,8 +2347,8 @@ without it every cell reads `unconfigured`. A refusal carries its `fix`.
 Read from the public [models.dev](https://models.dev) catalogue, which needs no
 key: no credential leaves the engine to name models, and whether a plan reaches
 one is what the test call says. Claude Code reads provider `anthropic`, Codex
-`openai` and Grok `xai`; OpenCode and Pi name their
-`provider` and are offered `<provider>/<id>`. Every other built-in harness names
+`openai` and Grok `xai`; OpenCode names its
+`provider` and is offered `<provider>/<id>`. Every other built-in harness names
 its own models and is answered its aliases and page with `"source": "none"`.
 
 `aliases` are the names the harness gives its own models, each with the `model`
@@ -2362,7 +2362,7 @@ A copy of the catalogue is kept for a day and revalidated; a catalogue that
 cannot be read keeps the last copy and says how old it is in `reason`; with no
 copy the answer is `"source": "none"` with `models: []` and the `reason`.
 
-`400 bad_params` for an unknown `harness`, `custom`, or OpenCode or Pi without
+`400 bad_params` for an unknown `harness`, `custom`, or OpenCode without
 `provider`; `422 unknown_provider` for a provider the catalogue does not list.
 
 #### `PUT /llm/providers/{key}/credential`

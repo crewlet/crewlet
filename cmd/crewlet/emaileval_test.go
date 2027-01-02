@@ -303,8 +303,8 @@ func evalCompany(t *testing.T, checks string) string {
 	}
 	path := filepath.Join(dir, "company.yaml")
 	doc := "name: Acme\nemail:\n  checks: " + checks + "\nproviders:\n  sandbox: {fake: true}\n  llm:\n" +
-		"    big: " + entry("harness: pi, model: maker/large") + "\n    b: " + entry("harness: pi, model: maker/larger") +
-		"\n    other: " + entry("harness: pi, model: else/small") + "\n    coder: {harness: codex, model: gpt}\n" +
+		"    big: " + entry("model: sonnet") + "\n    b: " + entry("model: haiku") +
+		"\n    other: " + entry("harness: opencode, model: else/small") + "\n    coder: {harness: codex, model: gpt}\n" +
 		"  llm_fleets:\n    strong: {name: Strong, members: [big, b]}\n    none: {name: None, members: []}\n" +
 		"roles:\n  - {name: Maya, llm: big}\n"
 	if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {
@@ -354,7 +354,7 @@ func TestEmailEvalAsksTheCompanysOwnTwoModels(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "a model can't be asked") || !strings.Contains(err.Error(), "no-such-program") {
 		t.Errorf("with a model whose program isn't there the command says %v", err)
 	}
-	if !strings.Contains(out, "\nbig maker/large 1 0 0 ") || !strings.Contains(out, "\nother else/small 0 0 0 ") {
+	if !strings.Contains(out, "\nbig sonnet 1 0 0 ") || !strings.Contains(out, "\nother else/small 0 0 0 ") {
 		t.Errorf("with a model whose program isn't there the command doesn't say what was asked:\n%s", out)
 	}
 }
@@ -365,7 +365,7 @@ func TestEmailEvalAsksTheCompanysOwnTwoModels(t *testing.T) {
 // Mutation: ask it on what this machine has alone.
 func TestEmailEvalSignsAnEntryInAsItsSettingsSay(t *testing.T) {
 	entry := func(dir string) *harness.Provider {
-		p, err := harness.New(harness.Config{Key: "big", Harness: "pi", Model: "maker/large", StateDir: dir,
+		p, err := harness.New(harness.Config{Key: "big", Harness: "claude-code", Model: "sonnet", StateDir: dir,
 			Timeout: time.Second, MaxConcurrent: 1})
 		if err != nil {
 			t.Fatal(err)
@@ -373,9 +373,9 @@ func TestEmailEvalSignsAnEntryInAsItsSettingsSay(t *testing.T) {
 		return p
 	}
 	elsewhere := entry(t.TempDir())
-	login := filepath.Join(elsewhere.Workspace().CredentialsDir(), "auth.json")
+	login := filepath.Join(elsewhere.Workspace().CredentialsDir(), ".credentials.json")
 	if err := errors.Join(os.MkdirAll(filepath.Dir(login), 0o700),
-		os.WriteFile(login, []byte(`{"maker": {"type": "api_key", "key": "none"}}`), 0o600)); err != nil {
+		os.WriteFile(login, []byte(`{"claudeAiOauth": {"accessToken": "none", "refreshToken": "none", "expiresAt": 1}}`), 0o600)); err != nil {
 		t.Fatal(err)
 	}
 	stored, err := elsewhere.ExportBundle(t.Context())

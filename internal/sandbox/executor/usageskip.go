@@ -44,8 +44,6 @@ func (d *hermesEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 	return shortBy(spentOf(d), types.SpendWhySummaryUnstated)
 }
 
-func (d *piEvents) spendGap() (types.SpendGap, types.SpendGapWhy) { return d.skips.gap(spentOf(d)) }
-
 // spentOf is what d's own spend read states, none where it states none.
 func spentOf(d runSpender) runSpend {
 	spent, _ := d.runSpend()

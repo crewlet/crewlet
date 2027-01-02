@@ -274,7 +274,7 @@ Ask Crewlet can search the web and read a public page to answer a question, such
 
 **An address has to come from somewhere other than the model.** A page is read only at an address the turn saw from you (your question, the page you sent, your earlier messages in the conversation), from a search's results, from a link of a page it read, or from an address field of something it read in Crewlet. An address the model wrote itself, such as one with your data in its query, is refused before anything is sent, and the step says so. A page can still tell the model to visit somewhere, but an address planted in a page was written before its author could see any of your data.
 
-**Searching** runs your Ask Crewlet model's own harness once more, with its vendor's web search and no other tool, handed the query alone: no conversation, company data or access. Results are the search tool's own (a title and an address each, at most eight), never the model's prose, and the search's tokens are charged to the turn and recorded under the aux purpose `assistant_search`, so they count in the day the turn's budget counted them. A turn searches at most four times. A model on a harness with no measured search-only run (Claude Code has one; OpenCode and Pi do not) reads pages but does not search.
+**Searching** runs your Ask Crewlet model's own harness once more, with its vendor's web search and no other tool, handed the query alone: no conversation, company data or access. Results are the search tool's own (a title and an address each, at most eight), never the model's prose, and the search's tokens are charged to the turn and recorded under the aux purpose `assistant_search`, so they count in the day the turn's budget counted them. A turn searches at most four times. A model on a harness with no measured search-only run (Claude Code has one; OpenCode does not) reads pages but does not search.
 
 Each read or search is a step the person sees, and its text is the site's. Once an answer has read one, for the rest of that answer, whatever it reads after, every change it proposes says it was prepared after reading a web page, and it proposes changes only to records your question or open screen names (a task key such as ENG-41, the record you have open), so a page cannot steer it into changing anything else.
 
@@ -286,7 +286,7 @@ Ask Crewlet hands a request over when somebody else knows enough to do it well a
 
 ## Images
 
-Attached images go to the model with the question where the model's harness takes images: Claude Code does, through its structured input (`image_input` in [Harness profiles](../concepts/llm-backends.md)); OpenCode and Pi do not. `/viewer` answers `reads_images` for the assigned model. Where it is false the composer takes no image, and a question carrying one anyway is answered with what works instead: paste the text the image shows, or assign a model that reads images.
+Attached images go to the model with the question where the model's harness takes images: Claude Code does, through its structured input (`image_input` in [Harness profiles](../concepts/llm-backends.md)); OpenCode does not. `/viewer` answers `reads_images` for the assigned model. Where it is false the composer takes no image, and a question carrying one anyway is answered with what works instead: paste the text the image shows, or assign a model that reads images.
 
 ## Retention and erasure
 

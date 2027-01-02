@@ -81,12 +81,12 @@ assistant:
 }
 
 // A HELPER READS IMAGES WHERE ITS HARNESS TAKES THEM: Ask Crewlet assigned a
-// Claude Code entry hands a question's images to it, and one assigned a Pi
+// Claude Code entry hands a question's images to it, and one assigned an OpenCode
 // entry, whose profile declares no image input, says it cannot see them.
-// Mutation: answer true for every model and the Pi case goes red.
+// Mutation: answer true for every model and the OpenCode case goes red.
 func TestAHelperReadsImagesWhereItsHarnessTakesThem(t *testing.T) {
 	t.Parallel()
-	for harness, want := range map[string]bool{"claude-code": true, "pi": false} {
+	for harness, want := range map[string]bool{"claude-code": true, "opencode": false} {
 		dir := t.TempDir()
 		doc := fmt.Sprintf(`name: Acme
 providers:

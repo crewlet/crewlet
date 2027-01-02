@@ -160,7 +160,6 @@ var loadsRows = map[string]func(t *testing.T){
 	executor.KimiName:           kimiLoads,
 	executor.MuseName:           museLoads,
 	executor.OpenCodeName:       openCodeLoads,
-	executor.PiName:             piLoads,
 	executor.QwenCodeName:       qwenLoads,
 	executor.AntigravityCLIName: agyLoads,
 }

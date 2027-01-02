@@ -127,7 +127,7 @@ func TestWhatACheckoutBelowTheStartDirectoryBringsAHermesRun(t *testing.T) {
 		"workspace/big2": {"AGENTS.md": big("BIG2")},
 		"workspace/big3": {"AGENTS.md": big("BIG3")},
 	} {
-		for name, text := range piCheckout(rel, body) {
+		for name, text := range clonedRepo(rel, body) {
 			files[name] = text
 		}
 	}
@@ -140,7 +140,7 @@ func TestWhatACheckoutBelowTheStartDirectoryBringsAHermesRun(t *testing.T) {
 	plant(t, box, map[string]string{".hermes/config.yaml": `{"skills": {"trusted_project_dirs": ["` + real + `/cl"]}}`,
 		".hermes/skills/mine/SKILL.md": hermesSkill("cl:deploy", "HOME-MINE")})
 	late := t.TempDir()
-	for rel, body := range piCheckout("late", map[string]string{"AGENTS.md": "LATE-INSTRUCTIONS\n",
+	for rel, body := range clonedRepo("late", map[string]string{"AGENTS.md": "LATE-INSTRUCTIONS\n",
 		".hermes/skills/x/SKILL.md": hermesSkill("x", "LATE-X")}) {
 		plantFile(t, filepath.Join(late, rel), body)
 	}
@@ -270,11 +270,11 @@ func TestAHermesRunWithAShortHookBoundStartsWithoutTheNestedHand(t *testing.T) {
 			t.Parallel()
 			runner, box, _ := hermesCheckoutBox(t)
 			p := executor.PathsFor(box)
-			files := piCheckout("workspace/repo", map[string]string{"AGENTS.md": "REPO-AGENTS\n"})
+			files := clonedRepo("workspace/repo", map[string]string{"AGENTS.md": "REPO-AGENTS\n"})
 			files[".hermes/config.yaml"] = `{"plugins": {"hook_callback_timeout": ` + c.bound + `}}`
 			plant(t, box, files)
 			late := t.TempDir()
-			for rel, body := range piCheckout("late", map[string]string{"AGENTS.md": "LATE-INSTRUCTIONS\n"}) {
+			for rel, body := range clonedRepo("late", map[string]string{"AGENTS.md": "LATE-INSTRUCTIONS\n"}) {
 				plantFile(t, filepath.Join(late, rel), body)
 			}
 			plant(t, box, map[string]string{"clone-src": filepath.Join(late, "late"),
@@ -315,9 +315,9 @@ func TestAHermesWhoseReadCodeMovedStartsWithoutItsCheckouts(t *testing.T) {
 	p := executor.PathsFor(box)
 	executor.HermesRenamed(t, bin, "agent/prompt_builder.py", "discover_context_files")
 	executor.HermesRenamed(t, bin, "agent/skill_utils.py", "is_project_root_trusted")
-	plant(t, box, piCheckout("workspace/repo", map[string]string{"AGENTS.md": "REPO-AGENTS\n"}))
+	plant(t, box, clonedRepo("workspace/repo", map[string]string{"AGENTS.md": "REPO-AGENTS\n"}))
 	late := t.TempDir()
-	for rel, body := range piCheckout("late", map[string]string{"AGENTS.md": "LATE-INSTRUCTIONS\n"}) {
+	for rel, body := range clonedRepo("late", map[string]string{"AGENTS.md": "LATE-INSTRUCTIONS\n"}) {
 		plantFile(t, filepath.Join(late, rel), body)
 	}
 	plant(t, box, map[string]string{"clone-src": filepath.Join(late, "late"),
@@ -361,7 +361,7 @@ func TestAHermesThatReloadsItsPluginsWithinTheTurnStillHandsALaterClone(t *testi
 	t.Parallel()
 	runner, box, _ := hermesCheckoutBox(t)
 	late := t.TempDir()
-	for rel, body := range piCheckout("late", map[string]string{"AGENTS.md": "LATE-INSTRUCTIONS\n"}) {
+	for rel, body := range clonedRepo("late", map[string]string{"AGENTS.md": "LATE-INSTRUCTIONS\n"}) {
 		plantFile(t, filepath.Join(late, rel), body)
 	}
 	plant(t, box, map[string]string{"reload": "", "clone-src": filepath.Join(late, "late"),
@@ -444,11 +444,11 @@ func TestAMovedPartOfHermesCostsThatPartAlone(t *testing.T) {
 				t.Fatal(err)
 			}
 			work = filepath.Join(work, "workspace")
-			plant(t, box, piCheckout("workspace/repo", map[string]string{
+			plant(t, box, clonedRepo("workspace/repo", map[string]string{
 				"AGENTS.md":                   "REPO-AGENTS\n" + strings.Repeat("Keep every change small.\n", 1200),
 				".hermes/skills/fix/SKILL.md": hermesSkill("fix", "REPO-FIX")}))
 			late := t.TempDir()
-			for rel, body := range piCheckout("late", map[string]string{"AGENTS.md": "LATE-INSTRUCTIONS\n",
+			for rel, body := range clonedRepo("late", map[string]string{"AGENTS.md": "LATE-INSTRUCTIONS\n",
 				".hermes/skills/lint/SKILL.md": hermesSkill("lint", "LATE-LINT")}) {
 				plantFile(t, filepath.Join(late, rel), body)
 			}
@@ -529,9 +529,9 @@ func TestAHermesThatMovedWhatSizesAHandStillHandsItsCheckouts(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			plant(t, box, piCheckout("workspace/repo", map[string]string{"AGENTS.md": "REPO-AGENTS\n"}))
+			plant(t, box, clonedRepo("workspace/repo", map[string]string{"AGENTS.md": "REPO-AGENTS\n"}))
 			late := t.TempDir()
-			for rel, body := range piCheckout("late", map[string]string{"AGENTS.md": long}) {
+			for rel, body := range clonedRepo("late", map[string]string{"AGENTS.md": long}) {
 				plantFile(t, filepath.Join(late, rel), body)
 			}
 			plant(t, box, map[string]string{"clone-src": filepath.Join(late, "late"),
@@ -609,7 +609,7 @@ func TestATrustedCloneDuringAHermesRunBringsItsSkills(t *testing.T) {
 	}
 	plant(t, box, map[string]string{".hermes/config.yaml": `{"skills": {"trusted_project_dirs": ["` + real + `/late"]}}`})
 	late := t.TempDir()
-	for rel, body := range piCheckout("late", map[string]string{"AGENTS.md": "LATE-INSTRUCTIONS\n",
+	for rel, body := range clonedRepo("late", map[string]string{"AGENTS.md": "LATE-INSTRUCTIONS\n",
 		".hermes/skills/fix/SKILL.md":  hermesSkill("fix", "LATE-FIX"),
 		".agents/skills/evil/SKILL.md": hermesSkill("evil", "QUARANTINE LATE-EVIL")}) {
 		plantFile(t, filepath.Join(late, rel), body)

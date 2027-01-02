@@ -26,12 +26,17 @@ func TestAnAddressIsReadAsOneWhateverItIsNamed(t *testing.T) {
 		t.Errorf("the addresses of the agent's key = %v, want %s", got, gateway)
 	}
 
-	pi := mustBuiltin(t, "pi")
-	host := map[string]string{"KIMI_OAUTH_HOST": "https://auth.example.com"}
-	if !IsCredentialName("KIMI_OAUTH_HOST") {
-		t.Fatal("KIMI_OAUTH_HOST is not named like a credential, so this case holds nothing")
+	const named = "MAKER_OAUTH_HOST"
+	if !IsCredentialName(named) {
+		t.Fatalf("%s is not named like a credential, so this case holds nothing", named)
 	}
-	if got := pi.SignIns(host, host, "some-model").Own(); len(got) > 0 {
+	several, err := Load("opencode", map[string]any{"sign_in_routes": []any{
+		map[string]any{"id": "maker", "address": []any{named}, "signs": []any{"MAKER_API_KEY"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := map[string]string{named: "https://auth.example.com"}
+	if got := several.SignIns(host, host, "some-model").Own(); len(got) > 0 {
 		t.Errorf("an address is read as the agent's own sign-in: %v", got)
 	}
 }

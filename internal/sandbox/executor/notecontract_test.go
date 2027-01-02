@@ -127,14 +127,6 @@ var noteFixtures = map[string]noteFixture{
 		// Not measured on 1.5.30: a later reply is required.
 		trailing: trailingNote{held: executor.AgyTrailingNoteHeld},
 	},
-	executor.PiName: {
-		reads:    true,
-		wakeRead: executor.PiWakeRead,
-		confirms: executor.PiConfirmsATake,
-		reaches:  piReachesTheBridgesRoute,
-		// Not measured on 1.6.0: a later reply is required.
-		trailing: trailingNote{held: executor.PiTrailingNoteHeld},
-	},
 }
 
 // noteFixtureOf is h's fixture, failing the case where h supplies none.

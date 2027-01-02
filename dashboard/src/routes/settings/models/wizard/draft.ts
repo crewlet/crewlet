@@ -35,6 +35,7 @@ import {
   type Uses,
 } from "~/lib/modelUses.ts";
 import { autoModeOf } from "../autoMode.ts";
+import { namesProvider } from "../modelNames.ts";
 import { WIZARD_STEPS, type WizardStep } from "../parts.tsx";
 import type { ModelView } from "../data.ts";
 import { product } from "../words.ts";
@@ -61,7 +62,7 @@ export interface Draft {
   cloud: Cloud;
   /** The cloud fields as typed; a secret one left empty on an edit keeps what is stored. */
   cloudFields: Record<string, string>;
-  /** The provider a harness that fronts many reads its key for (`providersFor`); OpenCode's and Pi's model names it first. */
+  /** The provider a harness that fronts many reads its key for (`providersFor`); OpenCode's model names it first. */
   provider: string;
   model: string;
   /** The reasoning effort, in the harness's own levels; empty for its default. */
@@ -96,7 +97,6 @@ export const HARNESSES: readonly Harness[] = [
   "hermes",
   "kimi-code",
   "muse-code",
-  "pi",
   "qwen-code",
 ];
 
@@ -147,31 +147,14 @@ const HERMES_PROVIDERS: readonly ProviderKey[] = [
   { value: "deepseek", label: "DeepSeek", variable: "DEEPSEEK_API_KEY" },
 ];
 
-/** Pi's providers by the variables its docs name (docs/providers.md). */
-const PI_PROVIDERS: readonly ProviderKey[] = [
-  { value: "anthropic", label: "Anthropic", variable: "ANTHROPIC_API_KEY" },
-  { value: "openai", label: "OpenAI", variable: "OPENAI_API_KEY" },
-  { value: "openrouter", label: "OpenRouter", variable: "OPENROUTER_API_KEY" },
-  { value: "google", label: "Google Gemini", variable: "GEMINI_API_KEY" },
-  { value: "groq", label: "Groq", variable: "GROQ_API_KEY" },
-  { value: "xai", label: "xAI", variable: "XAI_API_KEY" },
-];
-
 const PROVIDER_KEYS: Readonly<Record<string, readonly ProviderKey[]>> = {
   opencode: OPENCODE_PROVIDERS,
   hermes: HERMES_PROVIDERS,
-  pi: PI_PROVIDERS,
 };
 
 /** The providers a harness reads a key from `env` for; empty for one with a key of its own. */
 export const providersFor = (harness: string): readonly ProviderKey[] =>
   factsOf(harness).providerKeys ? (PROVIDER_KEYS[harness] ?? []) : [];
-
-/** The harnesses whose model names its provider first, `<provider>/<model>`. */
-const PROVIDER_IN_MODEL: readonly string[] = ["opencode", "pi"];
-
-/** Whether the harness's model names its provider first. */
-export const namesProvider = (harness: string) => PROVIDER_IN_MODEL.includes(harness);
 
 /** Qwen Code's endpoint variable, which the wizard writes from the endpoint field. */
 export const QWEN_ENDPOINT = "OPENAI_BASE_URL";
@@ -421,7 +404,7 @@ export function credentialValues(d: Draft): Record<string, string> {
 }
 
 /**
- * The model's id as its harness takes it: OpenCode's and Pi's name the chosen
+ * The model's id as its harness takes it: OpenCode's names the chosen
  * provider before the provider's own id, always, since that id may itself hold
  * a slash or the provider's name (OpenRouter's `qwen/qwen3-coder`, `openrouter/auto`).
  */

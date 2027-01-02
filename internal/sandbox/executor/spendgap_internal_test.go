@@ -385,7 +385,6 @@ var spendGapRows = map[string]spendGapRow{
 	// Hermes's plugin records each auxiliary call that states usage: one that
 	// states none is neither charged nor counted, and the run is not marked.
 	HermesName: {Cases: append(slices.Clone(usageLines), types.SpendWhySummaryUnstated)},
-	PiName:     {Cases: usageLines},
 	AntigravityCLIName: {Cases: []types.SpendGapWhy{types.SpendWhyStreamMissing, types.SpendWhyUsageLineUnread,
 		types.SpendWhyEndedUnsaid, types.SpendWhySearchUncounted}},
 }
@@ -478,14 +477,6 @@ func TestASkippedUsageLineMarksItsRun(t *testing.T) {
 		{"Muse's subagent", &museEvents{marked: true},
 			long(`{"payload_type":"runtime.session","payload":{"event":{"kind":"model_completed"`, `}}}`),
 			long(`{"payload_type":"runtime.session","payload":{"event":{"kind":"tool"`, `}}}`)},
-		{"Pi", &piEvents{}, long(`{"type":"message_end","message":{"role":"assistant"`, `"stopReason":"stop"}}`),
-			long(`{"type":"message_end","message":{"role":"user"`, `}}`)},
-		{"Pi's compaction", &piEvents{}, long(`{"type":"compaction_end","result":{`, `}}`),
-			long(`{"type":"tool_execution_end","result":{`, `}}`)},
-		{"Pi's tool result", &piEvents{}, long(`{"type":"message_end","message":{"role":"toolResult"`,
-			`"}],"usage":{"input":9,"output":1},"isError":false}}`),
-			long(`{"type":"message_end","message":{"role":"toolResult"`,
-				`\"usage\":{\"input\":9}"}],"isError":false}}`)},
 		{"Antigravity CLI", &agyEvents{sawEvent: true, results: 1},
 			long(`{"event":"step_update","step_update":{"step_type":"checkpoint"`, `"state":"DONE"}}`),
 			long(`{"event":"step_update","step_update":{"step_type":"tool"`, `"state":"DONE"}}`)},

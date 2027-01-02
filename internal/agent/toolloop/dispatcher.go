@@ -86,7 +86,7 @@ const joinWait = 2 * time.Second
 // for a harness that gives up on a call at timeout: that timeout less the time
 // the answer takes to reach the harness and the harness to act on it before its
 // own clock would fire. The margin is a tenth of the timeout, at least five
-// seconds: the measured timeouts run from sixty seconds (kimi, pi) to hours, and
+// seconds: the measured timeouts run from sixty seconds (kimi) to hours, and
 // a fixed margin would be most of a short one.
 //
 // EXPORTED FOR THE BRIDGE, which answers an executor run's call before its

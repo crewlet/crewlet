@@ -27,12 +27,11 @@ func TestACarriedSessionContinuesOnlyUnderTheEntryItRanUnder(t *testing.T) {
 	// runner is launch-routed.
 	release := map[string]string{
 		ClaudeCodeName: "2.1.310", CodexName: "0.171.0", QwenCodeName: "0.28.4",
-		OpenCodeName: "2.3.2", CopilotName: "1.0.129", MuseName: "1.4.25", KimiName: "2.7.2", PiName: "1.6.0",
+		OpenCodeName: "2.3.2", CopilotName: "1.0.129", MuseName: "1.4.25", KimiName: "2.7.2",
 		GrokName: "2.0.15", HermesName: "0.23.3", AntigravityCLIName: "1.5.30",
 	}
 	measured := map[string]bool{
 		ClaudeCodeName: true, CodexName: true, QwenCodeName: true, OpenCodeName: true,
-		PiName: true,
 	}
 	const ran, other = "0123456789abcdef0123456789abcdef", "fedcba9876543210fedcba9876543210"
 	for _, h := range Registered() {
@@ -139,7 +138,7 @@ func TestEveryEndpointARunnerDeclaresIsItsEntrysRoute(t *testing.T) {
 					t.Errorf("%s declares %s with the role %q, which is none", h.Name(), v.Name, v.Role)
 				case v.Role == roleEndpoint && !slices.Contains(route, v.Name) &&
 					(!harnessprofile.IsCredentialName(v.Name) || !profile.IsAddress(v.Name)):
-					// ONE NAMED LIKE A CREDENTIAL (pi's KIMI_OAUTH_HOST) is in its
+					// ONE NAMED LIKE A CREDENTIAL (a host named `…_OAUTH_HOST`) is in its
 					// sign_in_routes alone: identity_env takes none.
 					t.Errorf("%s declares %s an endpoint, and its profile's route (identity_env, the "+
 						"sign_in_env switches) leaves it out: add it to identity_env", h.Name(), v.Name)

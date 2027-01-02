@@ -51,7 +51,6 @@ var stays = map[string]map[string]string{
 		"internal/sandbox/executor/claudestart.go":                     "aws",
 		"internal/sandbox/executor/hermes.go":                          "aws googlecloud",
 		"internal/sandbox/executor/opencode.go":                        "aws cloudflare gitlab googlecloud",
-		"internal/sandbox/executor/pi.go":                              "aws cloudflare googlecloud",
 	},
 	"the object store's s3 backend, through AWS's own library": {
 		"internal/objstore/s3obj/probe.go":     "aws",

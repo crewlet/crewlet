@@ -160,7 +160,7 @@ func TestTheSessionPlansPanelReadsWhatTheAnswerSends(t *testing.T) {
 		}
 		bounds = append(bounds, asMap(t, answer["bounds"]))
 	}
-	for _, harness := range []string{executor.KimiName, executor.PiName} {
+	for _, harness := range []string{executor.KimiName, executor.OpenCodeName} {
 		p, _ := executor.PlanStoreOf(harness)
 		plans = append(plans, asMap(t, p))
 	}

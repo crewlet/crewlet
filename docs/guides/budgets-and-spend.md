@@ -218,7 +218,6 @@ Where Crewlet reads that a request was lost: by a field, or where the harness gi
 | Kimi Code | its server's events, each subagent's included (a retry's `status_code`) | 2.7.2 |
 | Muse Code | its session's `session.jsonl` and each subagent's (`error_kind`, `http_status`) | 1.4.25 |
 | OpenCode | its server's events, through the run's count plugin (a retry's `status`) | 2.3.2 |
-| Pi | its stream: a failed message sent again (`stopReason`) whose error names no refusal and no connection never made, so one in words this build doesn't know counts as lost; on every release | 1.6.0, 1.12.0 |
 | Qwen Code | its records of requests (`api_error`, its `status_code`); **words** of its debug log, a memory recall's, which the run switches on for this on this release alone (`QWEN_DEBUG_LOG_FILE`) | 0.28.4 |
 
 - **A connection never made reads as one that broke** in Claude Code, Grok Build and Hermes Agent, and in Muse Code's own retries, so there it marks the run as well.
@@ -244,7 +243,6 @@ A run stopped while a model request is out, its own or a subagent's, is charged 
 | Kimi Code | each agent's `wire.jsonl`: a step or a compaction begun with no usage |
 | Muse Code | its session's `session.jsonl` and each subagent's: a trace or an attempt with no `model_completed` |
 | OpenCode | its server's message list: a stopped session's newest request states no tokens; and the run's own plugin, which notes each request as it is sent, those of a session beside the run, of a summary of the conversation and of one stopped before its answer began among them |
-| Pi | its stream: a turn or a compaction begun with no message after it |
 | Qwen Code | its stream, and its records of requests for a background subagent's, which the stream leaves out: a request's lifecycle never ended, or ended `cancelled`; its memory's extraction, dream and skill review are waited for past the turn, up to 450 seconds, or twice the box's `memory.agentTimeoutMinutes` and 30 seconds where it is set (0: an hour; no setting takes it past that), and one still working then is marked so. From 0.32.0 the extraction is a plain request its stream leaves out: it is waited for up to two minutes, or that setting once, and charged from the usage file Qwen Code writes as it exits; one not known to have ended by then is marked so |
 
 ### Side requests given up

@@ -144,18 +144,6 @@ func notesBenchHarnesses() []notesBenchHarness {
 				return `{"type":"hook.end","timestamp":"2026-01-01T00:00:00.100Z","data":` +
 					`{"hookInvocationId":"h1","hookType":"postToolUse","output":` + q + `}}`
 			}},
-		{name: PiName, held: heldAlone(piNotesHeld),
-			before: `{"type":"custom_message","id":"n1","parentId":"","customType":"` + piNoteType +
-				`","content":"a note","details":{"inbox":"` + notesBenchInbox + `"}}`,
-			after: `{"type":"message","id":"a1","parentId":"n1","message":{"role":"assistant","content":[],` +
-				`"stopReason":"stop"}}`,
-			skipped: func(q string) string {
-				return `{"type":"message","id":"m1","parentId":"n1","note":` + q + `}`
-			},
-			raw: func(q string) string {
-				return `{"type":"message","id":"m1","parentId":"n1","message":{"role":"toolResult",` +
-					`"toolCallId":"c1","content":[{"type":"text","text":` + q + `}]}}`
-			}},
 		{name: GrokName, pastLast: true,
 			held: func(ctx context.Context, r io.Reader, _ []ServedTake) ([]string, error) {
 				held, err := grokHeld(ctx, r, "ab12cd", nil)

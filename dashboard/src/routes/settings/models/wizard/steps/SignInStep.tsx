@@ -14,6 +14,7 @@ import type { ReactNode } from "react";
 import { listed } from "~/lib/format.ts";
 import { HostLogin } from "../../HostLogin.tsx";
 import type { ModelView } from "../../data.ts";
+import { namesProvider } from "../../modelNames.ts";
 import { product } from "../../words.ts";
 import {
   CLOUD_FIELDS,
@@ -158,8 +159,8 @@ export function SignInStep({
   const methods = methodsFor(draft);
   const word = credentialWord(draft);
   const providers = providersFor(draft.harness);
-  // OPENCODE'S AND PI'S MODEL NAMES ITS PROVIDER, so a login's model needs one too.
-  const namesItsProvider = draft.harness === "opencode" || draft.harness === "pi";
+  // OPENCODE'S MODEL NAMES ITS PROVIDER, so a login's model needs one too.
+  const namesItsProvider = namesProvider(draft.harness);
   const facts = factsOf(draft.harness);
   // A REVOKED KEY IS NOT ONE TO KEEP (design QA Minor 4): the option to go
   // back to it is offered only while the stored one still signs in.

@@ -266,7 +266,7 @@ func (r *hermesReading) content(k jsonscan.Kind, shaped bool) (bool, error) {
 func (r *hermesReading) parts(jsonscan.Kind) (bool, error) {
 	took := true
 	err := r.elements(func(k jsonscan.Kind) (bool, error) {
-		ok, err := r.joinPart(&r.words, k, nil)
+		ok, err := r.joinPart(&r.words, k)
 		took = took && ok
 		return true, err
 	})

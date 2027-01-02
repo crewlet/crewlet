@@ -203,15 +203,13 @@ func TestAnAddressWithAValueNeedsTheHelper(t *testing.T) {
 
 // A SERVER WHOSE ANSWER ITS HARNESS'S OWN CLIENT WOULD DROP IS REACHED THROUGH
 // THE HELPER: one of the box's own at an address that may stay silent past
-// [silentAnswer], under Grok Build, Kimi Code and Pi, in the run's session and the
+// [silentAnswer], under Grok Build and Kimi Code, in the run's session and the
 // fresh one, held to its own limit. Any other stays as its harness has it: at its
-// address where it has no value, or, with one, by a file of the run's or in Pi's own.
+// address where it has no value, or, with one, by a file of the run's.
 //
 // Mutations, each red: reach the one at five minutes by the helper too; the
-// bridge's; start Pi's command by a script; leave the long one an address for any
-// of the three; reach it by the helper for Codex or Muse Code; write Pi's fresh
-// session the address; hand Pi's every address with a header to the helper; drop
-// the limit of the one reached so.
+// bridge's; leave the long one an address for either of the two; reach it by the
+// helper for Codex or Muse Code; drop the limit of the one reached so.
 func TestAServerThatMayStaySilentIsReachedThroughTheHelper(t *testing.T) {
 	t.Parallel()
 	own := func(host string, limit time.Duration, headers map[string]string) sandbox.MCPServer {
@@ -234,7 +232,6 @@ func TestAServerThatMayStaySilentIsReachedThroughTheHelper(t *testing.T) {
 		"muse":  {Muse{}, []string{"command", "longsigned", "signed"}, `"tool_timeout_sec":670`},
 		"grok":  {Grok{}, []string{"command", "long", "longsigned", "signed"}, "tool_timeout_sec = 660"},
 		"kimi":  {Kimi{}, []string{"command", "long", "longsigned", "signed"}, `"toolTimeoutMs":660000`},
-		"pi":    {Pi{}, []string{"long", "longsigned"}, `"timeout":660`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

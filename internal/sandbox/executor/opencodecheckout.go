@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -104,15 +105,16 @@ func (OpenCode) checkoutHome(paths Paths) checkoutHome {
 }
 
 // openCodeNestedTimeout bounds one opencode-nested firing, which the tool's
-// result waits on and OpenCode bounds no further: Pi's bound
-// ([piNestedTimeout]), for the same firing of the same helper.
-const openCodeNestedTimeout = piNestedTimeout
+// result waits on and OpenCode bounds no further: Codex's bound
+// ([codexNestedTimeout]), some 80 times the slowest firing measured, 0.12 s at
+// the note helper's full copy bound on the build VM.
+const openCodeNestedTimeout = codexNestedTimeout * time.Second
 
 // openCodeNestedMaxOutput is the most an opencode-nested firing may print:
 // its files and listings stay within some 256 KiB ([openCodeFiringLimit]),
-// so this is only the backstop Pi's runner sets ([piNestedMaxOutput]), past
-// which the firing's answer is dropped and said.
-const openCodeNestedMaxOutput = piNestedMaxOutput
+// so this is only a backstop, 256 times that, past which the firing's answer
+// is dropped and said.
+const openCodeNestedMaxOutput = 64 << 20
 
 // openCodeNestedHand is the checkouts plugin's options: the note helper, its
 // nested config (written by checkout-launch), and the bounds above.

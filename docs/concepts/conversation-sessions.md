@@ -360,7 +360,7 @@ A harness can refuse to resume a session before it makes any request of its
 model: an id it does not hold, a file it cannot read, or, for Hermes Agent
 0.23.3's client, a resume answer past 8 MiB
 ([Hermes Agent](code-sandbox.md#hermes-agent)). Claude Code, Codex, Qwen Code,
-Copilot, Grok Build, Muse Code, Antigravity CLI, Hermes Agent and Pi each say so
+Copilot, Grok Build, Muse Code, Antigravity CLI and Hermes Agent each say so
 in words of their own. Every later launch of that session is refused the same
 way, so:
 
@@ -402,7 +402,6 @@ carried on once in a fresh session told its history.
 | Qwen Code | the messages and tool calls it replays as it loads the session |
 | OpenCode | the session's newest message, of the run's own server |
 | Copilot | the session's events, by the run's extension, for a message or a compaction. Not asked where the home or a policy switches extensions off |
-| Pi | the session it opened and its messages, by the run's extension: another session than the one asked for is one it does not hold |
 
 A question that fails, unanswered, refused or answered in a form not known, decides
 nothing: the run goes on.
@@ -424,7 +423,7 @@ the same for every session; a Codex rollout damaged in the box that ran it, sinc
 Codex answers there from its own database; a last answer that was never written down; a damaged line
 in the middle of a Claude Code, Codex or Kimi Code session; and entries of a kind
 the harness does not know beside ones it does, unless the harness says so
-(Qwen Code) or the run counts them ([Pi](code-sandbox.md#pi)).
+(Qwen Code).
 
 ## A session no run starts in
 

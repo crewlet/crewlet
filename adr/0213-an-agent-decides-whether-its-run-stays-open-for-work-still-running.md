@@ -107,7 +107,7 @@ and had no warning: its sub-agents get one check interval.
 
 The choice arrives over the run's bridge at whichever node holds the seat, and
 a run outlives that node: state kept in the box would be read by nothing but
-the box, and one answer per harness would be eleven copies of one rule. On the
+the box, and one answer per harness would be as many copies of one rule. On the
 run's record, any node answers the same, and the dashboard shows what a run is
 held for from the same fields.
 

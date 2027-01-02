@@ -85,7 +85,6 @@ func summaryHeldBoxes() []summaryHeldBox {
 			return kimiSummaryBox(t, "compacted.wire.jsonl", edit)
 		}, in("context.apply_compaction", under("summary")))},
 		{"hermes agent", false, lines(hermesSummaryBox, in(`"_compressed_summary": 1`, under("r", "content")))},
-		{"pi", false, lines(piSummaryBox, in(`"type":"compaction"`, under("summary")))},
 	}
 }
 

@@ -1573,7 +1573,6 @@ func TestEveryHarnessThisBuildDrivesCarriesItsSession(t *testing.T) {
 		executor.KimiName:           executor.KimiArchiveFormat,
 		executor.MuseName:           executor.MuseArchiveFormat,
 		executor.HermesName:         executor.HermesArchiveFormat,
-		executor.PiName:             executor.PiArchiveFormat,
 		executor.AntigravityCLIName: executor.AgyArchiveFormat,
 	}
 	for _, name := range executor.Names() {

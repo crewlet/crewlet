@@ -86,9 +86,9 @@ func TestTheSearchRunHasNoToolButTheVendorsSearch(t *testing.T) {
 	case !slices.Contains(args, "--strict-mcp-config"):
 		t.Errorf("the search run may load an MCP server: %q", args)
 	}
-	if _, err := harnessprofile.Load("pi", map[string]any{
+	if _, err := harnessprofile.Load("opencode", map[string]any{
 		"web_tools": string(harnessprofile.WebToolsSearch)}); err == nil {
-		t.Error("pi, with no measured search-only run, took the search stance")
+		t.Error("opencode, with no measured search-only run, took the search stance")
 	}
 	search := p.WebSearch
 	_, err = harnessprofile.Load("claude-code", map[string]any{"web_search": map[string]any{

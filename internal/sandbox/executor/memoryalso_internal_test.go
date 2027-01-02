@@ -851,7 +851,7 @@ func TestEveryRunnerDeclaresWhatItLoadsOfAHome(t *testing.T) {
 		}
 	}
 	for _, rel := range []string{".claude", ".codex/x", ".gemini", "a/b/.agents", "a/b/_agent", ".copilot/n",
-		".grok", ".qwen", ".config/opencode", ".kimi-code", ".hermes", ".pi"} {
+		".grok", ".qwen", ".config/opencode", ".kimi-code", ".hermes"} {
 		if !all.holds(rel) {
 			t.Errorf("no runner declares %s", rel)
 		}

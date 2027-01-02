@@ -129,7 +129,7 @@ func TestASeatsCodexSettingsAreTakenOnceTheFileIsTheHomesAgain(t *testing.T) {
 func TestACodexRunWritesNothingBesideTheSeatsInstructions(t *testing.T) {
 	t.Parallel()
 	runner, box, record := codexBox(t, "0.180.0")
-	plant(t, box, piCheckout("workspace/repo", map[string]string{"AGENTS.md": "REPO-INSTRUCTIONS\n"}))
+	plant(t, box, clonedRepo("workspace/repo", map[string]string{"AGENTS.md": "REPO-INSTRUCTIONS\n"}))
 	req := sandbox.RunRequest{Brief: "go", System: "STANDING", MCPServers: loadsBridge, MemorySetup: sandbox.MemorySetup{Made: true},
 		Memory: &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{{Path: "workspace/AGENTS.md", Content: "SEAT'S\n"}}}}
 	if _, res := runToEnd(t, runner, box, req); !res.Success {

@@ -40,7 +40,6 @@ const HARNESS_WORDS: Readonly<Record<string, { description: string; methods: str
   },
   "kimi-code": { description: "Moonshot AI's harness.", methods: "Login" },
   "muse-code": { description: "Meta's harness.", methods: "API key or login" },
-  pi: { description: "An open harness for many providers.", methods: "A provider's key or login" },
   "antigravity-cli": {
     description: "Google's Antigravity harness.",
     methods: "API key or Application Default Credentials",

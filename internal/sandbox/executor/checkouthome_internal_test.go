@@ -43,8 +43,8 @@ func TestACheckoutSpecReachesTheHelperInTheShapeItReads(t *testing.T) {
 			`{"tree":".claude/rules","suffix":".md","form":"claude","scoped":{"keys":["paths"],"whole":["**"]}}]`,
 			`[".claude/skills"]`, nil},
 		{"a recursive directory", checkoutSpec{Instructions: []checkoutSlot{{Names: []string{"AGENTS.md"}}},
-			SkillDirs: []checkoutSkillDir{{Dir: ".pi/skills", Recursive: true}, {Dir: ".agents/skills"}}},
-			`[["AGENTS.md"]]`, `[{"dir":".pi/skills","recursive":true},".agents/skills"]`, nil},
+			SkillDirs: []checkoutSkillDir{{Dir: ".codex/skills", Recursive: true}, {Dir: ".agents/skills"}}},
+			`[["AGENTS.md"]]`, `[{"dir":".codex/skills","recursive":true},".agents/skills"]`, nil},
 		{"kimi", kimiCheckouts(Paths{Home: "/home/u"}), `[[".kimi-code/AGENTS.md"],{"names":["AGENTS.md","agents.md"],"skipBlank":true}]`,
 			`[{"dir":".kimi-code/skills","recursive":true},{"dir":".agents/skills","recursive":true}]`, &kimiFiringLimit},
 	}
@@ -239,14 +239,14 @@ func waitingOnLock(t *testing.T, state string) bool {
 	return false
 }
 
-// CODEX'S AND PI'S CHECKOUT FORMS CARRY NO GATE, HERMES'S DOES: their launch
-// configs carry no gate or budget and their gates run checkout-launch on no
-// input; Hermes's carries both, and peeks and asks Hermes before
+// CODEX'S AND OPENCODE'S CHECKOUT FORMS CARRY NO GATE, HERMES'S DOES: their
+// launch configs carry no gate or budget and their gates run checkout-launch on
+// no input; Hermes's carries both, and peeks and asks Hermes before
 // checkout-launch.
 //
 // Mutation: write `gated` or `budget` for every harness, or run the gate's
 // command for one without it, and a case goes red.
-func TestCodexAndPiCheckoutFormsCarryNoGateBesideHermess(t *testing.T) {
+func TestCodexsAndOpenCodesCheckoutFormsCarryNoGateBesideHermess(t *testing.T) {
 	t.Parallel()
 	paths := Paths{Home: "/home/u"}
 	keys := func(h checkoutHome, spec checkoutSpec) []string {
@@ -261,19 +261,15 @@ func TestCodexAndPiCheckoutFormsCarryNoGateBesideHermess(t *testing.T) {
 	for name, c := range map[string]struct {
 		home  checkoutHome
 		spec  checkoutSpec
+		more  []string // the keys beside plain
 		gated bool
 	}{
-		"codex":  {Codex{}.checkoutHome(paths), codexCheckouts(codexProjectDocMaxBytes), false},
-		"pi":     {Pi{}.checkoutHome(paths), piCheckouts(), false},
-		"hermes": {hermesLaunchHome(paths, "m"), hermesCheckouts(paths), true},
+		"codex": {Codex{}.checkoutHome(paths), codexCheckouts(codexProjectDocMaxBytes), []string{"share"}, false},
+		// Its copies are in a directory of the run's own, so it shares none.
+		"opencode": {OpenCode{}.checkoutHome(paths), openCodeCheckouts(paths, nil), []string{"homeSkills", "listedAs"}, false},
+		"hermes":   {hermesLaunchHome(paths, "m"), hermesCheckouts(paths), []string{"budget", "gated", "share"}, true},
 	} {
-		want := plain
-		if c.gated {
-			want = slices.Sorted(slices.Values(append(slices.Clone(plain), "budget", "gated")))
-		}
-		if name != "pi" { // whose copies are in a directory of the run's own
-			want = slices.Sorted(slices.Values(append(slices.Clone(want), "share")))
-		}
+		want := slices.Sorted(slices.Values(slices.Concat(plain, c.more)))
 		if got := keys(c.home, c.spec); !slices.Equal(got, want) {
 			t.Errorf("%s: the launch config's keys are %q, want %q", name, got, want)
 		}
@@ -319,7 +315,7 @@ func TestEveryRunnerHandsItsCheckouts(t *testing.T) {
 	for _, problem := range unhandedCheckouts(Registered()) {
 		t.Error(problem)
 	}
-	added := []Harness{Pi{}, checkoutlessRunner{Harness: Pi{}}}
+	added := []Harness{Codex{}, checkoutlessRunner{Harness: Codex{}}}
 	if got := unhandedCheckouts(added); !slices.Equal(got, []string{"checkoutless hands no checkout"}) {
 		t.Errorf("a runner added without a checkout home is reported as %q", got)
 	}
@@ -373,7 +369,7 @@ func TestEveryRunnersSectionSaysWhatACheckoutDoesNotBring(t *testing.T) {
 	for _, problem := range unlabelledSections(string(raw), Names()) {
 		t.Error(problem)
 	}
-	if got := unlabelledSections(string(raw), []string{"pi", "checkoutless"}); !slices.Equal(got,
+	if got := unlabelledSections(string(raw), []string{"codex", "checkoutless"}); !slices.Equal(got,
 		[]string{"checkoutless names no section"}) {
 		t.Errorf("a runner added with no section is reported as %q", got)
 	}

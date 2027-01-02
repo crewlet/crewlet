@@ -68,79 +68,6 @@ func TestNoShippedProfileDeniesTheWeb(t *testing.T) {
 	}
 }
 
-// A BLANKET TOOL DENIAL IS ONLY HONEST WHERE THE VENDOR SHIPS NO WEB TOOL.
-//
-// `pi` is the one profile that switches every tool off rather than allowing
-// two, and it is correct there for a reason no other vendor has: this harness's
-// built-in set is read, bash, powershell, edit, write, grep, find and ls —
-// there is no web tool in it to keep. Adopting the same flag on a harness that
-// HAS one would cut the web silently, which is the rule this file exists for,
-// so the carve-out is named rather than left to whoever reads the argv next.
-func TestOnlyTheProfileWithNoWebToolDeniesEveryTool(t *testing.T) {
-	t.Parallel()
-	for _, name := range harnessprofile.BuiltinNames() {
-		p, _ := harnessprofile.Builtin(name)
-		for _, arg := range p.CompleteArgs {
-			if arg != "--no-tools" && arg != "-nt" {
-				continue
-			}
-			if name != "pi" {
-				t.Errorf("%s denies every tool with %q — web is the one local tool "+
-					"this backend never denies, and only a harness that ships none "+
-					"may switch the lot off", name, arg)
-			}
-		}
-	}
-}
-
-// THE PI PROFILE SHUTS EVERY DISCOVERY PATH ITS HARNESS HAS.
-//
-// This vendor is unusually generous about it — one `--no-*` flag per path —
-// and that is exactly why a missing one is easy not to notice: each hole is a
-// separate silent admission of something from a host the engine does not
-// control, and an extension is EXECUTABLE.
-func TestThePiProfileAdmitsNothingFromTheHost(t *testing.T) {
-	t.Parallel()
-	p, ok := harnessprofile.Builtin("pi")
-	if !ok {
-		t.Fatal("no built-in pi profile")
-	}
-	for flag, why := range map[string]string{
-		"-p":                    "print mode: answer and exit rather than opening the TUI",
-		"--no-tools":            "the tool denial itself",
-		"--no-context-files":    "the AGENTS.md / CLAUDE.md walk up to /, which the engine's .git file does not end",
-		"--no-extensions":       "extension discovery: an extension executes, and so would an mcp.json server",
-		"--no-skills":           "skill discovery",
-		"--no-prompt-templates": "prompt-template discovery",
-		"--no-themes":           "theme discovery",
-		"--no-approve":          "project trust, which otherwise falls back to defaultProjectTrust in the seat's settings",
-		"--no-session":          "the session store: nothing of one turn reaches the next",
-	} {
-		if !slices.Contains(p.CompleteArgs, flag) {
-			t.Errorf("complete_args = %v, want %s (%s)", p.CompleteArgs, flag, why)
-		}
-	}
-	// --system-prompt REPLACES and --append-system-prompt keeps pi's own
-	// prompt in front of the seat's: each channel takes its own flag.
-	for field, tc := range map[string]struct {
-		args []string
-		flag string
-	}{
-		"system_prompt":        {p.SystemPrompt.Args, "--system-prompt"},
-		"append_system_prompt": {p.AppendSystemPrompt.Args, "--append-system-prompt"},
-	} {
-		if len(tc.args) == 0 || tc.args[0] != tc.flag {
-			t.Errorf("%s.args = %v, want %s", field, tc.args, tc.flag)
-		}
-	}
-	// THE TRANSCRIPT ON STDIN, never on argv, where every account on the
-	// machine reads it through /proc/<pid>/cmdline and ARG_MAX bounds it.
-	if p.EffectivePromptMode() != harnessprofile.PromptStdin || len(p.PromptArgs) > 0 {
-		t.Errorf("prompt_mode = %q, prompt_args = %v, want the transcript on stdin "+
-			"and nothing on argv to introduce it", p.EffectivePromptMode(), p.PromptArgs)
-	}
-}
-
 // allowsAfterFlag reports whether every want follows flag before the next
 // flag begins.
 // valuesAfterEvery is every value after every occurrence of flag, up to the
@@ -203,7 +130,7 @@ func TestEveryShippedProfileDeclaresItsLocalToolsStance(t *testing.T) {
 	}
 	for _, name := range []string{
 		"claude-code", "codex", "qwen-code", "opencode",
-		"copilot", "grok", "muse-code", "kimi-code", "hermes", "pi",
+		"copilot", "grok", "muse-code", "kimi-code", "hermes",
 	} {
 		p, _ := harnessprofile.Builtin(name)
 		if p.LocalTools != harnessprofile.LocalToolsDenied {
@@ -216,12 +143,12 @@ func TestEveryShippedProfileDeclaresItsLocalToolsStance(t *testing.T) {
 // the Dashboard Assistant may run on leaves its model no shell, file tool or
 // tool server in exactly what the assistant's run is given (web denied, as written
 // and streamed): checked off that, never taken from the profile's claim. The
-// set is pinned: Claude Code's empty allow list, pi's --no-tools and OpenCode's
-// deny-all policy were measured; Codex keeps apply_patch, which has no switch, so it
+// set is pinned: Claude Code's empty allow list and OpenCode's deny-all policy
+// were measured; Codex keeps apply_patch, which has no switch, so it
 // is refused. A seat's argv is untouched by any of it.
 func TestTheAssistantArgvLeavesTheHarnessWithNoToolOfItsOwn(t *testing.T) {
 	t.Parallel()
-	if got, want := harnessprofile.HelperEligible(), []string{"claude-code", "opencode", "pi"}; !slices.Equal(got, want) {
+	if got, want := harnessprofile.HelperEligible(), []string{"claude-code", "opencode"}; !slices.Equal(got, want) {
 		t.Errorf("assistant-eligible profiles = %v, want %v", got, want)
 	}
 	for _, name := range harnessprofile.HelperEligible() {
@@ -642,13 +569,13 @@ func TestTheDoctorExpectsNoFetchFromAHarnessWithNoWebTool(t *testing.T) {
 // the seats' profile unless it has no web tool to turn off.
 //
 // The set itself is pinned: the S2 measurement (Claude Code and Codex refused,
-// OpenCode derived from its policy format, pi shipping no web tool), Copilot's
+// OpenCode derived from its policy format), Copilot's
 // (web_fetch absent on 1.0.129), Kimi Code's agent file (refused on 2.7.2) and
 // Antigravity CLI's agent definition, which never declares search_web; a
 // profile joining it is a decision that lands here with its measurement.
 func TestEveryAssistantProfileTurnsTheWebOff(t *testing.T) {
 	t.Parallel()
-	want := []string{"antigravity-cli", "claude-code", "codex", "copilot", "kimi-code", "opencode", "pi"}
+	want := []string{"antigravity-cli", "claude-code", "codex", "copilot", "kimi-code", "opencode"}
 	if got := harnessprofile.WebDeniable(); !slices.Equal(got, want) {
 		t.Errorf("profiles with a web denial = %v, want %v", got, want)
 	}

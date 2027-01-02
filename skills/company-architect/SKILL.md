@@ -121,7 +121,7 @@ config — rungs 2 and 3 especially:
   sees a string; `crewlet validate` refuses an `opencode` model with no
   `<provider>/` and a credential the entry's harness would never read (an
   `auth.api_key` outside `auth.mode: api-key`, an `auth.token` on any harness but
-  `claude-code`, an `api-key` entry on `opencode`, `hermes` or `pi`, whose keys
+  `claude-code`, an `api-key` entry on `opencode` or `hermes`, whose keys
   go in `env`). Nothing validates the host: whether the harness is installed and
   signed in is `crewlet llm doctor`'s to say.
 - **Cron expressions are valid.** The schema takes a cron as plain text,
@@ -199,7 +199,7 @@ live-editable, so the first version does not need to be the last.
    - **Any other harness** serves only a seat's reviewer and side
      passes, through `llm_review` or `llm_intake`: every agent seat's executor is its harness's
      own run, which only `claude-code`, `codex`, `qwen-code`, `opencode`,
-     `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes`, `pi` and `antigravity-cli` can be, so the seat's `llm` names one of those beside it.
+     `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` and `antigravity-cli` can be, so the seat's `llm` names one of those beside it.
 
    **Write `providers.sandbox` with the model**, because every agent seat's
    executor runs in a box from it and a company with an agent seat and a
@@ -267,7 +267,7 @@ once they have signed in on it, below). The integrations that come later are
 about where their PEOPLE are, not about what the company can do.
 
 **First pass** — no `integrations`, no `mcp_servers`, one LLM provider
-(Claude Code, Codex, Qwen Code, OpenCode, Copilot, Grok Build, Muse Code, Kimi Code, Hermes Agent, Pi or Antigravity CLI) and the `providers.sandbox` step 5 writes with
+(Claude Code, Codex, Qwen Code, OpenCode, Copilot, Grok Build, Muse Code, Kimi Code, Hermes Agent or Antigravity CLI) and the `providers.sandbox` step 5 writes with
 it, the org chart with a `project` and `space` per unit and a `channel`
 per team that should have a room, and one schedule on the top seat so a
 turn actually fires:
@@ -472,7 +472,7 @@ sign in a `kind: human` seat the same way, where they sit in the chart. See
 [Humans in the org chart](https://docs.crewlet.com/engine/latest/concepts/humans-in-the-org/).
 
 **Every agent seat writes code in its own run.** Its executor is its coding
-harness's own run (`claude-code`, `codex`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes`, `pi` or `antigravity-cli`) with a shell and git, in a box
+harness's own run (`claude-code`, `codex`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` or `antigravity-cli`) with a shell and git, in a box
 from `providers.sandbox`, which the company must configure once it has an
 agent seat and a model; reading and reviewing code on a code host is MCP.
 `role.sandbox` adds what one seat's box reads: `setup` steps, `env` (its
