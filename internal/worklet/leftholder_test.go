@@ -27,7 +27,8 @@ const (
 // wake nobody or the wrong seat; set it for everybody, and older nodes wait at every
 // such record; work it out without [worklet.Snapshot.ByOwner], and a lead is woken for
 // work its collaborator keeps; let the notice cost the lead its place in the fallback's
-// chain, and a lead whose reporter has left is not woken.
+// chain, and a lead whose reporter has left is not woken; write the lead's notice as the
+// fallback's, and it is a copy of what nobody else was told.
 func TestWhoeverHeldATaskLeftWithNobodyIsWokenForWhatElseTheyAre(t *testing.T) {
 	t.Parallel()
 	r := newRoundTrip(t)
@@ -111,6 +112,9 @@ func TestWhoeverHeldATaskLeftWithNobodyIsWokenForWhatElseTheyAre(t *testing.T) {
 		}
 		if got := r.toldWithoutWaking(rec, before.Assignee); got != tc.told {
 			t.Errorf("%s: %s told without a turn is %v, want %v", tc.name, before.Assignee, got, tc.told)
+		}
+		if r.toldAsAFallback(rec, before.Assignee) {
+			t.Errorf("%s: %s's notice is a fallback's copy, want it their own", tc.name, before.Assignee)
 		}
 		if tc.says != "" {
 			prompt := r.wakePrompt(rec, staff, before.Assignee)

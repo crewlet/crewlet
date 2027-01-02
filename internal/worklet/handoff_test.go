@@ -587,12 +587,14 @@ func toldItWasTaken(r notify.Routed) bool {
 // as its reporter it verifies the outcome, and a collaborator or its parent's holder is
 // woken as one that never held it is. Its notice is one, whatever it is for, and says
 // which it is; a holder that is nothing else to the task gets no turn, nor does one whose
-// watch is all it has besides. A task taken from the seat and left with nobody is read in
-// the inbox alone, whoever filed it.
+// watch is all it has besides. Where the task went to another seat or to nobody, the turn
+// owes an answer exactly where that role's own wake does: a reporter's does, and a
+// collaborator's doesn't.
 //
 // Mutations: mark every end as asking for nothing, and nobody checks what the seat filed;
 // publish the notice of a hand-off beside the wake it already is, and the seat gets two
-// under one id; count the holder's own wake as another role's, and every end starts a turn.
+// under one id; count the holder's own wake as another role's, and every end starts a turn;
+// decide who owes an answer by the notice's reason, and the reporter owes none.
 func TestTheNoticeOfAnEndStartsATurnForTheSeatsOtherRole(t *testing.T) {
 	t.Parallel()
 	ends := map[string]struct {
@@ -634,6 +636,7 @@ func TestTheNoticeOfAnEndStartsATurnForTheSeatsOtherRole(t *testing.T) {
 				record.Actor = "ana"
 				// AS THE TRACKER'S WRITER STATES IT.
 				record.Notify.Snapshot.LeftUnassigned = after.Assignee == ""
+				record.Notify.Snapshot.PrevAssigneeKeepsRoles = after.Assignee == "" && role.wakes
 				routed, err := worklet.NewParser(worklet.ParserOptions{}).Parse(t.Context(), delivery(t, record),
 					registry(t, "ana", "bo", "cy"))
 				if err != nil {
@@ -643,10 +646,14 @@ func TestTheNoticeOfAnEndStartsATurnForTheSeatsOtherRole(t *testing.T) {
 				for _, r := range routed {
 					if r.To.Handle == "cy" && !r.Held {
 						got = append(got, r.Metadata[worklet.MetaSeatEnd])
+						if owes := (worklet.Prompt{}).Addressed(r.Inbound); role.wakes &&
+							end.kind == worklet.ChangeAssignee && owes != (before.Reporter == "cy") {
+							t.Errorf("the turn owes an answer: %v, want that of the reporter alone", owes)
+						}
 					}
 				}
 				want := worklet.SeatEndTold
-				if role.wakes && ended != "left to nobody" {
+				if role.wakes {
 					want = worklet.SeatEndWakes
 				}
 				if !slices.Equal(got, []string{string(want)}) {
