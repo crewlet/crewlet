@@ -29,7 +29,9 @@ func fleetOf(t *testing.T, more ...string) (w *fleetWorld, a, b, c *fleetNode) {
 // deleted is the log deleted and built again under every node.
 func (w *fleetWorld) deleted() {
 	w.say("  THE LOG IS DELETED AND BUILT AGAIN")
+	was := w.log.recs
 	w.log.rebuild()
+	w.loses(was)
 	for _, m := range w.nodes {
 		m.build()
 	}

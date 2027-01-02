@@ -39,6 +39,39 @@ func covers(r statelog.LostRecord, seq uint64) bool {
 	return seq <= r.Held.Seq && (r.Records == 0 || r.AtLeast || seq+r.Records > r.Held.Seq)
 }
 
+// gaveUp is whether m was evicted once the log had lost the record at, which gave that up with the rest. ONE EVICTED BEFORE THAT STILL
+// HOLDS IT, and nobody has decided to do without it. An eviction that is pending counts where n wrote it, or once it's in force by the
+// rows of a node that applied the whole log.
+func (w *fleetWorld) gaveUp(n, m *fleetNode, at statelog.HeldRecord) bool {
+	evicted := w.evictedFrom(n, m) || w.evictedBefore(m, w.log.created, uint64(len(w.log.recs))+1) ||
+		slices.ContainsFunc(w.truths(), func(t *fleetNode) bool { return t.rows()[m.id] })
+	lost := len(w.accepted) // later than every gate, where the log is never seen to lose it
+	for _, l := range w.losses {
+		if l.seq == at.Seq && statelog.SameRecord(l.at, at.StoredAt) {
+			lost = l.gates
+		}
+	}
+	return evicted && w.lastEvicted(m) >= lost
+}
+
+// sureOfWhatGoes fails where n says of a record that evicting nodes gives it up, for sure, though a node that stays holds it, or one that
+// was evicted before the log lost it.
+func (w *fleetWorld) sureOfWhatGoes(n *fleetNode, nodes []string, goes []statelog.GoesToo) {
+	w.t.Helper()
+	for _, l := range goes {
+		for _, m := range w.nodes {
+			if l.May != "" || slices.Contains(nodes, m.id) || w.gaveUp(n, m, l.Held) {
+				continue
+			}
+			holds, err := statelog.RowsHold(w.t.Context(), chatlet.Domain{}, chatlet.Domain{}.Stream(), m.estate.Reader(),
+				statelog.GivenUp{Node: m.id, Generation: l.Held.Generation, Seq: l.Held.Seq, StoredAt: l.Held.StoredAt})
+			if w.must(err); holds == statelog.HeldThere {
+				w.fails("%s is told for sure that evicting %q gives up %s, and %s holds that and didn't give it up", n.id, nodes, l, m.id)
+			}
+		}
+	}
+}
+
 // keptToItsWord fails where n went on without a room that one of the evicted held and no answer had named, before the eviction or, as asked
 // holds, by a question after it, and where the answer said of a record that it's given up though a node that stays holds it.
 func (w *fleetWorld) keptToItsWord(s evictionSaid, asked []statelog.LostRecord) {
@@ -47,17 +80,8 @@ func (w *fleetWorld) keptToItsWord(s evictionSaid, asked []statelog.LostRecord) 
 		if !strings.Contains(s.said, l.String()) {
 			w.fails("%s is told to evict %q, and not that it costs %s: %s", s.n.id, s.nodes, l, s.said)
 		}
-		for _, m := range w.nodes {
-			if l.May != "" || m == s.n || slices.Contains(s.nodes, m.id) || w.evictedFrom(s.n, m) || w.evictedBefore(m, w.log.created, uint64(len(w.log.recs))+1) {
-				continue
-			}
-			holds, err := statelog.RowsHold(w.t.Context(), chatlet.Domain{}, chatlet.Domain{}.Stream(), m.estate.Reader(),
-				statelog.GivenUp{Node: m.id, Generation: l.Held.Generation, Seq: l.Held.Seq, StoredAt: l.Held.StoredAt})
-			if w.must(err); holds == statelog.HeldThere {
-				w.fails("%s is told that evicting %q gives up %s, and %s holds that and stays", s.n.id, s.nodes, l, m.id)
-			}
-		}
 	}
+	w.sureOfWhatGoes(s.n, s.nodes, s.in.AfterEviction.Lost)
 	if !s.n.up() || s.in.AfterEviction.Uncounted {
 		return
 	}
@@ -209,6 +233,51 @@ func TestWhatAnEvictionGivesUpIsNamedBeforeIt(t *testing.T) {
 			}
 			if answer, before := statelog.SayGoesToo(in.GoesWith("b")), statelog.SayGoesToo(in.AfterEviction.Lost); answer != before {
 				t.Errorf("the eviction's answer says that it %q, and the verb before it that it %q", answer, before)
+			}
+		})
+	}
+}
+
+// WHO WAS EVICTED BEFORE THE LOG LOST A RECORD STILL HOLDS IT, AND NOBODY GAVE THAT UP: evicting another one that holds it is never said
+// to give it up for sure. It's asked by a node that this other one went on past, and by one that opened the generation itself and lost its
+// database since. The eviction's own answer is held to that ([fleetWorld.sureOfWhatGoes]), as it is over all the seeds.
+//
+// Mutations: take an eviction from before the loss for the consent in what the log's generation was opened over; likewise in what the
+// node's own was.
+func TestOneEvictedBeforeTheLossHasntGivenItUp(t *testing.T) {
+	t.Parallel()
+	for name, own := range map[string]bool{"the other went on past it": false, "it went on, and its database is gone": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w, a, b, c := fleetOf(t)
+			w.onlyRuns("a", "b")
+			a.takes("c", false)
+			keep := len(w.log.recs)
+			b.opensRoom(9)
+			b.sync()
+			c.sync()
+			goes := b
+			if own {
+				a.sync()
+				goes = a
+			}
+			w.restored(keep)
+			for _, n := range w.nodes {
+				n.build()
+				n.sync()
+			}
+			goes.goesOn(false)
+			goes.opensRoom(11)
+			goes.sync()
+			if own {
+				a.replaced(nil)
+			}
+			w.onlyRuns("a")
+			in, err := a.inputs(t.Context())
+			w.must(err)
+			a.takes("b", false)
+			if !slices.ContainsFunc(in.GoesWith("b"), func(l statelog.GoesToo) bool { return strings.Contains(l.May, `"c"`) }) {
+				w.fails("evicting b is said to cost %+v, want that c may still hold what the log lost", in.GoesWith("b"))
 			}
 		})
 	}

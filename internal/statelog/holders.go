@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -85,7 +86,7 @@ type LostHolder struct {
 	Proven bool
 
 	// Before is that its eviction isn't known to be later than the loss ([Standings.evictedAfter]), so it gave up what the node alone
-	// had and not this record. Told of [ReanchorInputs.Voids] alone.
+	// had and not this record. Not told of [ReanchorInputs.OwnTail].
 	Before bool
 }
 
@@ -130,6 +131,8 @@ func WhoHolds(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 	}
 	register = lines.caughtUp(register, in.ReanchoredPeers)
 	in.Others = register
+	// ONE READING OF THE EVICTIONS for all that is named, and none where no holder is evicted: it goes over every one that the log holds.
+	standings := sync.OnceValues(func() (*Standings, error) { return NewStandings(ctx, d, spec, log, db) })
 	if in.ReadOn, err = in.readOn(ctx, places); err != nil {
 		return err
 	}
@@ -148,6 +151,9 @@ func WhoHolds(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 			return err
 		}
 		if err = count.each(ctx, f.Lost, f.Rows, f.Held); err != nil {
+			return err
+		}
+		if err = beforeLoss(ctx, spec.Name, standings, f.Held, f.Lost); err != nil {
 			return err
 		}
 	}
@@ -197,6 +203,9 @@ func WhoHolds(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 	if err = count.each(ctx, lost, lines.of[newest].rows, in.Kept); err != nil {
 		return err
 	}
+	if err = beforeLoss(ctx, spec.Name, standings, in.Kept, lost); err != nil {
+		return err
+	}
 	tails, err := openedLine{rows: line}.lost(ctx, cp.At.Generation, in.StreamCreatedAt, onLog)
 	if err != nil {
 		return err
@@ -232,31 +241,29 @@ func WhoHolds(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 			in.Voids[i].Holders = append(slices.Clip(r.Holders), LostHolder{RegisterRow: said, Proven: keeps == keepsIt})
 		}
 	}
-	return in.beforeLoss(ctx, d, spec, db, log, lost)
+	return beforeLoss(ctx, spec.Name, standings, in.Voids, lost)
 }
 
-// beforeLoss sets [LostHolder.Before] of each evicted holder of in.Voids. lost is what the newest generation and each one it stands
-// after were opened over, ONE RECORD OF EACH, the last that its opener's own rows had read: what others read there is no part of it.
-// in.Voids is made of these, and each generation stands in a line once, so none is taken for another loss's record at the same place.
-func (in *ReanchorInputs) beforeLoss(ctx context.Context, d Domain, spec StreamSpec, db store.ReplicatedReader, log StandingLog,
-	lost []ReanchoredRows) error {
-
-	standings, err := NewStandings(ctx, d, spec, log, db)
-	if err != nil {
-		return err
-	}
-	for i, r := range in.Voids {
+// beforeLoss sets [LostHolder.Before] of each evicted holder of records. lost is what a generation and each one it stands after were
+// opened over, ONE RECORD OF EACH, the last that its opener's own rows had read: what others read there is no part of it. records is
+// made of these, and each generation stands in a line once, so none is taken for another loss's record at the same place.
+func beforeLoss(ctx context.Context, stream string, standings func() (*Standings, error), records []LostRecord, lost []ReanchoredRows) error {
+	for i, r := range records {
 		at := slices.IndexFunc(lost, func(l ReanchoredRows) bool { return l.Opened == r.Opened && l.Held.is(r.Held) })
-		in.Voids[i].Holders = slices.Clone(r.Holders)
+		records[i].Holders = slices.Clone(r.Holders)
 		for k, h := range r.Holders {
 			if !h.Evicted || at < 0 {
 				continue
 			}
-			after, afterErr := standings.evictedAfter(ctx, h.Node, lost[at])
-			if afterErr != nil {
-				return fmt.Errorf("statelog: read whether %s was evicted before %s lost %s: %w", h.Node, spec.Name, r.Held, afterErr)
+			who, err := standings()
+			if err != nil {
+				return err
 			}
-			in.Voids[i].Holders[k].Before = !after
+			after, err := who.evictedAfter(ctx, h.Node, lost[at])
+			if err != nil {
+				return fmt.Errorf("statelog: read whether %s was evicted before %s lost %s: %w", h.Node, stream, r.Held, err)
+			}
+			records[i].Holders[k].Before = !after
 		}
 	}
 	return nil

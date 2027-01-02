@@ -384,6 +384,13 @@ type fleetUnsaid struct {
 	given       int
 }
 
+// fleetLoss is a record that the log lost, and how many gates had been accepted by then.
+type fleetLoss struct {
+	seq   uint64
+	at    time.Time
+	gates int
+}
+
 type fleetWorld struct {
 	t        *testing.T
 	log      *fleetLog
@@ -399,6 +406,7 @@ type fleetWorld struct {
 	said     []string
 	accepted []fleetAccepted
 	rooms    []*fleetRoom
+	losses   []fleetLoss
 	outs     int // how many nodes were left alone, evicted by one evicted itself
 	// evicts is every eviction that landed, taken or not, and opened how many had as each
 	// generation's record did.
@@ -1050,6 +1058,11 @@ func (n *fleetNode) writesGate(node string, readmit bool, op string) (statelog.R
 	what, call := "evict", n.gate.EvictNode
 	if readmit {
 		what, call = "readmit", n.gate.ReadmitNode
+	}
+	if !readmit { // what its answer says of it is read before the record
+		if in, unread := n.inputs(w.t.Context()); unread == nil {
+			w.sureOfWhatGoes(n, []string{node}, in.GoesWith(node))
+		}
 	}
 	res, err := call(w.t.Context(), fleetOperator, op, node)
 	if !readmit && slices.ContainsFunc(w.log.recs, func(rec fleetRecord) bool { return rec.id == op }) {
@@ -2111,11 +2124,21 @@ func alikeUpTo(a, b []fleetRecord) int {
 	return min(len(a), len(b))
 }
 
+// loses notes each of was, the log's records until now, that it no longer holds.
+func (w *fleetWorld) loses(was []fleetRecord) {
+	for i, rec := range was {
+		if i >= len(w.log.recs) || !statelog.SameRecord(w.log.recs[i].at, rec.at) {
+			w.losses = append(w.losses, fleetLoss{uint64(i) + 1, rec.at, len(w.accepted)})
+		}
+	}
+}
+
 // shorten is the log restored to recs, under every node: one whose rows go on past what they are of holds
 // a history the log lost, until it re-anchors, takes another's rows or a longer copy brings it all back.
 func (w *fleetWorld) shorten(recs []fleetRecord, ids map[string]uint64, first uint64) {
 	was := slices.Clone(w.log.recs)
 	w.log.recs, w.log.ids, w.log.first = recs, ids, first
+	w.loses(was)
 	for _, room := range w.rooms {
 		on := slices.ContainsFunc(recs, func(rec fleetRecord) bool { return rec.id == room.op })
 		if !on && !room.lost {
