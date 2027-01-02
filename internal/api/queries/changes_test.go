@@ -133,8 +133,8 @@ func ordered(action string, outcome types.AuditOutcome) types.NodeOrdered {
 
 // WHAT CHANGED IS ONE LIST, newest first: the company's own changes and the whole fleet's
 // with whose they are, and each node's, by the node. With no window it is the day before
-// now. What was refused changed nothing, and an order is of the node that was told, not of
-// the one that took it; a change of the whole fleet's is of none.
+// now. What was refused changed nothing, and an order is of the node that was told, or that
+// was let in, not of the one that took it; a change of the whole fleet's is of none.
 //
 // Mutations: leave a kind out; keep each kind's own order; read the author or the node
 // off the other; answer the whole log where no window is given; list a refused order, or
@@ -150,6 +150,8 @@ func TestWhatChangedIsOneListOfTheCompanysAndEachNodes(t *testing.T) {
 		{ID: "start", At: backupNow.Add(-2 * time.Hour), Kind: queries.ChangeStart, Node: "node-b", Said: "Started"},
 		{ID: "order", At: backupNow.Add(-2*time.Hour - time.Minute), Kind: queries.ChangeOrder, Node: "node-b", Author: "ada",
 			Said: "ada told node-b to restart"},
+		{ID: "join", At: backupNow.Add(-2*time.Hour - 2*time.Minute - 30*time.Second), Kind: queries.ChangeOrder, Node: "node-d", Author: "ada",
+			Said: "ada let a server join as node-d"},
 		{ID: "fleet", At: backupNow.Add(-2*time.Hour - 3*time.Minute), Kind: queries.ChangeFleet, Author: "ada",
 			Said: "ada changed for the whole fleet: stream.replicas from 1 to 3"},
 		{ID: "store", At: backupNow.Add(-2*time.Hour - 5*time.Minute), Kind: queries.ChangeFleet, Author: "ada",
@@ -261,8 +263,8 @@ func TestEveryKindOfChangeIsReadAtOneInstant(t *testing.T) {
 	spy := &askedOf{FleetEvents: s.Events}
 	s.Events = spy
 	askChanges(t, s, nil)
-	if len(spy.asked) != len(queries.ChangeKinds)+1 {
-		t.Fatalf("it asked %d times, want once a kind, and twice for the whole fleet's", len(spy.asked))
+	if len(spy.asked) != len(queries.ChangeKinds)+2 {
+		t.Fatalf("it asked %d times, want once a kind, and twice for what a node was told and for the whole fleet's", len(spy.asked))
 	}
 	for _, q := range spy.asked[1:] {
 		if q.At.IsZero() || !q.At.Equal(spy.answered[0].At) || !q.FloorAt.Equal(spy.answered[0].FloorAt) {
