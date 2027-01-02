@@ -251,10 +251,14 @@ func TestARestoredRegisterForgetsTheNodesLeftOut(t *testing.T) {
 	}
 
 	asked := map[string]bool{}
-	must("forget every node with data but one", store.ForgetNodes(ctx, func(node string, data bool) bool {
+	gone, err := store.ForgetNodes(ctx, func(node string, data bool) bool {
 		asked[node] = true
 		return data && node != "stays"
-	}))
+	})
+	must("forget every node with data but one", err)
+	if slices.Sort(gone); !slices.Equal(gone, []string{"damaged", "gone"}) {
+		t.Errorf("it says that %q are out, want those that it was told", gone)
+	}
 	if of := slices.Sorted(maps.Keys(asked)); !slices.Equal(of, []string{"damaged", "gone", "no-data", "stays"}) {
 		t.Errorf("it is asked about %q, want the nodes and nobody else", of)
 	}

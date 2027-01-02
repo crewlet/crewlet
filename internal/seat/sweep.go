@@ -133,13 +133,14 @@ func (h *Host) Sweep(ctx context.Context) SweepResult {
 		blocked, floor = h.heldBack(ctx, older)
 	}
 	h.setStanding(ctx, unfit, withheld || blocked)
-	plan := placement.Compute(seats, h.self(), peers)
+	me := h.self()
+	plan := placement.Compute(seats, me, peers)
 
 	byHandle := make(map[string]placement.Seat, len(seats))
 	runnable := make(map[uuid.UUID]struct{}, len(seats)) // here, withdrawn or not
 	for _, s := range seats {
 		byHandle[s.Handle] = s
-		if s.Placement.Matches(h.nodeID, h.profile.Labels) {
+		if me.Fit(s) < placement.Unfit {
 			runnable[s.ID] = struct{}{}
 		}
 	}
@@ -184,11 +185,12 @@ func (h *Host) Sweep(ctx context.Context) SweepResult {
 		if _, may := eligible[handle]; !may {
 			// Still a seat, no longer OURS to run: the placement selector
 			// changed under a live apply, or this node's labels or roles
-			// did. No spare room makes it ours again, and holding it means an
-			// eligible peer cannot take it.
+			// did, or the machine lost what its work runs in. No spare room
+			// makes it ours again, and holding it means an eligible peer
+			// cannot take it.
 			if letGo(handle, ReasonPlacement) {
 				log.InfoContext(ctx, "seat_released_not_placeable_here", "seat", handle, "node", h.nodeID,
-					"placement", seat.Placement.String())
+					"placement", seat.Placement.String(), "missing_here", seat.Needs.Missing(me.Lacks))
 				released = append(released, handle)
 			}
 			continue
@@ -226,7 +228,7 @@ func (h *Host) Sweep(ctx context.Context) SweepResult {
 	// this node rests on who else is there, and the last one known may be a node
 	// short or a node over.
 	var claimed []string
-	full := read && h.fleetHoldsEverySeat(len(plan.Placeable()), peers)
+	full := read && h.fleetHoldsEverySeat(len(plan.Placeable())-h.stillWaiting(plan), peers)
 	closed := withheld || blocked
 	if !read || draining || unfit {
 		h.seen.spread.Forget()
@@ -277,9 +279,11 @@ func (h *Host) Sweep(ctx context.Context) SweepResult {
 
 	if len(plan.Unplaceable) > 0 {
 		log.WarnContext(ctx, "seats_unplaceable", "node", h.nodeID, "seats", plan.Unplaceable,
-			"hint", "no live node placing seats matches these seats' placement, so nothing "+
-				"is serving them. Start a node that matches (or bring back the one that "+
-				"matches and has withdrawn), or widen the selector.")
+			"missing", missingFor(plan, seats, plan.Unplaceable),
+			"hint", "no live node placing seats can run these seats, so nothing is serving them: none "+
+				"matches their placement, or those that do are without what `missing` names. Start a node "+
+				"that can (or bring back one that has withdrawn), put there what is missing, or widen "+
+				"the selector.")
 	}
 
 	h.pruneSeatLocks(byHandle)
@@ -309,24 +313,34 @@ func (h *Host) Sweep(ctx context.Context) SweepResult {
 	return result
 }
 
-// setStanding records whether this node has stepped out of placement and whether
-// it takes any seat now, and tells its peers the moment either changes rather than
-// at the next heartbeat.
+// setStanding records how this node stands ([Host.stand]), and tells its peers the
+// moment that changes rather than at the next heartbeat.
 //
 // THE PEERS ARE WHO NEED IT. A node that cannot serve its seats gives them all
 // back and claims none, but its presence lease stays live — it is still a
 // member of the fleet — and a peer that went on counting it would leave free
 // seats to a node that never takes one, and never call a seat only it matches
 // unplaceable. One that takes none for now keeps what it holds, and its peers deal
-// it no more than what was its own.
+// it no more than what was its own. And one whose machine lost what a seat runs in
+// gives that seat up, which would be dealt straight back to it.
 func (h *Host) setStanding(ctx context.Context, withdrawn, closed bool) {
-	h.mu.Lock()
-	changed := h.withdrawn != withdrawn || h.closed != closed
-	h.withdrawn, h.closed = withdrawn, closed
-	h.mu.Unlock()
-	if changed {
+	if h.stand(withdrawn, closed) {
 		h.renewNodePresence(ctx)
 	}
+}
+
+// stand records whether this node has stepped out of placement, whether it takes any seat now,
+// and what its machine lacks, and reports whether any of it is news.
+func (h *Host) stand(withdrawn, closed bool) (news bool) {
+	var lacking []placement.Thing
+	if h.lacks != nil {
+		lacking = h.lacks()
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	news = h.withdrawn != withdrawn || h.closed != closed || !slices.Equal(h.lacking, lacking)
+	h.withdrawn, h.closed, h.lacking = withdrawn, closed, lacking
+	return news
 }
 
 // currentSeats reads the org, converting a panicking provider into a pass
@@ -416,7 +430,35 @@ func (h *Host) look(ctx context.Context, plan placement.Plan, free bool) placeme
 	part := h.seen.spread.Arrange(now, plan, placement.Look{
 		Holders: holders, Last: last, Staying: h.staying(holders), Loads: loads, Unread: err != nil})
 	h.seen.at, h.seen.nodes, h.seen.unsettled = now, plan.Nodes, part.Unsettled
+	h.noteWaiting(ctx, plan, part.Waiting, last)
 	return part
+}
+
+// noteWaiting keeps which free seats wait for the node they were on, and says it as that changes.
+func (h *Host) noteWaiting(ctx context.Context, plan placement.Plan, waiting []string, last map[string]string) {
+	waits := make(map[string]string, len(waiting))
+	for _, handle := range waiting {
+		waits[handle] = last[handle]
+	}
+	if len(waits) > 0 && !maps.Equal(waits, h.seen.waiting) {
+		log.WarnContext(ctx, "seats_wait_for_a_sign_in", "node", h.nodeID, "waiting_for", waits,
+			"missing", missingFor(plan, plan.Placeable(), waiting),
+			"hint", "no live node is signed in to what these seats' models use, so each waits for the node it "+
+				"was on rather than have every turn refused on another. Sign in one of the nodes that "+
+				"`missing` names, or bring that node back, or remove it if it is gone for good.")
+	}
+	h.seen.waiting = waits
+}
+
+// missingFor is what keeps each of the named seats from the nodes ([placement.Plan.KeptFrom]).
+func missingFor(plan placement.Plan, seats []placement.Seat, named []string) map[string]map[string][]placement.Thing {
+	out := map[string]map[string][]placement.Thing{}
+	for _, seat := range seats {
+		if missing := plan.KeptFrom(seat); len(missing) > 0 && slices.Contains(named, seat.Handle) {
+			out[seat.Handle] = missing
+		}
+	}
+	return out
 }
 
 // holders is the node that holds each held seat, by handle: by the seats' leases
@@ -451,7 +493,7 @@ func (h *Host) holders(ctx context.Context, plan placement.Plan) (map[string]str
 	return out, nil
 }
 
-// lastNodes is the node each seat's lease last named, by handle.
+// lastNodes is the node each seat's lease last named, by handle, less any that somebody removed.
 func (h *Host) lastNodes(ctx context.Context, plan placement.Plan) (map[string]string, error) {
 	named, err := h.backend.PreferredNodes(ctx, coord.ClassSeat)
 	if err != nil {
@@ -459,7 +501,7 @@ func (h *Host) lastNodes(ctx context.Context, plan placement.Plan) (map[string]s
 	}
 	out := make(map[string]string, len(named))
 	for _, seat := range plan.Placeable() {
-		if node, ok := named[coord.SeatResource(seat.ID)]; ok {
+		if node, ok := named[coord.SeatResource(seat.ID)]; ok && !h.removed(node) {
 			out[seat.Handle] = node
 		}
 	}
@@ -521,7 +563,7 @@ func (h *Host) giveAway(ctx context.Context, moves []placement.Move) []string {
 		if !h.releaseTo(ctx, m.Seat, ReasonRebalance, m.To) {
 			continue
 		}
-		log.InfoContext(ctx, "seat_given_away", "seat", m.Seat, "node", h.nodeID, "to", m.To,
+		log.InfoContext(ctx, "seat_given_away", "seat", m.Seat, "node", h.nodeID, "to", m.To, "for", m.For,
 			"from_level", math.Round(m.Level*100)/100, "to_level", math.Round(m.ToLevel*100)/100)
 		gone = append(gone, m.Seat)
 	}
@@ -874,7 +916,7 @@ func (h *Host) self() placement.NodeProfile {
 	now := h.now()
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	me.Withdrawn, me.Closed, me.Starting = h.withdrawn, h.closed, h.starting
+	me.Withdrawn, me.Closed, me.Starting, me.Lacks = h.withdrawn, h.closed, h.starting, h.lacking
 	me.Held = h.placedLocked()
 	me.Failed, me.Failing = h.failures.Row(now), h.failures.Failing(now, h.plan)
 	return me

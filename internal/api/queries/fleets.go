@@ -537,7 +537,8 @@ func (r *fleetReader) flying(subject, job string, target FleetTarget, unnamed bo
 // pick is the member key's fleet hands job's next piece of work, or when it
 // has room again. The pick is taken, as the engine's is, so the next
 // prediction's tie goes to another member rather than every idle job reading
-// the first.
+// the first. By the sign-ins alone: a member that only the seat's own node
+// can't run ([fleet.Elsewhere]) may be named here and is passed over there.
 func (r *fleetReader) pick(key string, spec config.LLMFleet, job fleet.Job) (*string, *time.Time) {
 	f := r.fleet(key, spec)
 	if c, ok := f.Pick(r.homes[job].Member); ok {

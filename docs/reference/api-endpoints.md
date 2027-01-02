@@ -9308,13 +9308,29 @@ is under way or done, until it is had back. One that is done is `out`, and in ne
 | `unless` | The [parameter](#removing-a-node) that has it go past that, `without_roles` or `without_copies`. Absent where nothing but time or a repair does |
 | `behind` | The node whose removal comes first. Absent where it is this one's turn |
 
-Two fields report failures whose only symptom is an absence: `unmanned_roles`
+**`lacks`, on a node's row, is what its machine is without of what agents need**, as
+the node itself reads it every 15 seconds. Each names the `seats` that may run there by
+their `role.placement` and need it: one that can't run without it [goes to a node that has
+it](../guides/fleet.md#what-an-agent-needs-of-its-node). Absent where nothing is missing.
+
+| `kind` | `name` | What is missing |
+|---|---|---|
+| `cell` | `direct`, `container` or `kubernetes` | A run can't start in that [cell](../concepts/code-sandbox.md) there |
+| `program` | The program | The engine doesn't find it: a model's harness, or what a tool server starts with |
+| `box-program` | The program | A run in a `direct` box doesn't find it |
+| `sign-in` | The `providers.llm` entry | Nothing signs it in there |
+
+Two fields report failures whose only symptom is an absence. `unmanned_roles`
 lists the roles the company needs that no live node performs (`gitlet` only
 where it sets `code.backend: gitlet`, and `mail` only where it has email on, by
-the rule each node's `fleet_role_unmanned` warning reads) and `unplaceable`
-lists seats whose `role.placement` matches no live node. A lease table that
-could not be read answers `503` with a `Retry-After` rather than an empty fleet:
-a store blip is not evidence that "no node is live".
+the rule each node's `fleet_role_unmanned` warning reads). `unplaceable` lists
+the agents that no live node takes: `placement` is where each may run, and
+`missing` what keeps it from each live node that this names, absent where it names
+none. `waits_for` is the node that an agent was on and waits for, where no live node
+is signed in for its work. `closed` is the live nodes that could run it where none of
+them takes an agent now, such as one that is still catching up. A lease table that
+could not be read answers `503` with a `Retry-After` rather than an empty fleet: a
+store blip is not evidence that "no node is live".
 
 Each seat row carries `acquired_at`: since when its node has held it, an RFC
 3339 UTC time on the coordination store's clock. It is stamped when the lease's
@@ -9413,6 +9429,8 @@ a cluster that does not answer.
       "admin": "serve",
       "alarms": [{"kind": "backup_age", "since": "2026-09-23T08:10:02Z",
                   "title": "No recent backup", "person": "…"}],
+      "lacks": [{"kind": "cell", "name": "container", "seats": ["qa"]},
+                {"kind": "sign-in", "name": "claude", "seats": ["writer"]}],
       "machine": {
         "at": "2026-09-23T08:13:57.204Z",
         "cpu": {"cores": 8, "limited": false, "used": 3.12, "iowait": 0.012, "steal": 0,
@@ -9475,7 +9493,14 @@ a cluster that does not answer.
      "now": true, "without_roles": false, "without_copies": false, "stays_out": false, "copies": 4, "since": "2026-09-23T07:41:30Z",
      "behind": "core-7"}
   ],
-  "unplaceable": [{"handle": "gpu-eng", "placement": "labels=gpu=true"}],
+  "unplaceable": [
+    {"handle": "gpu-eng", "placement": {"labels": {"gpu": "true"}}},
+    {"handle": "qa", "placement": {},
+     "missing": [{"node": "core-1", "lacks": [{"kind": "cell", "name": "container"}]}]},
+    {"handle": "support", "placement": {}, "closed": ["core-1"]},
+    {"handle": "writer", "placement": {}, "waits_for": "laptop-1",
+     "missing": [{"node": "core-1", "lacks": [{"kind": "sign-in", "name": "claude"}]}]}
+  ],
   "unmanned_roles": [],
   "this_node": "core-1",
   "target_epoch": 7,

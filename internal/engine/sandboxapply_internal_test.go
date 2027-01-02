@@ -274,15 +274,12 @@ func TestARevisionWithoutASandboxKeepsTheRuntimeForTheRunsInFlight(t *testing.T)
 // A CATALOGUE THAT CANNOT BE BUILT IS REFUSED ON A NODE THAT RUNS NO SANDBOX
 // YET, as on one that does — before anything changes — so no revision whose
 // providers.sandbox can never mint a box is published.
-//
-// NOT PARALLEL: it points PATH where no container runtime is.
 func TestABrokenSandboxCatalogueIsRefusedOnANodeWithoutOne(t *testing.T) {
 	e := sandboxNode(t, nil)
-	broken := containerExecutorDoc(t, "anthropic/claude-sonnet-5")
-	withNoContainerRuntime(t)
-	status, applied, err := e.Apply(t.Context(), parseCompany(t, broken), time.Now())
-	if err == nil || status != configplane.StatusError {
-		t.Fatalf("Apply = (%s, %v, %v), want a refusal", status, applied, err)
+	broken := unbuildable(e, parseCompany(t, containerExecutorDoc(t, "anthropic/claude-sonnet-5")))
+	status, applied, err := e.Apply(t.Context(), broken, time.Now())
+	if !isUnbuildable(err) || status != configplane.StatusError {
+		t.Fatalf("Apply = (%s, %v, %v), want the catalogue refused", status, applied, err)
 	}
 	if e.Company() != nil || e.sandbox.Load() != nil {
 		t.Error("the unbuildable catalogue was installed or started a runtime")
@@ -301,16 +298,16 @@ func TestABrokenSandboxCatalogueIsRefusedOnANodeWithoutOne(t *testing.T) {
 // storing or activating it, since nothing else builds it before the fleet is
 // pointed at it. Building less than an apply (no sandbox catalogue) passes a
 // file every apply refuses; resolving from the environment alone refuses a
-// variable the node's secret store holds. NOT PARALLEL: it sets PATH.
+// variable the node's secret store holds.
 //
-// Mutations: drop the catalogue from [buildRevision] and the runtime-less
-// cell builds; resolve from the environment alone and the stored model does not.
+// Mutations: drop the catalogue from [buildRevision] and the broken one
+// builds; resolve from the environment alone and the stored model does not.
 func TestBuildableIsTheApplysBuildOverThisNodesChain(t *testing.T) {
+	t.Parallel()
 	company := parseCompany(t, containerExecutorDoc(t, "anthropic/${CREWLET_TEST_MODEL}"))
 	// AN EMPTY ENVIRONMENT, so the process's own can answer nothing here.
 	e := &Engine{environ: config.MapSource{}}
 	e.installSecrets(map[string]string{})
-	stubVendorHarness(t, "docker")
 	if err := e.Buildable(company); err == nil {
 		t.Error("a revision whose model resolves to nothing on this node was buildable")
 	}
@@ -318,9 +315,8 @@ func TestBuildableIsTheApplysBuildOverThisNodesChain(t *testing.T) {
 	if err := e.Buildable(company); err != nil {
 		t.Errorf("a revision whose model this node's secret store holds was refused: %v", err)
 	}
-	withNoContainerRuntime(t)
-	if err := e.Buildable(company); err == nil {
-		t.Error("a revision whose sandbox catalogue cannot be built was buildable")
+	if err := e.Buildable(unbuildable(e, company)); !isUnbuildable(err) {
+		t.Errorf("a revision whose sandbox catalogue cannot be built: %v, want the catalogue refused", err)
 	}
 	if e.Company() != nil || e.sandbox.Load() != nil {
 		t.Error("checking a revision installed it or started a sandbox runtime")
@@ -446,11 +442,31 @@ func newSandboxNodeWith(t testing.TB, company *config.Company, set func(*Options
 	return e
 }
 
+// unbuildable is c with its boxes in pods, and e left without the name of its
+// fleet's that it makes pods under: a valid document whose catalogue e cannot build.
+func unbuildable(e *Engine, c *config.Company) *config.Company {
+	e.boxOwner.fleet = ""
+	size := config.BoxSize{CPUMillicores: 500, MemoryMiB: 1024}
+	c.Providers.Sandbox = &config.SandboxProvider{DefaultRunIn: config.PlacementKubernetes,
+		Kubernetes: &config.KubernetesSandbox{Namespace: "acme-box", RuntimeClass: "gvisor", DefaultSize: size, Ceiling: size,
+			Image: "registry.example/box@sha256:" + strings.Repeat("a", 64), MaxRunSeconds: 3600}}
+	for key, entry := range c.Providers.LLM {
+		if entry.RunIn == config.PlacementContainer {
+			entry.RunIn, entry.Auth = "", config.HarnessAuth{Mode: config.AuthAPIKey, APIKey: "a-key"}
+			c.Providers.LLM[key] = entry
+		}
+	}
+	return c
+}
+
+// isUnbuildable reports whether err is e's refusal of the catalogue of [unbuildable].
+func isUnbuildable(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "no name unique to its fleet")
+}
+
 // containerExecutorDoc is a one-seat company whose executor's entry, on
-// model, runs its runs in the container cell under docker: a catalogue that
-// cannot be built where docker is on no PATH ([withNoContainerRuntime]). An
-// OpenCode entry, which runs as root too, so the case reads the same under
-// any user.
+// model, runs its runs in the container cell. An OpenCode entry, which runs as
+// root too, so the case reads the same under any user.
 func containerExecutorDoc(t *testing.T, model string) string {
 	t.Helper()
 	return fmt.Sprintf(`

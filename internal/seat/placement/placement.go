@@ -33,7 +33,7 @@
 //
 // To the node its lease last named, unless another would be under three quarters as
 // full with it; else to the one it leaves least full. The seats are dealt in one
-// order, those with the fewest nodes to run them first and then the heaviest, each
+// order, those with the fewest nodes to serve them first and then the heaviest, each
 // counted where it last was until it is dealt and on its new node from then on. Every
 // seat some live node may run falls to one, so a seat pinned to a node is never
 // crowded out of it.
@@ -54,6 +54,25 @@
 // node takes it first meanwhile. While it is free, or being tried again, such a seat
 // weighs nothing: it falls from node to node, and every other seat's answer would move
 // along with it.
+//
+// # An agent goes where what it works with is
+//
+// No two machines need be alike (ADR-4657): one has Docker and the other a model's harness, or only
+// one is signed in to a vendor. So a node's row says what its machine LACKS of what the company's
+// seats need ([NodeProfile.Lacks]), and a company says what each needs ([Needs]), the same to
+// every node. From the two comes how well a node serves a seat ([Fit]), which goes before how
+// full it is: a node that cannot run the seat's work holds it no longer, and a seat that
+// another serves better is given there, whatever room either has. Of a part of the work that
+// more than one model can do, as each member of an LLM fleet can, one is enough ([Way]).
+//
+// WHAT A ROW SAYS IS WHAT IS MISSING, never what is there: a row that says nothing is that of
+// a node which has not looked yet, and it is dealt seats like any other.
+//
+// A MISSING SIGN-IN KEEPS A SEAT FROM COMING, NOT FROM STAYING. Its turns would be refused, and
+// an agent that is refused twice stands still until a person resumes it, while one that waits
+// for its node goes on by itself ([Plan.Waits]), for as long as that is to come back: none waits
+// for a node that somebody removed. Where nobody is signed in there is nowhere better, so it runs
+// as it always did, and says what it is refused.
 //
 // # A seat is given away where that is worth an interrupted agent
 //
@@ -397,7 +416,8 @@ type NodeProfile struct {
 	Starting bool
 
 	// Failing says that the node lately failed to start seats that others may start, and has
-	// started none since ([Failures.Failing]): it takes those that fall to it and is given none.
+	// started none since ([Failures.Failing]): it takes its own back and those that no other
+	// would, and is given none.
 	Failing bool
 
 	// Room is what the node's machine has for its agents' runs. Zero where it
@@ -408,6 +428,10 @@ type NodeProfile struct {
 	// seats it failed to, by seat id, at most [MaxFailed] of them: zero for one it failed
 	// before that and may try again ([Failures.Row]).
 	Failed map[uuid.UUID]int
+
+	// Lacks is what the node's machine is without of what the company's seats need
+	// ([Lacking]). A row that says nothing lacks nothing.
+	Lacks []Thing
 }
 
 // failures is how often the node's row says it lately failed the seat: one for a seat that a row
@@ -424,7 +448,7 @@ func (n NodeProfile) failures(seat uuid.UUID) int {
 }
 
 // Where a presence row carries how its node stands: [NodeProfile.Held], Withdrawn, Closed,
-// Starting, Failing, Room and Failed, each but the first only where it says something.
+// Starting, Failing, Room, Failed and Lacks, each but the first only where it says something.
 //
 // ON THE PRESENCE ROW because it is the one read every sweep already makes, so a
 // fleet at rest lists nothing else: with every seat held, the counts alone say that
@@ -437,6 +461,7 @@ const (
 	FailingKey   = "seats_failing"
 	RoomKey      = "seats_room"
 	FailedKey    = "seats_failed"
+	LacksKey     = "seats_lack"
 )
 
 // RunsSeats reports whether this node is configured to run seats at all.
@@ -502,6 +527,9 @@ func (n NodeProfile) Meta() map[string]any {
 		}
 		meta[FailedKey] = failed
 	}
+	if len(n.Lacks) > 0 {
+		meta[LacksKey] = n.Lacks
+	}
 	return meta
 }
 
@@ -534,6 +562,7 @@ func FromMeta(nodeID string, meta map[string]any) NodeProfile {
 		Failing:   meta[FailingKey] == true,
 		Room:      roomFromMeta(meta[RoomKey]),
 		Failed:    failedFromMeta(meta[FailedKey]),
+		Lacks:     lacksFromMeta(meta[LacksKey]),
 	}
 }
 
@@ -678,7 +707,9 @@ type Seat struct {
 	// (ADR-0013), and the lease and the mailbox are named by the ID.
 	Handle string
 
+	// Placement is where a person lets it run, and Needs what its work needs there.
 	Placement SeatPlacement
+	Needs     Needs
 }
 
 // Plan is what the live nodes' rows alone say of a company's seats: which of them
@@ -692,11 +723,12 @@ type Plan struct {
 	Eligible []string
 
 	// Unplaceable are the seats no live node placing seats may run: a pin to a
-	// node that is down or withdrawn, or a label nobody carries. Not something
-	// the engine can fix, since widening the selector is exactly what the
-	// operator asked it not to do, but it must be reported rather than dropped:
-	// the seat is simply not being served, and every node's sweep otherwise
-	// looks perfectly healthy. The host logs seats_unplaceable from this.
+	// node that is down or withdrawn, a label nobody carries, or a program that no
+	// node has where the seat may run. Not something the engine can fix, since
+	// widening the selector is exactly what the operator asked it not to do, but it
+	// must be reported rather than dropped: the seat is simply not being served, and
+	// every node's sweep otherwise looks perfectly healthy. The host logs
+	// seats_unplaceable from this.
 	Unplaceable []string
 
 	// Nodes are the live nodes placing seats, by id, this one's own profile among
@@ -705,12 +737,82 @@ type Plan struct {
 
 	me      string
 	seats   []Seat               // the placeable ones, by handle
-	homes   map[string][]int     // by handle: the indexes of the nodes that may run it
+	homes   map[string][]int     // by handle: the indexes of the nodes that may take it
+	fits    map[string]fits      // by handle: how well each node serves it
 	handles map[uuid.UUID]string // the placeable ones' handles
+}
+
+// fits is how well each of a plan's nodes serves a seat, by the node's index: nil where every
+// one the seat's placement names serves it whole, which is every seat of a fleet of like machines.
+type fits []Fit
+
+func (f fits) at(node int) Fit {
+	if f == nil {
+		return Whole
+	}
+	return f[node]
+}
+
+// Best is how well the seat is served by those nodes that may take it which serve it best, and
+// [Unfit] for one that no node may run.
+func (p Plan) Best(handle string) Fit {
+	best, serve := Unfit, p.fits[handle]
+	for _, i := range p.homes[handle] {
+		best = min(best, serve.at(i))
+	}
+	return best
+}
+
+// KeptFrom is what keeps the seat from each node that its placement names ([Needs.KeptBy]), by
+// the node's id, and nothing of one that could take it.
+func (p Plan) KeptFrom(seat Seat) map[string][]Thing {
+	out := map[string][]Thing{}
+	for _, n := range p.Nodes {
+		if !seat.Placement.Matches(n.ID, n.Labels) {
+			continue
+		}
+		if missing := seat.Needs.KeptBy(n.Lacks); len(missing) > 0 {
+			out[n.ID] = missing
+		}
+	}
+	return out
+}
+
+// Waits reports whether a free seat waits for the node its lease last named, and falls to none:
+// no node is signed in for its work, and that one may run it and is not there, or has lost a
+// program it needs. On any other every turn would be refused.
+//
+// NOT WHERE THAT NODE IS AMONG THOSE THAT MAY TAKE IT, or where there never was one: nothing says
+// then that the seat would fare better anywhere, and the reading of a sign-in can be wrong where
+// a harness signs in by a way that its profile does not name.
+func (p Plan) Waits(seat Seat, last string) bool {
+	if last == "" || seat.Placement.Node != "" || p.Best(seat.Handle) != Unsigned {
+		return false
+	}
+	i := slices.IndexFunc(p.Nodes, func(n NodeProfile) bool { return n.ID == last })
+	return i < 0 || !slices.Contains(p.homes[seat.Handle], i) && seat.Placement.Matches(last, p.Nodes[i].Labels)
+}
+
+// Closed is the nodes that may take the seat where none of them takes any now
+// ([NodeProfile.Closed]), by id, and nothing where one does.
+func (p Plan) Closed(handle string) []string {
+	if slices.ContainsFunc(p.homes[handle], func(i int) bool { return !p.Nodes[i].Closed }) {
+		return nil
+	}
+	return p.Homes(handle)
 }
 
 // Placeable are the seats some live node placing seats may run, by handle.
 func (p Plan) Placeable() []Seat { return p.seats }
+
+// Homes are the nodes that may take the seat, by id.
+func (p Plan) Homes(handle string) []string {
+	out := make([]string, 0, len(p.homes[handle]))
+	for _, i := range p.homes[handle] {
+		out = append(out, p.Nodes[i].ID)
+	}
+	return out
+}
 
 // Elsewhere reports whether a node other than this one may run the seat, and whether one of those
 // would start it now: it takes seats, and has not lately failed this one.
@@ -723,27 +825,49 @@ func (p Plan) Elsewhere(seat uuid.UUID) (may, starts bool) {
 	return may, starts
 }
 
-// Compute reads a company's seats against the live nodes.
+// Compute reads a company's seats against the live nodes as me, one of them, does.
 //
 // me is always counted as live whether or not the presence read returned it
 // (no row exists before the first renew). A node that does not place seats, or
 // has withdrawn, is eligible for nothing, as its peers compute it. me also WINS
 // over any profile for its id in live: the row may be its previous
 // incarnation's, with roles or labels this process no longer has.
+//
+// WHERE A SEAT MAY GO IS NARROWER THAN WHERE IT MAY BE: to a node that is not
+// signed in for it only where none is ([Unsigned]), while one that holds it there
+// keeps it, and gives it away as [Spread] says.
 func Compute(seats []Seat, me NodeProfile, live []NodeProfile) Plan {
-	plan := Plan{Nodes: seatRunners(me, live), me: me.ID, homes: make(map[string][]int, len(seats)),
-		handles: make(map[uuid.UUID]string, len(seats))}
+	return weigh(seats, me.ID, seatRunners(append(slices.Clone(live), me)))
+}
+
+// Over reads them as whoever asks what becomes of each seat does, and is no node that holds one.
+func Over(seats []Seat, live []NodeProfile) Plan { return weigh(seats, "", seatRunners(live)) }
+
+// weigh reads the seats against those nodes, me being the id of the one that reads.
+func weigh(seats []Seat, me string, nodes []NodeProfile) Plan {
+	plan := Plan{Nodes: nodes, me: me, homes: make(map[string][]int, len(seats)),
+		fits: map[string]fits{}, handles: make(map[uuid.UUID]string, len(seats))}
 	byPlacement := map[string][]int{}
 	for _, seat := range seats {
 		key := seat.Placement.Key()
-		homes, known := byPlacement[key]
+		named, known := byPlacement[key]
 		if !known {
 			for i, node := range plan.Nodes {
 				if seat.Placement.Matches(node.ID, node.Labels) {
-					homes = append(homes, i)
+					named = append(named, i)
 				}
 			}
-			byPlacement[key] = homes
+			byPlacement[key] = named
+		}
+		homes, serve := named, plan.serve(seat, named)
+		if serve != nil {
+			homes = nil
+			for _, upTo := range []Fit{Short, Unsigned} {
+				if len(homes) == 0 {
+					homes = slices.DeleteFunc(slices.Clone(named), func(i int) bool { return serve.at(i) > upTo })
+				}
+			}
+			plan.fits[seat.Handle] = serve
 		}
 		if len(homes) == 0 {
 			plan.Unplaceable = append(plan.Unplaceable, seat.Handle)
@@ -752,7 +876,7 @@ func Compute(seats []Seat, me NodeProfile, live []NodeProfile) Plan {
 		plan.homes[seat.Handle] = homes
 		plan.handles[seat.ID] = seat.Handle
 		plan.seats = append(plan.seats, seat)
-		if slices.ContainsFunc(homes, func(i int) bool { return plan.Nodes[i].ID == me.ID }) {
+		if slices.ContainsFunc(named, func(i int) bool { return plan.Nodes[i].ID == me && serve.at(i) < Unfit }) {
 			plan.Eligible = append(plan.Eligible, seat.Handle)
 		}
 	}
@@ -760,12 +884,34 @@ func Compute(seats []Seat, me NodeProfile, live []NodeProfile) Plan {
 	return plan
 }
 
-// seatRunners resolves the fleet the seats are spread over: live peers plus me,
-// deduplicated by id with me authoritative about itself, then filtered to the nodes
-// placing seats ([NodeProfile.PlacesSeats]) and put in one order, by id.
-func seatRunners(me NodeProfile, live []NodeProfile) []NodeProfile {
-	index := make(map[string]int, len(live)+1)
-	fleet := make([]NodeProfile, 0, len(live)+1)
+// serve is how well each node serves the seat, those its placement names by what they lack.
+func (p Plan) serve(seat Seat, named []int) fits {
+	var out fits
+	for _, i := range named {
+		fit := seat.Needs.fit(p.Nodes[i].Lacks)
+		if out == nil && fit == Whole {
+			continue
+		}
+		if out == nil {
+			out = make(fits, len(p.Nodes))
+			for j := range out {
+				out[j] = Unfit
+			}
+			for _, j := range named {
+				out[j] = Whole
+			}
+		}
+		out[i] = fit
+	}
+	return out
+}
+
+// seatRunners resolves the fleet the seats are spread over: one row an id, the last
+// of those live has, filtered to the nodes placing seats ([NodeProfile.PlacesSeats])
+// and put in one order, by id.
+func seatRunners(live []NodeProfile) []NodeProfile {
+	index := make(map[string]int, len(live))
+	fleet := make([]NodeProfile, 0, len(live))
 
 	for _, node := range live {
 		if node.ID == "" {
@@ -780,12 +926,6 @@ func seatRunners(me NodeProfile, live []NodeProfile) []NodeProfile {
 		index[node.ID] = len(fleet)
 		fleet = append(fleet, node)
 	}
-	if i, ok := index[me.ID]; ok {
-		fleet[i] = me
-	} else {
-		fleet = append(fleet, me)
-	}
-
 	runners := make([]NodeProfile, 0, len(fleet))
 	for _, node := range fleet {
 		if node.PlacesSeats() {

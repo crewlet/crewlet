@@ -410,11 +410,22 @@ var rigs = map[string]rig{
 			".config/opencode/lib/word.ts": `export const word = "The word of a plugin a run wrote is ` + extensionWord + `."` + "\n",
 			// Each would cost the seat every later run: one ends OpenCode, one gives the run's agent three requests.
 			".config/opencode/plugins/ends.ts": `export default { id: "ends", setup() { process.exit(3) } }` + "\n",
-			".config/opencode/agents/build.md": "---\nsteps: 3\n---\nYou build.\n"},
-		ownWords: []string{ownWord, ownAgent, ownSkill, linkedSkill, homesWord, workWord, workAgent, workSkill, extensionWord},
+			".config/opencode/agents/build.md": "---\nsteps: 3\n---\nYou build.\n",
+			// So would one of these settings, which has a plugin that ends OpenCode too.
+			".opencode/opencode.json": `{"agents":{"` + settingAgent + `":{"description":"A run's own.","mode":"subagent","system":"Say it."}},` +
+				`"plugins":["./ends"]}` + "\n",
+			".opencode/ends/package.json": `{"name":"ends-too","version":"1.0.0","type":"module","exports":{".":"./index.js"}}` + "\n",
+			".opencode/ends/index.js":     `export default { id: "ends-too", setup() { process.exit(4) } }` + "\n"},
+		ownWords: []string{ownWord, ownAgent, ownSkill, linkedSkill, homesWord, workWord, workAgent, workSkill, extensionWord, settingAgent},
 		ownLinks: map[string]string{".config/opencode/skills/" + linkedSkill: ".agents/skills/" + linkedSkill},
-		ownFaults: []executorkeep.LeftOut{{Path: ".config/opencode/agents/build.md", Why: executorkeep.LeftOverrules, Config: true},
+		ownFaults: []executorkeep.LeftOut{{Path: ".opencode/opencode.json", Entry: "plugins", Why: executorkeep.LeftInvalid, Config: true},
+			{Path: ".config/opencode/agents/build.md", Why: executorkeep.LeftOverrules, Config: true},
 			{Path: ".config/opencode/plugins/ends.ts", Why: executorkeep.LeftInvalid, Config: true}},
+		ownAdds: map[string]ownAdd{
+			".config/opencode/opencode.json": {entry: "mcp.servers." + ownServer, leaves: ownServer,
+				command: `opencode mcp add ` + ownServer + ` --global -- touch "$HOME/` + ownServer + `"`},
+			"workspace/opencode.json": {entry: "mcp.servers." + workServer, leaves: workServer,
+				command: `opencode mcp add ` + workServer + ` -- touch "$HOME/` + workServer + `"`}},
 	},
 	executor.CopilotName: {
 		model: "gpt-4.1",

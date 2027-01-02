@@ -1091,7 +1091,8 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	// A login shell, because a harness installed through nvm, asdf or similar
 	// is on PATH only after a profile a login shell sources. So PATH inside is
 	// the profile's, which is why the box's bin directory is prepended inside
-	// the script ([withBoxBin]): an export around it would be replaced. The
+	// the script ([withBoxBin]): an export around it would be replaced, and why
+	// the engine's own comes behind it ([shellword.LoginPath]). The
 	// wrapper reaches the shell as a file it sources, and the harness's script
 	// the wrapper as a file it runs, never either as an argument
 	// ([Paths.Launch], [Paths.HarnessScript]).
@@ -1109,7 +1110,7 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 		}
 	}
 	// NOT [shellword.Login]: the job's output is the run's own stream, read whole.
-	pid, err := box.StartBackground(ctx, "sh -lc "+shellword.Quote(". "+shellword.Quote(paths.Launch())),
+	pid, err := box.StartBackground(ctx, "sh -lc "+shellword.Quote(shellword.LoginPath+". "+shellword.Quote(paths.Launch())),
 		sandbox.ExecOptions{Env: req.Env})
 	if err != nil {
 		return sandbox.RunHandle{}, fmt.Errorf("executor: starting %s: %w", r.harness.Name(), err)

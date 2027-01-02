@@ -53,6 +53,8 @@ type drained struct {
 	// holds reports mail of a conversation the drain under way holds, which what a keeps
 	// of joins by [queue.Dispatch.Gather] and not by a read; nil for none.
 	holds func(delivery) bool
+	// inHand is how many that a had kept the drain under way holds, beside batch.
+	inHand int
 	// windowed, where not nil, counts batch for [Queue.InWindow].
 	windowed *atomic.Int64
 	// fresh is each mailbox whose newest message read was on its first delivery.
@@ -172,7 +174,8 @@ func (g *drained) readNow(read drainRead, box mailbox) error {
 // WHERE WHAT IS KEPT OF THE LANE IS A DRAIN'S WORTH THE BROKER KEEPS THE REST: people
 // writing into one conversation faster than its turns take it would else fill this node.
 // The next drain begins with what is kept, so some of it has run when the lane is asked
-// again. One read past the bound is another drain's worth at most.
+// again. One read past the bound is another drain's worth at most. And a full aside list
+// keeps the lane on the broker as it keeps the topic ([drained.asideFull]).
 func (g *drained) readLane(read drainRead) error {
 	if g.a.lane == nil {
 		return nil
@@ -181,11 +184,14 @@ func (g *drained) readLane(read drainRead) error {
 		return queue.Prioritized(d.ev) && (g.holds == nil || !g.holds(d))
 	}, g.take)
 	kept := slices.DeleteFunc(g.a.keeps(), func(d delivery) bool { return !queue.Prioritized(d.ev) })
-	if drainsWorth(kept, g.maxBatch) {
+	if drainsWorth(kept, g.maxBatch) || g.asideFull() {
 		return nil
 	}
 	return g.readNow(read, g.a.lane)
 }
+
+// asideFull is [attachment.asideFull], what the drain holds of a's counted.
+func (g *drained) asideFull() bool { return g.a.asideFull(g.inHand + keptOf(g.batch)) }
 
 // overrun reports that what the drain put off is itself a drain's worth, past which
 // it is handed no more.

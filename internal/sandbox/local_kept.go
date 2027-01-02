@@ -60,7 +60,7 @@ func (l *Local) SetupKey(ctx context.Context, spec Spec, steps []SetupStep) (str
 		if image, err = l.imageID(ctx); err != nil {
 			return "", 0, err
 		}
-		runtime = filepath.Base(l.cli.path)
+		runtime = filepath.Base(l.cli.binary())
 	}
 	env := buildEnv(spec.Env, steps)
 	cached := cachedSteps(steps)

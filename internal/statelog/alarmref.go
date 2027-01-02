@@ -36,7 +36,7 @@ func AlarmReference() string {
 	}
 	if perModel := KindsAbout(AboutModel); len(perModel) > 0 {
 		fmt.Fprintf(&b, perModelNote, saidKinds(perModel),
-			CredentialNoticeDays, CredentialWarningDays, spoken(LimitWaitingGrace))
+			CredentialNoticeDays, CredentialWarningDays, spoken(LimitWaitingGrace), spoken(UnservedGrace))
 	}
 	if perServer := KindsAbout(AboutToolServer); len(perServer) > 0 {
 		fmt.Fprintf(&b, perServerNote, saidKinds(perServer),
@@ -300,6 +300,11 @@ var alarmMeaning = map[Kind]string{
 	KindLLMLimitWaiting: "A seat has been parked for fifteen minutes or more on a chain " +
 		"naming a model that sits out a limit, with nothing to fall back to. It replaces " +
 		"`llm_limit` for that model.",
+	KindLLMNoServer: "No node can run a model for the agents it names: each that is there and that their " +
+		"placement allows is without the program its harness runs as, or without what the box it runs in is " +
+		"made with. It names what is missing on which, and clears once one of them has it, or the agents have " +
+		"another node to go to. A missing sign-in is `llm_sign_in_refused`, and an agent whose placement " +
+		"names no node that is there is said on **Settings › Nodes** alone.",
 	KindBoxLineShort: "A harness this node's company runs in boxes on its host resumes its " +
 		"largest session at more memory than the node has for those runs, so a session past " +
 		"the size that fits starts fresh rather than continuing. It names the harness, that " +
@@ -571,8 +576,9 @@ entry's own measurement, and writes its log lines per entry, carrying it as
 ` + "`entry`" + `. Every data node evaluates them from the fleet's own records
 (each live node's heartbeat and the secret store), so they read the same on
 every node. Their thresholds are fixed, with no setting: a credential's expiry
-is said at %d days and again at %d, and a limit turns into
-` + "`llm_limit_waiting`" + ` once a seat has waited %s on it.
+is said at %d days and again at %d, a limit turns into
+` + "`llm_limit_waiting`" + ` once a seat has waited %s on it, and
+` + "`llm_no_server`" + ` is raised once its agents have waited %s for a node.
 `
 
 // perServerNote says which alarms are about one MCP server, rendered from the

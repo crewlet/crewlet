@@ -257,7 +257,7 @@ scripts/playwright-tree_test.sh  # the Playwright tree's recipe's own suite (pla
 go vet ./...
 golangci-lint run        # what CI's lint job runs
 go build ./...
-make listed-modules  # this engine still runs every module version Crewlet's store lists (the one gate that needs the network each time: without it, it fails and says that nothing was checked)
+make listed-modules  # this engine still runs every module version Crewlet's store lists, which a script of Crewlet Hub's writes with node and npm (the one gate that needs the network each time: without it, it fails and says that nothing was checked)
 make git         # the pinned gits, built once a machine (both test targets need it)
 make chromium    # the pinned Chromiums, fetched once a machine (both test targets and test-gates need them)
 make node        # the floor Node with its npm, fetched once a machine (both test targets need it)
