@@ -181,7 +181,7 @@ func TestAnOversizedBundleIsRefusedRatherThanPartlyRestored(t *testing.T) {
 // A BUNDLE RESTORES ONLY INTO THE HARNESS IT NAMES. A bundle is keyed by the entry
 // (CREWLET_LLM_CLI_<KEY>_CREDENTIALS or auth.credential_bundle), not its harness, so a
 // moved entry still restores its bundle. Judged by file names alone (five harnesses keep
-// an `auth.json`), codex's bundle was written into pi's login and turned away later restores.
+// an `auth.json`), one's bundle was written into another's login and turned away later restores.
 //
 // Every built-in harness's bundle, restored and imported into every other harness's
 // empty login on one state directory, is refused naming its source harness, the move
@@ -189,7 +189,7 @@ func TestAnOversizedBundleIsRefusedRatherThanPartlyRestored(t *testing.T) {
 // it restores byte for byte with nothing beside its login files.
 //
 // Mutation: skip the manifest's check in restoreBundle and every pair sharing a file
-// name restores (codex into pi), the rest being refused as a file not kept.
+// name restores (codex into grok), the rest being refused as a file not kept.
 func TestABundleRestoresOnlyIntoTheHarnessItNames(t *testing.T) {
 	t.Parallel()
 	var clis []string

@@ -36,7 +36,6 @@ func TestAnEffortTheHarnessTakesIsAdmitted(t *testing.T) {
 		{"claude-code", "a-model-nobody-released-yet", "max"},
 		{"codex", "gpt-5.5", "minimal"},
 		{"opencode", "anthropic/claude-sonnet-5", "high"},
-		{"pi", "anthropic/claude-sonnet-5", "off"},
 		{"kimi-code", "kimi-k3", "high"},
 		{"claude-code", "${CLAUDE_MODEL}", "xhigh"},
 	} {
@@ -56,7 +55,6 @@ func TestAnEffortThatWouldReachNothingIsRefused(t *testing.T) {
 	}{
 		{"qwen-code", "qwen3-coder-plus", "high", ErrConflict, "only from its own settings file"},
 		{"claude-code", "sonnet", "minimal", ErrUnknownValue, `"low", "medium", "high", "xhigh" or "max", not "minimal"`},
-		{"pi", "anthropic/claude-sonnet-5", "none", ErrUnknownValue, `not "none"`},
 	} {
 		doc := effortEntry(tc.harness, tc.model, tc.effort)
 		err := rejects(t, doc, "providers.llm.m.effort")

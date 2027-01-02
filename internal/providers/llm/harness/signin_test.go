@@ -67,13 +67,13 @@ func signInCases() []signInCase {
 			// A harness that fronts any provider may be pointed at a server
 			// that takes no key, which only the smoke test can tell
 			// apart — so the problem says how to settle it.
-			name:  "a harness that may be served by a keyless endpoint",
-			agent: "pi", env: map[string]string{"OPENAI_BASE_URL": "http://127.0.0.1:11434/v1"},
+			name:    "a harness that may be served by a keyless endpoint",
+			agent:   "opencode",
 			problem: "served by an endpoint that takes no key, run the doctor without -no-smoke",
 		},
 		{
 			name:  "a env key whose ${VAR} resolved to nothing",
-			agent: "pi", env: map[string]string{"ANTHROPIC_API_KEY": ""},
+			agent: "opencode", env: map[string]string{"ANTHROPIC_API_KEY": ""},
 			problem: "env sets ANTHROPIC_API_KEY, but the ${VAR} it references resolved to nothing",
 			// It already took the env route; being told to take it
 			// would read as a second fault.

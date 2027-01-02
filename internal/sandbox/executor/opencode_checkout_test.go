@@ -109,7 +109,7 @@ func TestWhatACheckoutBelowTheStartDirectoryBringsAnOpenCodeRun(t *testing.T) {
 	runner, box, dir := openCodeCheckoutBox(t, "")
 	p := executor.PathsFor(box)
 	skill := func(name, mark string) string { return "---\nname: " + name + "\ndescription: " + mark + ".\n---\n" }
-	plant(t, box, piCheckout("workspace/repo", map[string]string{
+	plant(t, box, clonedRepo("workspace/repo", map[string]string{
 		"AGENTS.md": "REPO-AGENTS\n", "CLAUDE.md": "REPO-CLAUDE\n", "sub/AGENTS.md": "REPO-SUB-AGENTS\n",
 		"opencode.json":           `{"mcp":{"servers":{"REPO-MCP":{"type":"local","command":["x"]}}}}`,
 		".opencode/opencode.json": `{"theme":"REPO-SETTINGS"}`, ".opencode/plugins/p.js": "// REPO-PLUGIN\n",
@@ -127,7 +127,7 @@ func TestWhatACheckoutBelowTheStartDirectoryBringsAnOpenCodeRun(t *testing.T) {
 	plant(t, box, map[string]string{".config/opencode/skills/repo:cl/SKILL.md": skill("mine", "HOME-CL"),
 		".config/opencode/skills/named/SKILL.md": skill("repo:check", "HOME-CHECK")}) // its directory alone names it
 	late := t.TempDir()
-	for rel, body := range piCheckout("late", map[string]string{"AGENTS.md": "LATE-INSTRUCTIONS\n",
+	for rel, body := range clonedRepo("late", map[string]string{"AGENTS.md": "LATE-INSTRUCTIONS\n",
 		".agents/skills/fix/SKILL.md": skill("fix", "Fixes")}) {
 		plantFile(t, filepath.Join(late, rel), body)
 	}
@@ -234,7 +234,7 @@ func TestADocumentThatStopsTheCheckoutsPluginStartsTheRunWithoutIt(t *testing.T)
 			t.Parallel()
 			runner, box, dir := openCodeCheckoutBox(t, `[{"type":"document","path":"`+home+`","info":`+c.info+`}]`)
 			p := executor.PathsFor(box)
-			plant(t, box, piCheckout("workspace/repo", map[string]string{"AGENTS.md": "REPO-AGENTS\n"}))
+			plant(t, box, clonedRepo("workspace/repo", map[string]string{"AGENTS.md": "REPO-AGENTS\n"}))
 			if _, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go"}); !res.Success {
 				t.Fatalf("the run failed: %s\n%s", res.Error, boxFile(t, box, p.Err()))
 			}

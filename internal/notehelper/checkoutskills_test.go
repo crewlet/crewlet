@@ -9,8 +9,8 @@ import (
 	"testing"
 )
 
-// piSkillDirs is Pi 1.6.0's skill directories, both walked.
-var piSkillDirs = []skillDirSlot{{Dir: ".pi/skills", Recursive: true}, {Dir: ".agents/skills", Recursive: true}}
+// walkedDirs is two skill directories, both walked as they are.
+var walkedDirs = []skillDirSlot{{Dir: ".claude/skills", Recursive: true}, {Dir: ".agents/skills", Recursive: true}}
 
 // skillNames is each skill directory's name and path below root.
 func skillNames(t *testing.T, root string, dirs []skillDir) []string {
@@ -26,29 +26,27 @@ func skillNames(t *testing.T, root string, dirs []skillDir) []string {
 	return out
 }
 
-// A RECURSIVE SKILL DIRECTORY IS WALKED AS PI WALKS IT (row walk, Pi 1.6.0):
-// a directory holding SKILL.md is a skill and ends the descent (x/y is
+// A RECURSIVE SKILL DIRECTORY IS WALKED TO ITS SKILLS: a directory holding SKILL.md is a skill and ends the descent (x/y is
 // none), dot directories and node_modules are skipped, any other name walked
 // (vendor/v), 9 levels deep reached; a link is followed inside the checkout
 // and a skill reached twice is one, the first reached, across both
-// directories; a link out of the checkout is not followed (Pi follows it:
-// the documented gap).
+// directories; a link out of the checkout is not followed.
 //
 // Mutation: descend past a SKILL.md, walk dot directories or node_modules,
 // drop the dedupe, or follow a link out of the checkout, and the list goes
 // red.
-func TestARecursiveSkillDirectoryIsWalkedAsPiWalksIt(t *testing.T) {
+func TestARecursiveSkillDirectoryIsWalkedToItsSkills(t *testing.T) {
 	t.Parallel()
 	root, outside := t.TempDir(), t.TempDir()
 	skill := "---\nname: s\ndescription: S.\n---\n"
 	writeTree(t, root, map[string]string{
-		".pi/skills/x/SKILL.md":                        skill,
-		".pi/skills/x/y/SKILL.md":                      skill,
-		".pi/skills/.hidden/z/SKILL.md":                skill,
-		".pi/skills/node_modules/n/SKILL.md":           skill,
-		".pi/skills/vendor/v/SKILL.md":                 skill,
-		".pi/skills/a/b/c/d/e/f/g/h/deep/SKILL.md":     skill,
-		".pi/skills/empty/notes.md":                    "not a skill\n",
+		".claude/skills/x/SKILL.md":                    skill,
+		".claude/skills/x/y/SKILL.md":                  skill,
+		".claude/skills/.hidden/z/SKILL.md":            skill,
+		".claude/skills/node_modules/n/SKILL.md":       skill,
+		".claude/skills/vendor/v/SKILL.md":             skill,
+		".claude/skills/a/b/c/d/e/f/g/h/deep/SKILL.md": skill,
+		".claude/skills/empty/notes.md":                "not a skill\n",
 		".agents/skills/ag/SKILL.md":                   skill,
 		".agents/skills/node_modules/m/SKILL.md":       skill,
 		".agents/skills/.dot/SKILL.md":                 skill,
@@ -56,14 +54,14 @@ func TestARecursiveSkillDirectoryIsWalkedAsPiWalksIt(t *testing.T) {
 		".agents/skills/group/nested/inner/x/SKILL.md": skill,
 	})
 	writeTree(t, outside, map[string]string{"o/SKILL.md": skill})
-	for link, target := range map[string]string{".pi/skills/lin": filepath.Join(root, ".pi/skills/x"),
-		".pi/skills/lout": filepath.Join(outside, "o"), ".agents/skills/al": filepath.Join(root, ".pi/skills/vendor/v")} {
+	for link, target := range map[string]string{".claude/skills/lin": filepath.Join(root, ".claude/skills/x"),
+		".claude/skills/lout": filepath.Join(outside, "o"), ".agents/skills/al": filepath.Join(root, ".claude/skills/vendor/v")} {
 		if err := os.Symlink(target, filepath.Join(root, link)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	dirs, over := checkoutSkillDirs(root, checkoutSpec{SkillDirs: piSkillDirs})
-	want := []string{"deep=.pi/skills/a/b/c/d/e/f/g/h/deep", "lin=.pi/skills/lin", "v=.pi/skills/vendor/v",
+	dirs, over := checkoutSkillDirs(root, checkoutSpec{SkillDirs: walkedDirs})
+	want := []string{"deep=.claude/skills/a/b/c/d/e/f/g/h/deep", "lin=.claude/skills/lin", "v=.claude/skills/vendor/v",
 		"ag=.agents/skills/ag", "inner=.agents/skills/group/nested/inner"}
 	if got := skillNames(t, root, dirs); !slices.Equal(got, want) || len(over) > 0 {
 		t.Errorf("the walk found %q (over %q), want %q", got, over, want)
@@ -81,21 +79,21 @@ func TestARecursiveSkillDirectoryPastABoundIsLeftOutWhole(t *testing.T) {
 	root := t.TempDir()
 	skill := "---\nname: s\ndescription: S.\n---\n"
 	writeTree(t, root, map[string]string{
-		".pi/skills/a/SKILL.md":                   skill,
-		".pi/skills/b/c/d/e/f/g/h/i/j/k/SKILL.md": skill,
-		".agents/skills/kept/SKILL.md":            skill,
+		".claude/skills/a/SKILL.md":                   skill,
+		".claude/skills/b/c/d/e/f/g/h/i/j/k/SKILL.md": skill,
+		".agents/skills/kept/SKILL.md":                skill,
 	})
-	dirs, over := checkoutSkillDirs(root, checkoutSpec{SkillDirs: piSkillDirs})
+	dirs, over := checkoutSkillDirs(root, checkoutSpec{SkillDirs: walkedDirs})
 	if got := skillNames(t, root, dirs); !slices.Equal(got, []string{"kept=.agents/skills/kept"}) {
 		t.Errorf("the walk found %q, want .agents/skills/kept alone", got)
 	}
-	if len(over) != 1 || !strings.HasPrefix(over[0], "the skills of "+filepath.Join(root, ".pi/skills")+" are left out: ") ||
+	if len(over) != 1 || !strings.HasPrefix(over[0], "the skills of "+filepath.Join(root, ".claude/skills")+" are left out: ") ||
 		!strings.Contains(over[0], "runs past the bound of 8 directories deep") {
-		t.Errorf("the walk said %q, want .pi/skills left out past 8 directories deep", over)
+		t.Errorf("the walk said %q, want .claude/skills left out past 8 directories deep", over)
 	}
 }
 
-// A REFUSED WALK'S SKILLS STAY OPEN TO A LATER LINK: .pi/skills, left out
+// A REFUSED WALK'S SKILLS STAY OPEN TO A LATER LINK: .claude/skills, left out
 // past its depth bound, copies none of the skills it reached before it, so
 // a link to one from .agents/skills, within its bounds, is that skill's first
 // and is found.
@@ -106,16 +104,16 @@ func TestARefusedWalksSkillsStayOpenToALaterLink(t *testing.T) {
 	root := t.TempDir()
 	skill := "---\nname: s\ndescription: S.\n---\n"
 	writeTree(t, root, map[string]string{
-		".pi/skills/a/SKILL.md":                   skill,
-		".pi/skills/b/c/d/e/f/g/h/i/j/k/SKILL.md": skill,
+		".claude/skills/a/SKILL.md":                   skill,
+		".claude/skills/b/c/d/e/f/g/h/i/j/k/SKILL.md": skill,
 	})
 	if err := os.MkdirAll(filepath.Join(root, ".agents/skills"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(filepath.Join(root, ".pi/skills/a"), filepath.Join(root, ".agents/skills/la")); err != nil {
+	if err := os.Symlink(filepath.Join(root, ".claude/skills/a"), filepath.Join(root, ".agents/skills/la")); err != nil {
 		t.Fatal(err)
 	}
-	dirs, over := checkoutSkillDirs(root, checkoutSpec{SkillDirs: piSkillDirs})
+	dirs, over := checkoutSkillDirs(root, checkoutSpec{SkillDirs: walkedDirs})
 	if got := skillNames(t, root, dirs); !slices.Equal(got, []string{"la=.agents/skills/la"}) || len(over) != 1 {
 		t.Errorf("the walks found %q (over %q), want the link to the refused walk's skill", got, over)
 	}
@@ -129,7 +127,7 @@ func TestARefusedWalksSkillsStayOpenToALaterLink(t *testing.T) {
 // or read a negative depth, and the round trip goes red.
 func TestASkillDirectoryKeepsItsShapeOnTheWire(t *testing.T) {
 	t.Parallel()
-	wire := `[".codex/skills",{"dir":".pi/skills","recursive":true},{"dir":".opencode/skills","recursive":true,"depth":6}]`
+	wire := `[".codex/skills",{"dir":".claude/skills","recursive":true},{"dir":".opencode/skills","recursive":true,"depth":6}]`
 	var dirs []skillDirSlot
 	if err := json.Unmarshal([]byte(wire), &dirs); err != nil {
 		t.Fatal(err)

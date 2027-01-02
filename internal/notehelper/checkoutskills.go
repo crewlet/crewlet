@@ -25,8 +25,8 @@ type skillDirSlot struct {
 	skillWalkOptions
 }
 
-// skillWalkOptions is how a skill directory is read past Pi's walk (all zero
-// for Codex and Pi), each as Grok Build 1.0 reads its skills and commands
+// skillWalkOptions is how a skill directory is read past the plain walk (all
+// zero: Codex's), each as Grok Build 1.0 reads its skills and commands
 // directories (measured): Through, a recursive walk going on below a skill;
 // Every, dot directories and node_modules walked too; Depth, the deepest a
 // skill lies below the directory, deeper ones not walked, nothing refused (0:
@@ -95,8 +95,7 @@ type skillWalk struct {
 	opts          skillWalkOptions
 }
 
-// walkSkills is the skills below dir as Pi 1.6.0 finds them (measured, rows
-// walk): a directory holding SKILL.md is a skill and ends the descent, dot
+// walkSkills is the skills below dir: a directory holding SKILL.md is a skill and ends the descent, dot
 // directories and node_modules are skipped, and a skill reached twice, by
 // real path in reached, is one, the first reached. A walk refused adds
 // nothing to reached: its skills are copied by none, so a later link to one

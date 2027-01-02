@@ -202,12 +202,6 @@ func TestEveryProfileWithASystemPromptChannelNamesASubstitutionWeMake(t *testing
 		// when ordinary company prose matches its scan. `-p` on this harness
 		// selects a PROFILE, not a prompt.
 		"hermes": "",
-		// 1.6.0: --system-prompt, which reads its value as a
-		// path when a file exists there — and sends the value itself as
-		// the prompt when none does, silently, so the file has to be
-		// written before the harness starts. --append-system-prompt reads it
-		// the same way.
-		"pi": "{file}",
 		// 1.5.30: no replacing channel, no flag and no variable; the
 		// engine's text is an AGENTS.md in the call's directory, which
 		// lands in its system instruction's rules (append_system_prompt).

@@ -319,7 +319,7 @@ func (b *passBudget) gate(ctx context.Context) pieceGate {
 // job's box ran ([Runner.ReadMainThread]): every runner, each read settling
 // what its [threadHarness] says. Claude Code, Codex, Copilot, Grok Build, Muse
 // Code, OpenCode and Qwen Code count it or read its receipts and its newest
-// summary in one walk; Hermes Agent, Kimi Code and Pi read its newest summary
+// summary in one walk; Hermes Agent and Kimi Code read its newest summary
 // alone, their receipts their record's ([recordConfirmer]).
 type mainThreadHarness interface {
 	readMainThread(ctx context.Context, box sandbox.Sandbox, paths Paths,

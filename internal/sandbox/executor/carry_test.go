@@ -1363,7 +1363,6 @@ func TestABoxContinuesOnlyACopyItsReleaseReads(t *testing.T) {
 		{executor.NewCopilot(), "GitHub Copilot CLI 1.0.129.", "GitHub Copilot CLI 1.0.130.", "1.0.129", "1.0.130"},
 		{executor.NewKimi(), "2.7.2", "2.7.3", "2.7.2", "2.7.3"},
 		{executor.NewMuse(), "Muse Code 1.4.25 (1.4.25-R9361.1)", "Muse Code 1.4.26 (1.4.26-R1.1)", "1.4.25", "1.4.26"},
-		{executor.NewPi(), "1.6.0", "1.7.0", "1.6.0", "1.7.0"},
 		{executor.NewGrok(), "grok 2.0.15 (f5c6f2a85b5a, public 1.0.106) [unified]", "grok 2.0.16 (0a1b2c3d4e5f, public 1.0.107) [unified]", "2.0.15", "2.0.16"},
 	} {
 		for writer, want := range map[string]string{c.printed: "", c.newer: c.refused, "": "left no record"} {

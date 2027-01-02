@@ -17,8 +17,7 @@ import (
 )
 
 // THE WHOLE-LINE READS OF A BOUNDED WALK'S RECORDS (Kimi Code's, Copilot's,
-// Pi's, Grok Build's and Muse Code's) are the oracles a
-// person's read and a collection's read on the walk are held to: each line
+// Grok Build's and Muse Code's) are the oracles a person's read and a collection's read on the walk are held to: each line
 // held and decoded whole, as the reads were before they moved onto the walk,
 // with what the walk decides applied where it decides it, past the value
 // bound: R1, a person's words are one entry, and a hook's carry none; R2, a
@@ -226,12 +225,6 @@ func TestABoundedLineAtTheLineBoundIsReadAndOnePastItSaid(t *testing.T) {
 			receipt: `{"type":"session.usage_record","timestamp":"2026-01-01T00:00:01.000Z","data":{"usage":` +
 				`{"interactionType":"` + copilotMainRequest + `","duration":500}}}`,
 			head: `{"type":"session.compaction_complete","data":{"summaryContent":"at the bound"},"pad":"`},
-		{name: PiName, walk: Pi{}, whole: wholePi{}, held: heldAlone(piNotesHeld), oracle: piNotesHeldWhole,
-			members: piMembers,
-			note:    `{"type":"custom_message","id":"n1","customType":"` + piNoteType + `","details":{"inbox":"one"}}`,
-			receipt: `{"type":"message","id":"a1","parentId":"n1","message":{"role":"assistant",` +
-				`"stopReason":"stop"}}`,
-			head: `{"type":"compaction","id":"c1","parentId":"n1","summary":"at the bound","pad":"`},
 		{name: QwenCodeName, walk: QwenCode{}, whole: wholeQwen{}, held: qwenHeldOf(qwenNotesAlone),
 			oracle: qwenHeldOf(qwenNotesHeldWhole), members: qwenMembers,
 			note: `{"type":"user","subtype":"mid_turn_user_message","message":{"parts":[{"text":` +

@@ -229,53 +229,6 @@ var standingRoutes = map[string]standingProbe{
 		}
 		openCodeReimportedLeads(t)
 	}},
-	// Pi keeps the session's first system message and, where a section
-	// changed, adds "Updated system prompt section" with its whole new text
-	// (1.6.0's diffSystemPromptSections; measured): the run's text is the
-	// `crewlet` section, set under that one name on every start.
-	PiName: {routeSupersede, func(t *testing.T, _ Harness, req sandbox.RunRequest, _ Session) {
-		probe := startPiProbe(t, piExtensionSettings{System: req.System})
-		probe.expect("loaded")
-		event := map[string]any{"systemPromptOptions": map[string]any{"sections": map[string]any{
-			section(t): "EARLIER LAUNCH"}}}
-		probe.event("before_agent_start", event)
-		probe.expect("entry")
-		var left struct {
-			SystemPromptOptions struct {
-				Sections map[string]string `json:"sections"`
-			} `json:"systemPromptOptions"`
-		}
-		if err := json.Unmarshal(probe.expect("handled").Event, &left); err != nil {
-			t.Fatal(err)
-		}
-		if got := left.SystemPromptOptions.Sections; len(got) != 1 || got[section(t)] != req.System {
-			t.Errorf("a continued run's start leaves the sections %v, want this launch's text under %q alone",
-				got, section(t))
-		}
-		piSupersedes(t)
-	}},
-}
-
-// piSupersedes holds Pi 1.6.0's resumed request (testdata, measured with the
-// section's text changed between two launches) to the supersede route: the
-// first message still carries the earlier text, and a later one, in Pi's
-// replacing words for the extension's section, carries the WHOLE new text.
-func piSupersedes(t *testing.T) {
-	t.Helper()
-	raw, err := os.ReadFile("testdata/pi/1.6.0/resumed.request.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var messages []struct{ Role, Content string }
-	if err = json.Unmarshal(raw, &messages); err != nil || len(messages) != 2 {
-		t.Fatalf("the fixture holds %d messages (%v)", len(messages), err)
-	}
-	name := section(t)
-	whole := "<" + name + ">\nSTANDING-B\nthread so far: this launch\nmemory: kept\n\n</" + name + ">"
-	if !strings.Contains(messages[0].Content, "STANDING-A") ||
-		messages[1].Content != `Updated system prompt section "`+name+`":`+"\n\n"+whole {
-		t.Errorf("Pi's resumed request does not supersede section %q with its whole new text:\n%q", name, messages)
-	}
 }
 
 // openCodeReimportedLeads holds OpenCode 2.3.2's request resuming a
@@ -309,19 +262,6 @@ func openCodeReimportedLeads(t *testing.T) {
 	}
 }
 
-// section is the prompt section the Pi extension adds the run's standing
-// instructions under, read off its source.
-func section(t *testing.T) string {
-	t.Helper()
-	const decl = `const section = "`
-	i := strings.Index(piExtensionSource, decl)
-	if i < 0 {
-		t.Fatal("the Pi extension declares no section")
-	}
-	rest := piExtensionSource[i+len(decl):]
-	return rest[:strings.Index(rest, `"`)]
-}
-
 // A CONTINUED RUN HANDS ITS MODEL THIS LAUNCH'S STANDING INSTRUCTIONS AS
 // CURRENT, on every registered runner, by its row's route: the harness reloads
 // them, the runner rewrites what the session stored, the harness supersedes
@@ -331,8 +271,7 @@ func section(t *testing.T) string {
 //
 // Mutation: drop Claude Code's snapshot switch; Codex's, Kimi's, Grok Build's
 // or Hermes Agent's renew; the reload channel of Qwen Code, Copilot, Muse
-// Code or Antigravity CLI; OpenCode's re-import or Pi's fixed section name;
-// and that runner's row goes red. Register a runner with no row, and the
+// Code or Antigravity CLI; or OpenCode's re-import; and that runner's row goes red. Register a runner with no row, and the
 // table does.
 func TestAContinuedRunHandsItsModelThisLaunchsStandingInstructions(t *testing.T) {
 	t.Parallel()

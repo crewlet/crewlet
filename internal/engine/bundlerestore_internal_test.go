@@ -352,22 +352,22 @@ func TestAnEpochDoesNotUndoALogout(t *testing.T) {
 }
 
 // AN ENTRY MOVED TO ANOTHER HARNESS DOES NOT RESTORE THE OLD HARNESS'S BUNDLE,
-// even where both keep their login under one file name (pi's and codex's
+// even where both keep their login under one file name (grok's and codex's
 // `auth.json`). The bundle is keyed by the entry, so after the move codex's
-// empty login would get pi's credential, which codex cannot read and which,
+// empty login would get grok's credential, which codex cannot read and which,
 // as a login present, keeps every later restore out. The epoch warns it as a
 // failed bundle naming the harness it was exported from, and writes nothing.
 //
 // NOT PARALLEL: it sets the conventional variable and swaps the process's log.
 //
 // Mutation: drop the manifest's check from the restore, and codex's login is
-// pi's file here.
+// grok's file here.
 func TestAnEntryMovedToAnotherHarnessDoesNotRestoreTheOldHarnessesBundle(t *testing.T) {
 	logs := &bundleLog{}
 	logging.Configure(slog.LevelInfo, logging.FormatJSON, logs)
 	t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatConsole, os.Stderr) })
 	t.Setenv(config.HarnessHomeEnv, t.TempDir())
-	t.Setenv(harnessprofile.BundleVarName("subscription"), testBundle(t, "pi", "auth.json", `{"token":"pi"}`))
+	t.Setenv(harnessprofile.BundleVarName("subscription"), testBundle(t, "grok", "auth.json", `{"token":"grok"}`))
 	c := parseBundled(t, `
 name: Acme
 providers:
@@ -397,10 +397,10 @@ roles:
 	if entries, err := os.ReadDir(credentials); err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	} else if len(entries) != 0 {
-		t.Errorf("the epoch restored pi's bundle into codex's login: %v", entries)
+		t.Errorf("the epoch restored grok's bundle into codex's login: %v", entries)
 	}
 	got := logs.String()
-	for _, want := range []string{"harness_bundle_restore_failed", `it names \"pi\"`,
+	for _, want := range []string{"harness_bundle_restore_failed", `it names \"grok\"`,
 		"crewlet llm export subscription"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the epoch's warning does not carry %q:\n%s", want, got)

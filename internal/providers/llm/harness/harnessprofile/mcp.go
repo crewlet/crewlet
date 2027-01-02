@@ -107,7 +107,7 @@ type MCP struct {
 	// profile's output — for a harness whose text function is read best as the
 	// plain answer it prints, while the record of a run with tools is the
 	// JSON stream another flag of its prints instead (Grok's
-	// --output-format streaming-json, Pi's --mode json), which mcp.args or
+	// --output-format streaming-json), which mcp.args or
 	// mcp.complete_args then pass. A run with tools reads its answer from
 	// that record ([Requests]), never from the profile's text_paths.
 	Output OutputMode `yaml:"output,omitempty"`
@@ -127,7 +127,7 @@ type Concurrency string
 
 const (
 	// ConcurrencyAtOnce is any call beside any other (OpenCode, Copilot,
-	// Grok, Pi).
+	// Grok).
 	ConcurrencyAtOnce Concurrency = "at_once"
 	// ConcurrencyReadOnly is only calls to tools annotated read-only beside
 	// each other, and any other call alone (Claude Code, Qwen Code).

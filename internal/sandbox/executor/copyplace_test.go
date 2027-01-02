@@ -65,9 +65,9 @@ func TestACopyNeverTakesAPersonsEntryInTheRunsSkills(t *testing.T) {
 					}
 				}
 				skill := map[string]string{".agents/skills/deploy/SKILL.md": "---\nname: deploy\ndescription: Deploys.\n---\n"}
-				plant(t, box, piCheckout(sandbox.WorkspaceSubdir+"/late", skill))
+				plant(t, box, clonedRepo(sandbox.WorkspaceSubdir+"/late", skill))
 				later := t.TempDir()
-				for rel, body := range piCheckout("later", skill) {
+				for rel, body := range clonedRepo("later", skill) {
 					plantFile(t, filepath.Join(later, rel), body)
 				}
 				plant(t, box, map[string]string{"clone-src": filepath.Join(later, "later"),

@@ -319,13 +319,12 @@ func (f *firstRead) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// A SESSION'S RECORD IS READ AS ONE VERSION OF IT, for the harnesses whose
-// notes and newest summary are read off it (Copilot's events, Pi's session
-// file): a record written to while its walk read it is refused, neither held
+// A SESSION'S RECORD IS READ AS ONE VERSION OF IT, for the harness whose notes
+// and newest summary are read off it (Copilot's events): a record written to while its walk read it is refused, neither held
 // nor not, since what was read may join two versions of it; one left alone
 // reads as it did.
 //
-// Mutation: leave the check of the record after its walk out of either.
+// Mutation: leave the check of the record after its walk out.
 func TestASessionsRecordIsReadAsOneVersionOfIt(t *testing.T) {
 	t.Parallel()
 	const session = "9a8b7c6d-0000-4000-8000-000000000002"
@@ -336,11 +335,6 @@ func TestASessionsRecordIsReadAsOneVersionOfIt(t *testing.T) {
 		"Copilot": {func(p Paths) string { return p.CopilotSessionDir(session) + "/events.jsonl" },
 			func(ctx context.Context, b sandbox.Sandbox) error {
 				_, err := Copilot{}.notesHeld(ctx, b, Session{ID: session}, nil, nil)
-				return err
-			}},
-		"Pi": {func(p Paths) string { return p.PiSessionFile(session) },
-			func(ctx context.Context, b sandbox.Sandbox) error {
-				_, err := Pi{}.notesHeld(ctx, b, Session{ID: session}, nil, nil)
 				return err
 			}},
 	} {

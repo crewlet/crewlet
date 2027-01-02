@@ -70,10 +70,6 @@ func TestARecordDatesANoteBetweenItsStepAndTheReplyThatReadIt(t *testing.T) {
 			return one(hermesNotesHeld(ctx, bytes.NewReader(hermesNoteRows(t, func(int64, map[string]any) {})),
 				[]ServedTake{{InboxID: "n-1", Digest: ItemDigest(hermesSteeredNote)}}, 0, nil))
 		}, time.UnixMicro(1795392105783230), time.UnixMicro(1795392116365741), time.UnixMicro(1795392116365742)},
-		PiName: {func() (time.Time, error) {
-			return one(piNotesHeld(ctx, bytes.NewReader(piFixture(t, "steered.session.jsonl")),
-				[]ServedTake{{InboxID: "inbox-steer-1"}}, nil))
-		}, at("2026-11-22T08:45:43.855Z"), at("2026-11-22T08:45:45.939Z"), at("2026-11-22T08:45:45.963Z")},
 		MuseName: {func() (time.Time, error) {
 			held, err := museHeld(ctx, bytes.NewReader(bytes.Join(museLines(t, "hooks.session.jsonl"), nil)),
 				museHooksDigest, map[string]bool{museToken("1"): true}, nil)

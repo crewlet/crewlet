@@ -50,7 +50,6 @@ func TestEveryHarnessIsToldAServersCallLimit(t *testing.T) {
 			"Muse Code":       {written(museMCP(s), nil), `"tool_timeout_sec":20`},
 			"Kimi Code":       {written(kimiMCP(s), nil), `"toolTimeoutMs":20000`},
 			"Hermes Agent":    {written(hermes, hermesErr), `"timeout":20`},
-			"Pi":              {written(piMCP(s), nil), `"timeout":20`},
 			"Antigravity CLI": {written(agy, agyErr), `"timeoutSeconds":20`},
 		} {
 			if !strings.Contains(c.text, c.limit) {

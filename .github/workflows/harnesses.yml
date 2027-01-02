@@ -108,8 +108,6 @@ jobs:
             install: npm install -g @moonshot-ai/kimi-code@latest
           - harness: hermes
             install: curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash -s -- --skip-setup
-          - harness: pi
-            install: npm install -g @earendil-works/pi-coding-agent@latest
           - harness: antigravity-cli
             install: curl -fsSL https://antigravity.google/cli/install.sh | bash
     steps:

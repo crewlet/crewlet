@@ -18,7 +18,7 @@ providers:
   llm:
     one: {model: sonnet}
     two: {model: haiku}
-    three: {harness: pi, model: maker/large}
+    three: {harness: opencode, model: maker/large}
     tools: {harness: codex, model: gpt}
   llm_fleets:
     both: {name: Both, members: [one, two]}
@@ -257,7 +257,7 @@ func TestACheckThatBreaksARuleIsHandedNoModel(t *testing.T) {
 // provider, one name behind two gateways for one model, or give a trick as the reason.
 func TestTwoChecksThatMayMakeTheSameMistakeAreWarnedOf(t *testing.T) {
 	t.Parallel()
-	pi := func(model string) string { return "{harness: pi, model: '" + model + "'}" }
+	of := func(model string) string { return "{harness: opencode, model: '" + model + "'}" }
 	behind := func(gateway string) string {
 		return "{model: sonnet, env: {ANTHROPIC_BASE_URL: 'https://" + gateway + ".example.com'}}"
 	}
@@ -265,25 +265,25 @@ func TestTwoChecksThatMayMakeTheSameMistakeAreWarnedOf(t *testing.T) {
 	custom := "{harness: custom, model: a, overrides: " + config.RunnerlessProfile + "}"
 	for name, tc := range map[string]struct{ first, second, member, model, provider string }{
 		"two of a harness's own":             {own, "{model: haiku}", "", "", "anthropic"},
-		"its own, and by name":               {own, pi("Anthropic/large"), "", "", "anthropic"},
-		"two of one provider":                {pi("maker/large"), pi("maker/small"), "", "", "maker"},
-		"two at a seller of several makers'": {pi("seller/alpha-large"), pi("seller/beta-large"), "", "", "seller"},
-		"behind another provider":            {pi("seller/maker/large"), pi("maker/small"), "", "", "maker"},
-		"all of a fleet's":                   {pi("maker/large"), pi("maker/small"), pi("seller/maker/tiny"), "", "maker"},
-		"two providers":                      {pi("maker/large"), pi("another/large"), "", "", ""},
-		"two makers behind one provider":     {pi("seller/maker/large"), pi("seller/another/large"), "", "", ""},
-		"a fleet with one of another's":      {pi("maker/large"), pi("maker/small"), pi("another/large"), "", ""},
+		"its own, and by name":               {own, of("Anthropic/large"), "", "", "anthropic"},
+		"two of one provider":                {of("maker/large"), of("maker/small"), "", "", "maker"},
+		"two at a seller of several makers'": {of("seller/alpha-large"), of("seller/beta-large"), "", "", "seller"},
+		"behind another provider":            {of("seller/maker/large"), of("maker/small"), "", "", "maker"},
+		"all of a fleet's":                   {of("maker/large"), of("maker/small"), of("seller/maker/tiny"), "", "maker"},
+		"two providers":                      {of("maker/large"), of("another/large"), "", "", ""},
+		"two makers behind one provider":     {of("seller/maker/large"), of("seller/another/large"), "", "", ""},
+		"a fleet with one of another's":      {of("maker/large"), of("maker/small"), of("another/large"), "", ""},
 		"one behind a gateway":               {own, "{model: haiku, env: {ANTHROPIC_BASE_URL: 'https://gateway.example.com'}}", "", "", ""},
-		"two that nobody can see":            {pi("${CHECK_MODEL}"), pi("${SECOND_MODEL}"), "", "", ""},
-		"a provider nobody can see":          {pi("${MAKER}/large"), pi("${MAKER}/small"), "", "", ""},
-		"two of more parts":                  {pi("a/b/c/d"), pi("a/b/c/e"), "", "", ""},
+		"two that nobody can see":            {of("${CHECK_MODEL}"), of("${SECOND_MODEL}"), "", "", ""},
+		"a provider nobody can see":          {of("${MAKER}/large"), of("${MAKER}/small"), "", "", ""},
+		"two of more parts":                  {of("a/b/c/d"), of("a/b/c/e"), "", "", ""},
 		"a harness that runs whatever it is": {custom, custom, "", "", ""},
 
 		"one model twice":              {own, own, "", "sonnet", ""},
-		"one model of one provider":    {pi("maker/large"), pi("maker/large"), "", "maker/large", ""},
+		"one model of one provider":    {of("maker/large"), of("maker/large"), "", "maker/large", ""},
 		"one model of a fleet's":       {own, "{model: haiku}", own, "sonnet", ""},
-		"one model of one variable's":  {pi("${CHECK_MODEL}"), pi("${CHECK_MODEL}"), "", "${CHECK_MODEL}", ""},
-		"one model of more parts":      {pi("a/b/c/d"), pi("a/b/c/d"), "", "a/b/c/d", ""},
+		"one model of one variable's":  {of("${CHECK_MODEL}"), of("${CHECK_MODEL}"), "", "${CHECK_MODEL}", ""},
+		"one model of more parts":      {of("a/b/c/d"), of("a/b/c/d"), "", "a/b/c/d", ""},
 		"one model behind one gateway": {behind("one"), behind("one"), "", "sonnet", ""},
 		"one name behind two gateways": {behind("one"), behind("two"), "", "", ""},
 	} {

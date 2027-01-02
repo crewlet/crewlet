@@ -115,13 +115,4 @@ export const HARNESS_FACTS: Readonly<Record<string, HarnessFacts>> = {
     login: "adopt",
     efforts: ["none", "low", "medium", "high", "xhigh", "max"],
   },
-  pi: {
-    binary: "pi",
-    webDeniable: true,
-    assistant: true,
-    signIns: ["api-key", "host-login"],
-    providerKeys: true,
-    login: "command",
-    efforts: ["off", "minimal", "low", "medium", "high", "xhigh", "max"],
-  },
 };

@@ -96,7 +96,6 @@ func TestTheDefaultMarkerScopeSurvivesForTheVendorsThatNeedIt(t *testing.T) {
 		// Each prints its answer alone on stdout, and why it failed on stderr.
 		"copilot": harnessprofile.MarkerScopeStderr,
 		"grok":    harnessprofile.MarkerScopeStderr,
-		"pi":      harnessprofile.MarkerScopeStderr,
 		// The other direction: OpenCode 2.0 reports a failure as an event of
 		// its own on stdout, which may follow an answer it located.
 		"opencode": harnessprofile.MarkerScopeEvents,

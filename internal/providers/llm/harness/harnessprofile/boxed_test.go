@@ -31,7 +31,6 @@ func TestARunInABoxHasTheBoxsToolsAlone(t *testing.T) {
 	t.Parallel()
 	for name, tools := range map[string][]string{
 		"claude-code": {"--tools", "Bash,Read,Write,Edit"},
-		"pi":          {"--tools", "read,bash,edit,write,grep,find,ls,mcp__crewlet__*"},
 	} {
 		p, _ := Builtin(name)
 		boxed := boxedBuiltin(t, name)
@@ -39,16 +38,13 @@ func TestARunInABoxHasTheBoxsToolsAlone(t *testing.T) {
 		if at := slices.Index(argv, "--tools"); at < 0 || !slices.Equal(argv[at:at+2], tools) || slices.Contains(argv[at+1:], "--tools") {
 			t.Errorf("%s runs with %q, want %q once", name, argv, tools)
 		}
-		for _, off := range []string{"--no-tools", "--dangerously-skip-permissions"} {
-			if slices.Contains(argv, off) {
-				t.Errorf("%s runs with %s: %q", name, off, argv)
-			}
+		if slices.Contains(argv, "--dangerously-skip-permissions") {
+			t.Errorf("%s runs past its own permissions: %q", name, argv)
 		}
 		// What the harness is told of its session and of the engine's server is said
 		// there too, or a run in a box is another harness's.
 		for _, kept := range slices.Concat(p.MCP.CompleteArgs, p.MCP.Args) {
-			own := kept == "--no-tools" || kept == "mcp__crewlet__*" || kept == "WebSearch" || kept == "WebFetch"
-			if strings.HasPrefix(kept, "-") && !own && !slices.Contains(argv, kept) {
+			if strings.HasPrefix(kept, "-") && !slices.Contains(argv, kept) {
 				t.Errorf("%s runs without %s, which its other runs have", name, kept)
 			}
 		}
@@ -162,8 +158,11 @@ func TestAChangedProfileSaysWhyItHasNoBox(t *testing.T) {
 // Mutation: leave one list of the block as it is in a copy.
 func TestABoxedRunOwnsItsProfile(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"claude-code", "pi"} {
+	for _, name := range BuiltinNames() {
 		p, _ := Builtin(name)
+		if p.Boxed == nil {
+			continue
+		}
 		written := func() string {
 			text, err := yaml.Marshal(p)
 			if err != nil {
@@ -188,6 +187,25 @@ func TestABoxedRunOwnsItsProfile(t *testing.T) {
 	}
 }
 
+// byRoute is a built-in profile; "by model" is OpenCode's, which is on the route that its
+// model names, with routes made up for the cases here.
+func byRoute(t *testing.T, name string) Profile {
+	t.Helper()
+	if name != "by model" {
+		return mustBuiltin(t, name)
+	}
+	p, err := Load("opencode", map[string]any{"sign_in_routes": []any{
+		map[string]any{"id": "maker", "signs": []any{"MAKER_API_KEY"}, "hosts": []any{"api.maker.example", "auth.maker.example"}},
+		map[string]any{"id": "served", "address": []any{"SERVED_BASE_URL"}, "signs": []any{"SERVED_API_KEY"}},
+		map[string]any{"id": "cloud", "signs": []any{"CLOUD_TOKEN"}, "may_sign": []any{"CLOUD_SKIP_AUTH"},
+			"skip": "CLOUD_SKIP_AUTH", "hosts": []any{"models.cloud.example"}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
 // A MODEL'S CALLS GO WHERE ITS ROUTE SAYS: to the cloud that is switched on and no other
 // route's, to its provider's where the model names it, and nowhere that is known for a
 // provider without an address of its own.
@@ -203,22 +221,21 @@ func TestAModelsHostsAreItsRoutes(t *testing.T) {
 		"Anthropic's own":   {"claude-code", "opus", nil, []string{"api.anthropic.com", "platform.claude.com"}},
 		"a cloud":           {"claude-code", "opus", map[string]string{"CLAUDE_CODE_USE_MANTLE": "1"}, []string{"bedrock-mantle.*.api.aws", "sts.amazonaws.com", "sts.*.amazonaws.com"}},
 		"a gateway":         {"claude-code", "opus", map[string]string{"CLAUDE_CODE_USE_GATEWAY": "1"}, nil},
-		"one of many":       {"pi", "xai/grok-5", nil, []string{"api.x.ai", "auth.x.ai"}},
-		"a kept sign-in's":  {"pi", "openai-codex/gpt-5.5", nil, []string{"chatgpt.com", "auth.openai.com"}},
-		"a resource's":      {"pi", "azure/gpt-5.5", map[string]string{"AZURE_OPENAI_RESOURCE_NAME": "mine"}, []string{"mine.openai.azure.com"}},
-		"one at an address": {"pi", "llama.cpp/mine", nil, nil},
-		"nobody's":          {"pi", "mine", nil, nil},
+		"a resource's":      {"claude-code", "opus", map[string]string{"CLAUDE_CODE_USE_FOUNDRY": "1", "ANTHROPIC_FOUNDRY_RESOURCE": "mine"}, []string{"mine.services.ai.azure.com"}},
+		"one of many":       {"by model", "maker/large", nil, []string{"api.maker.example", "auth.maker.example"}},
+		"one at an address": {"by model", "served/large", nil, nil},
+		"nobody's":          {"by model", "large", nil, nil},
 	} {
-		p, _ := Builtin(one.harness)
+		p := byRoute(t, one.harness)
 		if got := p.ModelHosts(one.env, one.model); !slices.Equal(got, one.want) {
 			t.Errorf("%s: %v, want %v", what, got, one.want)
 		}
 	}
-	// Each of Pi's providers has one, but for the server that a person runs themselves.
-	pi, _ := Builtin("pi")
-	for _, r := range pi.SignInRoutes {
-		if (len(r.Hosts) == 0) != (r.ID == "llama.cpp") {
-			t.Errorf("pi's %s goes to %v", r.ID, r.Hosts)
+	// Each of Claude Code's routes has one, but for the gateway that a company runs itself.
+	claude := mustBuiltin(t, "claude-code")
+	for _, r := range claude.SignInRoutes {
+		if (len(r.Hosts) == 0) != (r.ID == "gateway") {
+			t.Errorf("Claude Code's %s goes to %v", r.ID, r.Hosts)
 		}
 	}
 }
@@ -236,10 +253,10 @@ func TestAnEntrySignsInAsItsMachine(t *testing.T) {
 		"a cloud":             {"claude-code", "", map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1"}, true},
 		"a cloud by its keys": {"claude-code", "", map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_ACCESS_KEY_ID": "AKIAIOSFODNN7EXAMPLE"}, false},
 		"unsigned":            {"claude-code", "", map[string]string{"CLAUDE_CODE_USE_VERTEX": "1", "CLAUDE_CODE_SKIP_VERTEX_AUTH": "1"}, false},
-		"a provider on one":   {"pi", "amazon-bedrock/claude", nil, true},
-		"another provider":    {"pi", "xai/grok-5", nil, false},
+		"a provider on one":   {"by model", "cloud/large", nil, true},
+		"another provider":    {"by model", "maker/large", nil, false},
 	} {
-		p, _ := Builtin(one.harness)
+		p := byRoute(t, one.harness)
 		if got := p.SignsAsMachine(one.env, one.model); got != one.want {
 			t.Errorf("%s: %v", what, got)
 		}

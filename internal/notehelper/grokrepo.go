@@ -147,8 +147,7 @@ func grokFiring() *firingBound {
 	return &firingBound{left: math.MaxInt, count: units, unitBytes: utf8.UTFMax, readCap: grokNestedChars,
 		nameCount: units,
 		names:     grokListings(grokNestedChars).namesWithin(),
-		nameCost:  func(name, root string, parts []instructionPart) int { return units(grokNamed(name, root, parts)) + 2 },
-		namesCap:  true}
+		nameCost:  func(name, root string, parts []instructionPart) int { return units(grokNamed(name, root, parts)) + 2 }}
 }
 
 // units is s's length as Grok counts it: code points.

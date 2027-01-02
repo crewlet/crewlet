@@ -122,27 +122,6 @@ var browserReads = map[string]browserRead{
 		}
 		return found[0]
 	},
-	executor.PiName: func(t *testing.T, _ executor.Harness, _ sandbox.RunRequest, box *sandbox.FakeSandbox,
-		p executor.Paths, _ string) handedServer {
-		_, rest, ok := strings.Cut(readFile(t, box, p.PiExtension()), "const config = ")
-		line, _, _ := strings.Cut(rest, "\n")
-		var settings struct {
-			Servers []struct {
-				Name   string         `json:"name"`
-				Config map[string]any `json:"config"`
-			} `json:"servers"`
-		}
-		if !ok || json.Unmarshal([]byte(line), &settings) != nil {
-			t.Fatalf("Pi's extension holds no settings")
-		}
-		for _, s := range settings.Servers {
-			if s.Name == browser.ServerName {
-				return stdioServer(t, s.Config)
-			}
-		}
-		t.Fatalf("Pi's extension registers %+v, and no browser", settings.Servers)
-		return handedServer{}
-	},
 }
 
 // A BROWSER SERVER IS HANDED TO EACH HARNESS AS A PLAIN COMMAND: every
@@ -153,7 +132,7 @@ var browserReads = map[string]browserRead{
 // command, Copilot's --additional-mcp-config file offering every tool, Muse
 // Code's server file as stdio, Kimi's mcp.json beside a profile admitting every
 // server's tools, Grok Build's settings and Antigravity CLI's staged config
-// under the run's nonce, Hermes's overlay and Pi's extension. A runner added
+// under the run's nonce and Hermes's overlay. A runner added
 // later fails until it has a reading. Mutations, each red: give the server an
 // environment; make the shim's path relative; offer Copilot fewer tools.
 func TestABrowserServerIsHandedToEachHarnessAsAPlainCommand(t *testing.T) {

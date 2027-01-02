@@ -80,7 +80,7 @@
           "description": "How Ask Crewlet writes for everybody in the company: answer length, layout and free text on tone and style. Each person may add their own, which win where the two differ. Instructions never change what Ask Crewlet may read, propose or do."
         },
         "model": {
-          "description": "The providers.llm key Ask Crewlet runs on: any entry on a harness the engine can run with no tool of its own (Claude Code, OpenCode or pi), which turns the harness's own web tools off for Ask Crewlet whatever the entry says. Absent: Ask Crewlet is off.",
+          "description": "The providers.llm key Ask Crewlet runs on: any entry on a harness the engine can run with no tool of its own (Claude Code or OpenCode), which turns the harness's own web tools off for Ask Crewlet whatever the entry says. Absent: Ask Crewlet is off.",
           "type": [
             "string",
             "number",
@@ -1481,7 +1481,7 @@
       "additionalProperties": false,
       "properties": {
         "model": {
-          "description": "The model that reads every email that an agent is to read or has written, before it goes any further: a providers.llm key or fleet:<key>, on a harness the engine can run with no tool of its own (Claude Code, OpenCode or pi), which turns the harness's own web tools off for the checks whatever the entry says. It alone reads what leaves, so name the more careful of your two models here.",
+          "description": "The model that reads every email that an agent is to read or has written, before it goes any further: a providers.llm key or fleet:<key>, on a harness the engine can run with no tool of its own (Claude Code or OpenCode), which turns the harness's own web tools off for the checks whatever the entry says. It alone reads what leaves, so name the more careful of your two models here.",
           "type": [
             "string",
             "number",
@@ -2236,7 +2236,6 @@
             "muse-code",
             "kimi-code",
             "hermes",
-            "pi",
             "custom",
             "",
             null

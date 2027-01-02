@@ -12,7 +12,7 @@ How to give your agents an email address each, in the order you do it. [Agents' 
 | Memory | 5 GiB for a server that does nothing but email, 12 GiB for one where agents work as well, both with models that run in Claude Code ([Memory lines](../reference/memory.md#every-line) says what the least is) |
 | Port 25 | open in both directions. [Many hosts](../concepts/email.md#port-25) open it only once you ask, and some never do |
 | DNS servers | those that the server is set up with answer Crewlet, which [asks them itself](../concepts/email.md#the-dns-entries) at port 53 |
-| Two models | one that reads every email, and one that has to agree before an email that comes in is refused, best from two makers. Claude Code, OpenCode or Pi has to run them, since only those [leave a model no tool](../concepts/llm-backends.md#turning-the-web-off) |
+| Two models | one that reads every email, and one that has to agree before an email that comes in is refused, best from two makers. Claude Code or OpenCode has to run them, since only those [leave a model no tool](../concepts/llm-backends.md#turning-the-web-off) |
 | Agents in containers | email is refused while an agent's commands can run on the engine's own machine (`direct`) |
 
 ## In the dashboard or on the command line
@@ -54,7 +54,7 @@ email:
 - `contact` is where somebody turns when their email went wrong, so it can't be an agent's address.
 - `footer` stands below every email: your company's details and a link to your privacy notice. That notice should say that an AI reads and answers, and [who else sees the emails](#what-the-makers-of-the-models-see).
 - `postmaster` is the agent who reads what is written to `postmaster@` and `abuse@`.
-- `checks` names the two models, each an entry of `providers.llm` whose `harness` is `claude-code`, `opencode` or `pi`, or a `fleet:` of such entries. **Put the more careful one first**: it reads every email, and it alone reads what leaves. The second has to agree before one that comes in is refused, so it lets in what it finds harmless.
+- `checks` names the two models, each an entry of `providers.llm` whose `harness` is `claude-code` or `opencode`, or a `fleet:` of such entries. **Put the more careful one first**: it reads every email, and it alone reads what leaves. The second has to agree before one that comes in is refused, so it lets in what it finds harmless.
 - `never_send` is what no email to somebody outside may say, in your own words.
 
 [The reference](../getting-started/configuration.md#agents-email) has the bounds of each. Leave `enabled` out for now, and write the file into the settings with `crewlet config import company.yaml`.

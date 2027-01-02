@@ -208,7 +208,7 @@ func (p *Providers) validate(path Path) error {
 // `crewlet` MCP server ([ToolServerName]); any harness can serve one.
 type LLMProvider struct {
 	// Harness is which harness to drive. Empty drives Claude Code.
-	Harness Harness `yaml:"harness,omitempty" json:"harness,omitempty" js:"enum=claude-code|codex|antigravity-cli|qwen-code|opencode|copilot|grok|muse-code|kimi-code|hermes|pi|custom" desc:"Which harness to drive (default claude-code)."`
+	Harness Harness `yaml:"harness,omitempty" json:"harness,omitempty" js:"enum=claude-code|codex|antigravity-cli|qwen-code|opencode|copilot|grok|muse-code|kimi-code|hermes|custom" desc:"Which harness to drive (default claude-code)."`
 
 	// Model is handed to the harness's model flag, in that harness's own grammar:
 	// an alias or id for Claude Code (`sonnet`, `claude-opus-5-5`), an
@@ -335,7 +335,6 @@ const (
 	HarnessMuseCode       Harness = "muse-code"
 	HarnessKimiCode       Harness = "kimi-code"
 	HarnessHermes         Harness = "hermes"
-	HarnessPi             Harness = "pi"
 	HarnessCustom         Harness = "custom"
 )
 
@@ -343,7 +342,7 @@ const (
 var Harnesses = []Harness{
 	HarnessClaudeCode, HarnessCodex, HarnessAntigravityCLI, HarnessQwenCode,
 	HarnessOpenCode, HarnessCopilot, HarnessGrok, HarnessMuseCode,
-	HarnessKimiCode, HarnessHermes, HarnessPi, HarnessCustom,
+	HarnessKimiCode, HarnessHermes, HarnessCustom,
 }
 
 // Valid reports whether n is one the engine knows.

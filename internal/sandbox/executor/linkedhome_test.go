@@ -337,21 +337,6 @@ case "$1" in --version) echo 'Hermes Agent v0.23.3 (2026.9.24)'; exit 0;; chat) 
 			{entry: ".hermes/plugins", file: "mine/plugin.yaml", own: "name: mine\n", lands: "crewlet", stays: true, in: "container"},
 		},
 	},
-	executor.PiName: {
-		runner: executor.NewPi,
-		stand: standIns(map[string]string{"pi": `#!/bin/sh
-case "$1" in --version) echo 1.6.0; exit 0;; esac
-` + linkedStart + `f= prev=; for a; do case "$prev" in --session) f=$a;; esac; prev=$a; done
-tail -n +2 "$c/record" >> "$f"
-`}),
-		record: "pi/1.6.0/compacted.session.jsonl", summary: "STUB SUMMARY",
-		entries: []linkedEntry{
-			{entry: ".pi", file: "agent/AGENTS.md", own: "Mine.\n", in: "container"},
-			{entry: ".pi/agent", file: "AGENTS.md", own: "Mine.\n", in: "kubernetes"},
-			{entry: ".pi/agent/AGENTS.md", own: "Mine.\n", in: "container"},
-			{entry: ".pi/sessions", file: "mine.txt", own: "Mine.\n", in: "container"},
-		},
-	},
 }
 
 // linkedSystem is every case's standing instructions.
@@ -657,7 +642,6 @@ var linkedTests = map[string]func(*testing.T){
 	executor.KimiName:           TestKimiLaunchesAndClearsItsLinkedHomeEntries,
 	executor.MuseName:           TestMuseLaunchesAndClearsItsLinkedHomeEntries,
 	executor.OpenCodeName:       TestOpenCodeLaunchesAndClearsItsLinkedHomeEntries,
-	executor.PiName:             TestPiLaunchesAndClearsItsLinkedHomeEntries,
 	executor.QwenCodeName:       TestQwenCodeLaunchesAndClearsItsLinkedHomeEntries,
 }
 
@@ -695,10 +679,6 @@ func TestMuseLaunchesAndClearsItsLinkedHomeEntries(t *testing.T) {
 
 func TestOpenCodeLaunchesAndClearsItsLinkedHomeEntries(t *testing.T) {
 	linkedEntries(t, executor.OpenCodeName)
-}
-
-func TestPiLaunchesAndClearsItsLinkedHomeEntries(t *testing.T) {
-	linkedEntries(t, executor.PiName)
 }
 
 func TestQwenCodeLaunchesAndClearsItsLinkedHomeEntries(t *testing.T) {

@@ -17,18 +17,9 @@ import (
 // deadProxy is a proxy nothing listens on: a call routed through it fails.
 const deadProxy = "http://127.0.0.1:1"
 
-// harnessProxyKeys is, by runner, the harness's own proxy setting a home may
-// hold, planted at a dead proxy beside the environment's: Pi's `httpProxy`,
-// measured to carry the bridge's calls on the real harness (1.6.0) until
-// NO_PROXY named the bridge's host. Copilot 1.0.129's `proxyUrl` carries none.
-var harnessProxyKeys = map[string]map[string]string{
-	executor.PiName: {".pi/agent/settings.json": `{"httpProxy":"` + deadProxy + `"}`},
-}
-
 // EVERY RUN REACHES CREWLET'S OWN ROUTES PAST ANY PROXY. Each registered
 // runner's whole run in a real box ([creditBoxes]), under an environment whose
-// HTTP_PROXY and HTTPS_PROXY (and the harness's own proxy key, where it has
-// one) name a proxy nothing listens on: a proxy-honouring client in the
+// HTTP_PROXY and HTTPS_PROXY name a proxy nothing listens on: a proxy-honouring client in the
 // harness's process (git, through libcurl) still reaches the bridge's host
 // directly, and the operator's NO_PROXY and the profile's no_proxy entries
 // stand beside the bridge's host in both spellings.
@@ -55,7 +46,6 @@ func TestEveryRunReachesItsBridgePastAProxy(t *testing.T) {
 			}))
 			t.Cleanup(bridge.Close)
 			runner, b := boxed(t)
-			plant(t, b, harnessProxyKeys[name])
 			// The scenario dials only under the run's environment: a guard's own
 			// call of the stand-in before the run, without it, reaches nothing.
 			plant(t, b, map[string]string{

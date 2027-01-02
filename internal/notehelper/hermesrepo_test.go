@@ -565,8 +565,8 @@ func TestAHermesAnswerStaysWithinItsRoom(t *testing.T) {
 
 // EVERY FIRING'S LISTINGS STAY WITHIN THEIR BOUND, A CUT ONE INCLUDED: a
 // listing cut where the byte before the bound is a newline, after another
-// listing, charges the blank line before it, so Codex's, Pi's and Claude
-// Code's answers never pass 64 KiB and Hermes's never its room, whatever
+// listing, charges the blank line before it, so Codex's and Claude Code's
+// answers never pass 64 KiB and Hermes's never its room, whatever
 // line the cut lands on (each shift moves it by a byte).
 //
 // Mutation: leave the cut block's separator uncharged, and a row goes red.
@@ -590,7 +590,6 @@ func TestEveryFiringsListingStaysWithinItsBound(t *testing.T) {
 		answer func([]handedCheckout) string
 	}{
 		{"codex", maxListing, func(h []handedCheckout) string { return codexNestedContext(h, nil) }},
-		{"pi", maxListing, func(h []handedCheckout) string { return piNestedText(h, nil, maxListing) }},
 		{"claude", maxListing, func(h []handedCheckout) string { return claudeNestedContext(h, nil) }},
 		{"hermes", 3000, func(h []handedCheckout) string {
 			return "\n\n" + hermesAnswer(h, nil, newNestedRoom(3000)) // the blank line after the tool's result

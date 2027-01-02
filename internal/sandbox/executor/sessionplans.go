@@ -120,9 +120,6 @@ var sessionPlans = map[string]planStore{
 	OpenCodeName: {Kind: PlanNone,
 		Why:     "2.3.2's build agent offers no todo or plan tool, and its API has no session.todo operation",
 		Fixture: "testdata/opencode/2.3.2/plans"},
-	PiName: {Kind: PlanNone,
-		Why:     "1.6.0 offers read, bash, edit and write, no todo or plan tool",
-		Fixture: "testdata/pi/1.6.0/plans"},
 	QwenCodeName: {Kind: PlanFiles, Root: Paths.QwenDir,
 		Paths: []planPath{{Pattern: "todos/" + sessionToken + ".json", Format: "JSON: planId, todos, sessionId"}},
 		Why: "0.28.4 offers todo_write only where a settings tier sets tools.todoWrite.enabled (off by default), " +

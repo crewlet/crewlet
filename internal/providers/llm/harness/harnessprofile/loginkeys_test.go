@@ -426,8 +426,6 @@ func TestEveryHarnessSaysHowEachLoginFileTravels(t *testing.T) {
 			"nous_auth.json": {"access_token", "refresh_token", "obtained_at", "expires_at", "scope", "refresh_expires_at"}},
 			identity: keys{"auth.json": {"providers.nous.user_id", "providers.nous.access_token.@subject"},
 				"nous_auth.json": {"user_id", "access_token.@subject"}}},
-		"pi": {refresh: keys{"auth.json": {"*.access", "*.refresh", "*.expires"}},
-			identity: keys{"auth.json": {"openai-codex.accountId", "*.access.@subject"}}},
 	}
 	logins := testLogins(t, "testdata/logins.json")
 	for _, name := range BuiltinNames() {

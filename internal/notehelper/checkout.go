@@ -25,7 +25,7 @@ import (
 // session started in the checkout would. It names no
 // harness: a [checkoutSpec] says what one reads from a checkout's root and
 // where the run's copies go, checkout-launch runs it once before the harness
-// starts, and a harness's nested adapter (codex-nested, pi-nested) runs it
+// starts, and a harness's nested adapter (codex-nested, qwen-nested) runs it
 // after each of the main loop's tool calls and writes what it claimed in its
 // harness's shape.
 // The package doc's "Checkouts in the workspace" has the contract.
@@ -131,8 +131,8 @@ type launchConfig struct {
 
 // nestedConfig is what -config names for a nested adapter, written by
 // checkout-launch: the state directory, the launch's Workdir, links followed,
-// and the launch's spec; firing, not on the wire, is the
-// firing's own bound where its adapter takes -room, in place of FiringLimit.
+// and the launch's spec; firing, not on the wire, is the firing's own bound where
+// its adapter has one, in place of FiringLimit.
 type nestedConfig struct {
 	State   string `json:"state"`
 	Workdir string `json:"workdir"`
@@ -466,8 +466,7 @@ const maxLaunched = 64 << 20
 // harness has stopped (internal/sandbox/executor's checkoutHome.saySkipped):
 // no harness the runners drive puts a hook's stderr in the run's output
 // (measured: Codex 0.171.0, and 0.172.0, keep it nowhere; Claude Code 2.1.330
-// only in its session record; Grok Build, Muse Code, Copilot CLI and Pi drop
-// it).
+// only in its session record; Grok Build, Muse Code and Copilot CLI drop it).
 const skippedLog = "skipped"
 
 // maxSkippedLog bounds [skippedLog]: printed at the error stream's end, of
@@ -485,8 +484,7 @@ const skippedCut = "notehelper: more was left out than the run keeps; the rest i
 // and, where keep names a file, appended to it under state's lock
 // ([handCheckouts]) for the run's end, else said on stderr as it is found.
 // One place each: a runner that prints the log and passes a firing's stderr
-// on (Pi's) says each line once, and the helper's own trouble stays on
-// stderr. A checkout that waits for a later firing's room is said on stderr
+// on says each line once, and the helper's own trouble stays on stderr. A checkout that waits for a later firing's room is said on stderr
 // alone: it is handed then, never left out.
 type skips struct {
 	stderr io.Writer
@@ -613,8 +611,7 @@ func handNested(ctx context.Context, c nestedConfig, stderr io.Writer) ([]handed
 	said := &skips{stderr: stderr, keep: filepath.Join(c.State, skippedLog)}
 	firing := c.firing
 	if firing == nil {
-		firing = &firingBound{left: math.MaxInt, count: byteCount, unitBytes: 1, names: newListingBudget().namesWithin(),
-			namesCap: true}
+		firing = &firingBound{left: math.MaxInt, count: byteCount, unitBytes: 1, names: newListingBudget().namesWithin()}
 		if c.FiringLimit != nil {
 			firing.left = *c.FiringLimit
 		}
@@ -627,12 +624,12 @@ func handNested(ctx context.Context, c nestedConfig, stderr io.Writer) ([]handed
 
 // firingBound is what is left of a firing's bound on its instructions, and
 // how it counts text: in bytes ([byteCount]), or as the harness reading the
-// answer counts its characters ([utf16Count]).
+// answer counts it.
 type firingBound struct {
 	left  int
 	count func(string) int
 	// unitBytes is the most bytes one unit of count takes, so a file's size
-	// over it is the least it counts (1 a byte, 3 a UTF-16 unit, 4 a code
+	// over it is the least it counts (1 a byte, 4 a code
 	// point); readCap, where above 0, the most units a file is read to whatever
 	// left allows, a file past it kept unread for its adapter to name, not
 	// left out.
@@ -640,18 +637,18 @@ type firingBound struct {
 	// names is what is left, in nameCount (bytes where nil), for all the answer
 	// must name: the lines naming the files left out, each with its "\n- ",
 	// nameCost's block naming a claimed checkout's files ([fitClaim]), and the
-	// skills copied ([firingBound.lists]); namesCap whether no later firing names
-	// more, so the first is taken even past it; namesUsed whether one took any;
-	// namesSaid whether a wait was said.
-	names                          int
-	nameCount                      func(string) int
-	nameCost                       func(name, root string, parts []instructionPart) int
-	namesCap, namesUsed, namesSaid bool
+	// skills copied ([firingBound.lists]); namesUsed whether one took any, since no
+	// later firing names more and the first is taken even past it; namesSaid
+	// whether a wait was said.
+	names                int
+	nameCount            func(string) int
+	nameCost             func(name, root string, parts []instructionPart) int
+	namesUsed, namesSaid bool
 }
 
 // unboundNames is a firing bound with no bound on its names: a launch's.
 func unboundNames(b *firingBound) *firingBound {
-	b.names, b.namesCap = math.MaxInt, true
+	b.names = math.MaxInt
 	return b
 }
 
@@ -674,7 +671,7 @@ func (b *firingBound) nameUnits(s string) int {
 // owed, not copied unnamed: a later firing, with a room of its own, lists them.
 func (b *firingBound) lists(h handedCheckout) (hold func(), fits bool) {
 	cost := b.nameUnits(skillsListing(h) + "\n\n")
-	if cost > b.names && (b.namesUsed || !b.namesCap) {
+	if cost > b.names && b.namesUsed {
 		return nil, false
 	}
 	return func() { b.names, b.namesUsed = b.names-cost, true }, true
@@ -719,9 +716,7 @@ func fitFiring(parts []instructionPart, firing *firingBound, said *skips) []inst
 // framedCost is what part p takes of a firing's bound, in count: its text,
 // its path three times and 64 more, more than any adapter wraps a file in
 // (qwen-nested: the path twice and 47 bytes; a checkout's section header, its
-// root and 22 bytes, once per checkout; pi-nested: the path and 54 bytes, and
-// once per checkout a label of its name, its root and 21 bytes, a file's path
-// its root's and 10 bytes more), so the bound holds the answer whole.
+// root and 22 bytes, once per checkout), so the bound holds the answer whole.
 func framedCost(p instructionPart, count func(string) int) int {
 	return count(p.text) + 3*count(p.path) + 64
 }
@@ -1136,7 +1131,7 @@ func handCheckouts(ctx context.Context, state, work string, first []string, spec
 // fitted ([fitFiring]) into parts, the lines naming those left out said
 // first ([skips.sayFiles]); those lines and firing's nameCost within its
 // names. One past what is left waits for a later firing, said once, unless
-// it would be the first to name any where no firing names more: a checkout
+// it would be the first to name any: a checkout
 // is claimed for good, and a file it was not handed is the model's to find
 // only by its name. An importing spec reads its files at hand, and a gated
 // one takes them from its gate ([checkoutGate]), naming none here.
@@ -1157,7 +1152,7 @@ func fitClaim(work, name string, limit int, spec checkoutSpec, firing *firingBou
 	if firing.nameCost != nil && len(kept) > 0 {
 		cost += firing.nameCost(name, root, kept)
 	}
-	if cost > 0 && cost > firing.names && (firing.namesUsed || !firing.namesCap) {
+	if cost > 0 && cost > firing.names && firing.namesUsed {
 		if !firing.namesSaid {
 			fmt.Fprintln(said.stderr, "notehelper: this firing's room to name what it leaves out is spent; the "+
 				"checkouts left wait for the next")

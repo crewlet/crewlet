@@ -27,7 +27,6 @@ func TestEveryCarrierRefusesABoxThatNamedNoReleaseAndJudgesAWriterAlone(t *testi
 		{"claude-code", ClaudeCode{}, "2.1.322", []string{"2.1.310", "2.1.300", "2.1.299", ""}},
 		{"opencode", OpenCode{}, openCodeRelease(), []string{openCodeRelease(), "2.3.1", ""}},
 		{"codex", Codex{}, codexCarryRelease, []string{codexCarryRelease, "0.170.0", ""}},
-		{"pi", Pi{}, piSupported(), []string{piSupported(), "1.5.9", ""}},
 	} {
 		for _, box := range []string{"", "nightly", "1.2"} {
 			if ok, why := c.carrier.Continues(box, c.writers[0]); ok || !strings.Contains(why, "named no release") {
@@ -68,7 +67,6 @@ func TestAnUnreadWriterContinuesInNoBox(t *testing.T) {
 		{"kimi-code", Kimi{}, []string{kimiSupported()}},
 		{"muse-code", Muse{}, []string{museSupported()}},
 		{"hermes", Hermes{}, []string{hermesFloor()}},
-		{"pi", Pi{}, []string{piSupported()}},
 		{"grok", Grok{}, []string{grokSupported()}},
 	} {
 		if ok, why := c.carrier.ContinuesWriter(""); ok || why == "" {
@@ -82,7 +80,7 @@ func TestAnUnreadWriterContinuesInNoBox(t *testing.T) {
 	}
 }
 
-// KIMI CODE'S, MUSE CODE'S, HERMES AGENT'S, PI'S AND GROK BUILD'S ARCHIVES ARE
+// KIMI CODE'S, MUSE CODE'S, HERMES AGENT'S AND GROK BUILD'S ARCHIVES ARE
 // METERED AS NO FIGURE: this build reads no count or estimate of their
 // sessions' next request off an archive, so the take's meter of each states
 // none and fails nothing, whatever the archive holds.
@@ -93,7 +91,7 @@ func TestSingleReleaseArchivesAreMeteredAsNoFigure(t *testing.T) {
 	t.Parallel()
 	archive := `{"type":"usage.record","input_tokens":123456}` + "\n"
 	for name, c := range map[string]carrier{"kimi-code": Kimi{}, "muse-code": Muse{}, "hermes": Hermes{},
-		"pi": Pi{}, "grok": Grok{}} {
+		"grok": Grok{}} {
 		read, err := c.meter(t.Context(), strings.NewReader(archive), "s-1", "1.0.0", nil)
 		if err != nil || !reflect.DeepEqual(read, meterReading{}) {
 			t.Errorf("%s: the meter reads %+v (%v), want no figure", name, read, err)

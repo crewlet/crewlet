@@ -140,9 +140,8 @@ func readTestdata(t *testing.T, parts ...string) []byte {
 
 // THE NEWEST SUMMARY IS THE MAIN THREAD'S LAST, by each harness's own rule,
 // read off the recorded sessions (testdata/<harness>/<release>): the last
-// compaction's on the main thread, never a subagent's later one, never a
-// compaction off Pi's active branch, only Hermes's active summary row; none on
-// a thread that never compacted, and unread on a release the summary was not
+// compaction's on the main thread, never a subagent's later one, only
+// Hermes's active summary row; none on a thread that never compacted, and unread on a release the summary was not
 // read on. A case marked "built from recorded lines" adds a compaction copied
 // from the fixture's own.
 //
@@ -364,35 +363,6 @@ func TestTheNewestSummaryIsTheMainThreadsLast(t *testing.T) {
 				})
 			},
 			want: func(*testing.T) string { return "NEWEST: the second compaction's summary" }},
-		{name: "pi, a compaction off its active branch (built from recorded lines)",
-			box: func(t *testing.T) summaryBox {
-				return piSummaryBox(t, func(lines [][]byte) [][]byte {
-					_, summary := lineWith(t, lines, `"type":"compaction"`)
-					leaf := objectOf(t, lines[len(lines)-1])
-					off := edited(t, summary, func(m map[string]any) {
-						m["id"], m["parentId"], m["summary"] = "0ff0b0a0", "1412e7e9", "OFF-BRANCH: never the newest"
-					})
-					back := edited(t, lines[len(lines)-1], func(m map[string]any) {
-						m["id"], m["parentId"] = "1eaf1eaf", leaf["id"]
-					})
-					return append(lines, off, back)
-				})
-			},
-			want: func(t *testing.T) string {
-				_, l := lineWith(t, fixtureLines(piFixture(t, "compacted.session.jsonl")), `"type":"compaction"`)
-				return objectOf(t, l)["summary"].(string)
-			}},
-		{name: "pi, two compactions on its branch (built from recorded lines)",
-			box: func(t *testing.T) summaryBox {
-				return piSummaryBox(t, func(lines [][]byte) [][]byte {
-					_, summary := lineWith(t, lines, `"type":"compaction"`)
-					leaf := objectOf(t, lines[len(lines)-1])
-					return append(lines, edited(t, summary, func(m map[string]any) {
-						m["id"], m["parentId"], m["summary"] = "2e2e2e2e", leaf["id"], "NEWEST: on the branch"
-					}))
-				})
-			},
-			want: func(*testing.T) string { return "NEWEST: on the branch" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -513,15 +483,6 @@ func hermesSummaryBox(t *testing.T, edit func([][]byte) [][]byte) summaryBox {
 		edit(fixtureLines(hermesFixture(t, "0.23.3", "session-compacted.jsonl"))), nil)))
 	answering(box, map[string]string{"hcarry dump": shellword.LoginAnswer("crewlet-carry ok\n")})
 	return summaryBox{Hermes{}, box, session, hermesFloor()}
-}
-
-func piSummaryBox(t *testing.T, edit func([][]byte) [][]byte) summaryBox {
-	t.Helper()
-	const session = "77777777-7777-4777-8777-777777777777"
-	box := sandbox.NewFakeSandbox("b")
-	box.Put(PathsFor(box).PiSessionFile(session), string(bytes.Join(
-		edit(fixtureLines(piFixture(t, "compacted.session.jsonl"))), nil)))
-	return summaryBox{Pi{}, box, session, piSupported()}
 }
 
 // A SUMMARY IS KEPT SCRUBBED AND REDACTED: a value the job's capture is
@@ -708,22 +669,6 @@ func TestReceiptsAndTheSummaryTakeOneWalkOfTheRecord(t *testing.T) {
 			answering(box, map[string]string{"wire.jsonl": file + "\n"})
 			return oneWalkBox{NewKimi(), box, sandbox.MainThreadAsk{Session: session, Release: kimiSupported(),
 				Takes: []sandbox.AskedTake{{Take: kimiSteeredInbox}}}, file, []string{kimiSteeredInbox}}
-		}},
-		{name: "pi", box: func(t *testing.T) oneWalkBox {
-			const session = "22222222-2222-4222-8222-222222222222"
-			steered := piFixture(t, "steered.session.jsonl")
-			lines := fixtureLines(steered)
-			_, compaction := lineWith(t, fixtureLines(piFixture(t, "compacted.session.jsonl")), `"type":"compaction"`)
-			leaf := objectOf(t, lines[len(lines)-1])["id"]
-			record := append(steered, edited(t, compaction, func(m map[string]any) {
-				m["id"], m["parentId"], m["summary"] = "c0c0c0c0", leaf, words
-			})...)
-			box := sandbox.NewFakeSandbox("b")
-			file := PathsFor(box).PiSessionFile(session)
-			box.Put(file, string(record))
-			return oneWalkBox{NewPi(), box, sandbox.MainThreadAsk{Session: session, Release: piSupported(),
-				Takes: []sandbox.AskedTake{{Take: "inbox-steer-1", Digest: "sha256:not-read"}}}, file,
-				[]string{"inbox-steer-1"}}
 		}},
 		{name: "hermes agent", box: func(t *testing.T) oneWalkBox {
 			_, summary := lineWith(t, fixtureLines(hermesFixture(t, "0.23.3", "session-compacted.jsonl")),

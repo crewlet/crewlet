@@ -176,13 +176,6 @@ var endedStreams = map[string]endedRow{
 		"answered": `{"type":"model.call_start","data":{}}` + "\n" + `{"type":"model.call_finished","data":{"outcome":"success"}}`,
 		"refused":  `{"type":"model.call_start","data":{}}` + "\n" + `{"type":"model.call_finished","data":{"outcome":"error"}}`,
 	}},
-	executor.PiName: {open: map[string]string{
-		"asked":           `{"type":"turn_start"}`,
-		"in a compaction": `{"type":"compaction_start","reason":"threshold"}`,
-	}, over: map[string]string{
-		"in a tool": `{"type":"turn_start"}` + "\n" + `{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"toolUse","usage":{"input":5,"output":1}}}`,
-		"refused":   `{"type":"turn_start"}` + "\n" + `{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":"500"}}`,
-	}},
 	executor.QwenCodeName: {open: map[string]string{
 		"killed":       qwenLifecycle("e1", "request", `"phase":"started"`),
 		"cut off":      qwenLifecycle("e1", "request", `"phase":"started"`) + qwenLifecycle("e1", "request", `"phase":"ended","outcome":"cancelled"`),

@@ -8,7 +8,8 @@
  * with no example here is named instead ("The model's id at Groq").
  */
 
-import { CLOUD_FIELDS, namesProvider, providersFor, type Draft } from "./draft.ts";
+import { namesProvider } from "~/contract/models.ts";
+import { CLOUD_FIELDS, providersFor, type Draft } from "./draft.ts";
 
 /** A new model's name, for any harness: a name is the company's, never a vendor's. */
 export const NAME_EXAMPLE = "main-model";
@@ -62,7 +63,7 @@ function vendorOf(d: Pick<Draft, "harness" | "method" | "provider" | "cloud">): 
 
 /**
  * The model field's placeholder and the hint on how the id is sent, from the
- * same vendor: OpenCode's and Pi's id names the chosen provider first.
+ * same vendor: OpenCode's id names the chosen provider first.
  */
 export function modelExample(d: Pick<Draft, "harness" | "method" | "provider" | "cloud">): {
   placeholder: string;

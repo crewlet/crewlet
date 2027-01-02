@@ -185,7 +185,7 @@ func TestAServerWithoutTheMemoryTakesNoEmail(t *testing.T) {
 		}
 		// The models check one email at a time each, which this server has room for.
 		one := emailCompany(t, strings.NewReplacer("{model: sonnet}", "{model: sonnet, max_concurrent: 1}",
-			"{harness: pi, model: maker/large}", "{harness: pi, model: maker/large, max_concurrent: 1}").Replace(doc))
+			"{harness: opencode, model: maker/large}", "{harness: opencode, model: maker/large, max_concurrent: 1}").Replace(doc))
 		few := sizedNode(enough-103, c, roles...)
 		few.epoch.current.Store(one)
 		if got := few.testEmailMemory(t.Context()); got.Answer != coord.MailYes || !strings.Contains(got.Said, "from its next start on") {

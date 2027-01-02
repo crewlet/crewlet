@@ -1064,9 +1064,6 @@ var harnessMemory = map[string]memoryStore{
 			"later over an earlier one's. A plugin is loaded by where it lies, its packages not fetched. Of its settings " +
 			"OpenCode drops one it can't read alone, and which would stop a run or take something from it is measured, each " +
 			"by itself beneath a run's own configuration (opencodekeptsettings.go; both)"},
-	PiName: {State: memoryNone,
-		Background: backgroundNone,
-		Why:        "1.6.0 offers read, bash, edit and write only (measured, testdata/pi/1.6.0/plans)"},
 	QwenCodeName: {State: memoryOn, Name: "Qwen Code", Root: func(p Paths) string { return p.Home },
 		Scopes: slices.Concat([]memoryScope{{Dir: qwenMemoryDir + "/memories", Kind: executorkeep.FileMemory},
 			{Dir: qwenProjects, Kind: executorkeep.FileMemory, Key: qwenProjectKey},

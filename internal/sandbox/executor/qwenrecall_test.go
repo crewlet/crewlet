@@ -266,7 +266,7 @@ func TestAQwenRunRemovesOnlyItsOwnLogOutsideTheHome(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			runner, b, _ := shellRows[executor.PiName].box(t)
+			runner, b, _ := shellRows[executor.QwenCodeName].box(t)
 			p, theirs := executor.PathsFor(b), t.TempDir()
 			if err := os.MkdirAll(p.WorkDir(), 0o755); err != nil {
 				t.Fatal(err)

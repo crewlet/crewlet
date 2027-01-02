@@ -44,7 +44,6 @@ func TestEachHarnessReadsTheNamesItShowsATool(t *testing.T) {
 			vendor: {"mcp__" + muse("my-server") + "__get-issue", "mcp__" + muse("my-server") + "__get_issue"}},
 		KimiName:   {own: {"mcp__crewlet__submit_work"}, vendor: {"mcp__my-server__get-issue", "mcp__my_server__get_issue"}},
 		HermesName: {own: {"mcp__crewlet__submit_work"}, vendor: {"mcp__my_server__get_issue"}},
-		PiName:     {own: {"mcp__crewlet__submit_work"}, vendor: {"mcp__my_server__get-issue", "mcp__my_server__get_issue"}},
 		// Told each tool by its own name, which the bridge reads itself.
 		AntigravityCLIName: {},
 	}

@@ -615,14 +615,11 @@ The prerequisites that legitimately vary by machine:
   checkouts plugin in a stand-in OpenCode server; and
   `kimi_driver_internal_test.go` runs the driver against a stand-in of Kimi
   Code's server; and
-  `pi_extension_internal_test.go` and `pi_contract_test.go` drive Pi's extension
-  (`pi_extension.mjs`) through `pi_extension_probe.mjs`, a stand-in of pi's
-  extension API, beside a stand-in of the one module of pi's it imports; and
   `grok_internal_test.go` and `grok_trim_internal_test.go` run Grok Build's
   helper (`grok_helper.mjs`) on session stores of the release, which it reads
   with node's own SQLite. That package is in the parallel half, so `make test` requires node and CI's race
   shards install it; the probes find node by the same rule as the replay. The
-  plugins, the driver, the extension and the helper import nothing a box
+  plugins, the driver and the helper import nothing a box
   installs, so no npm.
 
   `python3` runs the **Hermes Agent plugin** and **session carry script** the

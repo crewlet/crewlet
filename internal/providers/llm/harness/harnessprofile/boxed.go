@@ -24,9 +24,6 @@ type Boxed struct {
 	// CompleteArgs replaces mcp.complete_args, or complete_args where a run with tools
 	// uses that one, and takes the same placeholders.
 	CompleteArgs []string `yaml:"complete_args"`
-	// MCPArgs, where set, replaces mcp.args: for a harness that names its own tools
-	// beside the server's in one flag.
-	MCPArgs []string `yaml:"mcp_args,omitempty"`
 
 	Args    [][]string `yaml:"args"`
 	Refuses []string   `yaml:"refuses,omitempty"`
@@ -49,8 +46,7 @@ func (b *Boxed) clone() *Boxed {
 		return nil
 	}
 	out := *b
-	out.CompleteArgs, out.MCPArgs = slices.Clone(b.CompleteArgs), slices.Clone(b.MCPArgs)
-	out.Refuses, out.Env = slices.Clone(b.Refuses), maps.Clone(b.Env)
+	out.CompleteArgs, out.Refuses, out.Env = slices.Clone(b.CompleteArgs), slices.Clone(b.Refuses), maps.Clone(b.Env)
 	out.Args = cloneRuns(b.Args)
 	out.Answers = slices.Clone(b.Answers)
 	for i, e := range out.Answers {
@@ -92,7 +88,7 @@ func (p *Profile) BoxedProblem() string {
 // that is not one of the box's, or "" where it cannot.
 func (b *Boxed) argvProblem(more []string) string {
 	held := &ToolsOff{Args: b.Args, Refuses: b.Refuses}
-	return held.problemIn(slices.Concat(b.CompleteArgs, b.MCPArgs, more))
+	return held.problemIn(slices.Concat(b.CompleteArgs, more))
 }
 
 // pastTheBox names what p has of a run that only the engine's machine can give it: a
@@ -135,9 +131,6 @@ func (p Profile) withBoxed() Profile {
 	out.ToolsOff, out.LocalTools, out.Boxed = nil, "", nil
 	if out.MCP != nil {
 		out.MCP.CompleteArgs = b.CompleteArgs
-		if b.MCPArgs != nil {
-			out.MCP.Args = b.MCPArgs
-		}
 	}
 	if out.Env == nil {
 		out.Env = map[string]string{}

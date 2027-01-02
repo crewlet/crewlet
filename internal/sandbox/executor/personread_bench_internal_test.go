@@ -295,19 +295,6 @@ func personBenchCarriers() []personBenchCarrier {
 			words: func(q string) string {
 				return `{"type":"assistant.message",` + stamp + `,"data":{"content":` + q + `}}`
 			}},
-		{name: PiName, bound: maxLineBytes, lineMax: maxLineBytes, archive: member(".pi/sessions/s.jsonl"),
-			result: func(q string) string {
-				return `{"type":"message","id":"e2",` + stamp + `,"message":{"role":"toolResult","toolCallId":"c1",` +
-					`"toolName":"bash","content":[{"type":"text","text":` + q + `}],"isError":false}}`
-			},
-			call: func(q string) string {
-				return `{"type":"message","id":"e1",` + stamp + `,"message":{"role":"assistant","content":` +
-					`[{"type":"toolCall","id":"c1","name":"bash","arguments":{"command":` + q + `}}]}}`
-			},
-			words: func(q string) string {
-				return `{"type":"message","id":"e1",` + stamp + `,"message":{"role":"assistant","content":` +
-					`[{"type":"text","text":` + q + `}]}}`
-			}},
 		{name: GrokName, bound: maxLineBytes, lineMax: maxLineBytes,
 			archive: member(ctSession + ".jsonl"),
 			result: func(q string) string {

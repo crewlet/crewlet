@@ -3554,7 +3554,7 @@ is sent as a seat's call, so it runs under the prompt a seat does.
 
 For an entry some agent seat's executor chain holds, `doctor` also prints
 `executor` lines: the seats that launch on it; whether its harness has an in-box
-runner — only `claude-code`, `codex`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes`, `pi` and `antigravity-cli` do, and another harness is skipped at
+runner — only `claude-code`, `codex`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` and `antigravity-cli` do, and another harness is skipped at
 launch and serves those seats' phases on this host only, which is a line and
 not a problem; and the tool bridge its box dials — for a `direct` cell this
 node's own listener on loopback where the node binds `api.port`, whatever its
@@ -3577,8 +3577,8 @@ puts in the harness's key variable (`auth.api_key`, or that variable itself —
 `ANTHROPIC_API_KEY` for Claude Code, `CODEX_API_KEY` for Codex; Qwen Code's
 `OPENAI_API_KEY`, which other vendors' keys share, only through `auth.api_key`), a
 variable `auth.mode: inherit-env` forwards, or — for a harness whose profile reads
-its provider's key from its own environment (`hermes`, `pi`, `opencode`) — a
-[credential-named](../concepts/llm-backends.md#6-a-provider-key-in-env-opencode-hermes-pi)
+its provider's key from its own environment (`hermes`, `opencode`) — a
+[credential-named](../concepts/llm-backends.md#6-a-provider-key-in-env-opencode-hermes)
 variable in the entry's `env`. `doctor`'s `sign-in` line names every one it found, and
 an entry with none is a `no sign-in` problem naming the routes its `auth.mode`
 reads ([how `doctor` judges a

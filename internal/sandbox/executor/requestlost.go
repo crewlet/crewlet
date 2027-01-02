@@ -126,14 +126,12 @@ var lostReleases = map[string][]string{
 	KimiName:     {"2.7.2"},
 	MuseName:     {"1.4.25"},
 	OpenCodeName: {"2.3.2"},
-	PiName:       {"1.6.0", "1.12.0"},
 	QwenCodeName: {"0.28.4"},
 }
 
 // lostWords is the runners that tell a lost request from a refused one by WORDS of
 // their harness in its record, read on [lostReleases] alone. A runner not here, and
-// what any says in its stream, reads FIELDS (a status, a kind of failure, or for pi a
-// failed message and the one after it), on every release. ended is the same of a request unanswered as the run
+// what any says in its stream, reads FIELDS (a status, a kind of failure), on every release. ended is the same of a request unanswered as the run
 // ended or a side request given up (requestended.go). asked is a harness each run asks
 // whether its losses are still told in those words and heard: the answer stands in its
 // release's place. floor is one whose record is read by its form from that release on,

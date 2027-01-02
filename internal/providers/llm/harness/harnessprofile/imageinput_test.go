@@ -38,7 +38,7 @@ func TestAnImageInputIsJudgedWithTheArgvItJoins(t *testing.T) {
 		"no note":   {"args": []any{"--input-format", "stream-json"}, "format": "claude-stream-json"},
 		"no args":   {"format": "claude-stream-json", "note": "n"},
 	} {
-		if _, err := harnessprofile.Load("pi", map[string]any{"image_input": input}); err == nil {
+		if _, err := harnessprofile.Load("codex", map[string]any{"image_input": input}); err == nil {
 			t.Errorf("%s: loaded", name)
 		}
 	}
@@ -46,7 +46,7 @@ func TestAnImageInputIsJudgedWithTheArgvItJoins(t *testing.T) {
 		"prompt_args": []any{"-p"}}); err == nil {
 		t.Error("an image input with its prompt on argv loaded")
 	}
-	if pi, _ := harnessprofile.Builtin("pi"); pi.ImageInput != nil {
-		t.Error("pi declares an image input nobody measured")
+	if codex, _ := harnessprofile.Builtin("codex"); codex.ImageInput != nil {
+		t.Error("codex declares an image input nobody measured")
 	}
 }

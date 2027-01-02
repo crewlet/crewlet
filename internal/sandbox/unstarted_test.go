@@ -367,8 +367,7 @@ func TestAConversationSetAsideStaysTheHeadUntilAFreshRunsModelAnswers(t *testing
 		change(&r)
 		return r
 	}
-	// WHAT A REFUSED REQUEST LEAVES, as Pi's and Kimi Code's recorded rate limits
-	// do: one turn counted, no token written.
+	// WHAT A REFUSED REQUEST LEAVES, as a recorded rate limit may: one turn counted, no token written.
 	asked := func(r *Result) { r.Turns = 1 }
 	nothing, called := &Result{}, &Result{ModelAnswered: true}
 	for name, tc := range map[string]struct {

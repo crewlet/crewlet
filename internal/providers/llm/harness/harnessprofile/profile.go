@@ -327,7 +327,7 @@ const (
 	// key where its answer would be, with exit 2 (0.23.3).
 	MarkerScopeStdoutAndStderr MarkerScope = "stdout-and-stderr"
 	// MarkerScopeStderr searches stderr only, for a harness that prints text and
-	// says there why a run failed (Copilot, Grok, Pi; measured): stdout is the
+	// says there why a run failed (Copilot, Grok; measured): stdout is the
 	// model's words alone, and an answer that broke off leaves them there in a run
 	// that failed. Hermes cannot be narrowed.
 	MarkerScopeStderr MarkerScope = "stderr"
@@ -1247,7 +1247,7 @@ type Profile struct {
 	// credential-named variable in an entry's `env` signs it in.
 	//
 	// A declaration, not a list of names: these harnesses front dozens of
-	// providers (hermes, pi, OpenCode), hence no api_key_env. Not inferred from
+	// providers (hermes, OpenCode), hence no api_key_env. Not inferred from
 	// env: kimi-code ignores KIMI_API_KEY and reads config.toml. Read by
 	// `crewlet llm doctor`, `llm list` and config, to say where the key of an
 	// entry with no api_key_env goes.

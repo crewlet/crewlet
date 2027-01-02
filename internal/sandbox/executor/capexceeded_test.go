@@ -72,12 +72,6 @@ var requestStreams = map[string]func(n int) string{
 			`{"type": "result", "session_id": "local-1", "exit_code": 0, "text": "done"}`,
 			each(n, `{"type":"crewlet.hermes_request","line":{"turn_id":"t_%d","finish_reason":"stop"}}`))
 	},
-	executor.PiName: func(n int) string {
-		return streamOf(`{"type":"session","version":3,"id":"33333333-3333-4333-8333-333333333333","cwd":"/home/user/workspace"}`,
-			each(n-1, `{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"toolUse","timestamp":%d}}`),
-			`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"done"}],"stopReason":"stop"}}`,
-			`{"type":"agent_settled","aborted":false}`)
-	},
 	executor.AntigravityCLIName: func(n int) string {
 		return streamOf(`{"event":"init","conversation_id":"0b5e0000-0000-4000-8000-000000000001","init":{"cwd":"/tmp/r","tools":[]}}`,
 			each(n, `{"event":"step_update","step_update":{"conversation_id":"0b5e0000-0000-4000-8000-000000000001","step_index":%d,"state":"DONE","step_type":"agent_response","usage":{"input_tokens":1,"output_tokens":1}}}`),
@@ -384,12 +378,6 @@ func TestARunWhoseCapsEnforcerNeverRanFailsBesideItsReport(t *testing.T) {
 				`{"type":"session.info","data":{"infoType":"notification","message":"crewlet: the run's extension is running"}}`,
 				requestStreams[executor.CopilotName](1)),
 			"the extension that enforces it never ran"},
-		{executor.Pi{},
-			streamOf(`{"type":"crewlet.extension"}`, requestStreams[executor.PiName](1)),
-			streamOf(`{"type":"crewlet.extension"}`,
-				`{"type":"entry_appended","entry":{"type":"custom","customType":"crewlet-armed","data":{}}}`,
-				requestStreams[executor.PiName](1)),
-			"the run's extension never ran"},
 	} {
 		t.Run(c.harness.Name(), func(t *testing.T) {
 			t.Parallel()
@@ -413,7 +401,7 @@ var capStops = map[string]struct {
 }{
 	executor.ClaudeCodeName: {}, executor.CopilotName: {}, executor.GrokName: {},
 	executor.KimiName: {}, executor.MuseName: {}, executor.OpenCodeName: {},
-	executor.PiName: {}, executor.QwenCodeName: {}, executor.AntigravityCLIName: {},
+	executor.QwenCodeName: {}, executor.AntigravityCLIName: {},
 	executor.HermesName: {inFlight: 1, stopped: func(n int) string {
 		return streamOf(`{"type": "system", "subtype": "init", "model": "", "session_id": ""}`,
 			`{"type": "result", "session_id": "local-1", "exit_code": 1, "text": "the limit was reached"}`,
@@ -534,12 +522,6 @@ var capStopSites = []capStopSite{
 		s := requestStreams[executor.MuseName](4)
 		return strings.Replace(s, `"payload_type":"run.terminal.completed","payload":{"text":"done"}`,
 			`"payload_type":"run.terminal.failed","payload":{"reason":"model did not reach a terminal state within 3 step(s)"}`, 1)
-	}},
-	{"Pi's extension", executor.Pi{}, func(*testing.T) string {
-		s := requestStreams[executor.PiName](4)
-		return strings.Replace(s, `{"type":"agent_settled","aborted":false}`,
-			`{"type":"entry_appended","entry":{"type":"custom","customType":"crewlet-cap","data":{"turns":1}}}`+"\n"+
-				`{"type":"agent_settled","aborted":true}`, 1)
 	}},
 	{"Copilot's extension", executor.Copilot{}, func(t *testing.T) string {
 		return capFixture(t, "copilot", "1.0.129", "capped.result.jsonl")

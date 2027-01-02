@@ -100,7 +100,7 @@ const memorySpans = " Your sessions and memory " + spanPeople
 const memoryKept = memorySave + memoryRead + memorySpans
 
 // memoryNone is the section where no harness of the chain keeps memory:
-// Kimi Code and Pi keep none.
+// Kimi Code keeps none.
 const memoryNone = "Nothing you save outlasts this run: your harness keeps no memory for this seat. " +
 	"Your sessions " + spanPeople
 

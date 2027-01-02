@@ -237,8 +237,8 @@ type checkoutSkillDir struct {
 	checkoutWalk
 }
 
-// checkoutWalk is how the helper walks a skill directory past Pi's walk, as
-// Grok Build 1.0 does: on below a skill (Through), dot directories and
+// checkoutWalk is how the helper walks a skill directory past its plain walk
+// (internal/notehelper's walkSkills), as Grok Build 1.0 does: on below a skill (Through), dot directories and
 // node_modules too (Every), to Depth directories below it, or its command
 // files as skills (Commands).
 type checkoutWalk struct {
@@ -457,7 +457,7 @@ func (h checkoutHome) removeCopies() string {
 
 // checkoutEndedWait is the most seconds restore waits for a firing to let go
 // of the state's lock before it marks the run ended all the same: a firing's
-// own bound (codexNestedTimeout, piNestedTimeout), past which its harness has
+// own bound (codexNestedTimeout, openCodeNestedTimeout), past which its harness has
 // given up on it. A box without flock(1) marks it at once, as before.
 const checkoutEndedWait = codexNestedTimeout
 

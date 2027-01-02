@@ -244,23 +244,6 @@ var linkedHomes = map[string]linkedHome{
 		format: executor.HermesArchiveFormat, release: "0.23.3",
 		fallsBack: "no launch of it was kept to continue it under",
 	},
-	executor.PiName: {
-		dirs: []string{".pi"},
-		session: func(id string) map[string]string {
-			return map[string]string{".pi/sessions/" + id + ".jsonl": plantedLine(id)}
-		},
-		state: ".pi/agent/settings.json",
-		also:  []string{".pi/agent/bin/rg", ".pi/agent/skills/notes/SKILL.md"},
-		archive: func(t *testing.T, id string) []byte {
-			raw, err := os.ReadFile(filepath.Join("testdata", "pi", "1.6.0", "settled.session.jsonl"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			record := strings.Replace(string(raw), "33333333-3333-4333-8333-333333333333", id, 1)
-			return plantedTar(t, map[string]string{".pi/sessions/" + id + ".jsonl": record})
-		},
-		format: executor.PiArchiveFormat, release: "1.6.0",
-	},
 	executor.AntigravityCLIName: {
 		dirs:     []string{".gemini"},
 		noSkills: true,

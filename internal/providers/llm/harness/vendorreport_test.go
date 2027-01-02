@@ -56,7 +56,6 @@ var printedAnswers = map[string]string{
 	"kimi-code":       `{"role":"assistant","content":%s}`,
 	"muse-code":       `{"payload_type":"run.terminal.completed","payload":{"terminal":"completed","text":%s}}`,
 	"opencode":        `{"type":"text","part":{"type":"text","text":%s}}`,
-	"pi":              "",
 	"qwen-code":       `{"type":"result","subtype":"success","is_error":false,"result":%s}`,
 }
 
@@ -460,7 +459,6 @@ func TestAFailedRunIsReadByItsHarnesssWordsNotItsModels(t *testing.T) {
 			why: `{"payload_type":"run.terminal.failed","payload":{"terminal":"failed","text":"",` +
 				`"reason":"API error 429: rate limited (rate_limit_error) (after 3 provider attempts)"}}`, want: llm.KindRateLimit},
 		"opencode, an outage": {agent: "opencode", why: openCodeUnknownEvent, want: llm.KindServer},
-		"pi, an outage":       {agent: "pi", stderr: "500 try again\n", want: llm.KindServer},
 		"qwen-code, an outage": {agent: "qwen-code",
 			partial: `{"type":"assistant","message":{"content":[{"type":"text","text":%s}]}}`,
 			why: `{"type":"result","subtype":"error_during_execution","is_error":true,` +

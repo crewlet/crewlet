@@ -49,10 +49,6 @@ func TestASignInOrLimitFieldTheEngineCannotUseIsRefused(t *testing.T) {
 			overrides: map[string]any{"sign_in_routes": []any{map[string]any{"id": "a", "skip": "SKIP_AUTH"}}},
 			want:      `sign_in_routes[0] skip "SKIP_AUTH"`,
 		},
-		"a value of a switch no route names": {
-			overrides: map[string]any{"sign_in_routes": []any{map[string]any{"id": "a", "skip_value": "1"}}},
-			want:      "sign_in_routes[0] skip_value is set without skip",
-		},
 		"a route picked by its key that no variable names": {
 			overrides: map[string]any{"sign_in_routes": []any{map[string]any{"id": "a", "address": []any{"A_URL"},
 				"signs": []any{"A_KEY"}, "named_by_launch": true}}},

@@ -29,7 +29,7 @@ email:
 providers:
   llm:
     big: {model: sonnet}
-    other: {harness: pi, model: maker/large}
+    other: {harness: opencode, model: maker/large}
   sandbox:
     default_run_in: container
     local: {image: ghcr.io/example/box:1}
@@ -305,7 +305,7 @@ func TestEmailIsRefusedWhereAnAgentRunsOnTheEnginesMachine(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			head, _, _ := strings.Cut(emailCompany, "providers:")
-			doc := head + "providers:\n  sandbox:\n" + tc.sandbox + "  llm:\n    other: {harness: pi, model: maker/large}\n" +
+			doc := head + "providers:\n  sandbox:\n" + tc.sandbox + "  llm:\n    other: {harness: opencode, model: maker/large}\n" +
 				tc.models + "roles:\n  - name: Maya\n    llm: " + tc.chain + "\n"
 			var at []string
 			for _, p := range emailProblems(t, doc) {

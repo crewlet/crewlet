@@ -788,7 +788,7 @@ func packBundle(m bundleManifest, files []bundleFile) (string, error) {
 //
 // Validated as an execution surface: the profile's file names, regular files, no
 // paths, each once, size capped. It must NAME THIS HARNESS ([ErrForeignBundle]):
-// codex and pi both keep an `auth.json`. NEWEST WINS by install record
+// codex and grok both keep an `auth.json`. NEWEST WINS by install record
 // ([LoginInstall.Newer]): a DIFFERENT login installed SURELY LATER on the fleet's time
 // replaces (a refresh keeps its record, so a stale token never does); no record counts
 // as zero, restoring only into an empty directory. An unreadable bundle replaces nothing and is reported only

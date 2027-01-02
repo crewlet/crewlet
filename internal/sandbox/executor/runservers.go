@@ -21,8 +21,7 @@ import (
 // cleared with them: a script that starts a command with its
 // variables, or for an address the file the note helper reaches it by
 // (internal/mcphttp). The engine's own servers stay addresses, which the
-// harness's guard compares. Pi is handed its servers in a file of the run's own,
-// and has the helper reach only one its own client would drop ([silentAnswer]).
+// harness's guard compares.
 
 // MCPServers is the directory of the run's own files for the company's MCP servers.
 func (p Paths) MCPServers() string { return p.WorkDir() + "/mcp-servers" }
@@ -69,9 +68,9 @@ const callLimitMargin = 10 * time.Second
 
 // silentAnswer is how long an answer over HTTP may stay away before some
 // harnesses' own client drops it, whatever limit they were told for the call:
-// Grok Build, Kimi Code and Pi, each of which waits for the same answer through
-// the note helper (measured on 2.0.31, 2.12.0 and 1.12.0: a tool silent for 330 s
-// under a limit of 600).
+// Grok Build and Kimi Code, each of which waits for the same answer through
+// the note helper (measured on 2.0.31 and 2.12.0: a tool silent for 330 s under a
+// limit of 600).
 const silentAnswer = 5 * time.Minute
 
 // outlasts reports whether a call to s may go unanswered for longer than that.

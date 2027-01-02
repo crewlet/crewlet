@@ -9,7 +9,6 @@ var (
 	_ homeLeaver = Codex{}
 	_ homeLeaver = Copilot{}
 	_ homeLeaver = Hermes{}
-	_ homeLeaver = Pi{}
 	_ homeLeaver = QwenCode{}
 )
 
@@ -49,11 +48,6 @@ func (c Copilot) homeLeft(p Paths, k sandbox.HomeLeftKind) (string, string, bool
 func (h Hermes) homeLeft(p Paths, k sandbox.HomeLeftKind) (string, string, bool) {
 	at, ok := checkoutLeft(h.checkoutHome(p), k)
 	return "Hermes Agent", at, ok
-}
-
-func (p Pi) homeLeft(paths Paths, kind sandbox.HomeLeftKind) (string, string, bool) {
-	at, ok := checkoutLeft(p.checkoutHome(paths), kind)
-	return "Pi", at, ok
 }
 
 func (q QwenCode) homeLeft(p Paths, k sandbox.HomeLeftKind) (string, string, bool) {

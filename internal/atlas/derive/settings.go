@@ -261,7 +261,6 @@ var harnessVendors = map[config.Harness]atlas.Vendor{
 	config.HarnessMuseCode:       atlas.VendorOther,
 	config.HarnessKimiCode:       atlas.VendorOther,
 	config.HarnessHermes:         atlas.VendorOther,
-	config.HarnessPi:             atlas.VendorOther,
 	config.HarnessCustom:         atlas.VendorOther,
 }
 

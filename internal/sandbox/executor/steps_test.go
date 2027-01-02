@@ -99,11 +99,6 @@ var shellStreams = map[string]struct {
 		return fmt.Sprintf(`{"type":"tool_use","part":{"messageID":"msg_1","type":"tool","id":"call_%[1]d","tool":"shell","state":{"status":"completed","input":{"command":%[2]q,"description":"try %[1]d"},"output":%[3]q,"metadata":{"metadata":{"status":"completed","truncated":false,"exit":%[4]d}},"time":{"start":1797441173166,"end":1797441173319}}}}`,
 			c.id, c.command, cmp.Or(c.out("\n"), "(no output)"), c.exit)
 	}},
-	executor.PiName: {"bash", "%s", func(c shellCall) string {
-		return fmt.Sprintf(`{"type":"tool_execution_start","toolCallId":"call_%[1]d","toolName":"bash","args":{"command":%[2]q,"timeout":6%[1]d}}`+"\n"+
-			`{"type":"tool_execution_end","toolCallId":"call_%[1]d","toolName":"bash","result":{"content":[{"type":"text","text":%[3]q}],"structuredContent":{"output":%[4]q,"truncated":false,"exit_code":%[5]d,"wall_time_seconds":0}},"isError":%[6]s,"durationMs":18}`,
-			c.id, c.command, c.out("\n")+c.code("\n\nCommand exited with code %d"), c.out("\n"), c.exit, c.or("false", "true"))
-	}},
 	// Muse Code names the command only with its result.
 	executor.MuseName: {"bash", "%s", func(c shellCall) string {
 		return museLine("task.lifecycle.proposed", fmt.Sprintf(`{"event":{"kind":"proposed","task_id":"task_%d","task_kind":"tool.bash"}}`, c.id)) + "\n" +
@@ -218,10 +213,6 @@ var editStreams = map[string]func(id int, replaces, why string) string{
 	executor.OpenCodeName: func(id int, replaces, why string) string {
 		return fmt.Sprintf(`{"type":"tool_use","part":{"messageID":"msg_1","type":"tool","id":"call_%d","tool":"edit","state":{"status":%q,"input":{"path":"main.go","oldString":%q,"newString":"x"},"error":%q}}}`,
 			id, wentWell(why, "completed", "error"), replaces, why)
-	},
-	executor.PiName: func(id int, replaces, why string) string {
-		return fmt.Sprintf(`{"type":"tool_execution_start","toolCallId":"call_%[1]d","toolName":"edit","args":{"path":"main.go","edits":[{"oldText":%[2]q,"newText":"x"}]}}`+"\n"+
-			`{"type":"tool_execution_end","toolCallId":"call_%[1]d","toolName":"edit","result":{"content":[{"type":"text","text":%[3]q}]},"isError":%[4]t}`, id, replaces, why, why != "")
 	},
 	executor.MuseName: func(id int, _, why string) string {
 		return museLine("task.lifecycle.proposed", fmt.Sprintf(`{"event":{"kind":"proposed","task_id":"task_%d","task_kind":"tool.edit_file"}}`, id)) + "\n" +
@@ -365,7 +356,6 @@ func TestATextThatSaysAnExitCodeIsNoFailure(t *testing.T) {
 		{executor.Kimi{}, fmt.Sprintf(`{"type":"item.ended","turn_id":"t_1","item":{"type":"tool_call","item_id":"call_1","status":"ended","name":"Read","input":{"path":"ci.log"},"outcome":"completed","output":%q}}`, said)},
 		{executor.Kimi{}, fmt.Sprintf(`{"type":"item.ended","turn_id":"t_1","item":{"type":"tool_call","item_id":"call_1","status":"ended","name":"Bash","input":{"command":"cat ci.log"},"outcome":"completed","output":%q}}`, said)},
 		{executor.AntigravityCLI{}, `{"event":"step_update","step_update":{"conversation_id":"0b5e0000-0000-4000-8000-000000000001","step_index":1001,"state":"DONE","step_type":"tool","tool_name":"read_file","tool_info":{"name":"read_file","parameters":{"Path":"/ci.log"},"output":"Command exited with code 3.\n\nCommand output:\none"}}}`},
-		{executor.Pi{}, `{"type":"tool_execution_end","toolCallId":"call_1","toolName":"ci_run","result":{"content":[{"type":"text","text":"one"}],"structuredContent":{"output":"one","exit_code":3}},"isError":false}`},
 		{executor.Muse{}, museLine("task.lifecycle.proposed", `{"event":{"kind":"proposed","task_id":"task_1","task_kind":"tool.mcp__ci__run"}}`) + "\n" +
 			museLine("task.lifecycle.side_effect_intent", `{"event":{"kind":"side_effect_intent","idempotency_key":"tool:call_1","task_id":"task_1"}}`) + "\n" +
 			museLine("tool.result", `{"call_id":"call_1","correlation_facts":{"outcome":"success","tool_name":"mcp__ci__run"},"text":"{\"command\": \"make test\", \"exit_code\": 3}"}`)},

@@ -103,8 +103,6 @@ func TestAResumeItsHarnessRefusesIsARefusedResume(t *testing.T) {
 			"", true},
 		"opencode, a session of no messages": {executor.NewOpenCode(), executor.OpenCode{}.Output, "",
 			"crewlet: OpenCode holds no message of the session this run continues: " + id + "\n", true},
-		"pi, a session of no messages": {executor.NewPi(), executor.Pi{}.Output, `{"type":"crewlet.extension"}` + "\n",
-			"crewlet: Pi holds no message of the session this run continues: " + id + "\n", true},
 		"copilot, a file that is no session": {executor.NewCopilot(), executor.Copilot{}.Output, "",
 			"Error: Session '" + id + "' was found but could not be loaded.\n" +
 				"Error: Session file is corrupted (line 1: expected ident at column 2)\n", true},
@@ -395,8 +393,6 @@ func TestARunWhoseTurnBeganDidNotFailToStart(t *testing.T) {
 		"qwen code, its session open and nothing after": {executor.NewQwenCode(), executor.QwenCode{}.Output,
 			`{"type":"crewlet_qwen_session","session_id":"` + refusedID + `"}` + "\n" +
 				`{"type":"crewlet_qwen_end","error":{"message":"Internal error"}}` + "\n"},
-		"pi, a dead bridge":       {executor.NewPi(), executor.Pi{}.Output, recorded("pi", "1.6.0", "deadbridge.stream.jsonl")},
-		"pi, a rate limit":        {executor.NewPi(), executor.Pi{}.Output, recorded("pi", "1.6.0", "ratelimit.stream.jsonl")},
 		"kimi code, a rate limit": {executor.NewKimi(), executor.Kimi{}.Output, recorded("kimi", "2.7.2", "ratelimit.stream.jsonl")},
 		"kimi code, a used-up quota": {executor.NewKimi(), executor.Kimi{}.Output,
 			recorded("kimi", "2.10.2", "quota.stream.jsonl")},
@@ -485,57 +481,6 @@ func TestWhatWorkedBesideAnOpenCodeRunDidNotStartIt(t *testing.T) {
 	}
 }
 
-// A SESSION FILE PI REFUSES IS A REFUSED RESUME, and nothing else is: pi exited
-// on its own words for it having made no request, and the failure says so rather
-// than blame the extension that never loaded. The refusal is what 1.6.0 and
-// 1.11.0 print; a missing key, a refused one, a rate limit and an unreachable
-// provider are told apart from it, as is a run that made a request or exited 0.
-//
-// Mutation: drop the exit or the request check, or match the words anywhere in
-// a line, and a case goes red.
-func TestAPiSessionFileItsHarnessRefusesIsARefusedResume(t *testing.T) {
-	t.Parallel()
-	const (
-		id      = refusedID
-		mark    = `{"type":"crewlet.extension"}` + "\n"
-		opened  = mark + `{"type":"session","version":3,"id":"` + id + `","timestamp":"t","cwd":"/w"}` + "\n"
-		refusal = "Error: Session file is not a valid pi session: /home/user/.pi/sessions/" + id + ".jsonl\n"
-	)
-	limited, err := os.ReadFile(filepath.Join("testdata", "pi", "1.6.0", "ratelimit.stream.jsonl"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	refusedKey := strings.NewReplacer("429 ", "401 ", "rate_limit_error", "authentication_error").Replace(string(limited))
-	for name, tc := range map[string]struct {
-		stream, stderr, exit string
-		want                 bool
-	}{
-		"the refusal":                   {mark, refusal, "1", true},
-		"the refusal after a warning":   {mark, "a warning\n" + refusal, "1", true},
-		"no key":                        {opened, "No API key found for stub.\n", "1", false},
-		"a refused key":                 {mark + refusedKey, "", "0", false},
-		"a rate limit":                  {mark + string(limited), "", "0", false},
-		"an unreachable provider":       {mark + strings.ReplaceAll(string(limited), "429 ", "Connection error.: bad port "), "", "0", false},
-		"the words after a request":     {mark + string(limited), refusal, "1", false},
-		"the words of a run that ended": {mark, refusal, "0", false},
-		"the words inside a line":       {mark, "an extension said: " + refusal, "1", false},
-		"another session's absence":     {mark, "No session found matching '" + id + "'\n", "1", false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			res := collectContinued(t, executor.NewPi(), executor.Pi{}.Output, "yes", tc.stream, tc.stderr, tc.exit)
-			if res.ResumeRefused != tc.want || res.Success || !res.Continued {
-				t.Fatalf("resume refused %v, success %v, continued %v (%q); want refused %v of a failed run that continued",
-					res.ResumeRefused, res.Success, res.Continued, res.Error, tc.want)
-			}
-			if tc.want && (!strings.Contains(res.Error, "refused to resume the session") ||
-				strings.Contains(res.Error, "extension never ran")) {
-				t.Errorf("the failure says %q, want pi's refusal and no word of the extension", res.Error)
-			}
-		})
-	}
-}
-
 // A RUN KILLED AT ITS WORK SHOWS ITS MODEL ANSWERED, on every harness, though most
 // state no tokens before their end: each one's recorded stream, cut after its last
 // tool line, with no script's record after it. What its harness says of itself is
@@ -581,7 +526,6 @@ func TestAKilledRunShowsItsModelAnswered(t *testing.T) {
 			cutAtItsLastTool(t, "opencode/2.3.2/ended/tool-call.stream.jsonl"), true},
 		"antigravity cli": {executor.NewAntigravityCLI(), executor.AntigravityCLI{}.Output,
 			cutAtItsLastTool(t, "agy/1.5.30/plain.stream.jsonl"), true},
-		"pi": {executor.NewPi(), executor.Pi{}.Output, cutAtItsLastTool(t, "pi/1.6.0/tool.stream.jsonl"), true},
 		"qwen code": {executor.NewQwenCode(), executor.QwenCode{}.Output,
 			cutAtItsLastTool(t, "qwen/0.28.4/stream-note.jsonl"), true},
 	} {

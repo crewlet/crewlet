@@ -179,19 +179,6 @@ var heardStreams = map[string]heardStream{
 			return `{"type":"crewlet_qwen_note","id":"note-1","message":` + asJSON(note.Message) + `}`
 		},
 	},
-	executor.PiName: {
-		called: func(id, server, tool, answer string) []string {
-			return []string{
-				`{"type":"tool_execution_start","toolCallId":"` + id + `","toolName":"mcp__` + server + `__` + tool + `","args":` + heardArgs + `}`,
-				`{"type":"tool_execution_end","toolCallId":"` + id + `","toolName":"mcp__` + server + `__` + tool + `","result":{"content":` +
-					asTextBlock(answer) + `,"details":{"server":"` + server + `","tool":"` + tool + `"}},"isError":false,"durationMs":7}`,
-			}
-		},
-		handed: func(note executor.HookNote) string {
-			return `{"type":"entry_appended","entry":{"type":"custom_message","customType":"crewlet-note","content":` +
-				asJSON(note.Message) + `,"display":false,"details":{"inbox":"inbox-1"},"id":"d99abf6e"}}`
-		},
-	},
 	executor.AntigravityCLIName: {
 		called: func(id, server, tool, answer string) []string {
 			step := func(state, output string) string {

@@ -32,8 +32,8 @@ const SummaryMaxBytes = summaryCapTokens * 4
 // bin/opencode). Below it: Kimi Code 2.7.2's 131,072
 // (DEFAULT_COMPACTION_MAX_COMPLETION_TOKENS, dist/main.mjs) and Qwen Code
 // 0.28.4's 20,000 (COMPACT_MAX_OUTPUT_TOKENS). None of their own: Claude Code
-// 2.1.322, Codex 0.171.0 (core/src/compact.rs), Hermes Agent
-// 0.23.3 ("NEVER add a max_tokens wire cap") and Pi 1.6.0. Not read, in native
+// 2.1.322, Codex 0.171.0 (core/src/compact.rs) and Hermes Agent
+// 0.23.3 ("NEVER add a max_tokens wire cap"). Not read, in native
 // code: Copilot CLI 1.0.129, Grok Build 2.0.15, Muse Code 1.4.25. Each is the
 // release its runner pins.
 const summaryCapTokens = 256_000

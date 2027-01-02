@@ -27,7 +27,6 @@ var lostSaid = map[string]bool{
 	KimiName:           false,
 	MuseName:           false,
 	OpenCodeName:       false,
-	PiName:             true,
 	QwenCodeName:       false,
 }
 
@@ -121,8 +120,6 @@ func TestALostRequestsWordsAreReadOnAMeasuredReleaseAlone(t *testing.T) {
 		{KimiName, recorded, lost, lost},
 		{MuseName, recorded, lost, lost},
 		{OpenCodeName, recorded, lost, lost},
-		{PiName, streamed, lost, lost},
-		{PiName, lostSigns{}, "", ""},
 		{QwenCodeName, recorded, lost, lost},
 		{QwenCodeName, unread, refused, refused},
 		// A request unanswered, and a reply dropped.
@@ -228,21 +225,14 @@ func TestNoExpectedGapHidesOneThatRaises(t *testing.T) {
 // sub-agent's, dropped or never answered; one a status refused marks nothing.
 // Each line is its harness's own, measured.
 //
-// Mutation: take a status's retry as lost, or one of the causes alone, or for pi hear
-// its announced retries alone, a compaction's asking again as one, or a failure no
-// message follows, and a row goes red.
+// Mutation: take a status's retry as lost, or one of the causes alone, and a
+// row goes red.
 func TestAStreamThatSaysARequestWasLostMarksItsRun(t *testing.T) {
 	t.Parallel()
 	codex := func(said string) string { return `{"type":"error","message":"Reconnecting... ` + said + `"}` }
 	copilot := func(data string) string { return `{"type":"model.call_failure","data":{` + data + `},"agentId":"a"}` }
 	claude := func(status string) string {
 		return `{"type":"system","subtype":"api_retry","attempt":1,"max_retries":10,"retry_delay_ms":507,"error_status":` + status + `,"error":"unknown"}`
-	}
-	pi := func(words string) string {
-		return `{"type":"auto_retry_start","attempt":1,"maxAttempts":3,"delayMs":2000,"errorMessage":"` + words + `"}`
-	}
-	piSaid := func(stop, words string) string {
-		return `{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"` + stop + `","errorMessage":"` + words + `"}}`
 	}
 	for _, c := range []struct {
 		name string
@@ -260,19 +250,6 @@ func TestAStreamThatSaysARequestWasLostMarksItsRun(t *testing.T) {
 		{"copilot, no connection", Copilot{}.Events(), copilot(`"failureKind":"transport","errorMessage":"\"Failed native model HTTP request: error sending request for url (http://127.0.0.1:1/v1/chat/completions): client error (Connect): tcp connect error: Connection refused (os error 111) [ECONNREFUSED]\""`), false},
 		{"copilot, a connection reset", Copilot{}.Events(), copilot(`"failureKind":"transport","errorMessage":"\"Failed native model HTTP request: error sending request for url (http://127.0.0.1:42821/v1/chat/completions): client error (SendRequest): connection error: Connection reset by peer (os error 104) [ECONNRESET]\""`), true},
 		{"copilot, a 500", Copilot{}.Events(), copilot(`"failureKind":"api","statusCode":500`), false},
-		{"pi, a dropped reply", Pi{}.Events(), pi("terminated: other side closed (UND_ERR_SOCKET)"), true},
-		{"pi, no answer", Pi{}.Events(), pi("Request timed out.: This operation was aborted (20)"), true},
-		{"pi, a throttle naming no status", Pi{}.Events(), pi("ThrottlingException: Rate exceeded"), false},
-		{"pi, an overload naming no status", Pi{}.Events(), pi("Overloaded"), false},
-		{"pi, a status word in capitals", Pi{}.Events(), pi("Status code: 503 no body"), false},
-		{"pi, no connection", Pi{}.Events(), pi("Connection error.: connect ECONNREFUSED 127.0.0.1:9425"), false},
-		{"pi, a dropped reply no retry is said of", Pi{}.Events(), piSaid("error", "terminated: other side closed (UND_ERR_SOCKET)") + "\n" + piSaid("stop", ""), true},
-		{"pi, a failure in words of next year", Pi{}.Events(), piSaid("error", "the reply went away") + "\n" + piSaid("stop", ""), true},
-		{"pi, a dropped reply not sent again", Pi{}.Events(), piSaid("error", "terminated: other side closed (UND_ERR_SOCKET)"), false},
-		{"pi, a 429 no retry is said of", Pi{}.Events(), piSaid("error", "429 too many requests") + "\n" + piSaid("stop", ""), false},
-		{"pi, a prompt too long", Pi{}.Events(), piSaid("error", "the prompt is too long") + "\n" + `{"type":"compaction_start","reason":"overflow"}` + "\n" + piSaid("stop", ""), false},
-		{"pi, a dropped reply and a compaction at its threshold", Pi{}.Events(), piSaid("error", "terminated: other side closed (UND_ERR_SOCKET)") + "\n" + `{"type":"compaction_start","reason":"threshold"}` + "\n" + piSaid("stop", ""), true},
-		{"pi, a 500", Pi{}.Events(), pi(`500: {\"message\":\"terminated\"}`), false},
 		{"agy, a reply cut off", AntigravityCLI{}.Events(), `{"event":"step_update","step_update":{"step_index":3,"state":"ERROR","step_type":"agent_response","usage":{"input_tokens":5002,"output_tokens":0}}}`, true},
 		{"agy, a 500", AntigravityCLI{}.Events(), `{"event":"step_update","step_update":{"step_index":3,"state":"DONE","step_type":"error_message"}}`, false},
 		{"agy, a reply cut off with no usage stated", AntigravityCLI{}.Events(), `{"event":"step_update","step_update":{"step_index":1,"state":"ERROR","step_type":"agent_response"}}` + "\n" + `{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"error_message"}}` + "\n" + `{"event":"step_update","step_update":{"step_index":3,"state":"DONE","step_type":"agent_response","usage":{"input_tokens":5002,"output_tokens":90}}}`, true},
@@ -322,28 +299,15 @@ func TestAntigravitysStreamIsItsLogsWitness(t *testing.T) {
 	}
 }
 
-// A LINE TOO LONG TO READ WHOLE SAYS A LOST REQUEST BY ITS ENDS: a failed message of
-// pi's by the error in its tail, and one of Antigravity CLI's by being a reply, the
-// answer to a request sent again and none lost itself.
+// A LINE TOO LONG TO READ WHOLE SAYS A LOST REQUEST BY ITS ENDS: one of Antigravity
+// CLI's by being a reply, the answer to a request sent again and none lost itself.
 //
-// Mutation: read neither end of one, or take it for a reply that came empty, and it
+// Mutation: read no end of one, or take it for a reply that came empty, and it
 // goes red.
 func TestALineTooLongToReadWholeStillTellsOfALostRequest(t *testing.T) {
 	t.Parallel()
 	long := func(head, tail string) LongLine {
 		return LongLine{Size: 1 << 30, Bound: maxLineBytes, Head: []byte(head), Tail: []byte(tail)}
-	}
-	piLong := func(stop, words string) LongLine {
-		return long(`{"type":"message_end","message":{"role":"assistant","content":[`,
-			`],"stopReason":"`+stop+`","errorMessage":"`+words+`"}}`)
-	}
-	for words, lost := range map[string]bool{"terminated: other side closed (UND_ERR_SOCKET)": true, "429 too many requests": false} {
-		dec := &piEvents{}
-		dec.Skipped(piLong("error", words))
-		dec.Skipped(piLong("stop", ""))
-		if dec.lost != lost {
-			t.Errorf("pi, %q: lost %v, want %v", words, dec.lost, lost)
-		}
 	}
 	failed := []byte(`{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"error_message"}}`)
 	reply := long(`{"event":"step_update","step_update":{"step_index":3,"state":"DONE","step_type":"agent_response","text_delta":"`, `"}}`)

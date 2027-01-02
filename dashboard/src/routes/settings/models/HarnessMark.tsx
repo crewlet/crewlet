@@ -30,7 +30,6 @@ export const HARNESS_MARKS: Readonly<Record<string, Vendor>> = {
   "kimi-code": "kimi",
   "muse-code": "meta",
   opencode: "opencode",
-  pi: "pi",
   "qwen-code": "qwen",
 };
 

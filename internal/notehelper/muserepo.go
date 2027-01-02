@@ -163,8 +163,7 @@ func museFiring() *firingBound {
 		nameCount: museEscapedBytes, names: museListings(room).namesWithin(),
 		nameCost: func(name, root string, parts []instructionPart) int {
 			return museEscapedBytes(museNamed(name, root, parts)) + apart
-		},
-		namesCap: true}
+		}}
 }
 
 // museNestedEncode is text as a PostToolUse hook's answer, with no line break

@@ -66,7 +66,7 @@ func (r waitRig) asked(t *testing.T) (stood, of string) {
 func (r waitRig) fire(t *testing.T) (handed []handedCheckout, said []string) {
 	t.Helper()
 	lines := &skips{stderr: io.Discard}
-	firing := &firingBound{left: math.MaxInt, count: byteCount, unitBytes: 1, names: math.MaxInt, namesCap: true}
+	firing := &firingBound{left: math.MaxInt, count: byteCount, unitBytes: 1, names: math.MaxInt}
 	handed, err := handCheckouts(t.Context(), r.state, r.work, nil, r.spec, firing, lines)
 	if err != nil {
 		t.Fatal(err)

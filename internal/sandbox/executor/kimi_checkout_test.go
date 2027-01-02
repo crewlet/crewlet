@@ -177,7 +177,7 @@ func kimiHomeAgents(p executor.Paths) string {
 // restore's removeCopies, read agents.md first, walk flat, or hand twice: red.
 func TestWhatACheckoutBelowTheStartDirectoryBringsAKimiRun(t *testing.T) {
 	t.Parallel()
-	repo := piCheckout("workspace/repo", map[string]string{
+	repo := clonedRepo("workspace/repo", map[string]string{
 		".kimi-code/AGENTS.md": "REPO-DOT\n", "AGENTS.md": "REPO-AGENTS ${cwd} $${cwd} $& ${other}\n", "agents.md": "REPO-LOWER\n",
 		"Agents.md": "REPO-MIXED\n", "AGENT.md": "REPO-AGENT\n", "KIMI.md": "REPO-KIMI\n", "CLAUDE.md": "REPO-CLAUDE\n",
 		".kimi/AGENTS.md": "REPO-DOT-KIMI\n", ".agents/AGENTS.md": "REPO-DOT-AGENTS\n", "sub/AGENTS.md": "REPO-SUB\n",
@@ -221,7 +221,7 @@ func TestWhatACheckoutBelowTheStartDirectoryBringsAKimiRun(t *testing.T) {
 			}
 			if c.late {
 				late := t.TempDir()
-				for rel, body := range piCheckout("late", map[string]string{"AGENTS.md": "LATE-INSTRUCTIONS\n",
+				for rel, body := range clonedRepo("late", map[string]string{"AGENTS.md": "LATE-INSTRUCTIONS\n",
 					".agents/skills/fix/SKILL.md": "---\nname: fix\ndescription: Fixes.\n---\nFix.\n",
 					".kimi-code/config.toml":      "# LATE-CONFIG\n"}) {
 					plantFile(t, filepath.Join(late, rel), body)
@@ -320,11 +320,11 @@ func TestAKimiRunsLeftOutLinesAndKeptHandsReachItsErrorStreamOnce(t *testing.T) 
 			t.Parallel()
 			runner, box := kimiCheckoutBox(t)
 			p := executor.PathsFor(box)
-			plant(t, box, piCheckout("workspace/repo", map[string]string{"AGENTS.md": "REPO\n"}))
+			plant(t, box, clonedRepo("workspace/repo", map[string]string{"AGENTS.md": "REPO\n"}))
 			mine := filepath.Join(box.Home(), ".agents", "skills", "mine")
 			plantFile(t, filepath.Join(mine, "SKILL.md"), "---\nname: Late:Fix\ndescription: Mine.\n---\n")
 			late := t.TempDir()
-			for rel, body := range piCheckout("late", map[string]string{"AGENTS.md": "LATE\n",
+			for rel, body := range clonedRepo("late", map[string]string{"AGENTS.md": "LATE\n",
 				".agents/skills/fix/SKILL.md": "---\nname: fix\ndescription: Fixes.\n---\n"}) {
 				plantFile(t, filepath.Join(late, rel), body)
 			}
@@ -399,7 +399,7 @@ func TestAKimiRunLeavesTheHomeItsOwnHoweverItEnds(t *testing.T) {
 			runner, box := standInBox(t, executor.NewKimi(), map[string]string{"node": kimiRestoreStandIn,
 				"kimi": "#!/bin/sh\necho 2.7.2\n"})
 			p := executor.PathsFor(box)
-			plant(t, box, piCheckout("workspace/repo", map[string]string{"AGENTS.md": "REPO\n",
+			plant(t, box, clonedRepo("workspace/repo", map[string]string{"AGENTS.md": "REPO\n",
 				".agents/skills/s/SKILL.md": "---\nname: s\ndescription: S.\n---\n"}))
 			plant(t, box, map[string]string{"mode": mode})
 			plantFile(t, p.KimiHome()+"/AGENTS.md", "OWN\n")

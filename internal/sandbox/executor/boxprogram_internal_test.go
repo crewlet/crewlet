@@ -102,13 +102,13 @@ func TestAProgramWhoseCopyNeverRanLeavesNothingPastTheNextClear(t *testing.T) {
 	}
 	t.Cleanup(func() { box.Close(t.Context()) })
 	p := PathsFor(box)
-	if err := writeHelperBuild(t.Context(), copyNeverRuns{box}, p.PiNoteHelper(), []byte("#!/bin/sh\n")); err == nil {
+	if err := writeHelperBuild(t.Context(), copyNeverRuns{box}, p.CodexNoteHelper(), []byte("#!/bin/sh\n")); err == nil {
 		t.Fatal("the helper was written though its copy never ran")
 	}
 	if staged, err := os.ReadDir(p.ProgramStaging()); err != nil || len(staged) != 1 {
 		t.Fatalf("the staging holds %v (%v), want the one program's bytes the copy never took", staged, err)
 	}
-	if _, err := NewPi().ClearArtifacts(t.Context(), box); err != nil {
+	if _, err := NewCodex().ClearArtifacts(t.Context(), box); err != nil {
 		t.Fatalf("the next run's clear: %v", err)
 	}
 	if _, err := os.Lstat(p.ProgramStaging()); !errors.Is(err, fs.ErrNotExist) {

@@ -13,9 +13,9 @@ import (
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
 
-// The rules that read what a harness's own tools answered, in the shapes that the
-// two measured harnesses record it in: Claude Code 2.1.358 gives each a block of a
-// message, and Pi 1.12.0 a message of its own.
+// The rules that read what a harness's own tools answered, in the two shapes that one
+// may record it in: a block of a message, as Claude Code 2.1.358 does, and a line of
+// its own.
 
 // answersInBlocks reads a stream as Claude Code's.
 func answersInBlocks() map[string]any {

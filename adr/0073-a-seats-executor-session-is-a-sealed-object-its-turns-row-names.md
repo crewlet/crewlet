@@ -181,7 +181,6 @@
   - `internal/sandbox.TestOnlyAFailedJobThatContinuedASessionHadItsResumeRefused`
   - `internal/sandbox.TestTheLaunchAfterARefusedResumeStartsFreshSayingSo`
   - `internal/sandbox/executor.TestAResumeItsHarnessRefusesIsARefusedResume`
-  - `internal/sandbox/executor.TestAPiSessionFileItsHarnessRefusesIsARefusedResume`
   - `internal/sandbox/executor.TestAModelNotReachedIsNoFaultOfTheSession`
   - `internal/sandbox.TestASessionNoRunStartsInIsGivenUpOnlyForAFreshOneItsModelAnswers`
   - `internal/sandbox.TestAConversationSetAsideStaysTheHeadUntilAFreshRunsModelAnswers`
@@ -1055,10 +1054,6 @@
   - `internal/sandbox/executor.TestACopilotPackWithNothingToTrimAtIsPackedWhole`
   - `internal/sandbox/executor.TestOnlyTheMeasuredCopilotReleaseIsTrimmed`
   - `internal/sandbox/executor.TestEveryCopilotPackTrimsAtTheTakesBounds`
-  - `internal/sandbox/executor.TestATrimmedPiPackKeepsWhatItsResumeLoads`
-  - `internal/sandbox/executor.TestAPiPackWithNothingToTrimAtIsPackedWhole`
-  - `internal/sandbox/executor.TestOnlyTheMeasuredPiReleaseIsTrimmed`
-  - `internal/sandbox/executor.TestEveryPiPackTrimsAtTheTakesBounds`
   - `internal/sandbox/executor.TestTheGrokHelperCutsAStoreToWhatAResumeReads`
   - `internal/sandbox/executor.TestATrimmedGrokPackCarriesTheCutStore`
   - `internal/sandbox/executor.TestAGrokPackBelowThePointsOrOnAnotherReleaseIsWhole`
@@ -6290,7 +6285,7 @@ declaration in internal/sandbox/executor), each on the release its runner
 supports. Measured so on 2026-11-23: Claude Code 2.1.310 (its carry floor and
 the box image's) and 2.1.330, Codex 0.171.0 (another provider id is refused
 before any request, and none is met: a run's config names no provider),
-OpenCode 2.3.2, Qwen Code 0.28.4 over ACP, and Pi 1.6.0.
+OpenCode 2.3.2, and Qwen Code 0.28.4 over ACP.
 Copilot, Grok Build, Muse Code, Kimi Code and Hermes Agent are not measured and
 continue a session only under the entry it ran under.
 
@@ -6645,13 +6640,6 @@ the messages before its compactions; its pack keeps the blobs the newest root
 reaches but the messages its conversation no longer lists, which a resume never
 sends (measured: every request of a resume, a compaction and a turn that
 compacted on its own the same, byte for byte but for minted ids).
-Pi 1.6.0 keeps its header, everything from its newest compaction's first kept
-entry on and, before it, its model, thinking level and system-message lines and
-a router model's state, each re-linked onto the one kept before it: its resume
-walks the session back by `parentId`, rebuilds its tools from every system
-message on that walk and reads its thinking level off it (measured: the cut
-sent the request the whole did, byte for byte, where one without those lines
-declared no tools or another reasoning effort).
 
 **Said, never a loss.** The pack leaves its word beside the archive (the
 archive's bytes, the bytes it trimmed before and kept, and for a chat file the

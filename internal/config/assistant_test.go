@@ -83,8 +83,8 @@ func TestAskCrewletIsConfiguredByOneModel(t *testing.T) {
 	rejects(t, assistantCompany(assistantEntry, "  token_budget: {day: 0}\n"), "assistant.token_budget.day")
 }
 
-// A HELPER RUNS ON AN ENTRY THE COMPANY ALREADY HAS: an ordinary Claude Code,
-// OpenCode or Pi entry, its web tools on for the seats, is assigned as it is, and the
+// A HELPER RUNS ON AN ENTRY THE COMPANY ALREADY HAS: an ordinary Claude Code
+// or OpenCode entry, its web tools on for the seats, is assigned as it is, and the
 // run a helper makes of it has its web tools off and no tool of its own,
 // judged on what that run is given, while the entry's own run keeps its web. So a
 // person assigns a model and makes no entry for it. Mutation: drop the forced
@@ -94,7 +94,6 @@ func TestAHelperRunsOnAnOrdinaryEntry(t *testing.T) {
 	for name, entry := range map[string]string{
 		"claude-code": assistantEntry,
 		"opencode":    "    assistant:\n      harness: opencode\n      model: openrouter/qwen\n",
-		"pi":          "    assistant:\n      harness: pi\n      model: sonnet\n",
 		"claude-code that allows the web by name": "    assistant:\n      harness: claude-code\n" +
 			"      model: sonnet\n      overrides: {web_tools: allowed}\n",
 	} {
@@ -215,7 +214,7 @@ func TestAHelperRefusesOnlyAHarnessItCannotRunWithNoToolOfItsOwn(t *testing.T) {
 			if !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("the refusal does not say %q:\n%v", tc.want, err)
 			}
-			if !strings.Contains(err.Error(), "claude-code, opencode, pi") {
+			if !strings.Contains(err.Error(), "claude-code, opencode") {
 				t.Errorf("the refusal does not name the harnesses that qualify:\n%v", err)
 			}
 			if said := Problems(err); len(said) == 0 || said[0].Said != helperRefusal {

@@ -36,7 +36,7 @@ email:
 providers:
   llm:
     big: {model: sonnet}
-    other: {harness: pi, model: maker/large}
+    other: {harness: opencode, model: maker/large}
   sandbox:
     default_run_in: container
     local: {image: ghcr.io/example/box:1}

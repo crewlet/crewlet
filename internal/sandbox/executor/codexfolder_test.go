@@ -25,7 +25,7 @@ import (
 func TestTheTakeOfACodexRunIsWhatItWroteForItself(t *testing.T) {
 	t.Parallel()
 	runner, box, record := codexBox(t, "0.180.0")
-	plant(t, box, piCheckout("workspace/repo", map[string]string{"AGENTS.md": "REPO-INSTRUCTIONS\n",
+	plant(t, box, clonedRepo("workspace/repo", map[string]string{"AGENTS.md": "REPO-INSTRUCTIONS\n",
 		".agents/skills/lint/SKILL.md": hermesSkill("lint", "Lint.")}))
 	const mine = ".codex/skills/mine/SKILL.md"
 	content, written := hermesSkill("mine", "Its own way."), t.TempDir()

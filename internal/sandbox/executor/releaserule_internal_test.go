@@ -95,7 +95,6 @@ func TestEveryRunnersScriptHoldsACarriedSessionToTheRule(t *testing.T) {
 		"Kimi Code":       {Kimi{}, func(s Session, p Paths) string { return kimiSessionGate(s, p, false) }, ""},
 		"Muse Code":       {Muse{}, func(s Session, p Paths) string { return museSessionGate(s, p, false) }, ""},
 		"OpenCode":        {OpenCode{}, func(s Session, p Paths) string { return openCodeSessionGate(s, p, false) }, "opencode() { return 1; }\n"},
-		"Pi":              {Pi{}, func(s Session, p Paths) string { return piSessionGate(s, p, false) }, piReleaseParse() + piHeader},
 		"Qwen Code":       {QwenCode{}, func(s Session, p Paths) string { return chatSessionGate(s, p, qwenGate(p, nil)) }, ""},
 	} {
 		floor := h.carrier.releases().floor

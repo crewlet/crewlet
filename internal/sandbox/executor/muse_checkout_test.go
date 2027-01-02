@@ -85,7 +85,7 @@ func museRulesFiles(t *testing.T, box sandbox.Sandbox) map[string]string {
 // restore's release or removeCopies, and a row goes red.
 func TestWhatACheckoutBelowTheStartDirectoryBringsAMuseRun(t *testing.T) {
 	t.Parallel()
-	repo := piCheckout("workspace/repo", map[string]string{
+	repo := clonedRepo("workspace/repo", map[string]string{
 		"AGENTS.md": "REPO-INSTRUCTIONS\n", "CLAUDE.md": "REPO-CLAUDE\n", ".agents/AGENTS.md": "REPO-DOT-AGENTS\n",
 		".claude/CLAUDE.md": "REPO-DOT-CLAUDE\n", "AGENTS.override.md": "REPO-OVERRIDE\n", "MUSE.md": "REPO-MUSE\n",
 		".muse/settings.json": `{"REPO-SETTINGS":1}`, ".muse/hooks.json": `{"REPO-HOOKS":1}`,
@@ -149,7 +149,7 @@ func TestWhatACheckoutBelowTheStartDirectoryBringsAMuseRun(t *testing.T) {
 			}
 			if c.late {
 				late := t.TempDir()
-				for rel, body := range piCheckout("late", map[string]string{"AGENTS.md": "LATE-INSTRUCTIONS\n",
+				for rel, body := range clonedRepo("late", map[string]string{"AGENTS.md": "LATE-INSTRUCTIONS\n",
 					".agents/skills/fix/SKILL.md": "---\nname: fix\ndescription: Fixes.\n---\nFix.\n",
 					".muse/settings.json":         `{"LATE-SETTINGS":1}`}) {
 					plantFile(t, filepath.Join(late, rel), body)
@@ -284,7 +284,7 @@ func TestAMuseRunLeavesTheStartDirectoryAndTheHomeTheirOwn(t *testing.T) {
 			runner, box := standInBox(t, executor.NewMuse(), map[string]string{"muse": museRestoreStandIn})
 			p := executor.PathsFor(box)
 			home := map[string]string{".config/muse/AGENTS.md": "OWN\n"}
-			plant(t, box, piCheckout("workspace/repo", map[string]string{"AGENTS.md": "REPO\n",
+			plant(t, box, clonedRepo("workspace/repo", map[string]string{"AGENTS.md": "REPO\n",
 				".agents/skills/s/SKILL.md": "---\nname: s\ndescription: S.\n---\n"}))
 			plant(t, box, home)
 			plant(t, box, map[string]string{"mode": mode})

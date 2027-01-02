@@ -130,10 +130,6 @@ func (Hermes) homeLoads(paths Paths) homeLoads {
 	return l
 }
 
-func (Pi) homeLoads(paths Paths) homeLoads {
-	return loadsOf(paths, piCheckouts(), paths.Home+"/.pi")
-}
-
 // homeLoads of Antigravity CLI: it loads agents and rules from an agents
 // directory anywhere in the home ([agyRootDirs]).
 func (AntigravityCLI) homeLoads(paths Paths) homeLoads {

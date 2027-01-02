@@ -45,10 +45,9 @@ func directHosts(req sandbox.RunRequest) []string {
 // noProxyExports is the wrapper's statement keeping Crewlet's own routes off
 // any proxy: hosts appended to NO_PROXY and no_proxy, after the login profile
 // as [attributionExports] is. A proxy the run's environment, the image, the
-// profile or the harness's own settings name (Pi's `httpProxy`) otherwise
-// carried the bridge's calls, and one that cannot reach the engine host cut
-// the run off its tools (measured on Pi 1.6.0; NO_PROXY with the bridge's host
-// restored it; Copilot 1.0.129 reached the bridge past one, its `proxyUrl`'s
+// profile or the harness's own settings name could otherwise carry the
+// bridge's calls, and one that cannot reach the engine host would cut the run
+// off its tools (Copilot 1.0.129 reached the bridge past one, its `proxyUrl`'s
 // or the environment's, either way). Both spellings hold
 // both lists, since a client reading one alone (curl reads no_proxy first)
 // would otherwise drop the other's entries. "" where there is no host.

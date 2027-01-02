@@ -60,7 +60,7 @@ type Work struct {
 
 To hand a task to a colleague the executor reaches them where the work lives (a chat mention, an issue comment or reassignment) and reports that as the delivery. There is no dedicated `delegate` outcome: a handoff is a colleague-surface tool call. `handed_over` is for another run of the turn's own seat, which takes over what the turn was asked and owes the answer from there ([Code Sandbox](code-sandbox.md#a-seats-runs-see-each-other)).
 
-**Real code work** is the executor's own run: every agent seat's executor is its harness's agentic run (Claude Code, Codex, Qwen Code, OpenCode, Copilot, Grok Build, Muse Code, Kimi Code, Hermes Agent, Pi or Antigravity CLI) in a box with a real shell, editor and checkout, the seat's tools reaching it over the [tool bridge](llm-backends.md#the-tool-bridge). The launch **parks** the turn; when the run completes the engine **resumes the same turn** with what the run submitted, so the engine's check and the reviewer judge it in the same turn. See [Code Sandbox](code-sandbox.md).
+**Real code work** is the executor's own run: every agent seat's executor is its harness's agentic run (Claude Code, Codex, Qwen Code, OpenCode, Copilot, Grok Build, Muse Code, Kimi Code, Hermes Agent or Antigravity CLI) in a box with a real shell, editor and checkout, the seat's tools reaching it over the [tool bridge](llm-backends.md#the-tool-bridge). The launch **parks** the turn; when the run completes the engine **resumes the same turn** with what the run submitted, so the engine's check and the reviewer judge it in the same turn. See [Code Sandbox](code-sandbox.md).
 
 ### Who is waiting, and how they get an answer
 

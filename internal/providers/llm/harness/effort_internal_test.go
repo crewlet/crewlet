@@ -23,7 +23,6 @@ func TestAnEntrysEffortReachesItsHarnessItsOwnWay(t *testing.T) {
 		{"grok", "grok-4.6", "high", []string{"--model", "grok-4.6", "--reasoning-effort", "high"}, ""},
 		{"muse-code", "muse-1", "xhigh", []string{"--model", "muse-1", "--reasoning-effort", "xhigh"}, ""},
 		{"hermes", "openrouter/auto", "medium", []string{"--model", "openrouter/auto", "--reasoning", "medium"}, ""},
-		{"pi", "anthropic/claude-sonnet-5", "off", []string{"--model", "anthropic/claude-sonnet-5", "--thinking", "off"}, ""},
 		{"kimi-code", "kimi-k3", "max", []string{"--model", "kimi-k3"}, "KIMI_MODEL_THINKING_EFFORT=max"},
 	} {
 		p, err := New(Config{Key: "e", Harness: tc.harness, Model: tc.model, Effort: tc.level,
@@ -54,7 +53,7 @@ func TestAnEntryWithNoEffortPassesNone(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ harness, model string }{
 		{"claude-code", "sonnet"}, {"codex", "gpt-5.5"}, {"opencode", "anthropic/claude-sonnet-5"},
-		{"kimi-code", "kimi-k3"}, {"pi", "anthropic/claude-sonnet-5"},
+		{"kimi-code", "kimi-k3"},
 	} {
 		p, err := New(Config{Key: "e", Harness: tc.harness, Model: tc.model,
 			StateDir: t.TempDir(), Timeout: time.Minute})

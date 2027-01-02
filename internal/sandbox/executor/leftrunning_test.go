@@ -163,9 +163,6 @@ func callResults(transcript string) []string {
 func TestACommandLeftRunningHasItsResultOnceItEnds(t *testing.T) {
 	t.Parallel()
 	for _, h := range executor.Registered() {
-		if h.Name() == executor.PiName {
-			continue // Its one shell tool waits for every command (1.6.0).
-		}
 		stream, ok := leftStreams[h.Name()]
 		if !ok {
 			t.Errorf("%s has no row: give it one with what its release streams of a command left running", h.Name())

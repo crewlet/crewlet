@@ -16,15 +16,11 @@ const (
 	skipPayload = 200 << 10
 )
 
-// oversized is, for the runners whose request marker follows a large payload
-// (Pi's stopReason, Qwen Code's usage) and one whose
-// marker leads it (Claude Code's message id), the stream of a run whose one
+// oversized is, for the runner whose request marker follows a large payload
+// (Qwen Code's usage) and one whose marker leads it (Claude Code's message id),
+// the stream of a run whose one
 // request sits in a line past the bound, beside the lines that end the run.
 var oversized = map[string]string{
-	executor.PiName: streamOf(`{"type":"session","version":3,"id":"33333333-3333-4333-8333-333333333333","cwd":"/w"}`,
-		`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"`+
-			strings.Repeat("x", skipPayload)+`"}],"stopReason":"stop","timestamp":1}}`,
-		`{"type":"agent_settled","aborted":false}`),
 	executor.QwenCodeName: streamOf(`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":`+
 		`"agent_message_chunk","content":{"type":"text","text":"`+strings.Repeat("x", skipPayload)+`"},"_meta":`+
 		`{"usage":{"inputTokens":10,"outputTokens":2},"durationMs":3}}}}`,
@@ -63,8 +59,8 @@ func TestARequestInALinePastTheBoundIsCounted(t *testing.T) {
 }
 
 // A CAPPED RUN WHOSE SKIPPED LINE MAY HIDE A REQUEST PAST ITS CAP IS NEVER A
-// SUCCESS: an assistant message past the bound whose stop is in neither end
-// of its line is undecided, one request at most. With it the run's one
+// SUCCESS: an assistant message past the bound whose id is in neither end of
+// its line is undecided, one request at most. With it the run's one
 // counted request could pass a cap of 1, which cannot be judged, whatever its
 // report said; within a cap of 2 even counted it is judged within, and
 // uncapped it is the success it reported.
@@ -74,16 +70,16 @@ func TestARequestInALinePastTheBoundIsCounted(t *testing.T) {
 func TestACappedRunWhoseSkippedLineMayHideARequestIsNeverASuccess(t *testing.T) {
 	t.Parallel()
 	pad := strings.Repeat("x", skipPayload)
-	stream := streamOf(`{"type":"session","version":3,"id":"33333333-3333-4333-8333-333333333333","cwd":"/w"}`,
-		`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"`+pad+
-			`"}],"stopReason":"stop","note":"`+pad+`"}}`,
-		`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"done"}],"stopReason":"stop"}}`,
-		`{"type":"agent_settled","aborted":false}`)
+	stream := streamOf(`{"type":"system","subtype":"init","session_id":"0b5e0000-0000-4000-8000-000000000001"}`,
+		`{"type":"assistant","note":"`+pad+`","message":{"id":"msg_1","role":"assistant","content":[{"type":"text","text":"`+
+			pad+`"}]}}`,
+		`{"type":"assistant","message":{"id":"msg_2","role":"assistant","content":[{"type":"text","text":"done"}]}}`,
+		`{"type":"result","subtype":"success","is_error":false,"result":"done"}`)
 	collect := func(turnCap int) sandbox.Result {
-		runner := executor.Bounded(executor.New(executor.Pi{}), sandbox.MaxFailureBytes, skipBound)
+		runner := executor.Bounded(executor.New(executor.ClaudeCode{}), sandbox.MaxFailureBytes, skipBound)
 		b := box(t, runner)
 		p := paths(b)
-		b.Put(executor.Pi{}.Output(p).Stdout, stream)
+		b.Put(executor.ClaudeCode{}.Output(p).Stdout, stream)
 		b.Put(p.Findings(), "Outcome: succeeded")
 		b.Put(p.ExitCode(), "0")
 		res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{TurnCap: turnCap}, queue.NewAnswerBudget(nil))
