@@ -48,10 +48,13 @@ var errNodesUnread = errors.New("engine: the fleet's nodes can't be judged by a 
 // failed read left out would clear its alarm, so without every one nobody is judged at all, and
 // what stood stands ([statelog.Unjudged]).
 func (n nodesRead) reading(now time.Time, out *statelog.Reading) {
-	if nodes, err := n.conditions(); err == nil {
+	switch nodes, err := n.conditions(); {
+	case err == nil:
 		out.Nodes, out.NodesAt = nodes, now
-	} else {
+	case errors.Is(err, errNodesUnread):
 		out.Misses(statelog.SourceNodes, false)
+	default: // whom a log has evicted, which is this node's own copy of it and not the coordination store
+		out.Misses(statelog.SourceEvictions, false)
 	}
 	if n.removalsRead {
 		out.NodeRemovals, out.NodeRemovalsAt = n.removalConditions(), now

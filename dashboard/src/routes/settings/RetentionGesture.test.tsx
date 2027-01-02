@@ -464,8 +464,8 @@ test("what the node couldn't read is named, and an unmeasured store has no size"
   query.data = {
     ...report([node()], everyLog()),
     unread: [
-      { source: "backup_points", alarms: ["backup_age"] },
-      { source: "trim_floors", alarms: [] },
+      { source: "backup_points", kept: false, alarms: ["backup_age"] },
+      { source: "trim_floors", kept: false, alarms: [] },
     ],
     replica: {
       store_bytes: 0,

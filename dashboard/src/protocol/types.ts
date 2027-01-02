@@ -3116,7 +3116,7 @@ export interface RetentionUnread {
   /** When the node's heartbeat first missed it, absent where only this report has. */
   since?: string;
   /** Its alarms are judged on what it last said. Otherwise they stand as they stood. */
-  kept?: boolean;
+  kept: boolean;
   /** Every alarm judged by it, standing or not. */
   alarms: string[];
 }

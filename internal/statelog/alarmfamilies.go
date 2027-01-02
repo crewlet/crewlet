@@ -63,7 +63,7 @@ var (
 		func(s MCPServerCondition) string { return s.Server }, []Source{SourceStatuses}}
 	nodes = family[NodeCondition]{AboutNode,
 		func(r Reading) ([]NodeCondition, time.Time) { return r.Nodes, r.NodesAt },
-		func(n NodeCondition) string { return n.Node }, []Source{SourceNodes}}
+		func(n NodeCondition) string { return n.Node }, []Source{SourceNodes, SourceEvictions}}
 	removals = family[NodeRemovalCondition]{AboutNode,
 		func(r Reading) ([]NodeRemovalCondition, time.Time) { return r.NodeRemovals, r.NodeRemovalsAt },
 		func(n NodeRemovalCondition) string { return n.Node }, []Source{SourceRemovals}}

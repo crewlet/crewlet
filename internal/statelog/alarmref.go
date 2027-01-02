@@ -335,7 +335,7 @@ var alarmMeaning = map[Kind]string{
 		"the setting that asks for one, and clears when every sign-in is confirmed again or has ended.",
 	KindAlarmsUnjudged: "Something that this node's alarms are judged by has not answered for more than " +
 		spoken(FloorCacheStale) + ": the fleet's backups, the nodes' rows and what they say of themselves, the grants and " +
-		"runs in the coordination store, or this node's own databases and files. What is judged by it stands as it stood. " +
+		"runs in the coordination store, or this node's own databases, copies of the logs and files. What is judged by it stands as it stood. " +
 		"An unreadable trim floor is `floor_unknown` instead.",
 	KindSpendUnread: "A launch this node's event log keeps from the last " + spoken(SpendUnreadWindow) +
 		" spent tokens Crewlet could not read whole: none of them (`unknown`, counted as zero) or only " +

@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
+	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -150,5 +151,54 @@ func TestWhatTheReportCouldNotReadIsNamed(t *testing.T) {
 	}
 	if _, unread := files.Unread[statelog.SourceStoreFile]; !unread {
 		t.Error("a write-ahead log that couldn't be measured counts as empty")
+	}
+}
+
+// THE LAST TOOL SERVER OR MODEL TAKEN OUT OF THE COMPANY TAKES ITS ALARMS WITH IT: that there is none left is an answer. Before
+// a node has a company it's none, and what stood stands.
+//
+// Mutation: gather nothing for a company with none of them.
+func TestACompanyWithNoneLeftEndsTheirAlarms(t *testing.T) {
+	t.Parallel()
+	c := mcpAlarmFixture(t)
+	now := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	leases, fleet := coordmemory.New(), coordmemory.NewFleet()
+	if err := coordtest.PutNodeStatus(t.Context(), fleet, coord.NodeStatusRecord{Node: "node-a", Epoch: liveNode(t, leases, "node-a"),
+		MCP: []coord.MCPServerStatus{{Server: "docs", Shared: true, Failed: 1, DownSince: now.Add(-time.Hour), Error: "exit status 1"}}}); err != nil {
+		t.Fatal(err)
+	}
+	e := epochEngine(c)
+	e.backends, e.testNode = &Backends{Coord: leases, Fleet: fleet}, "node-b"
+	tracker := statelog.NewTracker(nil, func() time.Time { return now })
+	beat := func() statelog.Report {
+		in := statelog.ReportInputs{NodeID: "node-b", At: now}
+		e.entriesReading(t.Context(), now, &in.Reading)
+		rep := statelog.NewReport(in)
+		rep.Alarms = tracker.Hold(rep.Alarms, rep.Unjudged)
+		tracker.Observe(t.Context(), rep.Alarms, rep.Unjudged...)
+		return rep
+	}
+	stands := func() (said, told bool) {
+		said = alarmed(beat(), statelog.KindMCPServerFailing)
+		_, told = tracker.Firing()[statelog.KindMCPServerFailing]
+		return said, told
+	}
+	if said, told := stands(); !said || !told {
+		t.Fatalf("premise: the server that is down is said %v and told %v", said, told)
+	}
+	e.epoch.current.Store(nil)
+	if said, told := stands(); !said || !told {
+		t.Errorf("without a company it is said %v and told %v, want it to stand", said, told)
+	}
+	none := *c.Config
+	none.MCPServers, none.Providers.LLM = nil, nil
+	e.epoch.current.Store(&Company{Config: &none, Org: c.Org})
+	if said, told := stands(); said || told {
+		t.Errorf("with no server left it is still said %v and told %v", said, told)
+	}
+	var r statelog.Reading
+	e.entriesReading(t.Context(), now, &r)
+	if !r.ModelsAt.Equal(now) || !r.MCPServersAt.Equal(now) || len(r.Models)+len(r.MCPServers) > 0 {
+		t.Errorf("a company with neither is read as %+v at %v and %+v at %v, want none of either now", r.Models, r.ModelsAt, r.MCPServers, r.MCPServersAt)
 	}
 }

@@ -53,12 +53,23 @@ type entryInputs struct {
 // entry's condition and each MCP server's, across the fleet.
 func (e *Engine) entriesReading(ctx context.Context, now time.Time, out *statelog.Reading) {
 	c := e.Company()
-	if c == nil || c.Config == nil || (len(c.Config.Providers.LLM) == 0 && len(c.Config.MCPServers) == 0) {
+	if c == nil || c.Config == nil {
+		return
+	}
+	// A COMPANY THAT HAS NONE IS AN ANSWER, which ends the alarms about the last one it had: only a zero instant says that
+	// nobody gathered them, and leaves them standing.
+	models, servers := len(c.Config.Providers.LLM) > 0, len(c.Config.MCPServers) > 0
+	if !models {
+		out.ModelsAt = now
+	}
+	if !servers {
+		out.MCPServersAt = now
+	}
+	if !models && !servers {
 		return
 	}
 	in := &e.entryInputs
-	leases, records, err := e.statusListings(ctx, coord.NodeStatusRead{MCP: len(c.Config.MCPServers) > 0,
-		Models: len(c.Config.Providers.LLM) > 0})
+	leases, records, err := e.statusListings(ctx, coord.NodeStatusRead{MCP: servers, Models: models})
 	in.mu.Lock()
 	if err != nil {
 		log.WarnContext(ctx, "entry_alarms_status_unread", "error", err,
@@ -89,7 +100,7 @@ func (e *Engine) entriesReading(ctx context.Context, now time.Time, out *statelo
 		statuses[e.selfNode()] = coord.NodeStatusRecord{Node: e.selfNode(),
 			Models: e.modelStatus(ctx), MCP: e.mcpStatus(ctx)}
 	}
-	if len(c.Config.Providers.LLM) > 0 {
+	if models {
 		// THE BUCKET'S CLOCK, read after the rows it judges, and this node's
 		// own instant right after it (fleettime's package doc):
 		statusNow, err := e.statusClock(ctx)
@@ -103,7 +114,7 @@ func (e *Engine) entriesReading(ctx context.Context, now time.Time, out *statelo
 			e.modelsReading(c, statuses, profiles, statusNow, heard, now, out)
 		}
 	}
-	if len(c.Config.MCPServers) > 0 {
+	if servers {
 		out.MCPServers = mcpConditions(c, statuses, e.grantsReading(ctx, c, out), now)
 		heldConditions(out.MCPServers, e.heldRuns(ctx, out))
 		e.changedConditions(ctx, c, out.MCPServers)

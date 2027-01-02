@@ -18,6 +18,7 @@ const (
 	SourceBackups     Source = "backup_points"     // the fleet's verified backups
 	SourceFloors      Source = "trim_floors"       // how far each log's trim went, and what holds it
 	SourceNodes       Source = "nodes"             // the nodes' rows, and which are live or away
+	SourceEvictions   Source = "log_evictions"     // whom each log has evicted, in this node's copy of it
 	SourceRemovals    Source = "node_removals"     // how far each removal of a node is
 	SourceStatuses    Source = "node_statuses"     // what each node says of its models, tool servers and runs
 	SourceStatusClock Source = "node_status_clock" // the time those are aged by
@@ -31,8 +32,8 @@ const (
 
 // Sources is every one, in the order a report names them.
 func Sources() []Source {
-	return []Source{SourceBackups, SourceFloors, SourceNodes, SourceRemovals, SourceStatuses, SourceStatusClock, SourceGrants,
-		SourceRuns, SourceCodeChecks, SourceCodeRefs, SourceSpend, SourceStoreFile}
+	return []Source{SourceBackups, SourceFloors, SourceNodes, SourceEvictions, SourceRemovals, SourceStatuses, SourceStatusClock,
+		SourceGrants, SourceRuns, SourceCodeChecks, SourceCodeRefs, SourceSpend, SourceStoreFile}
 }
 
 // Valid reports whether s is one this build knows.
@@ -97,7 +98,7 @@ type UnreadReport struct {
 	Since time.Time `json:"since,omitzero"`
 
 	// Kept is that Alarms are judged on what it last said. Otherwise they stand as they stood.
-	Kept bool `json:"kept,omitempty"`
+	Kept bool `json:"kept"`
 
 	// Alarms is every kind judged by it, standing or not.
 	Alarms []Kind `json:"alarms"`

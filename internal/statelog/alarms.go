@@ -1058,8 +1058,8 @@ type Reading struct {
 
 	// Models is each configured model entry's condition across the fleet, and
 	// ModelsAt the instant it was gathered, which expiry and waiting are
-	// measured against. A zero ModelsAt gathered none and evaluates no model
-	// alarm.
+	// measured against. A zero ModelsAt gathered none and leaves every model
+	// alarm as it stands; a company with no model has the instant and no entry.
 	//
 	// Fleet-wide, as a limit met on one node and a refusal on another are both
 	// the entry's: every data node reads the live leases' model rows and the
@@ -1069,7 +1069,7 @@ type Reading struct {
 
 	// MCPServers is each MCP server the active configuration runs, its condition
 	// joined across the fleet's live nodes, and MCPServersAt the instant it was
-	// gathered. A zero MCPServersAt gathered none and evaluates no MCP alarm.
+	// gathered, both read as [Reading.Models] and ModelsAt are.
 	// Fleet-wide, like [Reading.Models], so the alarm reads the same on every
 	// node.
 	MCPServers   []MCPServerCondition
@@ -2682,17 +2682,19 @@ var table = []rule{
 		local: true,
 		title: "Some alarms can't be judged",
 		person: "A server can't read what some alarms are judged by, so a new problem may not be told. " +
-			"Check the message broker.",
+			"Follow the steps in its details.",
 		fires: func(r Reading) (string, bool) {
 			longest, which := r.unjudgedFor()
 			return fmt.Sprintf("this node has had no answer for %s: %s", spoken(longest), strings.Join(which, ", ")),
 				len(which) > 0
 		},
 		remedy: "`crewlet retention status` names, under \"not read\", each alarm that is judged by what didn't answer. Meanwhile " +
-			"such an alarm stands as it stood, or is judged on what was last said, and a new condition may not be raised. All " +
-			"but the code checks, the code refs, the agents' spend and the store's files are read from the coordination store: " +
-			"look at the broker's health and at how long its answers take. Those four are this node's own databases and disk, and its log " +
-			"says why each couldn't be read. It clears with the first heartbeat that reads them.",
+			"such an alarm stands as it stood, or is judged on what was last said, and a new condition may not be raised. " +
+			"Log evictions are read from this node's own copies of the logs: where `log_stopped` or another alarm stands about one " +
+			"of them, see to that one first, and this one clears once the copy reads again. The code checks, the code refs, the " +
+			"agents' spend and the store's files are this node's own databases and disk, and its log says why each couldn't be read. " +
+			"Everything else is read from the coordination store: look at the broker's health and at how long its answers take. " +
+			"It clears with the first heartbeat that reads them.",
 	},
 	{
 		// Either kind: a cut figure counts against the cap short too.

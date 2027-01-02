@@ -215,3 +215,37 @@ func TestWhatStaysUnreadIsAnAlarm(t *testing.T) {
 		t.Errorf("after an answer it says %q, want it to begin anew", said)
 	}
 }
+
+// WHOM THE LOGS HAVE EVICTED SENDS NOBODY TO THE BROKER: this node's own copies of the logs say it, and while one is out of
+// service the alarm about that copy comes first.
+//
+// Mutation: gather the evictions under the nodes, or call them the coordination store's.
+func TestUnreadEvictionsDoNotBlameTheBroker(t *testing.T) {
+	t.Parallel()
+	r := unreadOf(statelog.Reading{At: reportAt}, false, statelog.SourceEvictions)
+	r.Unread[statelog.SourceEvictions] = statelog.Unread{Since: reportAt.Add(-2 * statelog.FloorCacheStale)}
+	judged, stand := statelog.UnreadOf(r)[0].Alarms, statelog.Unjudged(r)
+	for _, kind := range []statelog.Kind{statelog.KindNodeGone, statelog.KindNodeFailing} {
+		if !slices.Contains(judged, kind) || !slices.Contains(stand, statelog.AlarmRef{Kind: kind}) {
+			t.Errorf("%s is judged by them: %v, and stands as it stood: %v, want both", kind, judged, stand)
+		}
+	}
+	alarms := statelog.Evaluate(r)
+	at := slices.IndexFunc(alarms, func(a statelog.Alarm) bool { return a.Kind == statelog.KindAlarmsUnjudged })
+	if at < 0 {
+		t.Fatalf("evictions unread for eight heartbeats raise %+v", alarms)
+	}
+	said := alarms[at]
+	if !strings.Contains(said.Detail, "log evictions") || strings.Contains(said.Detail+said.Person, "broker") {
+		t.Errorf("the alarm says %q and %q, want the log evictions named and nobody sent to the broker", said.Detail, said.Person)
+	}
+	var steps string
+	for sentence := range strings.SplitSeq(said.Remedy, ". ") {
+		if strings.HasPrefix(sentence, "Log evictions") {
+			steps = sentence
+		}
+	}
+	if !strings.Contains(steps, "own copies of the logs") || !strings.Contains(steps, "log_stopped") || strings.Contains(steps, "broker") {
+		t.Errorf("its steps say of them %q, want the alarm about the copy first", steps)
+	}
+}
