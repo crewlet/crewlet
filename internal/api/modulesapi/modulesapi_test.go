@@ -23,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/asks"
 	"github.com/crewlet/crewlet/internal/module/modulekeep"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/module/registry"
@@ -39,6 +40,8 @@ type packages struct {
 
 	listing  storeindex.Listing
 	storeErr error
+	details  storeindex.Details
+	filesErr error
 	pinned   config.Module
 	pageErr  error
 }
@@ -52,10 +55,18 @@ func (p *packages) Page(context.Context, config.Module) (modulekeep.Page, error)
 
 // Read answers as the reader does, which has a list or a reason why not.
 func (p *packages) Read(context.Context) (storeindex.Listing, error) {
-	if p.listing.Index == nil {
+	if p.listing.List == nil {
 		return storeindex.Listing{}, cmp.Or(p.storeErr, storeindex.ErrNone)
 	}
 	return p.listing, p.storeErr
+}
+
+func (p *packages) Details(context.Context, storeindex.Item) (*storeindex.Details, error) {
+	return &p.details, p.filesErr
+}
+
+func (p *packages) Logo(_ context.Context, of storeindex.Item) (string, error) {
+	return "<svg>" + of.Logo + "</svg>", p.filesErr
 }
 
 func (p *packages) Definition(_ context.Context, _ string, m config.Module) (*module.Definition, error) {
@@ -243,7 +254,8 @@ func TestARefusalSaysWhoseItIs(t *testing.T) {
 
 func TestOnlyWhoChangesTheSettingsLooksAModuleUp(t *testing.T) {
 	t.Parallel()
-	for _, route := range []string{"GET /modules", "GET /modules/store", "POST /modules/look", "POST /modules"} {
+	for _, route := range []string{"GET /modules", "GET /modules/store", "GET /modules/store/tracker", "GET /modules/store/tracker/logo",
+		"POST /modules/look", "POST /modules"} {
 		p := &packages{definition: tracker(t)}
 		if w := ask(t, p, nil, nil, route, `{"address":"ghcr.io/acme/tracker"}`, nil); w.Code != http.StatusForbidden || p.asked != "" {
 			t.Errorf("%s answers a caller with no grant %d %s", route, w.Code, w.Body)
@@ -284,11 +296,11 @@ func TestAnInstalledModuleIsListedWithoutItsPackage(t *testing.T) {
 func TestAModuleOfTheStoreIsTakenAtItsDigest(t *testing.T) {
 	t.Parallel()
 	read := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
-	entry := storeindex.Entry{Name: "tracker", Title: "Acme Tracker", Publisher: "Acme", Logo: "<svg/>", Versions: []storeindex.Version{
+	item := storeindex.Item{Name: "tracker", Title: "Acme Tracker", Publisher: "Acme", Logo: "sha256:logo", Releases: []storeindex.Release{
 		{Version: "2.0.0", Source: "ghcr.io/acme/tracker", Digest: "sha256:newer", Format: module.Format + 1},
 		{Version: "1.4.0", Source: "ghcr.io/acme/tracker", Digest: digest, Format: module.Format}}}
 	p := &packages{definition: tracker(t), listing: storeindex.Listing{ReadAt: read, Late: errors.New("the registry is away"),
-		Index: &storeindex.Index{Modules: []storeindex.Entry{entry}}}}
+		List: &storeindex.List{Modules: []storeindex.Item{item}}}}
 
 	var shelf modulesapi.Shelf
 	w := ask(t, p, nil, iam.AllGrants, "GET /modules/store", "", &shelf)
@@ -315,25 +327,75 @@ func TestAModuleOfTheStoreIsTakenAtItsDigest(t *testing.T) {
 func TestAnOfferSaysWhoMadeIt(t *testing.T) {
 	t.Parallel()
 	listing := func(digests ...string) storeindex.Listing {
-		entry := storeindex.Entry{Name: "tracker", Publisher: "Acme"}
+		item := storeindex.Item{Name: "tracker", Publisher: "Acme"}
 		for i, d := range digests {
-			entry.Versions = append(entry.Versions, storeindex.Version{Version: fmt.Sprintf("%d.0.0", 9-i), Digest: d, Format: module.Format})
+			item.Releases = append(item.Releases, storeindex.Release{Version: fmt.Sprintf("%d.0.0", 9-i), Digest: d, Format: module.Format})
 		}
-		return storeindex.Listing{Index: &storeindex.Index{Modules: []storeindex.Entry{entry}}}
+		return storeindex.Listing{List: &storeindex.List{Modules: []storeindex.Item{item}}}
 	}
+	older := storeindex.Details{Versions: []storeindex.Version{{Release: storeindex.Release{Version: "1.0.0", Digest: digest}}}}
 	for name, tc := range map[string]struct {
 		packages packages
 		want     string
 	}{
-		"the newest listed":     {packages{listing: listing(digest)}, `"publisher":"Acme"`},
-		"an older listed one":   {packages{listing: listing("sha256:newer", digest)}, `"publisher":"Acme"`},
-		"one that isn't listed": {packages{listing: listing("sha256:newer")}, `"publisher":""`},
-		"no list to ask":        {packages{storeErr: storeindex.ErrSignature}, `"publisher":null`},
+		"the newest listed":       {packages{listing: listing(digest)}, `"publisher":"Acme"`},
+		"another that is offered": {packages{listing: listing("sha256:newer", digest), filesErr: errors.New("away")}, `"publisher":"Acme"`},
+		"an older one":            {packages{listing: listing("sha256:newer"), details: older}, `"publisher":"Acme"`},
+		"one that isn't listed":   {packages{listing: listing("sha256:newer")}, `"publisher":""`},
+		"a module nobody listed":  {packages{listing: storeindex.Listing{List: &storeindex.List{}}, filesErr: errors.New("away")}, `"publisher":""`},
+		"no details to ask":       {packages{listing: listing("sha256:newer"), filesErr: errors.New("away")}, `"publisher":null`},
+		"no list to ask":          {packages{storeErr: storeindex.ErrSignature}, `"publisher":null`},
 	} {
 		tc.packages.definition = tracker(t)
 		for route, body := range map[string]string{"POST /modules/look": `{"address":"ghcr.io/acme/tracker"}`, "POST /modules": "the archive"} {
 			if w := ask(t, &tc.packages, nil, iam.AllGrants, route, body, nil); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), tc.want) {
 				t.Errorf("%s, by %s: want %s in %d %s", name, route, tc.want, w.Code, w.Body)
+			}
+		}
+	}
+}
+
+// A MODULE'S OWN PAGE IS ONE ANSWER, with all that its tile had, and asks for the version
+// this engine is offered.
+func TestTheStoresPageOfAModule(t *testing.T) {
+	t.Parallel()
+	wants := asks.Of(tracker(t))
+	release := storeindex.Release{Version: "1.4.0", Digest: digest, Format: module.Format}
+	newer := storeindex.Release{Version: "2.0.0", Digest: "sha256:newer", Format: module.Format + 1}
+	p := &packages{details: storeindex.Details{Readme: "# Tracker", Licence: "MIT", Versions: []storeindex.Version{
+		{Release: newer, Asks: &asks.Asks{Hosts: []string{"newer.example.com"}}}, {Release: release, Asks: &wants}}}}
+	item := storeindex.Item{Name: "tracker", Title: "Acme Tracker", Publisher: "Acme", Logo: "sha256:logo", Releases: []storeindex.Release{newer, release}}
+	p.listing = storeindex.Listing{List: &storeindex.List{Modules: []storeindex.Item{item, {Name: "ahead", Releases: item.Releases[:1]}}}}
+
+	var page modulesapi.OfferedPage
+	if w := ask(t, p, nil, iam.AllGrants, "GET /modules/store/tracker", "", &page); page.Title != "Acme Tracker" || page.Publisher != "Acme" ||
+		page.Newest == nil || *page.Newest != release || page.Readme != "# Tracker" || page.Licence != "MIT" || page.Asks == nil ||
+		!slices.Equal(page.Asks.Hosts, wants.Hosts) {
+		t.Errorf("its page answers %d %s", w.Code, w.Body)
+	}
+	if w := ask(t, p, nil, iam.AllGrants, "GET /modules/store/ahead", "", nil); w.Code != http.StatusOK ||
+		!strings.Contains(w.Body.String(), `"newest":null`) || !strings.Contains(w.Body.String(), `"asks":null`) || !strings.Contains(w.Body.String(), `"products":[]`) {
+		t.Errorf("one that needs a newer engine answers %d %s", w.Code, w.Body)
+	}
+	var logo modulesapi.Logo
+	if w := ask(t, p, nil, iam.AllGrants, "GET /modules/store/tracker/logo", "", &logo); logo.Logo != "<svg>sha256:logo</svg>" ||
+		w.Header().Get("Content-Type") != "application/json" {
+		t.Errorf("its logo answers %d %s as %s", w.Code, w.Body, w.Header().Get("Content-Type"))
+	}
+	for _, path := range []string{"", "/logo"} {
+		for name, tc := range map[string]struct {
+			of     *packages
+			named  string
+			status int
+			says   string
+		}{
+			"nobody lists":           {p, "notes", http.StatusNotFound, "not_found"},
+			"of a node with no list": {&packages{}, "tracker", http.StatusNotFound, "not_found"},
+			"of a list unread":       {&packages{storeErr: storeindex.ErrSignature}, "tracker", http.StatusServiceUnavailable, "isn't signed by a key"},
+			"whose files are unread": {&packages{listing: p.listing, filesErr: errors.New("the registry is away")}, "tracker", http.StatusServiceUnavailable, "registry is away"},
+		} {
+			if w := ask(t, tc.of, nil, iam.AllGrants, "GET /modules/store/"+tc.named+path, "", nil); w.Code != tc.status || !strings.Contains(w.Body.String(), tc.says) {
+				t.Errorf("one %s at %q answers %d %s", name, path, w.Code, w.Body)
 			}
 		}
 	}

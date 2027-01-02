@@ -78,8 +78,9 @@ type Packages interface {
 // Options is how a list is made. The zero value reads every version and passes over
 // none, as a check does.
 type Options struct {
-	// Last is the list published before, whose signature held ([Open]). What it says of a
-	// version at the same address and digest is taken over, and the package is not read again.
+	// Last is the store as it was published before ([Reader.Index]). What it says of a
+	// version at the same address and digest is taken over, and the package is not read again
+	// unless the list needs more of it than that.
 	Last *Index
 
 	// LeaveOut goes without a version whose registry has no such package any more, so that
@@ -130,8 +131,8 @@ type row struct {
 	of *draft
 
 	// taken is whether Format and Asks are the last list's, and page the words of a package
-	// this build read, or of the last list's newest. wanted is whether its module's page
-	// needs them.
+	// this build read, or of the one the last list had them from. wanted is whether the list
+	// needs more of it than was taken.
 	taken, wanted bool
 	page          *Entry
 
@@ -161,7 +162,7 @@ func Build(ctx context.Context, folder fs.FS, from Packages, programs Programs, 
 	}
 	unread = append(unread, b.find(ctx, taken)...)
 	b.readAll(ctx, unread)
-	for rows := wordless(drafts); len(rows) > 0; rows = wordless(drafts) {
+	for rows := unsaid(drafts); len(rows) > 0; rows = unsaid(drafts) {
 		b.readAll(ctx, rows)
 	}
 	// What an end cut off is neither read nor gone.
@@ -196,9 +197,13 @@ func draftsOf(folder fs.FS) (drafts []*draft, faults []error) {
 			continue
 		}
 		d := &draft{file: file, at: at, Entry: Entry{Name: strings.TrimSuffix(path.Base(file), ".yaml"), Publisher: l.Publisher}}
+		if d.Name == Tag {
+			faults = append(faults, fmt.Errorf("%s: a store can't list a module named %s: its files would stand where the list does", file, Tag))
+			continue
+		}
 		for _, version := range slices.SortedFunc(maps.Keys(l.Versions), newerFirst) {
 			v := l.Versions[version]
-			d.rows = append(d.rows, &row{of: d, Version: Version{Version: version, Source: l.Source, Digest: v.Digest, Published: v.Published}})
+			d.rows = append(d.rows, &row{of: d, Version: Version{Release: Release{Version: version, Source: l.Source, Digest: v.Digest, Published: v.Published}}})
 		}
 		drafts = append(drafts, d)
 	}
@@ -215,29 +220,46 @@ func (d *draft) takeOver(last *Index) {
 		return
 	}
 	had := last.Modules[i]
+	shown := newest(releases(had.Versions), module.Format)
 	for _, r := range d.rows {
 		j := slices.IndexFunc(had.Versions, func(v Version) bool {
 			return v.Version == r.Version.Version && v.Source == r.Source && v.Digest == r.Digest
 		})
-		if j < 0 {
+		if j < 0 || had.Versions[j].Format > module.Format {
 			continue
 		}
 		r.taken, r.Format, r.Asks = true, had.Versions[j].Format, had.Versions[j].Asks
-		if j == 0 {
+		if j == shown {
 			r.page = &had
 		}
 	}
 }
 
-// wordless is the newest version of each module that no page's words are known of yet. A
-// PAGE SHOWS THE NEWEST'S WORDS, and a list has no other's: where it was a newer one's, now
-// gone or taken off, the next one down has to be read.
-func wordless(drafts []*draft) (rows []*row) {
+// there is the rows of d whose packages are not gone.
+func (d *draft) there() (rows []*row, all []Release) {
+	for _, r := range d.rows {
+		if r.gone == nil {
+			rows, all = append(rows, r), append(all, r.Release)
+		}
+	}
+	return rows, all
+}
+
+// unsaid is every version that is offered and that the list lacks a word of: what it asks
+// for, or, for the one this build would be offered, what its module's page says. Where the
+// one offered before is gone or was taken off, the next one down has to be read.
+func unsaid(drafts []*draft) (rows []*row) {
 	for _, d := range drafts {
-		i := slices.IndexFunc(d.rows, func(r *row) bool { return r.gone == nil })
-		if i >= 0 && d.rows[i].page == nil && d.rows[i].err == nil {
-			d.rows[i].wanted = true
-			rows = append(rows, d.rows[i])
+		there, all := d.there()
+		if slices.ContainsFunc(there, func(r *row) bool { return r.err != nil }) {
+			continue
+		}
+		shown := newest(all, module.Format)
+		for _, i := range offered(all) {
+			if r := there[i]; r.Asks == nil || i == shown && r.page == nil {
+				r.wanted = true
+				rows = append(rows, r)
+			}
 		}
 	}
 	return rows
@@ -305,22 +327,29 @@ func (b *builder) entry(d *draft, leaveOut bool) (Entry, error) {
 		switch {
 		case r.err != nil:
 			faults = append(faults, fmt.Errorf("%s: %w", d.file, r.err))
-			continue
 		case r.gone != nil && leaveOut:
 			b.log(fmt.Sprintf("left out %s %s: %v", d.Name, r.Version.Version, r.gone))
-			continue
 		case r.gone != nil:
 			faults = append(faults, fmt.Errorf("%s: version %s: %w: correct the digest (crewlet module push prints it), "+
 				"or make the package public", d.file, r.Version.Version, r.gone))
-			continue
 		}
-		if len(e.Versions) == 0 {
-			e.Title, e.Summary, e.Category, e.Logo = r.page.Title, r.page.Summary, r.page.Category, r.page.Logo
-			e.Readme, e.Licence = r.page.Readme, r.page.Licence
-		}
-		e.Versions = append(e.Versions, r.Version)
 	}
-	return e, errors.Join(faults...)
+	rows, all := d.there()
+	if len(faults) > 0 || len(rows) == 0 {
+		return e, errors.Join(faults...)
+	}
+	shown := offered(all)
+	for i, r := range rows {
+		v := Version{Release: r.Release}
+		if slices.Contains(shown, i) {
+			v.Asks = r.Asks
+		}
+		e.Versions = append(e.Versions, v)
+	}
+	page := rows[newest(all, module.Format)].page
+	e.Title, e.Summary, e.Category, e.Logo = page.Title, page.Summary, page.Category, page.Logo
+	e.Readme, e.Licence = page.Readme, page.Licence
+	return e, nil
 }
 
 // read is one file of the folder, and the address its packages are at.
@@ -378,7 +407,8 @@ func (b *builder) read(ctx context.Context, r *row) {
 		return
 	}
 	b.log(fmt.Sprintf("read %s %s", name, version))
-	r.Format, r.Asks = module.Format, asks.Of(d)
+	wants := asks.Of(d)
+	r.Format, r.Asks = module.Format, &wants
 	r.page = &Entry{Title: d.Title, Summary: d.Summary, Category: d.Category, Logo: string(files.Logo),
 		Readme: string(files.Readme), Licence: files.LicenceName()}
 }

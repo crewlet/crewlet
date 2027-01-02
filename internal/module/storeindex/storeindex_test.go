@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"os"
 	"reflect"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/module/asks"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/module/pack"
 	"github.com/crewlet/crewlet/internal/module/registry"
 	"github.com/crewlet/crewlet/internal/module/storeindex"
@@ -100,6 +102,15 @@ func (s *shelf) packed(t *testing.T, version string, files pack.Files) string {
 	return s.put(source+":"+version, archive)
 }
 
+func written(t *testing.T, v any) string {
+	t.Helper()
+	encoded, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(encoded)
+}
+
 func b64(b []byte) string { return base64.StdEncoding.EncodeToString(b) }
 
 func newKey(t *testing.T) (ed25519.PublicKey, ed25519.PrivateKey) {
@@ -129,41 +140,184 @@ func built(t *testing.T, s *shelf, at time.Time, versions ...string) *storeindex
 
 func sealed(t *testing.T, index *storeindex.Index, key ed25519.PrivateKey) []byte {
 	t.Helper()
-	file, err := storeindex.Seal(index, key)
+	return apart(t, index, key).List
+}
+
+func apart(t *testing.T, index *storeindex.Index, key ed25519.PrivateKey) *storeindex.Sealed {
+	t.Helper()
+	sealed, err := storeindex.Seal(index, key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return file
+	return sealed
 }
 
-// WHAT A PAGE SHOWS IS READ OUT OF THE PACKAGE, the newest one's words over all.
+// keeps has s serve index as a store publishes it, its list and every file that it names.
+func (s *shelf) keeps(t *testing.T, index *storeindex.Index, key ed25519.PrivateKey) {
+	t.Helper()
+	sealed := apart(t, index, key)
+	for _, m := range sealed.Files {
+		s.files[pack.Digest(m.Details)], s.files[pack.Digest(m.Logo)] = m.Details, m.Logo
+	}
+	s.put(listAt+":latest", sealed.List)
+}
+
+func reader(t *testing.T, s *shelf, key ed25519.PublicKey) *storeindex.Reader {
+	t.Helper()
+	r, err := storeindex.NewReader(listAt, []ed25519.PublicKey{key}, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// WHAT A PAGE SHOWS IS READ OUT OF THE PACKAGE, and the words are those of the version that
+// is offered.
 func TestAListIsBuiltFromThePackages(t *testing.T) {
 	t.Parallel()
-	index := built(t, newShelf(), monday, "1.9.0", "1.10.0", "2.0.0-rc.1", "1.10.0-beta")
-	if len(index.Modules) != 1 {
-		t.Fatalf("%d modules", len(index.Modules))
+	s := newShelf()
+	folder := store("1.9.0", s.published(t, "1.9.0", "title: Acme Tracker", "title: Old Tracker"), "1.10.0", s.published(t, "1.10.0"),
+		"2.0.0-rc.1", s.published(t, "2.0.0-rc.1", "title: Acme Tracker", "title: Unfinished Tracker"), "1.10.0-beta", s.published(t, "1.10.0-beta"))
+	index, err := storeindex.Build(t.Context(), folder, s, programs{}, monday, storeindex.Options{})
+	if err != nil || len(index.Modules) != 1 {
+		t.Fatalf("%v, %+v", err, index)
 	}
-	e := index.Modules[0]
-	var order []string
-	for _, v := range e.Versions {
-		order = append(order, v.Version)
-	}
-	if got := strings.Join(order, " "); got != "2.0.0-rc.1 1.10.0 1.10.0-beta 1.9.0" {
+	if got := strings.Join(versions(index), " "); got != "2.0.0-rc.1 1.10.0 1.10.0-beta 1.9.0" {
 		t.Errorf("the versions stand as %s", got)
 	}
-	newest, ok := e.Newest()
-	if !ok || newest.Version != "1.10.0" || newest.Source != source || len(newest.Asks.Hosts) == 0 {
-		t.Errorf("the newest is %+v", newest)
-	}
+	e := index.Modules[0]
 	if e.Name != "tracker" || e.Title != "Acme Tracker" || e.Publisher != "Acme" || e.Logo != "<svg/>" || e.Category != "work" ||
-		e.Readme != "# T\n" || e.Licence != "MIT" || newest.Published.Day() != 14 {
+		e.Readme != "# T\n" || e.Licence != "MIT" {
 		t.Errorf("the entry is %+v", e)
 	}
-	for i := range e.Versions {
-		e.Versions[i].Format = 99
+	for _, v := range e.Versions {
+		if (v.Asks != nil) != (v.Version == "1.10.0") {
+			t.Errorf("%s asks for %+v", v.Version, v.Asks)
+		}
 	}
-	if v, ok := e.Newest(); ok {
-		t.Errorf("a version for a newer engine is offered: %+v", v)
+}
+
+// A LIST HAS WHAT EVERY MODULE IS SHOWN WITH, and a module's own page the rest: what is
+// signed doesn't grow with a README or an old version.
+func TestAListIsSmallAndNamesTheRest(t *testing.T) {
+	t.Parallel()
+	public, private := newKey(t)
+	s := newShelf()
+	suite := func(version string) string {
+		definition, products := moduletest.Unbundled(strings.Replace(moduletest.Suite(), "version: 1.0.0", "version: "+version, 1))
+		return s.packed(t, version, pack.Files{Definition: definition, Products: products, Program: []byte("\x00asm\x01\x00\x00\x00")})
+	}
+	digest := suite("1.0.0")
+	folder := fstest.MapFS{"suite.yaml": store("1.0.0", digest, "0.9.0", suite("0.9.0"))["tracker.yaml"]}
+	index, err := storeindex.Build(t.Context(), folder, s, programs{}, monday, storeindex.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed := apart(t, index, private)
+	for _, rest := range []string{"README", "readme", "# T", "<svg", "hosts", "0.9.0"} {
+		if bytes.Contains(sealed.List, []byte(rest)) {
+			t.Errorf("the list holds %q:\n%s", rest, sealed.List)
+		}
+	}
+	s.keeps(t, index, private)
+	r := reader(t, s, public)
+	s.fetched = 0
+	listing, err := r.Read(t.Context())
+	if err != nil || s.fetched != 1 {
+		t.Fatalf("the list took %d files: %v", s.fetched, err)
+	}
+	item, ok := listing.Module("suite")
+	newest, offered := item.Newest()
+	if !ok || !offered || newest.Version != "1.0.0" || newest.Source != source || newest.Digest != digest || newest.Published.Day() != 14 {
+		t.Errorf("it offers %+v of %+v", newest, item)
+	}
+	var products []string
+	for _, p := range index.Modules[0].Versions[0].Asks.Products {
+		products = append(products, fmt.Sprint(p.Name, p.Title, p.Summary, p.Category))
+	}
+	for i, p := range item.Products {
+		if i >= len(products) || fmt.Sprint(p.Name, p.Title, p.Summary, p.Category) != products[i] {
+			t.Errorf("a product reads %+v, want %q", p, products)
+		}
+	}
+	if len(products) == 0 || len(item.Products) != len(products) {
+		t.Errorf("it has %d products of %d", len(item.Products), len(products))
+	}
+	for range 2 {
+		details, detailsErr := r.Details(t.Context(), item)
+		logo, logoErr := r.Logo(t.Context(), item)
+		if detailsErr != nil || logoErr != nil || details.Readme != "# T\n" || details.Licence != "MIT" || logo != "<svg/>" ||
+			len(details.Versions) != 2 || written(t, details.Versions) != written(t, index.Modules[0].Versions) ||
+			details.Asks(digest) != details.Versions[0].Asks || details.Asks("") != nil {
+			t.Errorf("its page is %+v (%v) under %q (%v)", details, detailsErr, logo, logoErr)
+		}
+	}
+	if s.fetched != 3 {
+		t.Errorf("the list and a page seen twice took %d files, want 3", s.fetched)
+	}
+	if _, ok := listing.Module("notes"); ok {
+		t.Error("it has a module nobody listed")
+	}
+}
+
+// AN ENGINE THAT STOPS AT AN OLDER FORMAT is offered the same version out of a list as out of
+// all there are.
+func TestAListHasWhatEachEngineIsOffered(t *testing.T) {
+	t.Parallel()
+	release := func(version string, format int) storeindex.Release {
+		return storeindex.Release{Version: version, Format: format}
+	}
+	for name, all := range map[string][]storeindex.Release{
+		"one format":              {release("1.1.0", 1), release("1.0.0", 1)},
+		"an unfinished one first": {release("2.0.0-rc.1", 1), release("1.0.0", 1)},
+		"nothing finished":        {release("0.2.0-rc.1", 1), release("0.1.0-rc.1", 1)},
+		"a newer format":          {release("3.0.0", 2), release("2.0.0", 1), release("1.0.0", 1)},
+		"back to an older one":    {release("3.0.0", 1), release("2.0.0", 2), release("1.0.0", 1)},
+		"finished in an older one alone": {release("3.0.0-rc.1", 3), release("2.0.0-rc.1", 2), release("1.1.0", 1),
+			release("1.0.0", 1)},
+	} {
+		var listed []storeindex.Release
+		for _, i := range storeindex.Offered(all) {
+			listed = append(listed, all[i])
+		}
+		for format := range 5 {
+			i, j := storeindex.Newest(all, format), storeindex.Newest(listed, format)
+			if (i < 0) != (j < 0) || i >= 0 && all[i] != listed[j] {
+				t.Errorf("%s: an engine of format %d is offered %d of %+v, and %d of %+v", name, format, i, all, j, listed)
+			}
+		}
+		if len(listed) == len(all) {
+			t.Errorf("%s: the list has every version", name)
+		}
+	}
+}
+
+// A FILE THAT CAN'T BE HAD is not asked for by everybody who looks at the page, and is once
+// its registry is back.
+func TestAFileIsAskedForAgainOnceItsRegistryIsBack(t *testing.T) {
+	t.Parallel()
+	public, private := newKey(t)
+	s, now := newShelf(), monday
+	s.keeps(t, built(t, s, monday, "1.4.0"), private)
+	r := reader(t, s, public)
+	r.SetNow(func() time.Time { return now })
+	listing, err := r.Read(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.away, s.fetched = errors.New("the registry is away"), 0
+	for range 3 {
+		if _, err := r.Logo(t.Context(), listing.Modules[0]); !errors.Is(err, s.away) {
+			t.Errorf("it says %v", err)
+		}
+	}
+	s.away = nil
+	if _, err := r.Logo(t.Context(), listing.Modules[0]); err == nil || s.fetched != 1 {
+		t.Errorf("asked %d times within ten seconds: %v", s.fetched, err)
+	}
+	now = now.Add(10 * time.Second)
+	if logo, err := r.Logo(t.Context(), listing.Modules[0]); err != nil || logo != "<svg/>" {
+		t.Errorf("once it is back: %q, %v", logo, err)
 	}
 }
 
@@ -239,49 +393,52 @@ func TestOnlyASignedListIsRead(t *testing.T) {
 	}
 }
 
-// WHAT AN OLDER BUILD'S LIST DOESN'T SAY A MODULE ASKS FOR is nothing asked for, which a
-// page draws as an empty list; and what a list says is read as it was made.
-func TestAnOlderBuildsListAsksForNothingItDidNotKnow(t *testing.T) {
+// WHAT AN OLDER BUILD DIDN'T SAY A MODULE ASKS FOR is nothing asked for, which a page draws
+// as an empty list; and what its details say is read as it was made.
+func TestAnOlderBuildsDetailsAskForNothingItDidNotKnow(t *testing.T) {
 	t.Parallel()
 	public, private := newKey(t)
-	index := built(t, newShelf(), monday, "1.4.0")
-	made := index.Modules[0].Versions[0].Asks
+	s := newShelf()
+	index := built(t, s, monday, "1.4.0")
+	made := *index.Modules[0].Versions[0].Asks
+	r := reader(t, s, public)
 	read := func(file []byte) asks.Asks {
 		t.Helper()
-		got, err := storeindex.Open(file, []ed25519.PublicKey{public})
+		s.files[pack.Digest(file)] = file
+		got, err := r.Details(t.Context(), storeindex.Item{Details: pack.Digest(file)})
 		if err != nil {
 			t.Fatal(err)
 		}
-		return got.Modules[0].Versions[0].Asks
+		return *got.Versions[0].Asks
 	}
-	file := sealed(t, index, private)
+	file := apart(t, index, private).Files[0].Details
 	if got := read(file); !reflect.DeepEqual(got, made) {
-		t.Errorf("a list says\n%+v\nand was made with\n%+v", got, made)
+		t.Errorf("the details say\n%+v\nand were made with\n%+v", got, made)
 	}
-	_, list, _ := bytes.Cut(file, []byte("\n"))
 	git, err := json.Marshal(made.Git)
 	if err != nil {
 		t.Fatal(err)
 	}
-	older := bytes.Replace(list, []byte(`"git":`+string(git)+`,`), nil, 1)
-	if len(older) == len(list) {
-		t.Fatalf("the list has no word of git's hosts:\n%s", list)
+	older := bytes.Replace(file, []byte(`"git":`+string(git)+`,`), nil, 1)
+	if len(older) == len(file) {
+		t.Fatalf("the details have no word of git's hosts:\n%s", file)
 	}
-	older = append([]byte("crewlet-module-index-v1 "+b64(ed25519.Sign(private, append([]byte("crewlet-module-index-v1\n"), older...)))+"\n"), older...)
 	made.Git = []string{}
 	if got := read(older); !reflect.DeepEqual(got, made) {
-		t.Errorf("an older build's list says\n%+v\nwant\n%+v", got, made)
+		t.Errorf("an older build's details say\n%+v\nwant\n%+v", got, made)
 	}
 }
 
-func TestAListInANewerFormatSaysSo(t *testing.T) {
+func TestAListInAnotherFormatSaysSo(t *testing.T) {
 	t.Parallel()
 	public, private := newKey(t)
-	list := []byte(`{"format": 2, "modules": {"now": "a map"}}`)
-	file := []byte("crewlet-module-index-v1 " + b64(ed25519.Sign(private, append([]byte("crewlet-module-index-v1\n"), list...))) +
-		"\n" + string(list))
-	if _, err := storeindex.Open(file, []ed25519.PublicKey{public}); err == nil || !strings.Contains(err.Error(), "a newer engine reads it") {
-		t.Errorf("it says %v", err)
+	for format, says := range map[int]string{storeindex.Format + 1: "a newer engine reads it", storeindex.Format - 1: "its publisher has to write it again"} {
+		list := fmt.Appendf(nil, `{"format": %d, "modules": {"now": "a map"}}`, format)
+		file := []byte("crewlet-module-index-v1 " + b64(ed25519.Sign(private, append([]byte("crewlet-module-index-v1\n"), list...))) +
+			"\n" + string(list))
+		if _, err := storeindex.Open(file, []ed25519.PublicKey{public}); err == nil || !strings.Contains(err.Error(), says) {
+			t.Errorf("one in format %d says %v", format, err)
+		}
 	}
 }
 

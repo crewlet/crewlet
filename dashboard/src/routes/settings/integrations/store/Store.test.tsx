@@ -145,18 +145,24 @@ const LISTED: StoreModule = {
   summary: STRIPE.summary,
   category: "payments",
   publisher: "acme",
-  logo: STRIPE.logo,
-  readme: STRIPE.readme,
-  licence: "MIT",
+  products: ASKS.products.map(({ name, title, summary, category }) => ({
+    name,
+    title,
+    summary,
+    category,
+  })),
+  logo: digest("1"),
   newest: {
     version: "2.1.0",
     source: STRIPE.source,
     digest: STRIPE.digest,
     published: "2026-12-14T00:00:00Z",
     format: 1,
-    asks: ASKS,
   },
 };
+
+/** What the store has of `stripe` beside its tile. */
+const BESIDE = { readme: STRIPE.readme, licence: "MIT", asks: ASKS };
 
 const SHELF: StoreAnswer = {
   off: false,
@@ -206,6 +212,9 @@ interface Engine {
   /** What is installed, or what is by then. */
   installed?: ModuleRow[] | (() => ModuleRow[]);
   shelf?: StoreAnswer | Response;
+  /** What the store answers for one module's page beside its tile, and for its logo. */
+  beside?: Partial<typeof BESIDE> | (() => Response);
+  logo?: () => Response;
   offer?: ModuleOffer | Response;
   /** What the engine answers the save. */
   save?: Response;
@@ -241,6 +250,13 @@ async function open(
       return say({ modules: typeof installed === "function" ? installed() : installed });
     }
     if (path === "/modules/store") return say(engine.shelf ?? SHELF);
+    if (path?.startsWith("/modules/store/")) {
+      if (path.endsWith("/logo")) return engine.logo?.() ?? say({ logo: STRIPE.logo });
+      if (typeof engine.beside === "function") return engine.beside();
+      const { modules } = (engine.shelf ?? SHELF) as StoreAnswer;
+      const of = modules.find((m) => path === `/modules/store/${m.name}`);
+      return say({ ...of, ...BESIDE, ...engine.beside });
+    }
     if (path === "/setup/integrations") {
       const tools = (engine.drawn ?? []).map((name) => {
         const state = deskSetup(name, false);
@@ -438,7 +454,7 @@ test("a search that finds nothing shows everything there is", async () => {
 // heading that says something else is the README's own. Mutation: draw the README as it came.
 test("an app's page leaves out the README's own title", async () => {
   await open(PAGE, {
-    shelf: { ...SHELF, modules: [{ ...LISTED, readme: "# Stripe\n\nIt charges.\n\n## Set up" }] },
+    beside: { readme: "# Stripe\n\nIt charges.\n\n## Set up" },
   });
   expect(await screen.findByText("It charges.")).toBeTruthy();
   expect(screen.getAllByRole("heading", { name: "Stripe" })).toHaveLength(1);
@@ -460,11 +476,91 @@ test("an install says what the module is for above what it asks", async () => {
 test("a module's logo is drawn as an image and never put into the page", async () => {
   await open(PAGE);
   await screen.findByRole("heading", { level: 2, name: "Stripe" });
+  expect(await screen.findByText("It watches payments.")).toBeTruthy();
   expect(document.querySelector("script")).toBeNull();
-  expect(document.querySelector<HTMLImageElement>(".module-logo")!.src).toMatch(
+  expect(document.querySelector<HTMLImageElement>("img.module-logo")!.src).toMatch(
     /^data:image\/svg\+xml,/,
   );
-  expect(screen.getByText("It watches payments.")).toBeTruthy();
+});
+
+const asked = (calls: readonly EngineCall[], path: string) =>
+  calls.filter((c) => c.path === `/modules/store/stripe${path}`).length;
+
+// WHAT ONE PAGE SHOWS IS READ FOR THAT PAGE, and an installed module brings its own.
+// Mutation: read it for the store's tiles, or for a module that is installed.
+test("what the store has of one module is read when its page is opened", async () => {
+  let calls = await open(STORE);
+  await screen.findByRole("link", { name: "Stripe" });
+  expect(asked(calls, "")).toBe(0);
+  cleanup();
+
+  calls = await open(PAGE);
+  expect(await screen.findByText("It watches payments.")).toBeTruthy();
+  expect(asked(calls, "")).toBe(1);
+  cleanup();
+
+  calls = await open(PAGE, { installed: [OLD] });
+  expect(await screen.findByText("It watches payments.")).toBeTruthy();
+  expect(asked(calls, "")).toBe(0);
+});
+
+// INSTALLING READS THE PACKAGE ITSELF, so a README that can't be had keeps nobody from it.
+// Mutation: draw nothing but the failure.
+test("a module whose README can't be read can be installed, and read again", async () => {
+  let away = true;
+  const gone = engineAnswer({ error: "unavailable", detail: "the registry is away" }, 503);
+  await open(PAGE, {
+    beside: () => (away ? gone.clone() : engineAnswer({ ...LISTED, ...BESIDE }, 200)),
+  });
+  expect(await screen.findByText("The registry is away.")).toBeTruthy();
+  expect(screen.getByText("2.1.0, from Dec 14, 2026")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Install" })).toBeTruthy();
+  away = false;
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByText("It watches payments.")).toBeTruthy();
+});
+
+// A STORE OF THOUSANDS IS SCROLLED THROUGH, and a logo nobody has come to costs nothing.
+// Mutation: read it at once, or again whenever its tile comes back.
+test("a logo is read once, when its tile is on screen", async () => {
+  const watched: ((seen: boolean) => void)[] = [];
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(tell: (entries: { isIntersecting: boolean }[]) => void) {
+        watched.push((isIntersecting) => tell([{ isIntersecting }]));
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const shelf = { ...SHELF, modules: [{ ...LISTED, logo: digest("2") }] };
+  let calls = await open(STORE, { shelf });
+  await screen.findByRole("link", { name: "Stripe" });
+  const mark = () =>
+    screen.getByRole("link", { name: "Stripe" }).closest("li")!.querySelector(".module-logo");
+  expect(mark()!.tagName).toBe("SPAN");
+  expect(asked(calls, "/logo")).toBe(0);
+  act(() => watched.at(-1)!(true));
+  act(() => watched.at(-1)!(false));
+  await waitFor(() => expect(mark()!.tagName).toBe("IMG"));
+  expect(asked(calls, "/logo")).toBe(1);
+  cleanup();
+
+  calls = await open(STORE, { shelf });
+  await screen.findByRole("link", { name: "Stripe" });
+  expect(mark()!.tagName).toBe("IMG");
+  expect(asked(calls, "/logo")).toBe(0);
+});
+
+test("a module whose logo can't be read is drawn with a plug", async () => {
+  await open(STORE, {
+    shelf: { ...SHELF, modules: [{ ...LISTED, logo: digest("3") }] },
+    logo: () => engineAnswer({ error: "unavailable" }, 503),
+  });
+  const tile = (await screen.findByRole("link", { name: "Stripe" })).closest("li")!;
+  await waitFor(() => expect(tile.querySelector("svg")).toBeTruthy());
+  expect(tile.querySelector(".module-logo")).toBeNull();
 });
 
 // WHAT IT WAS INSTALLED TO DO, not what the newest version would: an update asks for that.

@@ -104,10 +104,11 @@
 | `oidc` | The OpenID Connect relying party for the one issuer a node configures (ADR-0185): discovery, PKCE S256, the code exchange and every ID token check. Holds no session; `api/authapi` signs the person in |
 | `oidc/oidctest` | An OpenID Connect issuer a test serves itself over https: discovery, keys, PKCE-checked codes and ID tokens a test reshapes to prove each refusal |
 | `mcp/catalogue` | The MCP servers this build knows: the curated table, the one recognition of a configured server by address or command, and the search of a community registry |
+| `lru` | A least-recently-used cache bounded in bytes, for values that never change. |
 | `module/asks` | What a module asks of the company that installs it: its hosts, secrets, box entries, tools and every sentence an agent is told, and what an update adds. |
 | `module/modulekeep` | Finds the package of a module the settings name: this node's folder, then the company's object store, then its registry; and has the company keep it. |
 | `module/pack` | A module as one file: the archive its author publishes, written the same each time and read with every bound held before a byte is unpacked, and the digest that names it. |
-| `module/storeindex` | The signed list of modules a company can browse: read from a registry and kept an hour, built and signed for the store that publishes it. |
+| `module/storeindex` | The signed list of modules a company can browse, and the files it names, each module's details and logo: read from a registry and kept, built and signed for the store that publishes them. |
 | `module/registry` | Fetches a module's package from the container registry it was published to: one request for a pinned digest, the manifest only for a version somebody typed, public packages only. |
 | `meet` | A meet between agent seats: its record (who is in it and in which run, its budget, how it closed; no words but its title), the transitions that return each change with its row, and the store over the fleet's. |
 | `decision` | The shape of a structured ask (question, two to four options, recommendation, evidence, role) and its validation, shared by the tracker and executor asks that put a choice to a person. |

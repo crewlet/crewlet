@@ -9,7 +9,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Callout, Skeleton } from "@crewlethq/ui";
 import { href, useNavigator } from "~/app/router.tsx";
-import { ModuleLogo } from "~/components/AppMark.tsx";
 import type {
   ModuleOffer,
   ModuleRow,
@@ -30,8 +29,9 @@ import { ServiceMark, serviceStatus } from "../parts.tsx";
 import { EMAIL_LINE, EMAIL_NAME, EmailMark, standingWords } from "../email/words.tsx";
 import { AddDialog, InstallDialog, RemoveDialog } from "./dialogs.tsx";
 import { ModulePage, type Saved } from "./ModulePage.tsx";
-import { look, storeHref, storePath, updateOf } from "./modules.ts";
+import { look, storeHref, storePath, updateOf, useStoreModule } from "./modules.ts";
 import { EntryMark } from "../EntryMark.tsx";
+import { StoreMark } from "./StoreMark.tsx";
 import { StorePage, type Offer } from "./StorePage.tsx";
 
 const MARK = 24;
@@ -97,11 +97,11 @@ export function offersOf(
       key: `module:${m.name}`,
       category: m.category,
       href: storeHref(m.name),
-      mark: <ModuleLogo logo={m.logo} size={MARK} />,
+      mark: <StoreMark module={m} size={MARK} />,
       title: m.title,
       summary: m.summary,
       publisher: m.publisher,
-      products: m.newest?.asks.products ?? [],
+      products: m.products,
       status: status(m),
     })),
   ];
@@ -176,6 +176,10 @@ export function Store({
   const held = access.can || access.block === "managed" ? null : access.reason;
   const installed = modules.data?.modules ?? [];
   const listed = shelf.data?.modules ?? [];
+  const has = installed.find((m) => m.name === name);
+  const offered = listed.find((m) => m.name === name);
+  // WHAT IS INSTALLED SPEAKS FOR ITSELF, so nothing more is read of the store's.
+  const beside = useStoreModule(offered && modules.data && !has ? offered.name : null);
   const close = () => {
     reset();
     setAsking(null);
@@ -207,14 +211,13 @@ export function Store({
   const problem = shelf.error ? refusalText(shelf.error) : (shelf.data?.problem ?? "");
   let page: ReactNode;
   if (name) {
-    const has = installed.find((m) => m.name === name);
-    const offered = listed.find((m) => m.name === name);
     if (has || offered) {
       page = (
         <ModulePage
           key={name}
           installed={has}
           offered={offered}
+          beside={beside}
           looking={looking}
           held={held}
           managedBy={managedBy}

@@ -24,34 +24,36 @@ func TestThePageReadsWhatTheRoutesSend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	next.listing = storeindex.Listing{ReadAt: time.Now(), Index: &storeindex.Index{Modules: []storeindex.Entry{{
-		Name: "tracker", Title: "Tracker", Category: module.CategoryWork, Publisher: "acme",
-		Versions: []storeindex.Version{{Version: "1.5.0", Source: "ghcr.io/acme/tracker", Digest: digest,
-			Format: module.Format, Asks: asks.Of(next.definition)}}}, {
+	release, wants := storeindex.Release{Version: "1.5.0", Source: "ghcr.io/acme/suite", Digest: digest, Format: module.Format}, asks.Of(suite)
+	next.listing = storeindex.Listing{ReadAt: time.Now(), List: &storeindex.List{Modules: []storeindex.Item{{
 		Name: "suite", Title: "Suite", Category: module.CategoryCloud, Publisher: "acme",
-		Versions: []storeindex.Version{{Version: "1.0.0", Source: "ghcr.io/acme/suite", Digest: digest,
-			Format: module.Format, Asks: asks.Of(suite)}}}}}}
+		Products: []storeindex.Product{{Name: "suite_mail", Title: "Mail"}}, Releases: []storeindex.Release{release}}}}}
+	next.details = storeindex.Details{Versions: []storeindex.Version{{Release: release, Asks: &wants}}}
 	company := running(t, was)
 
-	var list, shelf, offer map[string]any
+	var list, shelf, page, logo, offer map[string]any
 	ask(t, was, company, iam.AllGrants, "GET /modules", "", &list)
 	ask(t, next, company, iam.AllGrants, "GET /modules/store", "", &shelf)
+	ask(t, next, company, iam.AllGrants, "GET /modules/store/suite", "", &page)
+	ask(t, next, company, iam.AllGrants, "GET /modules/store/suite/logo", "", &logo)
 	ask(t, next, company, iam.AllGrants, "POST /modules/look", `{"address":"ghcr.io/acme/tracker"}`, &offer)
 
 	held(t, "ModulesAnswer", list)
 	held(t, "StoreAnswer", shelf)
+	held(t, "StoreModulePage", page)
+	held(t, "StoreLogo", logo)
 	held(t, "ModuleOffer", offer)
 	held(t, "ModuleRewording", first(t, offer["reworded"]))
 	held(t, "ModuleAnswer", first(t, offer["stale"]))
-	entry := called(t, "tracker", shelf["modules"])
+	entry := first(t, shelf["modules"])
 	held(t, "StoreModule", entry)
-	version := entry["newest"].(map[string]any)
-	held(t, "StoreVersion", version)
+	held(t, "StoreProduct", first(t, entry["products"]))
+	held(t, "StoreVersion", entry["newest"].(map[string]any))
 	row := first(t, list["modules"])
 	held(t, "ModuleRow", row)
 	all := row["asks"].(map[string]any)
 	held(t, "ModuleAsks", all)
-	held(t, "ModuleAsks", version["asks"].(map[string]any))
+	held(t, "ModuleAsks", page["asks"].(map[string]any))
 	held(t, "ModuleSecret", first(t, all["secrets"]))
 	held(t, "ModulePeople", all["people"].(map[string]any))
 	held(t, "ModuleEvent", first(t, all["events"]))
@@ -81,7 +83,7 @@ func TestThePageReadsWhatTheRoutesSend(t *testing.T) {
 	}
 	held(t, "ModuleSpend", spends.Spend)
 
-	product := first(t, called(t, "suite", shelf["modules"])["newest"].(map[string]any)["asks"].(map[string]any)["products"])
+	product := first(t, page["asks"].(map[string]any)["products"])
 	held(t, "ModuleProduct", product)
 	held(t, "ModuleAsks", product["asks"].(map[string]any))
 
@@ -128,17 +130,6 @@ func held(t *testing.T, declared string, sent map[string]any) {
 	if slices.Sort(want); !slices.Equal(got, want) {
 		t.Errorf("%s declares %v, the engine sends %v", declared, want, got)
 	}
-}
-
-// called is the entry of that name.
-func called(t *testing.T, name string, list any) map[string]any {
-	t.Helper()
-	all, _ := list.([]any)
-	i := slices.IndexFunc(all, func(v any) bool { return v.(map[string]any)["name"] == name })
-	if i < 0 {
-		t.Fatalf("the answer has no %s, so this proves nothing about it", name)
-	}
-	return all[i].(map[string]any)
 }
 
 func first(t *testing.T, list any) map[string]any {

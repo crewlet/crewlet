@@ -1652,8 +1652,8 @@ dictation:                # optional: voice dictation, on with no setup. See
   idle_seconds: 15        # ends one that sends no audio (1..300)
 
 modules:                  # optional: the list of integrations to offer
-  store: ghcr.io/crewlet/hublet/store   # the default. Your own copy of
-                          #   the signed list, or none to offer none; an
+  store: ghcr.io/crewlet/hublet/store   # the default. Your own copy
+                          #   of the store, or none to offer none; an
                           #   installed module never needs it
 
 operate:                  # optional: the operate grant, for whatever runs this
@@ -1964,7 +1964,7 @@ Two ways write an entry for you, each after showing what the module asks for:
 - **In the dashboard**, an administrator opens **Company › Integrations › Add integration**, picks a module from the store and confirms. The question has a line for each kind of thing the module asks for, and each opens to all of it. **Add one from an address or a file**, below the list, is for a module the store doesn't have. The module's page shows its README, what it may do and which nodes have it, and is where it is updated or removed. Where the store has a newer version, its tile and the pages of the apps it connects say so. An update asks again only for something the module can newly do or reach.
 - **On the command line**, [`crewlet module add`](../reference/cli.md#crewlet-module-add).
 
-What there is to install comes from a signed list, the store, which each node reads from a container registry when somebody opens it, or the page of an app a module connects, and keeps for an hour. The list names every package by its digest, so a changed list or package is refused. [`modules.store`](#tier-a) in a node's own configuration names a copy of the list, or `none`.
+What there is to install comes from a signed list, the store, which each node reads from a container registry when somebody opens it, or the page of an app a module connects, and keeps for an hour. The list is short: a module's README, what it may do and its logo are files of their own, which a node reads once somebody looks at them. It names every package and every such file by its digest, so one that was changed is refused, as a changed list is. [`modules.store`](#tier-a) in a node's own configuration names a copy of the store, with [every tag of it](../reference/cli.md#how-a-store-is-kept), or `none`.
 
 - **The digest decides.** The engine fetches the package with that digest and refuses any other bytes, wherever they come from. The package has to say the version you write.
 - **A change that names a module fetches its package**, checks it and has the company keep it in its [object store](../concepts/object-store.md), and only then takes effect. A package that can't be fetched, isn't the one the digest names or can't be kept refuses the change at `modules.<name>`, saying why, and nothing changes.

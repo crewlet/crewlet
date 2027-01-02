@@ -2,6 +2,7 @@ package registry_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -623,6 +624,40 @@ func TestAPublishedModuleIsFetchedAndNeverReplaced(t *testing.T) {
 	// A STORE'S LIST is always replaced.
 	if err := c.Replace(t.Context(), stripe, []byte("the next list"), login); err != nil || len(h.puts) != 6 {
 		t.Errorf("the next list: %v, stored %q", err, h.puts)
+	}
+}
+
+// THE TWO FILES OF A LISTED MODULE stand in one image under its name: what is there already
+// is not sent again, and nobody takes the image for a module.
+func TestOnlyWhatChangedOfAListedModuleIsSent(t *testing.T) {
+	h := &harbour{t: t, stored: map[string][]byte{}}
+	c := registry.Over(httpxtest.InProcess(t, h))
+	login, at := registry.Login{User: "acme", Token: "secret"}, stripe
+	at.Version = "stripe"
+	blob := func(file string) string { return "blobs/" + pack.Digest([]byte(file)) }
+	for _, tc := range []struct {
+		name, details, logo string
+		sent                []string
+	}{
+		{"both", "details", "logo", []string{blob("details"), blob("logo"), blob("{}"), "manifests/stripe"}},
+		{"nothing new", "details", "logo", nil},
+		{"the details", "more details", "logo", []string{blob("more details"), blob("{}"), "manifests/stripe"}},
+	} {
+		h.puts = nil
+		if err := c.ReplaceListed(t.Context(), at, []byte(tc.details), []byte(tc.logo), login); err != nil || !slices.Equal(h.puts, tc.sent) {
+			t.Errorf("%s: %v, sent %q, want %q", tc.name, err, h.puts, tc.sent)
+		}
+	}
+	var manifest struct {
+		Layers []struct{ MediaType, Digest string }
+	}
+	if err := json.Unmarshal(h.stored["manifests/stripe"], &manifest); err != nil || len(manifest.Layers) != 2 ||
+		manifest.Layers[0].Digest != pack.Digest([]byte("more details")) || manifest.Layers[1].Digest != pack.Digest([]byte("logo")) ||
+		manifest.Layers[1].MediaType != "image/svg+xml" {
+		t.Errorf("the image is %s (%v)", h.stored["manifests/stripe"], err)
+	}
+	if _, err := c.Published(t.Context(), at, login); err == nil || !strings.Contains(err.Error(), "not a module") {
+		t.Errorf("looked up as a module it says %v", err)
 	}
 }
 

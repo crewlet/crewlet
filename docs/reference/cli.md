@@ -1075,7 +1075,7 @@ crewlet module store DIR -unsigned [-since ADDRESS] [-all-of NAME] > list.json
 CREWLET_STORE_SIGNING_KEY="$(cat store.pem)" crewlet module store DIR ADDRESS -list list.json [-all-of NAME]
 ```
 
-For whoever publishes a store, the signed list of modules a node [offers](../getting-started/configuration.md#modules). `DIR` holds one file for each module, `NAME.yaml`:
+For whoever publishes a store, the modules a node [offers](../getting-started/configuration.md#modules). `DIR` holds one file for each module, `NAME.yaml`:
 
 ```yaml
 publisher: Acme
@@ -1091,14 +1091,25 @@ The command fetches every version named, reads it as an install does, compiles i
 The list is made in two halves, which can run on two machines, so that the one with the key never opens a package:
 
 1. `-unsigned` reads the packages and writes the list, unsigned, to the standard output. It needs no key. A version whose registry has no such package anymore is left out, and named on the standard error.
-2. `-list FILE` signs that list and publishes it at the address, in place of the one before. It signs in to the registry and reads the list back as [`push`](#crewlet-module-push) does. The key is an Ed25519 private key as `openssl genpkey -algorithm ed25519` writes it, and an engine takes a list only from a key it ships. This half fetches no package, and refuses a list with a module, a publisher, an address, a version, a day or a digest that `DIR` doesn't have. A version that `DIR` has and the list lacks is named on the standard error, and refused only with `-all-of`. It can't check the title, summary, category, logo, README, licence and what a module asks for, which are as the first half wrote them. A node reads the package itself before anybody agrees to install it.
+2. `-list FILE` signs that list and publishes it at the address, in place of the one before, [in parts](#how-a-store-is-kept). It signs in to the registry and reads the list back as [`push`](#crewlet-module-push) does. The key is an Ed25519 private key as `openssl genpkey -algorithm ed25519` writes it, and an engine takes a list only from a key it ships. This half fetches no package, and refuses a list with a module, a publisher, an address, a version, a day or a digest that `DIR` doesn't have. A version that `DIR` has and the list lacks is named on the standard error, and refused only with `-all-of`. It can't check the title, summary, category, logo, README, licence and what a module asks for, which are as the first half wrote them. A node reads the package itself before anybody agrees to install it.
 
 | Flag | Description |
 |------|-------------|
 | `-unsigned` | Write the list to the standard output, and publish nothing |
-| `-since ADDRESS` | With `-unsigned`: take over what the signed list at this address says of a version with the same address and digest, and only ask whether its package is still there. What is new is read. If that list can't be used, every version is read. Leave the flag out now and then, to read everything: only then does the list say what this engine reads in every package, and only then is a wrong word on the last list put right |
+| `-since ADDRESS` | With `-unsigned`: take over what the store at this address says of a version with the same address and digest, and only ask whether its package is still there. What is new is read. If that store's list can't be used, every version is read, and if one module's details can't be, every version of that module is. Leave the flag out now and then, to read everything: only then does the list say what this engine reads in every package, and only then is a wrong word on the last list put right |
 | `-list FILE` | With an address: the list to sign |
 | `-all-of NAME` | With `-unsigned` or `-list`: refuse a list without every version of this publisher's. Name yourself: if your own package seems to be gone, it's the registry that is wrong |
+
+#### How a store is kept
+
+A store is a container repository with one tag for the list and one for each module, so that a node downloads only what somebody looks at:
+
+| Tag | Holds | Read by a node |
+|-----|-------|----------------|
+| The address's own, `latest` if it names none | The signed list: each module's title, summary, category, publisher, products and versions, and the digests of its details and its logo | When somebody opens the store, at most once an hour |
+| `NAME`, one for each module | Its details (README, licence, and what the versions a node can be offered ask for) and its logo, each a file of its own | The details when somebody opens its page, the logo when its tile is on screen |
+
+Only the list is signed. It names every other file by its digest, and a node refuses one that has changed. `-list` uploads only the files that the repository doesn't have yet, and the list last, so the list there never names a file that isn't. No module can therefore have the name of the list's tag, nor the name `latest`. To copy a store, copy every tag.
 
 ---
 

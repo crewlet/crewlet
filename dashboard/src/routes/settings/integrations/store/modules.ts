@@ -14,6 +14,7 @@ import type {
   ModulesAnswer,
   StoreAnswer,
   StoreModule,
+  StoreModulePage,
 } from "~/contract/modules.ts";
 import type { CompanyDocument } from "~/protocol/types.ts";
 import { moduleConnections } from "~/lib/connectedApps.ts";
@@ -63,6 +64,12 @@ export function useShelf(asked: boolean): RestResult<StoreAnswer> {
     asked ? "/modules/store" : null,
     async (signal) => (await rest.get("/modules/store", signal)) as StoreAnswer,
   );
+}
+
+/** What the store has of one module beside its tile, asked for when its page is opened. */
+export function useStoreModule(name: string | null): RestResult<StoreModulePage> {
+  const path = name === null ? null : `/modules/store/${encodeURIComponent(name)}`;
+  return useRest(path, async (signal) => (await rest.get(path!, signal)) as StoreModulePage);
 }
 
 /** What names a package: one of the store's by its name, an address, or a file. */
