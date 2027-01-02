@@ -4821,6 +4821,48 @@ span.list-position-step {
   display: block;
   width: 6rem;
 }
+/* A PROJECT AS A CARD (ProjectCards.tsx): its progress in the face's place, and at its foot how
+   many of its tasks are done, its target day and who works on one of them now. */
+.project-ring {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+}
+.project-ring > svg:first-child {
+  position: absolute;
+  inset: 0;
+  fill: none;
+  stroke: var(--color-border-strong);
+  stroke-width: 3.5;
+  stroke-linecap: round;
+  rotate: 135deg;
+}
+.project-ring-done {
+  stroke: var(--color-feedback-success);
+}
+.project-ring-share {
+  position: absolute;
+  bottom: 0;
+  font-size: var(--font-size-badge);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-primary);
+}
+.project-card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-1) var(--spacing-3);
+  min-height: var(--size-control-sm);
+  margin-top: auto;
+  font-size: var(--font-size-compact);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-secondary);
+}
+.project-card-agents {
+  margin-inline-start: auto;
+}
 /* WHEN, AND WHO, ON ONE LINE. Stacked, this one cell made every row in the
    directory a line and a half tall while its other eight columns held single
    values — so the grid's rhythm was set by the column a reader scans last.

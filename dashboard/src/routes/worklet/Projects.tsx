@@ -47,6 +47,11 @@
  * here either: Lead is resolved against the org chart at read time and the
  * tracker holds no chart, so there is no column behind it. Sorting it on the
  * client alone would be the same page-ordering bug wearing one column.
+ *
+ * # The same rows as cards
+ *
+ * `as=cards` draws the answer as cards (`ProjectCards`), for choosing a project rather than
+ * comparing them. Everything that decides WHICH projects and in what order stays as it is.
  */
 
 import { useMemo } from "react";
@@ -71,12 +76,18 @@ import {
   TableTwoLineCell,
   Tag,
 } from "@crewlethq/ui";
-import { LayoutDashboardGlyph, Columns3Glyph } from "@crewlethq/icons/glyphs";
+import {
+  Columns3Glyph,
+  LayoutDashboardGlyph,
+  LayoutGridGlyph,
+  ListGlyph,
+} from "@crewlethq/icons/glyphs";
 import { useQuery } from "~/lib/useQuery.ts";
 import { useOrg } from "~/lib/store-hooks.ts";
 import { indexOrg, seatLookup } from "~/lib/seats.ts";
 import { useNow } from "~/lib/clock.ts";
 import { ProjectProgress, ProjectProgressLegend } from "./census.tsx";
+import { ProjectCards } from "./ProjectCards.tsx";
 import type { WorkProjectRow } from "~/protocol/index.ts";
 import { PROJECT_PAGE, PROJECT_SORT_KEYS } from "~/contract/work.ts";
 import { projectPath, targetLabel } from "~/lib/work.ts";
@@ -177,12 +188,15 @@ export function Projects() {
   const org = useOrg();
   // THE CHART'S TWO ANSWERS ABOUT A HANDLE, from one lookup: the lead's badge
   // draws the dashed ring off the KIND, and the last change prints the NAME.
-  const who = useMemo(() => seatLookup(indexOrg(org)), [org]);
+  const index = useMemo(() => indexOrg(org), [org]);
+  const who = useMemo(() => seatLookup(index), [index]);
   const now = useNow();
   const [shownRaw, setShown] = useParam("shown", "active", "section");
   const shown: Shown = (SHOWN as readonly string[]).includes(shownRaw)
     ? (shownRaw as Shown)
     : "active";
+  const [form, setForm] = useParam("as", "list", "section");
+  const cards = form === "cards";
   const route = useRoute();
   // WHERE THE ARCHIVED ONES ARE, as a real href rather than a handler: the
   // empty state offers it as a link, so it is middle-clickable and copyable
@@ -532,6 +546,18 @@ export function Projects() {
             { value: "all", label: "All" },
           ]}
         />
+        <SegmentedControl
+          size="sm"
+          semantics="radio"
+          activate="manual"
+          value={cards ? "cards" : "list"}
+          onValueChange={(value) => setForm(value)}
+          label="Show as"
+          options={[
+            { value: "cards", label: "Grid", icon: <LayoutGridGlyph size="sm" /> },
+            { value: "list", label: "List", icon: <ListGlyph size="sm" /> },
+          ]}
+        />
         {/* AN ARRANGEMENT IS A MENU, beside the one control that changes the
             SET. The directory's Unit column is `optional` and this screen had
             no chooser at all, so the column could be turned off in the source
@@ -543,34 +569,36 @@ export function Projects() {
             THE SAME COMPONENT THE WORK LIST'S DISPLAY MENU DRAWS, over this
             grid's own columns — see [ColumnChooser], which is where the two
             rules that are easy to get wrong now live once. */}
-        <Popover
-          role="dialog"
-          label="Columns"
-          align="end"
-          trigger={(open, toggle) => (
-            <Button
-              size="small"
-              variant="ghost"
-              leadingIcon={<Columns3Glyph size="sm" />}
-              aria-expanded={open}
-              aria-haspopup="dialog"
-              onClick={toggle}
-            >
-              Columns
-            </Button>
-          )}
-        >
-          {/* THE DISPLAY PANEL'S OWN GEOMETRY, which is what `.work-display`
+        {!cards && (
+          <Popover
+            role="dialog"
+            label="Columns"
+            align="end"
+            trigger={(open, toggle) => (
+              <Button
+                size="small"
+                variant="ghost"
+                leadingIcon={<Columns3Glyph size="sm" />}
+                aria-expanded={open}
+                aria-haspopup="dialog"
+                onClick={toggle}
+              >
+                Columns
+              </Button>
+            )}
+          >
+            {/* THE DISPLAY PANEL'S OWN GEOMETRY, which is what `.work-display`
               is: a padded menu column with a gap between its blocks. The work
               list's Display menu is the other panel wearing it, and this is
               the same kind of thing — the controls that decide how an answer
               is DRAWN — so a second class with the same three declarations
               would be a copy waiting to drift. `.work-menu` is the bare panel
               underneath, which every work menu takes. */}
-          <div className="work-menu work-display">
-            <ColumnChooser choices={choices} value={cols} onChange={setCols} />
-          </div>
-        </Popover>
+            <div className="work-menu work-display">
+              <ColumnChooser choices={choices} value={cols} onChange={setCols} />
+            </div>
+          </Popover>
+        )}
       </PageToolbar>
 
       <QueryState error={state.error} refusal={state.refusal} loading={state.loading}>
@@ -582,6 +610,9 @@ export function Projects() {
             a grid's empty state on its own default segment. */}
         {nothingAtAll ? (
           <NoProjectsYet />
+        ) : // AN EMPTY SEGMENT IS THE GRID'S TO SAY, in either form.
+        cards && rows.length > 0 ? (
+          <ProjectCards rows={rows} index={index} />
         ) : (
           <DataGrid
             rows={rows}

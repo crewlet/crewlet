@@ -42,7 +42,9 @@
  */
 
 import { EmptyValue, Legend, SegmentedMeter } from "@crewlethq/ui";
+import { FolderKanbanGlyph } from "@crewlethq/icons/glyphs";
 import type { WorkTaskCounts } from "~/protocol/index.ts";
+import { fmtCount } from "~/lib/format.ts";
 import { unfinished } from "~/lib/work.ts";
 
 /** Everything ever filed in a project — what "nothing filed" is decided against. */
@@ -98,6 +100,45 @@ export function ProjectProgress({
       total={whole}
       remainderLabel="to do"
     />
+  );
+}
+
+/** A project's progress in words: "6/9 tasks", or why there is no share to say. */
+export function progressWords(counts: WorkTaskCounts): string {
+  const whole = progressWhole(counts);
+  if (whole > 0)
+    return `${fmtCount(counts.done)}/${fmtCount(whole)} ${whole === 1 ? "task" : "tasks"}`;
+  return counts.closed > 0 ? "Only closed work" : "Nothing filed yet";
+}
+
+/** The ring's radius in its own 48 units, and how much of the circle it takes: open at the foot. */
+const RING_R = 21;
+const RING_TURN = 0.75;
+
+/**
+ * The share of a project's work that is done, as a ring in a face's place.
+ *
+ * DONE ALONE, in the meter's tone: a ring this size holds one reading, and the words beside it
+ * (`progressWords`) say it exactly. ROUNDED DOWN, so nothing reads 100% with a task still open.
+ */
+export function ProjectRing({ counts }: { counts: WorkTaskCounts }) {
+  const whole = progressWhole(counts);
+  const share = whole > 0 ? counts.done / whole : 0;
+  const arc = (of: number) => ({
+    pathLength: 1,
+    strokeDasharray: `${of * RING_TURN} 1`,
+  });
+  return (
+    <span className="project-ring" aria-hidden="true">
+      <svg viewBox="0 0 48 48">
+        <circle cx="24" cy="24" r={RING_R} {...arc(1)} />
+        {share > 0 && (
+          <circle className="project-ring-done" cx="24" cy="24" r={RING_R} {...arc(share)} />
+        )}
+      </svg>
+      <FolderKanbanGlyph size="sm" />
+      {whole > 0 && <span className="project-ring-share">{Math.floor(share * 100)}%</span>}
+    </span>
   );
 }
 
