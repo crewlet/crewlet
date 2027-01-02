@@ -937,6 +937,8 @@ const (
 	CodeJoinKeysInVault Code = "join_keys_in_vault"
 	// CodeJoinNoSettings is one asked for where no settings can be written that another server starts with. 409.
 	CodeJoinNoSettings Code = "join_no_settings"
+	// CodeJoinMemoryShort is a machine with less memory than the company's agents need of a node. 409.
+	CodeJoinMemoryShort Code = "join_memory_short"
 	// CodeJoinTooMany is one more than may be under way at once. 409.
 	CodeJoinTooMany Code = "join_too_many"
 	// CodeJoinNoProgram is a program asked for, or the script that gets them, which this node doesn't have for another server. 404.
@@ -1720,6 +1722,8 @@ var codes = map[Code]string{
 		"them with a code.",
 	CodeJoinNoSettings: "No settings can be written here that another server would start " +
 		"with, so no code was made. The detail says why.",
+	CodeJoinMemoryShort: "This company's agents need more memory than that machine has, so " +
+		"nobody was asked to let it in.",
 	CodeJoinTooMany:   "As many servers are joining as may at once, so no code was made.",
 	CodeJoinNoProgram: "This node has no such program to give another server.",
 	CodeJoinProgramsBusy: "As many servers are getting Crewlet from this node as may at " +

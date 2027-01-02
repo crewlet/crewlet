@@ -13,6 +13,7 @@ Another server gives your agents more room, or a place that has what they need: 
 **The server needs:**
 
 - **Linux with glibc and systemd**, such as Debian, Ubuntu or Fedora, **on the processor that your other servers have**. For any other machine, see [Installing Crewlet yourself](#installing-crewlet-yourself).
+- **Memory for the runs of your agents.** How much depends on [their harness](../reference/memory.md). A server with less hears how much it takes, before anybody is asked to let it in.
 - **`curl`**, which most systems come with.
 - **A way out to the address that you open the dashboard at.** Nothing has to reach the server itself, so it may stand behind NAT. Where a proxy in front of the dashboard asks for a sign-in of its own, it has to let `/join.sh`, `/fleet/join/` and `/fleet/link` through without one: the server proves itself to Crewlet.
 - **What its agents work with**, such as [the harness of their models](../getting-started/installation.md#a-harness). You can install that later: [no agent goes to a server without what it needs](fleet.md#what-an-agent-needs-of-its-node), and the server's page says what it lacks.
@@ -46,7 +47,8 @@ Such a script runs as root. The line then makes an ordinary user, `crewlet`, and
 
 | | Run as an ordinary user | Run as root |
 |---|---|---|
-| Crewlet, its settings and its data | `~/crewlet` | `/var/lib/crewlet` |
+| Crewlet's settings and its data | `~/crewlet` | `/var/lib/crewlet` |
+| Its programs | `~/crewlet/bin` | `/opt/crewlet` |
 | What has systemd run it | `~/.config/systemd/user/crewlet.service` | `/etc/systemd/system/crewlet.service` |
 | What it says | `journalctl --user -u crewlet` | `journalctl -u crewlet` |
 
@@ -56,7 +58,7 @@ Such a script runs as root. The line then makes an ordinary user, `crewlet`, and
 
 **Run once more, the line does what is left to do.** With a new line from the dashboard, it also brings a server to the release that the company runs by then. That restarts Crewlet, which has its agents finish first.
 
-**To take Crewlet off the machine**, [remove the node](fleet.md#removing-a-node), stop it with `systemctl --user disable --now crewlet`, and delete both of the above. As root, leave `--user` out.
+**To take Crewlet off the machine**, [remove the node](fleet.md#removing-a-node), stop it with `systemctl --user disable --now crewlet`, and delete all of the above. As root, leave `--user` out.
 
 ### Installing Crewlet yourself
 

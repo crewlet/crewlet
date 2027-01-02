@@ -53,10 +53,10 @@ id)
 	esac
 	;;
 install)
-	for dir; do :; done
 	PATH=$REAL
 	export PATH
-	exec mkdir -p "$dir"
+	shift 7
+	exec mkdir -p "$@"
 	;;
 loginctl) ! have no-lingering ;;
 runuser)
@@ -78,7 +78,7 @@ useradd) : >"$MACHINE/a-user-crewlet" ;;
 esac
 `
 
-var standInNames = []string{"chmod", "curl", "getent", "id", "install", "loginctl", "mkdir", "mv", "runuser", "sleep", "systemctl", "uname", "useradd"}
+var standInNames = []string{"chmod", "curl", "getent", "id", "install", "loginctl", "mkdir", "mv", "restorecon", "runuser", "sleep", "systemctl", "uname", "useradd"}
 
 // standInDir is where they are, written before any test starts a process: one that is being started can hold a file open that is written then, and
 // nothing runs such a file.
@@ -231,11 +231,20 @@ func (s *newServer) dir() string {
 	return filepath.Join(s.home, "crewlet")
 }
 
+// bin is where its programs are.
+func (s *newServer) bin() string {
+	if s.dir() == filepath.Join(s.home, "crewlet") {
+		return filepath.Join(s.dir(), "bin")
+	}
+	return filepath.Join(s.root, "opt/crewlet/bin")
+}
+
 // runs runs the script with args, and is what it said, what it asked of the system meanwhile, and whether it ended well.
 func (s *newServer) runs(t *testing.T, args ...string) (said string, calls []string, well bool) {
 	t.Helper()
 	// THE MACHINE IS A DIRECTORY, so what the script names by its whole path is below that.
-	here := strings.NewReplacer("/var/lib/", s.root+"/var/lib/", "/etc/systemd/", s.root+"/etc/systemd/", "/run/systemd/", s.root+"/run/systemd/")
+	here := strings.NewReplacer("/var/lib/", s.root+"/var/lib/", "/etc/systemd/", s.root+"/etc/systemd/", "/run/systemd/", s.root+"/run/systemd/",
+		"/opt/", s.root+"/opt/")
 	return s.pastes(t, here.Replace(s.script), args...)
 }
 
@@ -318,7 +327,7 @@ func TestALineMakesAServerOfAMachine(t *testing.T) {
 		if !slices.Equal(calls, want) {
 			t.Errorf("it asked\n%s\nwant\n%s", strings.Join(calls, "\n"), strings.Join(want, "\n"))
 		}
-		const unit = `# Written by Crewlet's script as this server joined: https://docs.crewlet.com/guides/adding-a-server
+		const unit = `# Written by Crewlet's script as this server joined: https://docs.crewlet.com/engine/latest/guides/adding-a-server/
 [Unit]
 Description=Crewlet
 StartLimitIntervalSec=0
@@ -353,7 +362,8 @@ func sameLines(got, want string) bool {
 // AS ROOT NOTHING OF CREWLET'S RUNS AS ROOT. A user is made for it, everything in the directory is done as that user, and root does no more than tell
 // systemd: what belongs to that user is an agent's to change, and root would run it.
 //
-// Mutations, each red: get a program as root; join as root; run the unit without a user; make the user again each time.
+// Mutations, each red: get a program as root; join as root; run the unit without a user; make the user again each time; leave the programs with
+// the data; leave them without their label.
 func TestAsRootCrewletGetsAUserOfItsOwn(t *testing.T) {
 	t.Parallel()
 	each(t, func(t *testing.T, s *newServer) {
@@ -368,6 +378,8 @@ func TestAsRootCrewletGetsAUserOfItsOwn(t *testing.T) {
 		if want := []string{
 			"useradd --comment Crewlet --home-dir /var/lib/crewlet --no-create-home --user-group --shell /bin/sh crewlet",
 			"install -d -o crewlet -g crewlet -m 750 /var/lib/crewlet",
+			"install -d -o crewlet -g crewlet -m 755 /opt/crewlet /opt/crewlet/bin",
+			"restorecon /opt/crewlet /opt/crewlet/bin",
 			"getent passwd crewlet",
 			"systemctl daemon-reload",
 			"systemctl enable --quiet crewlet.service",
@@ -380,9 +392,15 @@ func TestAsRootCrewletGetsAUserOfItsOwn(t *testing.T) {
 		}
 		unit := s.unit(t, "etc/systemd/system/crewlet.service")
 		for _, line := range []string{"User=crewlet", "WantedBy=multi-user.target", "After=network-online.target",
-			`ExecStart="/var/lib/crewlet/bin/crewlet" run "/var/lib/crewlet/crewlet.yaml"`, `Environment="PATH=/var/lib/crewlet/.local/bin:$PATH"`} {
+			`ExecStart="/opt/crewlet/bin/crewlet" run "/var/lib/crewlet/crewlet.yaml"`, `Environment="PATH=/var/lib/crewlet/.local/bin:$PATH"`} {
 			if !strings.Contains(unit, "\n"+line+"\n") {
 				t.Errorf("the unit is without %s:\n%s", line, unit)
+			}
+		}
+
+		for _, name := range []string{"crewlet", "notehelper-linux-amd64"} {
+			if _, err := os.Stat(filepath.Join(s.bin(), name)); err != nil {
+				t.Errorf("the program %s isn't where systemd may start it: %v", name, err)
 			}
 		}
 
@@ -422,10 +440,10 @@ func TestTheLineRunAgainDoesWhatIsLeft(t *testing.T) {
 		}
 		s.gets(t, "the helper of the next release")
 		said, calls, well = s.runs(t, code)
-		if got := did(calls); !well || !slices.Equal(got, []string{"curl " + s.dir()[len(s.root):] + "/bin/notehelper-linux-amd64.new", "systemctl restart"}) {
+		if got := did(calls); !well || !slices.Equal(got, []string{"curl " + s.bin()[len(s.root):] + "/notehelper-linux-amd64.new", "systemctl restart"}) {
 			t.Errorf("of a new release it did %q, want it to get what changed, and start over\n%s", got, said)
 		}
-		if got, err := os.ReadFile(filepath.Join(s.dir(), "bin/notehelper-linux-amd64")); err != nil || string(got) != "the helper of the next release" {
+		if got, err := os.ReadFile(filepath.Join(s.bin(), "notehelper-linux-amd64")); err != nil || string(got) != "the helper of the next release" {
 			t.Errorf("the helper holds %q (%v), want that of the next release", got, err)
 		}
 	})
@@ -511,7 +529,7 @@ func TestOnlyWhatTheCompanyRunsIsRun(t *testing.T) {
 			if well || !strings.Contains(said, "isn't what the company's server runs") {
 				t.Errorf("it ended well: %t, and said\n%s", well, said)
 			}
-			if _, err := os.Stat(filepath.Join(s.dir(), "bin/crewlet")); !os.IsNotExist(err) {
+			if _, err := os.Stat(filepath.Join(s.bin(), "crewlet")); !os.IsNotExist(err) {
 				t.Errorf("the program is in its place (%v), after\n%s", err, strings.Join(calls, "\n"))
 			}
 		})

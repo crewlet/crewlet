@@ -2,8 +2,8 @@
 # Makes this machine a server of a company's: installs Crewlet as that company's own server gave it, asks to join with the code that the
 # dashboard showed, and has systemd run it. What it writes is one directory, ~/crewlet, and one unit of systemd's.
 #
-# As root, for a cloud provider's start-up script, the directory is /var/lib/crewlet and everything in it is the user crewlet's, who runs
-# Crewlet: nothing of Crewlet's ever runs as root. Run again, it goes on where it was.
+# As root, for a cloud provider's start-up script, that is /var/lib/crewlet, with the programs in /opt/crewlet, and all of it is the user
+# crewlet's, who runs Crewlet: nothing of Crewlet's ever runs as root. Run again, it goes on where it was.
 set -eu
 
 #: what the server that gave it fills in
@@ -31,16 +31,16 @@ around() {
 # program gets the program $1, whose sum is $2. Another release of the company's servers has no such one, so it is asked for again: the next
 # may reach a server that has it.
 program() {
-	if [ "$(sum "$dir/bin/$1")" = "$2" ]; then return; fi
+	if [ "$(sum "$bin/$1")" = "$2" ]; then return; fi
 	tries=1
-	until mine curl -fsS --compressed -o "$dir/bin/$1.new" "$address/fleet/join/${code%%-*}/programs/$2"; do
+	until mine curl -fsS --compressed -o "$bin/$1.new" "$address/fleet/join/${code%%-*}/programs/$2"; do
 		if [ "$tries" -ge 10 ]; then die "$address didn't give this machine the program $1. Get another line under Settings › Nodes, and run that."; fi
 		tries=$((tries + 1))
 		sleep 3
 	done
-	if [ "$(sum "$dir/bin/$1.new")" != "$2" ]; then die "What came for the program $1 isn't what the company's server runs, so something between this machine and $address changes it."; fi
-	mine chmod 755 "$dir/bin/$1.new"
-	mine mv -f "$dir/bin/$1.new" "$dir/bin/$1"
+	if [ "$(sum "$bin/$1.new")" != "$2" ]; then die "What came for the program $1 isn't what the company's server runs, so something between this machine and $address changes it."; fi
+	mine chmod 755 "$bin/$1.new"
+	mine mv -f "$bin/$1.new" "$bin/$1"
 	changed=yes
 }
 
@@ -58,7 +58,7 @@ $1
 [Service]
 $2
 $(around)
-ExecStart=$(command_word "$dir/bin/crewlet") run $(command_word "$dir/crewlet.yaml")
+ExecStart=$(command_word "$bin/crewlet") run $(command_word "$dir/crewlet.yaml")
 Restart=on-failure
 RestartSec=5
 KillMode=mixed
@@ -71,7 +71,7 @@ UNIT
 }
 
 # ours is the first line of a unit that this wrote.
-ours="# Written by Crewlet's script as this server joined: https://docs.crewlet.com/guides/adding-a-server"
+ours="# Written by Crewlet's script as this server joined: https://docs.crewlet.com/engine/latest/guides/adding-a-server/"
 
 main() {
 	code=${1-}
@@ -90,17 +90,20 @@ main() {
 	done
 
 	if [ "$(id -u)" -eq 0 ]; then
-		dir=/var/lib/crewlet
+		# APART FROM THE DATA, since SELinux lets systemd start no program that lies under /var, and one under /opt once it has its label.
+		dir=/var/lib/crewlet bin=/opt/crewlet/bin
 		if ! id crewlet >/dev/null 2>&1; then
 			useradd --comment Crewlet --home-dir "$dir" --no-create-home --user-group --shell /bin/sh crewlet
 		fi
 		install -d -o crewlet -g crewlet -m 750 "$dir"
+		install -d -o crewlet -g crewlet -m 755 "${bin%/*}" "$bin"
+		if command -v restorecon >/dev/null; then restorecon "${bin%/*}" "$bin"; fi
 		home=$(getent passwd crewlet | cut -d : -f 6)
 		mine() { runuser -u crewlet -- env HOME="$home" "$@"; }
 		ctl() { systemctl "$@"; }
 		at=/etc/systemd/system/crewlet.service log="journalctl -u crewlet"
 	else
-		home=$HOME dir=$HOME/crewlet
+		home=$HOME dir=$HOME/crewlet bin=$HOME/crewlet/bin
 		mkdir -p "$dir"
 		mine() { "$@"; }
 		ctl() { systemctl --user "$@"; }
@@ -116,17 +119,17 @@ main() {
 	fi
 
 	changed=no
-	mine mkdir -p "$dir/bin"
+	mine mkdir -p "$bin"
 	while read -r name is; do
 		program "$name" "$is" </dev/null
 	done <<PROGRAMS
 $programs
 PROGRAMS
 	if [ ! -e "$dir/crewlet.yaml" ]; then
-		mine "$dir/bin/crewlet" join "$address" "$code" -dir "$dir" -installed
+		mine "$bin/crewlet" join "$address" "$code" -dir "$dir" -installed
 	fi
 
-	start="$dir/bin/crewlet run $dir/crewlet.yaml"
+	start="$bin/crewlet run $dir/crewlet.yaml"
 	if [ ! -d /run/systemd/system ]; then die "Nothing here starts a program with the machine, since it runs without systemd. Start Crewlet with: $start"; fi
 	stays=yes
 	if [ "$(id -u)" -eq 0 ]; then

@@ -558,9 +558,14 @@ func (j *NodeJoins) signedWith(ask NodeJoinAsk) (nodejoin.Code, bool) {
 }
 
 // asks keeps the machine that said so as the one that the code is for from now on. What its settings are to be written for is judged now,
-// by writing them: a person would let in a machine that can't be given any.
+// by writing them, and its memory by what a node with them keeps: a person would let in a machine that can't be given any, or can't run
+// with them.
 func (j *NodeJoins) asks(ctx context.Context, is coord.NodeJoin, said nodejoin.Ask, from string) (coord.NodeJoin, error) {
-	if _, err := settingsFor("server", j.e.boot, said.Wants); err != nil {
+	settings, err := settingsFor("server", j.e.boot, said.Wants)
+	if err == nil {
+		err = j.e.holdsCompany(settings, said.Machine)
+	}
+	if err != nil {
 		return is, err
 	}
 	clock := j.e.FleetTime().Pinned()

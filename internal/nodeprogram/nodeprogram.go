@@ -76,7 +76,7 @@ func Open(self string, beside ...string) (_ *Programs, err error) {
 		if i == 0 {
 			name = installed
 		}
-		if err := p.add(name, path); err != nil {
+		if err = p.add(name, path); err != nil {
 			return nil, fmt.Errorf("nodeprogram: %w", err)
 		}
 	}

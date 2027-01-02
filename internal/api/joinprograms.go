@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/paced"
 	"github.com/crewlet/crewlet/internal/api/pagepolicy"
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/nodejoin"
 	"github.com/crewlet/crewlet/internal/nodeprogram"
 )
@@ -76,7 +77,7 @@ func (a *App) serveJoinProgram(w http.ResponseWriter, r *http.Request, sending j
 	id, sum := r.PathValue("id"), r.PathValue("sum")
 	program, size, err := a.nodeJoins.Program(r.Context(), id, sum)
 	if err != nil {
-		log.DebugContext(r.Context(), "api_node_join_no_program", "from", auth.ClientOf(r), "error", err)
+		log.DebugContext(r.Context(), "api_node_join_no_program", logging.Remote(auth.ClientOf(r)), "error", err)
 		refuseJoinProgram(w, err)
 		return
 	}
@@ -90,10 +91,10 @@ func (a *App) serveJoinProgram(w http.ResponseWriter, r *http.Request, sending j
 		w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 	}
 	if err := send(w, program, time.Now); err != nil {
-		log.InfoContext(r.Context(), "api_node_join_program_unsent", "join", id, "sum", sum, "from", auth.ClientOf(r), "error", err)
+		log.InfoContext(r.Context(), "api_node_join_program_unsent", "join", id, "sum", sum, logging.Remote(auth.ClientOf(r)), "error", err)
 		return
 	}
-	log.InfoContext(r.Context(), "api_node_join_program_given", "join", id, "sum", sum, "from", auth.ClientOf(r))
+	log.InfoContext(r.Context(), "api_node_join_program_given", "join", id, "sum", sum, logging.Remote(auth.ClientOf(r)))
 }
 
 func refuseJoinProgram(w http.ResponseWriter, err error) {
