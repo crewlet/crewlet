@@ -5985,5 +5985,6 @@ Structure shows the draft as an Org chart and a Table, both reading one module (
     for any trace; and the BUNDLE, where `TestTheDashboardRendersNoPrice` scans
     every module the engine serves, lazy chunks included, and admits exactly
     the sheet model's currency format and the signs it strips from typed
-    input, and `Money`'s formatter and its ISO 4217 table, each written as the
-    whole construct, because the built bundle is what a browser runs.
+    input, `Money`'s formatter and its ISO 4217 table, each written as the
+    whole construct, and the hash in a built file's name, which may spell a
+    currency's code, because the built bundle is what a browser runs.
