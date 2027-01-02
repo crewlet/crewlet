@@ -138,7 +138,7 @@ type fewer struct {
 // can tell shows too, behind another entry of the log, or behind the same one dropsWithin later. IT MAY HAVE SHRUNK, by one letter for
 // each entry between the two at most: what is lost here is read and dropped at the others. It is kept from look to look, since few can
 // tell while mail comes, until the log ends in another term or the copy is seen to hold as many as the other did. THAT DOESN'T
-// PROVE IT WHOLE, since letters read long ago may stand in for lost ones. But those only get fewer, so where one asking showed a loss
+// PROVE IT WHOLE, since letters that the others don't hold may stand in for lost ones. But those only get fewer, so where one asking showed a loss
 // they hide it later only once it has shrunk to as many, and then none shows it until they are fewer than that, and two do after that.
 // MORE THAN THE OTHER DID END NOTHING: then there are such letters, and they say nothing of the lost one.
 func (r *record) loses(of versus, by span, now time.Time) {

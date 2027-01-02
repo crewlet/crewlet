@@ -246,7 +246,7 @@ func (q asking) fills(id string, copies map[string]streamCopy) {
 //
 // A MAILBOX'S BY ITS LOG, since one member drops a letter a moment before the other. Where other had applied all that was in before
 // (least and most), every write and every drop in it was made there too, but for what each drops for its age, and other may hold what came
-// since and no more, but for letters read long ago, just after a crash.
+// since and no more, but for letters that no other copy holds, just after a crash.
 // WHAT ELSE A LOOK SEES DECIDES NOTHING: letters dropped in between hide a lack as large, so a closer look follows ([record.wonders]).
 func (v verdict) asAsked(mine, before, other streamCopy) verdict {
 	if v.missing == 0 {

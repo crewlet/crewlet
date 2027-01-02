@@ -835,7 +835,7 @@ func TestAStreamOfOneCopyGetsNoSet(t *testing.T) {
 }
 
 // A SET GOES ONCE ITS MAILBOX KEEPS ONE COPY ALONE, after a start of its member too: that copy has no other to meet, and nobody would
-// ever drop what the set still holds of letters read long ago. One that is alone for now keeps it.
+// ever drop what the set holds beyond that copy. One that is alone for now keeps it.
 //
 // Mutations: have the only copy meet the others as well; or take one of a group for it, whose others are refilled or not named now.
 func TestAMailboxLeftWithOneCopyDropsItsSet(t *testing.T) {

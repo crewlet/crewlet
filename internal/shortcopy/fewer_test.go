@@ -221,11 +221,11 @@ func TestACopyCalledShortIsWholeAgainWhileMailComes(t *testing.T) {
 	}
 }
 
-// NO COUNT PROVES A COPY WHOLE THAT DIDN'T MEET ANOTHER. A member that crashed may still hold letters read long ago, and as many as it lacks
-// and the others dropped meanwhile. Then it holds what the other one had and all that was written since, twice here, half a minute apart.
+// NO COUNT PROVES A COPY WHOLE THAT DIDN'T MEET ANOTHER. A member that crashed may hold letters that the others don't, as many as it lacks.
+// Then it holds what the other one had and all that was written since, twice here, half a minute apart.
 //
 // Mutation: call it whole by the log again.
-func TestLettersReadLongAgoDoNotMakeACopyWhole(t *testing.T) {
+func TestLettersTheOthersDoNotHoldDoNotMakeACopyWhole(t *testing.T) {
 	t.Parallel()
 	r, c, began := recordOf("a"), pair{"S", idOf("c")}, time.Now()
 	r.runs[c.member] = run{crashed: true, began: began}
@@ -234,7 +234,7 @@ func TestLettersReadLongAgoDoNotMakeACopyWhole(t *testing.T) {
 			c.last, c.place, c.least, c.most = last, place{1, entry}, entry, entry
 		})
 	}
-	// c lacks three, and holds thirty that were read. Between the two counts 28 came and 27 were read, and then 24 and 21.
+	// c lacks three, and holds thirty that a doesn't. Between the two counts 28 came and 27 were read, and then 24 and 21.
 	for _, is := range []struct {
 		after        time.Duration
 		mine, theirs streamCopy
