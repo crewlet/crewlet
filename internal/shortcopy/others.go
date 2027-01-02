@@ -343,6 +343,7 @@ func (r *record) comingIn(c comparison, lacks []pair, own map[string]streamCopy,
 // ([record.inDoubt]), and one here that finds it short for as long as it takes holds this member for the moment.
 func (r *record) lookAtOthers(c *comparison, own map[string]streamCopy, asked, now time.Time) {
 	c.unsure, c.still, c.lacking = nil, nil, nil
+	r.stopWaits(now)
 	for stream, mine := range own {
 		r.comes(stream, mine) // One may have come since the last look.
 		if mine.writes == writingStopped {

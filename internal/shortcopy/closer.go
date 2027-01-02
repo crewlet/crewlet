@@ -34,6 +34,12 @@ const (
 	// nearFor is for how long what one such look found waits for the next to say so too: one that can't tell may come between.
 	nearFor = 3 * lookEvery
 
+	// asksWithin is how soon a stop that waits asks again at the latest, and hurriesFor for how long looks don't rest for it. IT ASKS EVERY
+	// THREE TO SEVEN SECONDS (internal/engine), and an answer takes four at most: that leaves room for a try that fails. Where one asking in
+	// thirty can tell, as at sixty letters a second, two meetings take a minute or two without the rests, so ten are enough by far.
+	asksWithin = 30 * time.Second
+	hurriesFor = 10 * time.Minute
+
 	// dropsWithin is how far apart two askings behind one entry of the log have to show a loss for it to be one ([record.loses]), since a
 	// member may be at the next drop meanwhile. Half a look, so that one is enough where no mail comes, and more than the longest synced
 	// write seen on a machine with thirty times as much to do as it has cores, 3.4 s.
@@ -46,6 +52,8 @@ type closeLook struct {
 	began, latest time.Time
 	asked, level  int
 	short, more   int
+	// early is whether it began while the next one was to rest still, because a stop waits for it ([record.hurries]).
+	early bool
 }
 
 // alike is whether enough of the askings that could tell showed nothing missing.
@@ -218,7 +226,7 @@ func (r *record) looksCloser(of versus, v verdict, now time.Time) (all verdict, 
 		if r.rests(of, now) {
 			return verdict{}, l, false
 		}
-		l = closeLook{began: now}
+		l = closeLook{began: now, early: now.Before(r.rest[of])}
 	}
 	l.latest = now
 	l.asked++
@@ -236,12 +244,17 @@ func (r *record) looksCloser(of versus, v verdict, now time.Time) (all verdict, 
 	case v.missing > 0:
 		l.short++
 	}
-	r.loses(of, v.by, now)
+	if !l.early {
+		r.loses(of, v.by, now)
+	}
 	if now.Sub(l.began) < closeFor {
 		r.closer[of] = l
 		return verdict{}, l, false
 	}
 	delete(r.closer, of)
+	if l.early {
+		return verdict{compared: true, open: true}, l, true
+	}
 	r.rest[of] = now.Add(r.restsFor(of, now))
 	if was := r.fewer[of]; was.again && !was.last.Before(l.began) {
 		return verdict{compared: true, missing: was.least, settles: true}, l, true
@@ -286,8 +299,26 @@ func (r *record) restsFor(of versus, now time.Time) time.Duration {
 	return lookEvery
 }
 
-// rests is whether the next look at that copy is still to wait.
-func (r *record) rests(of versus, now time.Time) bool { return now.Before(r.rest[of]) }
+// rests is whether the next look at that copy is still to wait: for its rest, or WHILE A STOP WAITS only until the two can prove it.
+func (r *record) rests(of versus, now time.Time) bool {
+	return now.Before(r.rest[of]) && (!r.hurries(now) || now.Sub(r.proofs[of.pair][of.against].last) < staysFor)
+}
+
+// hurries is whether this member's stop waits for what looks at the copies find, so that none rests. SUCH A LOOK ONLY PROVES A COPY WHOLE:
+// what is short is found by those that come anyway. Six times as many looks would call six times as many whole copies short by mistake,
+// while mail is heavy, and what is found falsely holds the stop up that the looks are for. NOT
+// FOR LONGER THAN [hurriesFor], for the stop may wait for something else, for days.
+func (r *record) hurries(now time.Time) bool {
+	return now.Sub(r.stops.last) < asksWithin && now.Sub(r.stops.since) < hurriesFor
+}
+
+// stopWaits notes that somebody asks now whether this member may stop ([Watch.OthersLack]).
+func (r *record) stopWaits(now time.Time) {
+	if now.Sub(r.stops.last) >= asksWithin {
+		r.stops.since = now
+	}
+	r.stops.last = now
+}
 
 // looking is whether such a look goes on at now.
 func (r *record) looking(now time.Time) bool {

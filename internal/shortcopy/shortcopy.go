@@ -878,8 +878,10 @@ type record struct {
 	untold map[versus]time.Time
 	// closer is the looks at a mailbox's copy that aren't over ([record.looksCloser]), rest until when the
 	// next one waits, and closerAsked what was asked for them and isn't answered yet.
-	closer      map[versus]closeLook
-	rest        map[versus]time.Time
+	closer map[versus]closeLook
+	rest   map[versus]time.Time
+	// stops is since when somebody has asked whether this member may stop, and when last ([record.hurries]).
+	stops       spell
 	closerAsked map[peerID]question
 	// closerNumbered is how many such there were, which numbers them, and giving the streams of which one found this member's own copy
 	// short, with who holds more, and yields the leads that go for it ([Watch.givesFound]).
