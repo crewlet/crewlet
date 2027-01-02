@@ -1014,8 +1014,8 @@ type Result struct {
 
 	// ModelAnswered says the run's stream shows its model's own words or a tool
 	// call, its harness's own tools' included: the one sign that it answered where
-	// the run was killed before its harness stated its tokens, as eight of the
-	// eleven do only at their end (unstarted.go). Never the harness's words for a
+	// the run was killed before its harness stated its tokens, as most
+	// do only at their end (unstarted.go). Never the harness's words for a
 	// request that was refused.
 	ModelAnswered bool
 
