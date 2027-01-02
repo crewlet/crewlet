@@ -13,7 +13,6 @@ import (
 	"unicode"
 
 	"github.com/crewlet/crewlet/internal/module"
-	"github.com/crewlet/crewlet/internal/module/pack"
 )
 
 // Unsigned reads a list that [Build] made where no key is, for [Seal] to sign. Whoever
@@ -25,9 +24,6 @@ import (
 // The list is dated now: an engine takes no list older than the one it holds, so one dated
 // next year would be the last it takes.
 func Unsigned(file []byte, folder fs.FS, now time.Time) (*Index, error) {
-	if len(file) > pack.MaxArchive {
-		return nil, tooLong(len(file))
-	}
 	var written Index
 	decoder := json.NewDecoder(bytes.NewReader(file))
 	decoder.DisallowUnknownFields()
