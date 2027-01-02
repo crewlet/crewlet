@@ -24,7 +24,8 @@ func (f oldFill) with(e *officeTag) oldFill {
 		f.allowed = cmp.Or(e.attr("fillok"), f.allowed)
 	case "v:shape", "v:shapetype", "v:rect", "v:roundrect", "v:oval", "v:background":
 		f.on, f.color = cmp.Or(e.attr("filled"), f.on), cmp.Or(e.attr("fillcolor"), f.color)
-		if f.form = cmp.Or(e.attr("spt"), f.form); e.attr("path") != "" && e.attr("spt") == "" {
+		number, _ := e.said("o:", "spt")
+		if f.form = cmp.Or(number, f.form); e.attr("path") != "" && number == "" {
 			f.form = "0"
 		}
 	default: // a line has nothing to fill, and a group shows none (Microsoft's notes on section 19.1.2.7)

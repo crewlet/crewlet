@@ -209,6 +209,9 @@ func worstFiles(t testing.TB, length int) map[string]func() []byte {
 		"old drawings of a letter": func() []byte {
 			return word("<w:p><w:r><w:pict>"+many(100_000, `<v:shapetype id="#" path="m"/><v:rect type="#" fillcolor="red [9]"/>`)+"</w:pict></w:r></w:p>", "")
 		},
+		"links of one long namespace": func() []byte {
+			return word(`<w:p xmlns:x="`+strings.Repeat("aB", 400_000)+`">`+strings.Repeat(`<w:hyperlink x:id="a"/>`, 500_000)+"</w:p>", "")
+		},
 		"tables in tables of a letter": func() []byte {
 			return word(strings.Repeat(strings.Repeat("<w:tbl><w:tr><w:tc>", 80)+run+strings.Repeat("</w:tc></w:tr></w:tbl>", 80), 1_000), "")
 		},

@@ -13,6 +13,20 @@ func (x *officeXML) space(name string) (prefix string, known bool) {
 	return prefix, known
 }
 
+// prefixOf is the usual prefix of an attribute's namespace: nothing where it has none, and one that no name here
+// has where that is read nowhere. It is asked for with each element, so none is looked at that is longer than any known one.
+func prefixOf(space string) string {
+	if space == "" {
+		return ""
+	}
+	if len(space) < 99 {
+		if prefix := officeSpaces()[space]; prefix != "" {
+			return prefix
+		}
+	}
+	return "?"
+}
+
 var officeSpaces = sync.OnceValue(func() map[string]string {
 	spaces := map[string]string{}
 	add := func(folder, names string) {
@@ -31,16 +45,18 @@ var officeSpaces = sync.OnceValue(func() map[string]string {
 	return spaces
 })
 
-// officePrefixes are the usual prefixes of the namespaces that have elements of one name with
-// others, or with each other.
+// officePrefixes are the usual prefixes of the namespaces that have elements or attributes of one
+// name with others, or with each other.
 var officePrefixes = map[string]string{
 	"wordprocessingml/2006/main": "w:", "wordprocessingml/main": "w:",
 	"spreadsheetml/2006/main": "s:", "spreadsheetml/main": "s:",
 	"drawingml/2006/main": "a:", "drawingml/main": "a:",
 	"officeDocument/2006/math": "m:", "officeDocument/math": "m:",
+	"officeDocument/2006/relationships": "r:", "officeDocument/relationships": "r:",
 	"markup-compatibility/2006": "mc:",
 	"2010/wordml":               "w14:",
 	"vml":                       "v:",
+	"office:office":             "o:",
 }
 
 // officeStandard are the namespaces of ECMA-376, parts 1 and 3, and officeOwn those that

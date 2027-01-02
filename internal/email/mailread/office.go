@@ -423,6 +423,7 @@ func (x *officeXML) next() xml.Token {
 // officeTag is the start of an element, by its name behind the usual prefix of its namespace.
 type officeTag struct {
 	name  string
+	space string // the prefix of its attributes: that of the element in the text of Word, and none everywhere else
 	attrs []xml.Attr
 }
 
@@ -437,7 +438,11 @@ func (x *officeXML) each(do func(e *officeTag)) {
 			return
 		case xml.StartElement:
 			prefix, known := x.space(t.Name.Space)
-			switch e := (&officeTag{prefix + t.Name.Local, t.Attr}); {
+			e := &officeTag{name: prefix + t.Name.Local, attrs: t.Attr}
+			if prefix == "w:" || prefix == "w14:" {
+				e.space = prefix
+			}
+			switch {
 			case !known && x.strange != nil:
 				x.strange()
 			case !known:
@@ -501,18 +506,26 @@ func (x *officeXML) text() string {
 
 // attr is what an attribute says, or nothing.
 func (e *officeTag) attr(name string) string {
-	for _, a := range e.attrs {
-		if a.Name.Local == name && !strings.HasSuffix(a.Name.Space, "/relationships") {
-			return a.Value
-		}
-	}
-	return ""
+	value, _ := e.said(e.space, name)
+	return value
 }
 
-// used is the name that the element has for something its part uses, or nothing.
+// said is what the attribute says that has a name behind the prefix of its namespace, and whether it is there. One
+// of another namespace is another attribute, which programs pass over, whatever its name is.
+func (e *officeTag) said(prefix, name string) (value string, isThere bool) {
+	for _, a := range e.attrs {
+		if a.Name.Local == name && prefixOf(a.Name.Space) == prefix {
+			return a.Value, true
+		}
+	}
+	return "", false
+}
+
+// used is the name that the element has for a part or an address that its part uses, or nothing. A picture
+// has embed for that, and all others id.
 func (e *officeTag) used() string {
 	for _, a := range e.attrs {
-		if strings.HasSuffix(a.Name.Space, "/relationships") {
+		if (a.Name.Local == "id" || a.Name.Local == "embed") && prefixOf(a.Name.Space) == "r:" {
 			return a.Value
 		}
 	}
