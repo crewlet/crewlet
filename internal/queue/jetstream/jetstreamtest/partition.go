@@ -3,6 +3,7 @@ package jetstreamtest
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"fmt"
 	"io"
 	"net"
@@ -10,6 +11,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/nodetls"
+	"github.com/crewlet/crewlet/internal/runtoken"
 )
 
 // forwarder is one member's view of one peer: a listener this member dials,
@@ -52,6 +56,10 @@ type forwarder struct {
 	// sending and receiving are the two ways through this forwarder: what from
 	// writes to to, and what it reads back.
 	sending, receiving way
+
+	// keys open the encryption of what it carries ([opened]), nil for one that
+	// passes on what it can't read.
+	keys *nodetls.Identity
 }
 
 // way is one direction of a forwarder's connections, which may lose what it
@@ -163,6 +171,7 @@ func (c *Cluster) Lose(t *testing.T, from, to int) (lost func(what string) bool)
 // arrive has been answered before mark is sent.
 func (c *Cluster) LoseFrom(t *testing.T, from, to int, mark string, nth int) (lost func(what string) bool) {
 	t.Helper()
+	c.requireRead(t)
 	t.Logf("losing what member %d sends member %d from %q, time %d, on", from, to, mark, nth)
 	return c.lose(t, from, to, func(w *way) { w.mark, w.until = []byte(mark), nth })
 }
@@ -176,6 +185,8 @@ func (c *Cluster) lose(t *testing.T, from, to int, set func(*way)) (lost func(wh
 		w.mu.Unlock()
 	}
 	return func(what string) bool {
+		t.Helper()
+		c.requireRead(t)
 		return slices.ContainsFunc(ways, func(w *way) bool {
 			w.mu.Lock()
 			defer w.mu.Unlock()
@@ -190,6 +201,7 @@ func (c *Cluster) lose(t *testing.T, from, to int, set func(*way)) (lost func(wh
 // among it. strayed is how many went astray.
 func (c *Cluster) Misdirect(t *testing.T, from, to int, text string) (strayed func() int) {
 	t.Helper()
+	c.requireRead(t)
 	t.Logf("leading %q of member %d to member %d astray", text, from, to)
 	ways := []*way{&c.forwarderOf(t, from, to).sending, &c.forwarderOf(t, to, from).receiving}
 	for _, w := range ways {
@@ -261,6 +273,7 @@ func (c *Cluster) Hold(t *testing.T, from, to int) (release func()) {
 // closed once text has come.
 func (c *Cluster) HoldFrom(t *testing.T, from, to int, text string) (held <-chan struct{}, release func()) {
 	t.Helper()
+	c.requireRead(t)
 	came := make(chan struct{})
 	m := &mark{text: []byte(text), met: sync.OnceFunc(func() { close(came) }), held: make(chan struct{})}
 	for _, f := range []*forwarder{c.forwarderOf(t, from, to), c.forwarderOf(t, to, from)} {
@@ -412,6 +425,52 @@ func (c *Cluster) requireForwarders(t *testing.T) {
 	}
 }
 
+// requireRead fails a test that goes by what crosses a route of a cluster whose relays can't read it: it would
+// wait for a text that never shows, and say that the members never sent it.
+func (c *Cluster) requireRead(t *testing.T) {
+	t.Helper()
+	c.requireForwarders(t)
+	if c.forwarders[0].keys == nil {
+		t.Fatal("the routes of this cluster are encrypted, and its relays don't hold the members' key: " +
+			"start it with StartReadCluster, or have its Relays read it with ReadWith")
+	}
+}
+
+// keysOf is what a relay opens the routes with between members that hold ring.
+func keysOf(t *testing.T, ring runtoken.Material) *nodetls.Identity {
+	t.Helper()
+	keys, err := nodetls.New(ring, "the relay")
+	if err != nil {
+		t.Fatalf("what a relay opens the members' routes with: %v", err)
+	}
+	return keys
+}
+
+// opened are in, from the member that dials, and out, to its peer, with the encryption off: a relay between the two
+// that holds their key proves itself to each as the other one would, and asks for what it was asked for. WHAT CROSSES
+// IS ENCRYPTED ON BOTH SIDES OF IT ALL THE SAME, so the brokers are the ones that a fleet runs.
+func opened(ctx context.Context, keys *nodetls.Identity, in, out net.Conn) (from, to net.Conn, err error) {
+	ctx, cancel := context.WithTimeout(ctx, forwarderDialTimeout)
+	defer cancel()
+	var protocol string
+	dialled := tls.Server(in, &tls.Config{MinVersion: tls.VersionTLS13,
+		GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+			if len(hello.SupportedProtos) != 1 {
+				return nil, fmt.Errorf("a member names one protocol, and this hello %q", hello.SupportedProtos)
+			}
+			protocol = hello.SupportedProtos[0]
+			return keys.Link(protocol, nil), nil
+		}})
+	if err = dialled.HandshakeContext(ctx); err != nil {
+		return nil, nil, err
+	}
+	dials := tls.Client(out, keys.Link(protocol, nil))
+	if err = dials.HandshakeContext(ctx); err != nil {
+		return nil, nil, err
+	}
+	return dialled, dials, nil
+}
+
 // forwarderDialTimeout bounds the relay's own dial to the peer's real route
 // port.
 //
@@ -523,7 +582,7 @@ func (f *forwarder) serve(ctx context.Context, ln net.Listener, served chan<- st
 			continue
 		}
 		f.track(in, out)
-		go f.proxy(in, out)
+		go f.proxy(ctx, in, out)
 	}
 }
 
@@ -545,7 +604,21 @@ func (f *forwarder) track(in, out net.Conn) {
 
 // proxy copies a carried connection both ways until either side ends, which
 // closes both, and then counts it ended.
-func (f *forwarder) proxy(in, out net.Conn) {
+func (f *forwarder) proxy(ctx context.Context, rawIn, rawOut net.Conn) {
+	defer f.ended()
+	defer f.forget(rawIn, rawOut)
+	in, out := rawIn, rawOut
+	f.mu.Lock()
+	keys := f.keys
+	f.mu.Unlock()
+	if keys != nil {
+		var err error
+		if in, out, err = opened(ctx, keys, rawIn, rawOut); err != nil {
+			_ = rawIn.Close()
+			_ = rawOut.Close()
+			return
+		}
+	}
 	there := &pipe{from: f.from, way: &f.sending, ended: make(chan struct{})}
 	back := &pipe{from: f.to, way: &f.receiving, ended: make(chan struct{})}
 	there.other, back.other = back, there
@@ -565,10 +638,15 @@ func (f *forwarder) proxy(in, out net.Conn) {
 	f.mu.Lock()
 	delete(f.pipes, there)
 	delete(f.pipes, back)
+	f.mu.Unlock()
+}
+
+// forget has a partition close neither end of a connection that is over.
+func (f *forwarder) forget(in, out net.Conn) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	delete(f.live, in)
 	delete(f.live, out)
-	f.mu.Unlock()
-	f.ended()
 }
 
 // ended counts one accepted connection ended, and wakes a drain waiting for

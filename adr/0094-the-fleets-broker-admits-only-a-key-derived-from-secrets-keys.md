@@ -7,6 +7,8 @@
   - `internal/queue/jetstream.TestAMembersClientListenerAdmitsOnlyTheOperatorKey`
   - `internal/queue/jetstream.TestALeafLinksOnlyWithAKeyItsMemberHolds`
   - `internal/queue/jetstream.TestAFleetListenerWithNoKeysIsRefused`
+  - `internal/queue/jetstream.TestNobodyOnTheWayReadsOrAnswersALink`
+  - `internal/nodetls.TestAMemberProvesItselfByTheKeyItsCallerNames`
   - `internal/queue/jetstream/jetstreamtest.TestARouteWithoutTheFleetsKeyIsRefused`
   - `internal/queue/jetstream/jetstreamtest.TestGossipedRoutesAuthenticate`
   - `internal/queue/jetstream/jetstreamtest.TestAFleetStaysWholeThroughAKeyRotation`
@@ -69,19 +71,6 @@ anybody's who reached a port.
 
 ## What this does not decide
 
-It does not encrypt. A route's password crosses the fleet network in clear once
-per connection — a NATS route carries a password or a certificate, never a
-signature — and every byte of the fleet's traffic crosses it in clear, as it
-always has. So the fleet network stays private, a coding box stays off a
-member's host network, and encrypting the links is a decision of its own,
-answered for now by the documentation.
-
-It does not authenticate the far side. A member dials its peers' route URLs and
-a leaf its members' leaf URLs, and neither checks what answers: a route's
-password goes to whatever holds a peer's address. What such an impostor could
-forge is bounded by the signing of ADR-0031, which stands unchanged beside
-this.
-
 It does not decide an external cluster's authorization. `stream.type: nats`
 dials a broker its own operator runs, with whatever credentials that operator
 issues; what the engine requires of such a broker is a decision of its own.
@@ -91,7 +80,35 @@ issues; what the engine requires of such a broker is a decision of its own.
 [ADR-0031](0031-every-state-log-record-is-signed.md): its premise — the broker
 has no authentication of its own — no longer holds for the embedded broker,
 and its decision stands unchanged. The broker's admission is per connection and
-only as private as the network a route's password crosses in clear, and an
-external cluster admits whom its operator chooses, so a record, an instruction
+says nothing of who wrote a message, and an external cluster admits whom its
+operator chooses, so a record, an instruction
 or a presence frame is still believed on its own signature or seal, never on
 the connection it arrived by.
+
+## Amendment: a route and a leaf link are encrypted, and the end that is dialled proves itself first
+
+Both run inside TLS from their first byte. The node that dials names its active
+key in the hello, by the key's tag. The one it dialled answers with a
+certificate that this key's authority signed (`internal/nodetls`), or has no
+such key, turns the caller away and counts it by what it named, as it counts a
+credential. Only then does the caller present its credential, as decided above.
+So a route's password goes to a member and never to whoever holds a member's
+address, and nobody on the way reads what follows it.
+
+**The active key's certificate for every caller** would part the fleet while
+its keys change: a node that hasn't got the new key yet presents the old one,
+which every member accepts, and would trust nothing it is shown.
+
+**A certificate from the caller too** proves no more than its credential does,
+since both come of the same keys, and costs the answer to who was turned away:
+nats-server refuses such a caller inside the handshake, and tells only its log.
+
+**nats-server's own TLS settings** take certificates from files, which somebody
+would have to make, hand out and renew on every node.
+
+**What it costs**, measured as ADR-4623 says: over the leaf port a GiB went to
+the member at 442 MiB/s and came from it at 455, against 642 and 670 in clear. A
+small request took no longer, and a server had its links as soon as before.
+
+The signing of ADR-0031 stands unchanged: a node that is let in can write what
+it likes.

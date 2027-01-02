@@ -132,7 +132,10 @@ func (l Listener) Valid() bool { return slices.Contains(listenerKinds, l) }
 type Presented string
 
 // What a refusal can say was presented: nothing, a credential no key of the
-// ring derives, and a known key with a proof its material does not produce.
+// ring derives, and a known key with a proof its material does not produce. A
+// node is told apart by the first two before it presents one, by the key it
+// names as it dials ([nodetls.Identity.Link]), and by the third as it turns
+// this member's own certificate away ([natsLogger.Errorf]).
 const (
 	PresentedNone    Presented = "none"
 	PresentedUnknown Presented = "unknown"
@@ -178,14 +181,9 @@ type verdict struct {
 // member's client listener is logged every time.
 func (a *brokerAuth) Check(c server.ClientAuthentication) bool {
 	v := a.judge(c)
-	// THE PEER'S HOST, as every line names a client (logging.Remote): its
-	// port is the connection's own and names nobody.
 	remote := ""
 	if addr := c.RemoteAddress(); addr != nil {
-		remote = addr.String()
-		if host, _, err := net.SplitHostPort(remote); err == nil {
-			remote = host
-		}
+		remote = hostOf(addr.String())
 	}
 	if v.refused != (PeerRefusal{}) {
 		a.refuse(v.refused, v.key, remote)
@@ -231,9 +229,8 @@ func (a *brokerAuth) judge(c server.ClientAuthentication) verdict {
 // judgeRoute admits a route presenting a route credential of this node's
 // ring: the username a key's tag, the password the one that key derives.
 //
-// A PASSWORD, because a NATS route's CONNECT carries no signature, so it
-// crosses the fleet network in clear once per connection (the package doc's
-// residual). Compared in constant time: a route port is reachable by whatever
+// A PASSWORD, because a NATS route's CONNECT carries no signature: it goes, inside
+// the route's TLS, to whoever proved to be a member. Compared in constant time: a route port is reachable by whatever
 // the network lets reach it.
 func (a *brokerAuth) judgeRoute(opts *server.ClientOpts) verdict {
 	refused := func(p Presented, key string) verdict {
@@ -388,6 +385,26 @@ func publicShaped(key string) string {
 	return ""
 }
 
+// strangers counts who comes to a listener and names no key of this node's ring.
+func (a *brokerAuth) strangers(l Listener) func(from net.Addr, tag string) {
+	return func(from net.Addr, tag string) {
+		p := PresentedUnknown
+		if tag == "" {
+			p = PresentedNone
+		}
+		a.refuse(PeerRefusal{l, p}, tag, hostOf(from.String()))
+	}
+}
+
+// hostOf is an address without its port, which is the connection's own and names nobody, as every line names a client
+// ([logging.Remote]).
+func hostOf(address string) string {
+	if host, _, err := net.SplitHostPort(address); err == nil {
+		return host
+	}
+	return address
+}
+
 // refuse counts one refusal and logs it when its class is due a line.
 func (a *brokerAuth) refuse(r PeerRefusal, key, remote string) {
 	logged, refused := a.tally.count(r)
@@ -403,8 +420,7 @@ func (a *brokerAuth) refuse(r PeerRefusal, key, remote string) {
 func refusalDetail(p Presented, key string) string {
 	switch p {
 	case PresentedNone:
-		return "a connection presented no fleet credential: a process outside the " +
-			"fleet, or a node not yet running this build"
+		return "a connection presented no fleet credential: a process outside the fleet"
 	case PresentedUnknown:
 		what := "a credential"
 		if key != "" {
@@ -414,9 +430,11 @@ func refusalDetail(p Presented, key string) string {
 			"derives: the two nodes' files have different keys — give both the same, or " +
 			"finish the change of the key (docs/concepts/secret-store.md#changing-the-key-in-the-file)"
 	default:
-		return "it presented key " + key + " with a credential this node's material " +
-			"for that id does not produce: the same key id carries different material " +
-			"on the two nodes"
+		what := "it turned away what this node proved itself with"
+		if key != "" {
+			what = "it presented key " + key + " with a credential this node's material for that id does not produce"
+		}
+		return what + ": the same key id carries different material on the two nodes"
 	}
 }
 

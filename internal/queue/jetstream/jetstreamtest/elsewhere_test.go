@@ -30,7 +30,7 @@ import (
 func TestAServerKeepsItsCopiesWhileAnotherFills(t *testing.T) {
 	const stream, records, read, servers = "CREWLET_PROBE", 40, 7, 3
 	const request = "RMSG $JSC.SYNC." // for a stream's messages, as a route carries it
-	c := StartPartitionableCluster(t, servers, js.Config{})
+	c := StartReadCluster(t, servers, js.Config{})
 	third := c.Client(t, 2).JetStream()
 	if _, err := third.CreateStream(t.Context(), natsjs.StreamConfig{Name: stream, Subjects: []string{stream}, Replicas: servers}); err != nil {
 		t.Fatal(err)

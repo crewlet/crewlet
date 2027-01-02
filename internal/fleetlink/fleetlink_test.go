@@ -32,9 +32,6 @@ import (
 // address is where every case's node is reached.
 const address = "https://crewlet.example.com"
 
-// greeting is what a broker says first, to whoever connects.
-const greeting = "INFO {}\r\n"
-
 // identity is node's, with the key given.
 func identity(t *testing.T, node, key string) *nodetls.Identity {
 	t.Helper()
@@ -89,7 +86,8 @@ type node struct {
 	asked  atomic.Int64
 }
 
-// aNode is one with the company's key, whose broker greets.
+// aNode is one with the company's key, whose broker says nothing by itself, as one that waits for the TLS of whoever
+// connects.
 func aNode(t *testing.T) *node {
 	t.Helper()
 	return aNodeWith(t, runtoken.OneKey("k1", "ours"))
@@ -102,11 +100,7 @@ func aNodeWith(t *testing.T, keys runtoken.Material) *node {
 	n.client = serve(t, onAPI(fleetlink.NewServer(identityOf(t, "node-0", keys), func(context.Context) (net.Conn, error) {
 		n.asked.Add(1)
 		near, far := net.Pipe()
-		go func() {
-			if _, err := io.WriteString(far, greeting); err == nil {
-				n.broker <- far
-			}
-		}()
+		n.broker <- far
 		return near, nil
 	})))
 	return n
@@ -169,10 +163,6 @@ func TestALinkCarriesWhatTheBrokerAndTheServerSay(t *testing.T) {
 			t.Fatalf("a server with the company's keys: %v", err)
 		}
 		broker := <-n.broker
-		first := make([]byte, len(greeting))
-		if _, err := io.ReadFull(server, first); err != nil || string(first) != greeting {
-			t.Fatalf("the server first read %q, %v; want the broker's greeting", first, err)
-		}
 		for name, way := range map[string]struct{ to, from net.Conn }{
 			"to the broker": {server, broker}, "to the server": {broker, server},
 		} {
@@ -201,8 +191,6 @@ func TestAServerWithOtherKeysNeverReachesTheBroker(t *testing.T) {
 	for name, c := range map[string]struct{ node, server runtoken.Material }{
 		"none of the node's":                {ours, runtoken.OneKey("k1", "a stranger's")},
 		"a newer one that the node has not": {ours, newer},
-		// The node takes its pass, and shows it a certificate of a key that it hasn't.
-		"none but the one that the node no longer shows": {newer, ours},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -218,6 +206,17 @@ func TestAServerWithOtherKeysNeverReachesTheBroker(t *testing.T) {
 	}
 }
 
+// WHILE THE KEYS ARE CHANGED a server that has the older one alone, which the node has still, is as good as any.
+func TestAServerThatHasOnlyTheOlderKeyIsTaken(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := aNodeWith(t, runtoken.Material{ActiveID: "k2", Keys: []runtoken.KeyMaterial{
+			{ID: "k1", Material: "ours"}, {ID: "k2", Material: "newer"}}})
+		if _, _, err := n.dial(t, identity(t, "agents-1", "ours")); err != nil {
+			t.Errorf("a server with the older of the node's keys: %v", err)
+		}
+	})
+}
+
 // A server takes nobody for the company's either, whatever answers at the address. This one takes any pass and any
 // certificate, and proves itself with a key that has the name of the company's.
 func TestAServerTalksToNoBrokerOfAnotherCompany(t *testing.T) {
@@ -230,7 +229,7 @@ func TestAServerTalksToNoBrokerOfAnotherCompany(t *testing.T) {
 				return
 			}
 			defer func() { _ = raw.Close() }()
-			if _, err := io.WriteString(tls.Server(raw, theirs), greeting); err == nil {
+			if _, err := io.WriteString(tls.Server(raw, theirs), "welcome"); err == nil {
 				t.Error("the server took another company's node for its own")
 			}
 		}))
@@ -462,9 +461,6 @@ func TestWhatTakesMinutesToCrossArrives(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if _, err := io.ReadFull(server, make([]byte, len(greeting))); err != nil {
-					t.Fatal(err)
-				}
 				from, to := way(server, <-n.broker)
 				said := noise(t)
 				go func() { _, _ = from.Write(said) }()
@@ -581,6 +577,8 @@ func TestADialThatOpensNoLinkSaysWhy(t *testing.T) {
 	}
 	const signIn = "have it let /fleet/link through without one"
 	synctest.Test(t, func(t *testing.T) {
+		over := make(chan struct{})
+		defer close(over)
 		for name, c := range map[string]struct {
 			answer http.HandlerFunc
 			says   string
@@ -609,21 +607,21 @@ func TestADialThatOpensNoLinkSaysWhy(t *testing.T) {
 			"the node says nothing once it is open": {
 				opens(func(raw net.Conn) { _, _ = io.Copy(io.Discard, raw) }), "the node there has not taken the link within",
 			},
-			"the node has proven itself and its broker says nothing": {
+			"the node has proven itself and its broker is long in taking anything": {
 				onAPI(fleetlink.NewServer(identity(t, "node-0", "ours"), func(context.Context) (net.Conn, error) {
-					silent, _ := net.Pipe()
-					return silent, nil
+					<-over
+					return nil, net.ErrClosed
 				})),
 				"the node there has not taken the link within",
 			},
 			"the node closes what it has opened": {
-				opens(func(net.Conn) {}), "the node there closed the link before its broker said anything",
+				opens(func(net.Conn) {}), "the node there closed the link before its broker had it",
 			},
 			"the node's broker takes no connection": {
 				onAPI(fleetlink.NewServer(identity(t, "node-0", "ours"), func(context.Context) (net.Conn, error) {
 					return nil, net.ErrClosed
 				})),
-				"the node there closed the link before its broker said anything",
+				"the node there closed the link before its broker had it",
 			},
 			"the node speaks another version of this": {
 				opens(func(raw net.Conn) {
@@ -654,7 +652,7 @@ func TestAProxyMayAskForALinkInItsOwnWords(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		node := onAPI(fleetlink.NewServer(identity(t, "node-0", "ours"), func(context.Context) (net.Conn, error) {
 			broker, near := net.Pipe()
-			go func() { _, _ = io.WriteString(broker, greeting) }()
+			go func() { _, _ = io.Copy(io.Discard, broker) }()
 			return near, nil
 		}))
 		client := serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

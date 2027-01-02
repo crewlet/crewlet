@@ -3,9 +3,11 @@
 // signed by an authority that every node derives from secrets.keys. Nothing is handed out, stored, renewed
 // or configured.
 //
-// AN AUTHORITY FOR EACH KEY: the active key's signs, and every key's is accepted, as with the broker's
-// other credentials (ADR-0094). So the keyring's rotation runbook moves the certificates with no step of
-// its own.
+// AN AUTHORITY FOR EACH KEY: a node proves itself by its active key, and every key's authority is accepted,
+// as with the broker's other credentials (ADR-0094). So the keyring's rotation runbook moves the certificates
+// with no step of its own. WHO DIALS NAMES ITS ACTIVE KEY in the TLS hello (the server name), and is answered
+// with the certificate of that key, so that a node which hasn't got the newest key yet trusts what it is shown.
+// One that names a key which isn't there is shown nothing, and can be counted by it ([Identity.Link]).
 //
 // NOTHING RUNS OUT. A certificate is good for as long as its key is in the keyring, and taking the key out
 // is what ends it. An end of validity would add an outage on the day it comes, and would keep out a machine
@@ -26,9 +28,12 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math/big"
+	"net"
+	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/runtoken"
@@ -41,9 +46,27 @@ const AuthorityDomain = "crewlet.node.tls.v1"
 // PassDomain is the domain each key's pass is derived in, so that it tells nothing of what else the key makes.
 const PassDomain = "crewlet.node.pass.v1"
 
-// serverName is the name every certificate is for. A node answers at whatever address a file, a proxy or a
-// load balancer gives it, and the address proves nothing: the authority does.
-const serverName = "node.crewlet.internal"
+// serverDomain is what the name of every certificate ends in ([nameOf]). A node answers at whatever address a
+// file, a proxy or a load balancer gives it, and the address proves nothing: the authority does.
+const serverDomain = ".node.crewlet.internal"
+
+// nameOf is the server name for the key with this id: its tag, in letters that a name may have.
+func nameOf(id string) string {
+	return hex.EncodeToString([]byte(runtoken.KeyTag(AuthorityDomain, id))) + serverDomain
+}
+
+// tagIn is the tag in a server name that a node of some company asked for, and "" for a name that none asks for.
+func tagIn(name string) string {
+	label, ours := strings.CutSuffix(name, serverDomain)
+	tag, err := hex.DecodeString(label)
+	if !ours || err != nil || len(tag) != len(runtoken.KeyTag(AuthorityDomain, "")) {
+		return ""
+	}
+	if _, err = base64.RawURLEncoding.DecodeString(string(tag)); err != nil {
+		return ""
+	}
+	return string(tag)
+}
 
 // The span a certificate is good for: all of it. The end is RFC 5280's for a certificate without one
 // (4.1.2.5).
@@ -54,7 +77,9 @@ var (
 
 // Identity is what a node proves itself with, and what it holds the others to.
 type Identity struct {
-	own   tls.Certificate
+	// own is what each key's authority signed, by its name, and name is the active key's.
+	own   map[string]*tls.Certificate
+	name  string
 	trust *x509.CertPool
 
 	// pass is the active key's, and passes every key's.
@@ -62,15 +87,14 @@ type Identity struct {
 	passes []string
 }
 
-// New makes a certificate for node, signed by the authority of the active key, and trusts the authority of
-// every key.
+// New makes node a certificate of every key, and trusts the authority of each.
 func New(keys runtoken.Material, node string) (*Identity, error) {
 	if !keys.Usable() {
 		return nil, fmt.Errorf("%w: a node proves itself to the others with a certificate signed by the "+
 			"active key, and secrets.active_key_id %q names none of secrets.keys",
 			runtoken.ErrNoKeyring, keys.ActiveID)
 	}
-	id := &Identity{trust: x509.NewCertPool()}
+	id := &Identity{own: map[string]*tls.Certificate{}, name: nameOf(keys.ActiveID), trust: x509.NewCertPool()}
 	for _, key := range keys.Keys {
 		from, err := authorityOf(key)
 		if err != nil {
@@ -79,13 +103,14 @@ func New(keys runtoken.Material, node string) (*Identity, error) {
 		id.trust.AddCert(from.cert)
 		pass := base64.RawURLEncoding.EncodeToString(runtoken.DeriveKey(PassDomain, key.ID, key.Material))
 		id.passes = append(id.passes, pass)
-		if key.ID != keys.ActiveID {
-			continue
+		if key.ID == keys.ActiveID {
+			id.pass = pass
 		}
-		id.pass = pass
-		if id.own, err = from.sign(node); err != nil {
+		own, err := from.sign(node, nameOf(key.ID))
+		if err != nil {
 			return nil, err
 		}
+		id.own[nameOf(key.ID)] = &own
 	}
 	return id, nil
 }
@@ -130,15 +155,15 @@ func authorityOf(key runtoken.KeyMaterial) (authority, error) {
 	return authority{cert: cert, key: private}, nil
 }
 
-// sign makes node a certificate for a key of its own, which never leaves the process.
-func (a authority) sign(node string) (tls.Certificate, error) {
+// sign makes node a certificate under name, for a key of its own which never leaves the process.
+func (a authority) sign(node, name string) (tls.Certificate, error) {
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		return tls.Certificate{}, fmt.Errorf("nodetls: make this node a key: %w", err)
 	}
 	cert, err := certificate(&x509.Certificate{
 		Subject:     pkix.Name{CommonName: node},
-		DNSNames:    []string{serverName},
+		DNSNames:    []string{name},
 		NotBefore:   always,
 		NotAfter:    forever,
 		KeyUsage:    x509.KeyUsageDigitalSignature,
@@ -166,7 +191,8 @@ var ErrOtherProtocol = errors.New("nodetls: the other node speaks another protoc
 // it, so nobody in between can hand a connection made for one purpose to a listener with another.
 func (i *Identity) Client(protocol string) *tls.Config {
 	c := i.config(protocol)
-	c.RootCAs, c.ServerName = i.trust, serverName
+	c.Certificates = []tls.Certificate{*i.own[i.name]}
+	c.RootCAs, c.ServerName = i.trust, i.name
 	return c
 }
 
@@ -174,18 +200,41 @@ func (i *Identity) Client(protocol string) *tls.Config {
 func (i *Identity) Server(protocol string) *tls.Config {
 	c := i.config(protocol)
 	c.ClientCAs, c.ClientAuth = i.trust, tls.RequireAndVerifyClientCert
-	// EACH CONNECTION PROVES ITSELF ANEW: a resumed one is taken on a ticket, and no key that has left the
-	// keyring since is asked for.
-	c.SessionTicketsDisabled = true
+	return c
+}
+
+// Link is the configuration of BOTH ends of a connection on which only the end that is dialled proves itself: for a
+// listener that tells its callers apart by what they say inside, which so reaches a node of the company and nobody
+// in between. It is one for both because a broker takes one for the links it dials and for those it takes.
+//
+// A caller that names no key which is here is shown nothing and turned away. strangers, where it isn't nil, is told of
+// each, with where it came from and the tag of the key that it named ([runtoken.KeyTag] in [AuthorityDomain]), "" for a
+// caller that named none, which is no node.
+func (i *Identity) Link(protocol string, strangers func(from net.Addr, tag string)) *tls.Config {
+	c := i.config(protocol)
+	c.RootCAs, c.ServerName = i.trust, i.name
+	known := c.GetCertificate
+	c.GetCertificate = func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+		own, err := known(hello)
+		if own == nil && strangers != nil {
+			strangers(hello.Conn.RemoteAddr(), tagIn(hello.ServerName))
+		}
+		return own, err
+	}
 	return c
 }
 
 // config is what both ends have alike.
 func (i *Identity) config(protocol string) *tls.Config {
 	return &tls.Config{
-		MinVersion:   tls.VersionTLS13,
-		Certificates: []tls.Certificate{i.own},
-		NextProtos:   []string{protocol},
+		MinVersion: tls.VersionTLS13,
+		NextProtos: []string{protocol},
+		// NO ERROR FOR A NAME THAT ISN'T HERE: crypto/tls then tells the other end that its name is unrecognized,
+		// where for an error it would speak of an internal one.
+		GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) { return i.own[hello.ServerName], nil },
+		// EACH CONNECTION PROVES ITSELF ANEW: a resumed one is taken on a ticket, and no key that has left the
+		// keyring since is asked for.
+		SessionTicketsDisabled: true,
 		// A PEER THAT NAMES NO PROTOCOL passes crypto/tls, which refuses only one that names others.
 		VerifyConnection: func(s tls.ConnectionState) error {
 			if s.NegotiatedProtocol != protocol {

@@ -21,14 +21,14 @@
   - `internal/engine.TestAMemberThatServesTheAPILetsNodesInByIt`
   - `internal/engine.TestTheWayInIsOpenBeforeANodeHasRecovered`
   - `internal/e2e.TestANodeThatKnowsTheDashboardsAddressAloneJoinsTheFleet`
-- **Measured:** both ends on one machine with four processors, so no wire between them. A small request and its reply took 93 µs at the median through the API, and 71 µs over the leaf port. A GiB went to the member at 338 MiB/s and came from it at 635, against 1,261 and 1,166. The server had both of its links 0.10 s after its start either way.
+- **Measured:** on a GitHub runner with four processors that had both ends, so no wire between them, as the median of three runs. A small request and its reply took 233 µs at the median through the API, and 161 µs over the leaf port. A GiB went to the member at 205 MiB/s and came from it at 338, against 442 and 455. The server had both of its links 0.10 s after its start either way.
 - **Tag-status:** unreleased
 
 ## The decision
 
 A server that runs agents and keeps no data reaches its company by one thing, a leaf link to a
-member's broker. That took a port on a member: named in its file, opened by a restart, let
-through whatever stands between the two, and in clear.
+member's broker. That took a port on a member: named in its file, opened by a restart, and let
+through whatever stands between the two.
 
 Now `stream.leaf.urls` also takes the address that the dashboard is opened at. The server asks
 for a WebSocket at `/fleet/link` there, and whichever node answers hands what comes in to the
@@ -40,6 +40,10 @@ certificate at its start, signed by an authority that every node derives from it
 `secrets.keys`, and takes no other. So the route asks for no sign-in, whoever lacks the keys is
 turned away before the broker hears of it, and a proxy that ends the address's own TLS reads
 nothing of what passes.
+
+The leaf link has TLS of its own inside that (ADR-0094), which proves the member alone. This one
+stays, since it proves the caller before nats-server reads a byte of theirs, and the address is
+open to everybody.
 
 **A stranger is turned away by their request.** Proving takes two round trips and a place for
 as long, and anybody reaches the address. Were strangers given places, as many as they ask for
@@ -78,8 +82,7 @@ administrator on both.
 
 ## What this does not decide
 
-The route port and the leaf port are as ADR-0094 left them: in clear, for a network that is
-private. How a new server comes by its file and its keys isn't decided here either.
+What the route port and the leaf port carry is ADR-0094's to say. How a new server comes by its file and its keys isn't decided here either.
 
 ## Amendments to earlier records
 

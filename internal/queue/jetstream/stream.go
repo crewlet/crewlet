@@ -288,11 +288,11 @@
 // nats-server's own blocks, which cannot refuse anonymity on a member that
 // declares a system account.
 //
-// WHAT IT DOES NOT DO is encrypt. A route's password crosses the fleet network
-// in clear once per connection and every byte after it crosses in clear. So the
-// fleet network stays private, and the state log's records and the fleet's
-// instructions stay signed (ADR-0031): a record is believed on its own
-// signature, never on the connection it arrived by.
+// EVERY ROUTE AND LEAF LINK RUNS INSIDE TLS, and the end that is dialled proves
+// itself by the same keyring before the other presents anything
+// ([nodetls.Identity.Link]). The state log's records and the fleet's instructions
+// stay signed (ADR-0031): a record is believed on its own signature, never on the
+// connection it arrived by.
 //
 // # A pause hold lives on the queue, for one attachment
 //

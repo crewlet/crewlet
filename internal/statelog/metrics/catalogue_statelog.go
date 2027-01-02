@@ -466,8 +466,8 @@ func statelogInstruments() []Instrument {
 				"this node does not hold; `invalid`: a held key whose proof " +
 				"failed). `unknown` rising during a keyring rotation is a " +
 				"node whose keyring differs from this one's; `none` is a " +
-				"process that is not a node of this fleet, or one on an " +
-				"older build. Every refusal is counted; the " +
+				"process that is not a node of this fleet. Every refusal is " +
+				"counted; the " +
 				"`broker_peer_refused` line says which key, from where, once " +
 				"a minute a class. No alarm reads it: an operator alarms on " +
 				"any rise.",

@@ -31,7 +31,7 @@ func TestARecordAskedOfALeaderThatIsGoneIsAskedOfTheNext(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c := withFreshPorts(t.Context(), t, "partitionable cluster with leaf listeners",
 				func(ctx context.Context, name string) (*Cluster, error) {
-					return startPartitionable(ctx, t, 3, js.Config{}, name, true)
+					return startPartitionable(ctx, t, 3, js.Config{}, name, ways{leaves: true, read: true})
 				})
 			const stream, subject, body = "CREWLET_LOST_ASK", "crewlet.lostask.a", "the record"
 			member := c.Client(t, 0)

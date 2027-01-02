@@ -25,6 +25,7 @@ import (
 	"github.com/crewlet/crewlet/internal/jsinflight"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/objstore"
+	js "github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/linktest"
 )
 
@@ -49,7 +50,7 @@ func TestAListingAcrossALeafsLinkIsWaitedForAsLongAsItsBytesTakeToCross(t *testi
 	t.Parallel()
 	link := linktest.Slow(t, "", slowLinkRate)
 	link.To(fmt.Sprintf("127.0.0.1:%d", leafMemberAt(t, link.Addr())))
-	fleet := openFleetVia(t, leafClientAt(t, link.Addr(), "leaf"), AcrossLink,
+	fleet := openFleetVia(t, leafClientAt(t, js.Config{ServerName: "leaf", LeafURLs: []string{"nats-leaf://" + link.Addr()}}), AcrossLink,
 		fmt.Sprintf("x%d", bucketSeq.Add(1)))
 	listing := listingNearTheBound(t)
 	start := time.Now()

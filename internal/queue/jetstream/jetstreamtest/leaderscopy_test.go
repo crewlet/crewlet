@@ -124,7 +124,7 @@ func TestDeadLettersAreReadFromTheCopyThatIsWritten(t *testing.T) {
 // consumer one that every member keeps.
 func TestAReadingOutlivesTheLeaderItBeganOn(t *testing.T) {
 	ctx := t.Context()
-	c := StartPartitionableCluster(t, 3, js.Config{SyncAlways: true, Replicas: 3})
+	c := StartReadCluster(t, 3, js.Config{SyncAlways: true, Replicas: 3})
 	// THREE MEGABYTES, LOST FROM THE FORTIETH ON: the leader sends two before it hears that the reader
 	// took some, so by then the reading holds a part of them.
 	const topic, group, kept, middle = "seat.moved", "grp", 48, 40
@@ -223,7 +223,7 @@ func readLetters(t *testing.T, c *Cluster, subject string, count, text int) lett
 // letter (the second); ask for the leader's word once in a pass (its second letter); take a follower's
 // consumer for lost once an answer of the API is here (the third).
 func TestASlowRouteLosesNoReading(t *testing.T) {
-	c := StartPartitionableCluster(t, 3, js.Config{SyncAlways: true, Replicas: 3})
+	c := StartReadCluster(t, 3, js.Config{SyncAlways: true, Replicas: 3})
 	const topic, group = "seat.slow", "grp"
 	r := readLetters(t, c, topics.DeadLetter(topic, group), 2, 64<<10)
 	q := c.Client(t, r.reader)
