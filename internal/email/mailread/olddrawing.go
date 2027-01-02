@@ -299,7 +299,7 @@ func (w *officeText) oldShape(e *officeTag, l *officeLook) {
 		}
 	}
 	was := w.wordParagraph
-	w.linkedBy(l, l.alt != "" || l.link != nil, func() {
+	w.drawnBy(l, l.alt != "" || l.link != nil, func() {
 		w.oldWords(&look, art)
 		w.x.each(func(e *officeTag) { w.stacked(e, l) })
 	})

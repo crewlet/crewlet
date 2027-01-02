@@ -1,6 +1,7 @@
 package mailread_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -282,5 +283,83 @@ func TestALongOutlineIsNotReadToItsEnd(t *testing.T) {
 	_, near := mailread.ReadWith(slides(strings.Repeat("0,0 1,1 ", times)), work)
 	if size := 2 * times * len(`<a:lnTo><a:pt x="900" y="900"/></a:lnTo>`); long-short > 4*size || near-short < 6*size {
 		t.Errorf("an outline of %d bytes takes %d, and %d where all of its points are near to each other", size, long-short, near-short)
+	}
+}
+
+// TestALinkOnWhatIsDrawnIsTold holds that whoever reads the copy learns where a click on a drawing leads, also where that has
+// no words, and stands in a group. One that leads nowhere is told as before.
+func TestALinkOnWhatIsDrawnIsTold(t *testing.T) {
+	t.Parallel()
+	const to, inFile, gone = `<a:hlinkClick r:id="rId2"/>`, `<a:hlinkClick r:id="rId1"/>`, `<a:hlinkClick r:id="rId3"/>`
+	const told = " \u27e6link 1: https://example.com/a\u27e7"
+	uses := usedBy("rId1", "slide", "slide2.xml", "rId2", "hyperlink", "!https://example.com/a", "rId3", "hyperlink", "!")
+	about := func(alt, link string) string { return `cNvPr id="7" descr="` + alt + `">` + link + `</` }
+	word := func(text string) string { return `<w:p><w:r><w:t>` + text + `</w:t></w:r></w:p>` }
+	letter := func(link, drawing string) string {
+		return wordOf(t, `<w:p><w:r><w:drawing><wp:inline><wp:docPr descr="a drawing">`+link+`</wp:docPr>`+drawing+`</wp:inline></w:drawing></w:r></w:p>`,
+			map[string]string{"word/_rels/document.xml.rels": uses})
+	}
+	box := func(link, words string) string {
+		return `<wps:wsp><wps:` + about("a box", link) + `wps:cNvPr><wps:txbx><w:txbxContent>` + words + `</w:txbxContent></wps:txbx></wps:wsp>`
+	}
+	picture := func(link string) string {
+		return `<pic:pic><pic:nvPicPr><pic:` + about("a sale", link) + `pic:cNvPr></pic:nvPicPr></pic:pic>`
+	}
+	group := func(things ...string) string { return `<wpg:wgp>` + strings.Join(things, "") + `</wpg:wgp>` }
+	locked := func(name, inside string) string {
+		return `<lc:lockedCanvas><a:` + name + `><a:nvPr/>` + inside + `</a:` + name + `></lc:lockedCanvas>`
+	}
+	// drawn is a thing of a kind on a slide, or on a sheet.
+	drawn := func(kind, about, words string) string {
+		return `<p:` + kind + `><p:nv` + strings.ToUpper(kind[:1]) + kind[1:] + `Pr><p:` + about + `p:cNvPr></p:nv` + strings.ToUpper(kind[:1]) + kind[1:] + `Pr>` + words + `</p:` + kind + `>`
+	}
+	text := `<p:txBody><a:p><a:r><a:t>Pay here</a:t></a:r></a:p></p:txBody>`
+	deck := func(shapes string) string {
+		return slidesOf(t, slide(shapes), map[string]string{"ppt/slides/_rels/slide1.xml.rels": uses})
+	}
+	sheet := func(shapes string) string {
+		return excelOf(t, `<drawing r:id="rId3"/>`, map[string]string{"xl/drawings/_rels/drawing1.xml.rels": uses, "xl/drawings/drawing1.xml": `<xdr:wsDr` + officeNames + `><xdr:twoCellAnchor>` +
+			strings.ReplaceAll(shapes, "p:", "xdr:") + `</xdr:twoCellAnchor></xdr:wsDr>`})
+	}
+	for name, c := range map[string]struct {
+		file, data, text string
+	}{
+		"a box":                         {"a.docx", letter(to, box("", word("Pay here"))), "Pay here" + told},
+		"a picture":                     {"a.docx", letter(to, picture(to)), "\u27e6picture: a drawing\u27e7" + told},
+		"a box in a group":              {"a.docx", letter("", group(box(to, word("Pay here")), box("", word("or there")))), "Pay here" + told + "\nor there"},
+		"one without words":             {"a.docx", letter("", group(box(to, ""), box("", word("or there")))), "\u27e6picture: a box\u27e7" + told + "\nor there"},
+		"a picture in one":              {"a.docx", letter("", group(picture(to), box("", word("or there")))), "\u27e6picture: a sale\u27e7" + told + "\nor there"},
+		"one alone in one":              {"a.docx", letter("", group(picture(to))), "\u27e6picture: a sale\u27e7" + told},
+		"one there that leads nowhere":  {"a.docx", letter("", group(picture(gone), box("", word("or there")))), "or there"},
+		"a box without words or a link": {"a.docx", letter("", group(box("", ""), box("", word("or there")))), "or there"},
+		"a group of these":              {"a.docx", letter("", group(`<wpg:grpSp>`+box("", "")+`</wpg:grpSp>`, box("", word("or there")))), "or there"},
+		"one there that is hidden": {"a.docx", letter("", group(strings.Replace(picture(to), `id="7"`, `hidden="1"`, 1), box("", word("or there")))),
+			"\u27e6hidden, not shown: a sale\u27e7\nor there"},
+		"a group":                       {"a.docx", letter(to, group(picture(""), box("", word("Pay here")))), "Pay here" + told},
+		"a group in one":                {"a.docx", letter("", group(`<wpg:grpSp><wpg:`+about("both", to)+`wpg:cNvPr>`+picture("")+`</wpg:grpSp>`)), "\u27e6picture: both\u27e7" + told},
+		"a line on a canvas":            {"a.docx", letter("", locked("cxnSp", `<a:nvCxnSpPr><a:`+about("a line", to)+`a:cNvPr></a:nvCxnSpPr>`)), "\u27e6picture: a line\u27e7" + told},
+		"a picture on a canvas":         {"a.docx", letter("", locked("pic", `<a:nvPicPr><a:`+about("a sale", to)+`a:cNvPr></a:nvPicPr>`)), "\u27e6picture: a sale\u27e7" + told},
+		"a box of a slide":              {"a.pptx", deck(drawn("sp", about("a box", to), text)), "Pay here" + told},
+		"one of it without words":       {"a.pptx", deck(drawn("sp", about("a box", to), "")), "\u27e6picture: a box\u27e7" + told},
+		"one that leads to another":     {"a.pptx", deck(drawn("sp", about("a box", inFile), "") + drawn("sp", about("", ""), text)), "Pay here"},
+		"a picture of a slide":          {"a.pptx", deck(drawn("pic", about("a sale", to), "")), "\u27e6picture: a sale\u27e7" + told},
+		"a frame of a slide":            {"a.pptx", deck(drawn("graphicFrame", about("a chart", ""), "")), "\u27e6picture: a chart\u27e7"},
+		"a line of a slide":             {"a.pptx", deck(drawn("cxnSp", about("", to), "")), "\u27e6picture\u27e7" + told},
+		"a group of a slide":            {"a.pptx", deck(drawn("grpSp", about("both", to), drawn("sp", about("", ""), text))), "Pay here" + told},
+		"one without words on a sheet":  {"a.xlsx", sheet(drawn("sp", about("a box", to), "")), "\u27e6picture: a box\u27e7" + told},
+		"a line of a sheet":             {"a.xlsx", sheet(drawn("cxnSp", about("a line", to), "")), "\u27e6picture: a line\u27e7" + told},
+		"a box without a link of these": {"a.xlsx", sheet(drawn("sp", about("a box", ""), "") + drawn("sp", about("", ""), text)), "Pay here"},
+	} {
+		got, _ := textOfFile(t, c.file, c.data)
+		if got = strings.TrimPrefix(strings.TrimPrefix(got, "\u27e6slide 1\u27e7\n"), "\u27e6sheet 1: Prices\u27e7\n"); got != c.text {
+			t.Errorf("%s: it reads as\n%s\nnot as\n%s", name, got, c.text)
+		}
+	}
+
+	// What stands before a drawing in the words of a link are words of that link still.
+	_, m := textOfFile(t, "a.docx", wordOf(t, `<w:p><w:hyperlink r:id="rId2"><w:r><w:t>www.example.org</w:t></w:r><w:r><w:drawing><wp:inline><wp:docPr>`+to+
+		`</wp:docPr></wp:inline></w:drawing></w:r></w:hyperlink></w:p>`, map[string]string{"word/_rels/document.xml.rels": uses}))
+	if !slices.ContainsFunc(m.Signs, func(s mailread.Sign) bool { return s.Kind == mailread.SignLinkElsewhere }) {
+		t.Errorf("a link whose words name another host is not counted:\n%s", m.Text)
 	}
 }

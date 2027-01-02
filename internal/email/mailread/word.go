@@ -28,7 +28,7 @@ type officeText struct {
 	forms    map[string]oldLook // how the drawings of before 2010 look that take one of these forms of their part
 	simple   bool               // whether the drawing that floats now says its place in the simple way
 	painted  int                // how many things were drawn so far that can lie behind others
-	group    *color             // what fills the group of things that is read now, or nil where it says none
+	group    *color             // what fills the group of things that is read now, or nil outside of one
 	colored  bool               // whether its pages are seen in their color, which Word shows only where it is told to
 	paper    *color             // and that color, or nil where they have none
 	fields   []wordField
@@ -200,10 +200,10 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 
 	case "w:r", "a:r", "a:fld":
 		w.bare = *l
-		w.linked(&next, false)
+		w.linked(&next)
 	case "w:ruby":
 		w.guided(&next)
-	case "sp", "pic", "graphicFrame", "a:graphicFrame":
+	case "sp", "pic", "graphicFrame", "a:graphicFrame", "cxnSp":
 		if t := w.slide.thing(w.x.at); t != nil {
 			next.way = cmp.Or(next.way, t.way)
 			if e.name == "sp" {
@@ -217,11 +217,10 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 		case e.name == "pic" && w.slide == nil:
 			write = func() { w.box(e, &next) }
 		}
-		// What a picture in a letter shows is said around it.
-		w.linkedBy(&next, e.name == "graphicFrame" || e.name == "pic" && w.styles == nil, write)
+		w.drawnBy(&next, e.name == "graphicFrame" || e.name == "pic" && w.styles == nil, write)
 		w.drawn = nil
-	case "wsp", "a:sp", "a:pic":
-		w.linkedBy(&next, false, func() { w.box(e, &next) })
+	case "wsp", "a:sp", "a:pic", "a:cxnSp":
+		w.drawnBy(&next, false, func() { w.box(e, &next) })
 	case "chart", "relIds": // what a frame shows, which is a chart or a diagram
 		w.paint(w.hasPart(e), l)
 		w.inside(&next)
@@ -230,21 +229,24 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 		w.inside(&next)
 	case "w:hyperlink":
 		next.link = w.r.linkOf(w.uses, e.used())
-		w.linked(&next, false)
+		w.linked(&next)
 	case "w:fldSimple":
 		next.link = w.linkIn(e.attr("instr"))
-		w.linked(&next, false)
+		w.linked(&next)
 	case "inline", "anchor", "w:pict", "w:object":
 		next = next.within()
 		w.drawing(e, &next)
 	case "v:shape", "v:shapetype", "v:rect", "v:roundrect", "v:oval", "v:group", "v:arc", "v:curve", "v:line", "v:polyline", "v:image":
 		w.oldShape(e, &next)
 	case "wgp", "grpSp", "a:grpSp", "wpc", "lockedCanvas":
-		group := w.group
-		w.x.each(func(e *officeTag) { w.stacked(e, &next) })
-		w.group = group
+		w.drawnBy(&next, false, func() {
+			group := w.group
+			w.group = cmp.Or(group, &color{}) // that of the group around it, until it says its own
+			w.x.each(func(e *officeTag) { w.stacked(e, &next) })
+			w.group = group
+		})
 	case "grpSpPr", "a:grpSpPr":
-		w.group = w.fillIn()
+		w.group = cmp.Or(w.fillIn(), &color{})
 	case "bg": // of a canvas
 		if w.styles == nil {
 			return
@@ -297,7 +299,8 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 		if (e.name == "simplePos") == w.simple {
 			w.placeFloat(e, l)
 		}
-	case "nvSpPr", "nvPicPr", "nvGrpSpPr", "nvGraphicFramePr", "a:nvSpPr", "a:nvPicPr", "a:nvGrpSpPr", "a:nvGraphicFramePr":
+	case "nvSpPr", "nvPicPr", "nvGrpSpPr", "nvGraphicFramePr", "nvCxnSpPr",
+		"a:nvSpPr", "a:nvPicPr", "a:nvGrpSpPr", "a:nvGraphicFramePr", "a:nvCxnSpPr":
 		w.x.each(func(e *officeTag) {
 			if e.name == "cNvPr" || e.name == "a:cNvPr" {
 				w.named(e, l)
@@ -368,7 +371,7 @@ func (w *officeText) drawing(e *officeTag, l *officeLook) {
 		w.simple = e.has("simplePos")
 		w.afloat(l, frameSide|frameTop)
 	}
-	w.linked(l, true)
+	w.drawnBy(l, true, func() { w.inside(l) })
 	w.wordParagraph, w.group = was, group
 }
 
@@ -377,18 +380,32 @@ func noteID(e *officeTag) string {
 	return strings.TrimSuffix(e.name, "Reference") + e.attr("id")
 }
 
-// linked writes what stands in an element that can be a link, and behind it where that leads.
-// picture is whether it shows a picture, if it has no words.
-func (w *officeText) linked(l *officeLook, picture bool) {
-	w.linkedBy(l, picture, func() { w.inside(l) })
+// linked writes what stands in the element begun last, and behind that where it leads if it is a link.
+func (w *officeText) linked(l *officeLook) {
+	w.linkedBy(l, func() { w.inside(l) })
 }
 
 // linkedBy does that where write writes what stands there.
-func (w *officeText) linkedBy(l *officeLook, picture bool, write func()) {
+func (w *officeText) linkedBy(l *officeLook, write func()) {
 	said, seen, line := w.said, w.seen, len(w.lines)
 	w.said = nil
 	write()
-	if picture && w.seen == seen {
+	if l.link != nil && w.seen > seen {
+		w.leads(l.link, string(w.said), line)
+	}
+	w.sayAgain(said)
+}
+
+// drawnBy does that for something that is drawn. Where nobody sees a word of it, it is a picture, which is told if isTold is
+// set or if it leads somewhere. Of one in a letter that is in no group its drawing says where.
+func (w *officeText) drawnBy(l *officeLook, isTold bool, write func()) {
+	w.linkedBy(l, func() {
+		seen := w.seen
+		write()
+		leads := l.link != nil && l.link.place >= 0 && (w.styles == nil || w.group != nil)
+		if !isTold && !leads || w.seen > seen {
+			return
+		}
 		alt := w.r.name(l.alt, maxAlt)
 		switch way := l.within().way; {
 		case way != "":
@@ -398,11 +415,7 @@ func (w *officeText) linkedBy(l *officeLook, picture bool, write func()) {
 		default:
 			w.mark("picture: " + alt)
 		}
-	}
-	if l.link != nil && w.seen > seen {
-		w.leads(l.link, string(w.said), line)
-	}
-	w.sayAgain(said)
+	})
 }
 
 // sayAgain puts what was said before a link in front of what was said since, which is a part
