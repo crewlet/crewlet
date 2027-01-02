@@ -2,12 +2,16 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
+
+	"github.com/crewlet/crewlet/internal/executorkeep"
 )
 
 // revertingRunner is a [FakeRunner] that brings a kept box back to its last
@@ -19,6 +23,8 @@ type revertingRunner struct {
 	answers SetupReverted // to a revert
 	// unknown is a record the runner reads as not the engine's.
 	unknown string
+	// fails is what a revert held to a record ends with.
+	fails map[string]error
 	// during runs in each revert, which ends with its error; nil for nothing.
 	during func() error
 
@@ -39,6 +45,9 @@ func (r *revertingRunner) RevertSetup(_ context.Context, box Sandbox, from strin
 		r.at = append(r.at, len(fake.Execs()))
 	}
 	r.froms = append(r.froms, from)
+	if err := r.fails[from]; err != nil {
+		return SetupReverted{}, err
+	}
 	if from == "" || from == r.unknown {
 		return SetupReverted{}, fmt.Errorf("%w: rules was not listed whole", ErrSetupUnknown)
 	}
@@ -294,5 +303,89 @@ func TestABoxNotTakenForItsUnknownSetupSaysWhy(t *testing.T) {
 				t.Errorf("no sandbox_%s_setup_unknown names what made the setup unknown:\n%s", name, logs.String())
 			}
 		})
+	}
+}
+
+// A BOX HELD TO TWO RECORDS IS REFUSED BY BOTH OR BY NEITHER: where its last launch's and the
+// one begun since both leave its setup unknown, the refusal says why by each, for the first is
+// often the one that explains it. Where the second asking fails otherwise, as in a box that did
+// not answer, that failure decides, and the box is no box of an unknown setup.
+//
+// Mutations, each red: answer the second's refusal alone; join the first to any failure.
+func TestABoxHeldToTwoRecordsIsRefusedByBoth(t *testing.T) {
+	t.Parallel()
+	byLast := fmt.Errorf("%w: rules was not listed whole", ErrSetupUnknown)
+	bySince := fmt.Errorf("%w: its record is another", ErrSetupUnknown)
+	silent := errors.New("the box did not answer")
+	for name, c := range map[string]struct {
+		since   error
+		unknown bool
+		says    []string
+	}{
+		"both leave it unknown": {since: bySince, unknown: true, says: []string{
+			"by the record of its last launch: " + byLast.Error(),
+			"by that of the launch begun since: " + bySince.Error()}},
+		"the second fails otherwise": {since: silent, says: []string{silent.Error()}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			reverter := &revertingRunner{FakeRunner: NewFakeRunner("claude-code"),
+				fails: map[string]error{"last": byLast, "since": c.since}}
+			m, err := NewManager(ManagerOptions{Providers: map[Placement]Provider{Direct: NewFakeProvider()},
+				Runners: map[string]Runner{"claude-code": reverter}})
+			if err != nil {
+				t.Fatalf("NewManager: %v", err)
+			}
+			_, _, _, err = revertTaken(t.Context(), m, "claude-code", nil, "last", "since")
+			if got := reverter.reverted(); !slices.Equal(got, []string{"last", "since"}) {
+				t.Fatalf("the box was held to %v, want its last launch's record, then the one begun since", got)
+			}
+			if !errors.Is(err, c.since) || errors.Is(err, ErrSetupUnknown) != c.unknown {
+				t.Errorf("the revert ended with %v, a box of an unknown setup: %v; want %v", err,
+					errors.Is(err, ErrSetupUnknown), c.unknown)
+			}
+			for _, want := range c.says {
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Errorf("the revert ended with %v, want it to say %q", err, want)
+				}
+			}
+		})
+	}
+}
+
+// A BOX DELETED AS IT IS GIVEN BACK SAYS WHAT MADE ITS SETUP UNKNOWN, by each record it was
+// held to: its conversation's next turn is told only that it was.
+//
+// Mutation: delete it without a line.
+func TestABoxDeletedAsItIsGivenBackSaysWhy(t *testing.T) {
+	logs := captureLogs(t)
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, provider, store, _, _ := keepingNode(t, 32<<30)
+		reverter, m := reverting(t, rig, provider, true)
+		kept, base := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-b1", "b1's"))
+		rig.runner.ProcessErr = errJobNotStarted
+		rig.runner.Begun = func(context.Context) {
+			reverter.mu.Lock()
+			defer reverter.mu.Unlock()
+			reverter.fails = map[string]error{
+				kept.MemoryLaunch:         fmt.Errorf("%w: rules was not listed whole", ErrSetupUnknown),
+				FakeMemoryLaunch("cmd-2"): fmt.Errorf("%w: skills was not listed whole", ErrSetupUnknown),
+			}
+		}
+		if _, err := rig.coordinator.Launch(t.Context(), m, nextTurn(t, rig, logbook, "t3", base)); err == nil {
+			t.Fatal("the launch did not fail")
+		}
+		synctest.Wait()
+		if r, _ := store.record(kept.Box); r.Gone != executorkeep.BoxSetupUnknown {
+			t.Errorf("the box is recorded as %+v, want it deleted as one whose setup is unknown", r)
+		}
+	})
+	said := false
+	for line := range strings.Lines(logs.String()) {
+		said = said || strings.Contains(line, "sandbox_kept_setup_unknown") &&
+			strings.Contains(line, "rules was not listed whole") && strings.Contains(line, "skills was not listed whole")
+	}
+	if !said {
+		t.Errorf("no sandbox_kept_setup_unknown names both causes:\n%s", logs.String())
 	}
 }

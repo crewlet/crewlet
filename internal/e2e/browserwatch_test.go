@@ -212,7 +212,7 @@ func TestAPersonWatchesASeatsBrowserThroughItsParkInAContainer(t *testing.T) {
 
 	// THE ANSWER: the next job in the same box, under the same supervisor, and
 	// the first stream ended by the record naming it.
-	answerOf(t, jane.act(n.node, builtin.AnswerExecutorTool, map[string]any{"turn_id": l1.TurnID,
+	answerOf(t, jane.insistedAct(n.node, builtin.AnswerExecutorTool, map[string]any{"turn_id": l1.TurnID,
 		"launch_id": l1.LaunchID, "choice": "main"}))
 	l2 := n.browsingRun(t, l1.LaunchID)
 	if l2.TurnID != l1.TurnID || l2.SandboxID != l1.SandboxID {
