@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -366,8 +367,9 @@ func packagesOf(shards [][]unit) [][]string {
 //
 // Halves of 1 to 60 packages into every shard count up to the half's size,
 // under no weights, equal ones, zeros, a skewed spread and one package that
-// outweighs the rest together. No shard is left empty, and no shard carries
-// more than an even split plus the longest package (the deal's bound).
+// outweighs the rest together, for shards running several units at once and for
+// shards running one. No shard is left empty, and no shard carries more than an
+// even split plus the longest package (the deal's bound).
 func TestEveryPackageIsDealtToExactlyOneShard(t *testing.T) {
 	t.Parallel()
 
@@ -405,10 +407,11 @@ func TestEveryPackageIsDealtToExactlyOneShard(t *testing.T) {
 				total += weights[p]
 				longest = max(longest, weights[p])
 			}
-			for n := 1; n <= size; n++ {
-				shards := deal(half, profs, n, 4)
+			for at := range 2 * size {
+				n, slots := at/2+1, 1+at%2*3
+				shards := deal(half, profs, n, slots)
 				if err := dealtOnce(half, shards); err != nil {
-					t.Fatalf("%s, %d packages into %d shards: %v", name, size, n, err)
+					t.Fatalf("%s, %d packages into %d shards of %d at once: %v", name, size, n, slots, err)
 				}
 				got := slices.Concat(packagesOf(shards)...)
 				slices.Sort(got)
@@ -421,8 +424,8 @@ func TestEveryPackageIsDealtToExactlyOneShard(t *testing.T) {
 						load += u.weight
 					}
 					if bound := total/float64(n) + longest; load > bound+1e-9 {
-						t.Errorf("%s, %d into %d: shard %d carries %v, over an even split plus the longest, %v",
-							name, size, n, i+1, load, bound)
+						t.Errorf("%s, %d into %d of %d at once: shard %d carries %v, over an even split plus the longest, %v",
+							name, size, n, slots, i+1, load, bound)
 					}
 				}
 			}
@@ -661,6 +664,64 @@ func TestAPackageLongerThanAShardIsSplitEvenWhereItIsLight(t *testing.T) {
 	}
 }
 
+// SHARDS THAT RUN ONE UNIT AT A TIME ALL END TOGETHER, by fewer cuts than there
+// are shards: each is filled to an even share, and a package goes on in another
+// only where its shard is full. The half is shaped as the solo one is, most of
+// it in three packages, with a few long tests in each and many short ones.
+//
+// Mutations, each red: cut a package into pieces of one length ([spread]); never
+// cut one; cut one for the least overrun; take no shorter test once one did not
+// fit.
+func TestShardsThatRunOneUnitAtATimeEndTogether(t *testing.T) {
+	t.Parallel()
+
+	profs := map[string]profile{}
+	var half []string
+	add := func(name string, setup, seconds float64, tests int) {
+		pr := profile{weight: setup + seconds, wall: setup + seconds, setup: setup, tests: map[string]float64{}}
+		var sum float64
+		for i := range tests {
+			sum += math.Pow(float64(i+1), 4)
+		}
+		for i := range tests {
+			pr.tests[fmt.Sprintf("Test%03d", i)] = seconds * math.Pow(float64(i+1), 4) / sum
+		}
+		half, profs[name] = append(half, name), pr
+	}
+	add("x/broker", 1, 2980, 121)
+	add("x/fleet", 36, 1500, 105)
+	add("x/kv", 1, 640, 300)
+	add("x/cluster", 1, 540, 6)
+	for i, seconds := range []float64{150, 50, 35, 30, 10, 5} {
+		add(fmt.Sprintf("x/small%d", i), 1, seconds, 20)
+	}
+	for n := 1; n <= 10; n++ {
+		shards := deal(half, profs, n, 1)
+		if err := errors.Join(dealtOnce(half, shards), admitOnce(shards, profs)); err != nil {
+			t.Fatalf("%d shards: %v", n, err)
+		}
+		var loads []float64
+		var total float64
+		units := 0
+		for _, s := range shards {
+			var load float64
+			for _, u := range s {
+				load += u.wall
+			}
+			units += len(s)
+			loads = append(loads, load)
+			total += load
+		}
+		share := total / float64(n)
+		if longest := slices.Max(loads); longest > share*1.1 {
+			t.Errorf("%d shards run %.0f s, the longest over a tenth past an even %.0f", n, loads, share)
+		}
+		if most := len(half) + n - 1; units > most {
+			t.Errorf("%d shards run %d units, want %d at most: the %d packages, and a cut for each shard but one", n, units, most, len(half))
+		}
+	}
+}
+
 // A PACKAGE WHOSE COMPILE IS WEIGHED IS CUT INTO THE FEWEST PIECES THAT FIT:
 // by its weight alone, however long its wall, each piece beside the compile
 // its shard runs for it, and every unit of it weighs that compile.
@@ -883,12 +944,14 @@ func TestEveryReadOfOneFileDealsAlike(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		profs, _ := profiles(half, m, "parallel")
 		var b strings.Builder
-		for i, s := range deal(half, profs, 6, 4) {
-			fmt.Fprintf(&b, "shard %d\n", i+1)
-			if err := printUnits(&b, s); err != nil {
-				t.Fatal(err)
+		for _, kind := range halfNames {
+			profs, _ := profiles(half, m, kind)
+			for i, s := range deal(half, profs, 6, map[string]int{"parallel": 4, "solo": 1}[kind]) {
+				fmt.Fprintf(&b, "shard %d\n", i+1)
+				if err := printUnits(&b, s); err != nil {
+					t.Fatal(err)
+				}
 			}
 		}
 		return b.String()

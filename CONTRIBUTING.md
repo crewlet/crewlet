@@ -433,8 +433,9 @@ much CPU the run used against the CPUs it had (telling a shard short of cores
 from one that waits) and list the run's slowest tests and subtests. None of the
 three variables changes which packages are in a half; left unset, `make test` is
 the whole half in `go list` order. `make test-solo` takes the same three: one
-binary at a time, a shard of it takes the sum of its units, so the deal is its
-whole wall time.
+binary at a time, a shard of it takes the sum of its units, so each is filled to
+an even share of the half's wall time, and a package is cut where its shard is
+full and goes on in the emptiest one.
 
 Both paths live outside the checkout, as in CI: the suite's own gates read the
 checkout as this repository's tree, and neither path is ignored by git, so a file

@@ -134,6 +134,13 @@
 // beside 2,043 on the other twenty (2027-01-02). In twenty pieces it leaves
 // every shard at 2,368.
 //
+// A SHARD THAT RUNS ONE UNIT AT A TIME IS FILLED INSTEAD ([fill]): it ends when
+// the sum of its units does, and most of the solo half is three packages, with
+// next to nothing small to even out pieces of one length by. Two of ten shards
+// ran 796 s of it beside 530 on the others (2027-01-02). So a package is cut
+// where its shard has an even share, and goes on in the emptiest one left,
+// which leaves all ten within 40 s of 600 in no more pieces.
+//
 // # Units: what a shard runs
 //
 // `-units` prints a shard's units, one per line, each the trailing arguments
@@ -718,18 +725,31 @@ func piecesOf(pr profile, share, span float64, n, room int) int {
 	return max(1, min(k, n, len(pr.tests)))
 }
 
-// split deals a package's measured tests into k pieces, longest first, each to
-// the piece carrying the least (ties to fewer tests, then the lower piece).
-// The piece with the most tests is the catch-all, so the fewest are listed;
-// while the listed names outgrow limit bytes ([maxPattern]), the lightest go
-// back to it. It answers nil when no piece is left to list: the package runs
-// whole.
-func split(p string, pr profile, k, limit int) []unit {
+// longestFirst is the package's measured tests by their seconds, ties by name.
+func (pr profile) longestFirst() []string {
 	names := slices.Sorted(maps.Keys(pr.tests))
 	slices.SortStableFunc(names, func(a, b string) int { return cmp.Compare(pr.tests[b], pr.tests[a]) })
+	return names
+}
+
+// piece is what a piece running tests weighs and how long it runs: they, the
+// setup it runs again and the compile its shard pays.
+func (pr profile) piece(tests []string) (weight, wall float64) {
+	var secs float64
+	for _, t := range tests {
+		secs += pr.tests[t]
+	}
+	frac := (pr.setup + secs) / pr.wall
+	return pr.weight*frac + pr.compile, pr.wall * frac
+}
+
+// split deals a package's measured tests into k pieces, longest first, each to
+// the piece carrying the least (ties to fewer tests, then the lower piece), and
+// answers their units ([unitsOf]).
+func split(p string, pr profile, k, limit int) []unit {
 	bins := make([][]string, k)
 	loads := make([]float64, k)
-	for _, t := range names {
+	for _, t := range pr.longestFirst() {
 		least := 0
 		for i := 1; i < k; i++ {
 			if loads[i] < loads[least] || (loads[i] == loads[least] && len(bins[i]) < len(bins[least])) {
@@ -739,6 +759,16 @@ func split(p string, pr profile, k, limit int) []unit {
 		bins[least] = append(bins[least], t)
 		loads[least] += pr.tests[t]
 	}
+	return slices.DeleteFunc(unitsOf(p, pr, bins, limit), func(u unit) bool { return u.pkg == "" })
+}
+
+// unitsOf is the unit of each of a package's pieces, by the tests each holds.
+// The piece with the most tests is the catch-all, so the fewest are listed;
+// while the listed names outgrow limit bytes ([maxPattern]), the lightest go
+// back to it, and a piece left with none answers a unit of no package. It
+// answers nil when no piece is left to list: the package runs whole.
+func unitsOf(p string, pr profile, bins [][]string, limit int) []unit {
+	bins, names := slices.Clone(bins), pr.longestFirst()
 	catch := 0
 	for i := range bins {
 		if len(bins[i]) > len(bins[catch]) {
@@ -768,23 +798,18 @@ func split(p string, pr profile, k, limit int) []unit {
 	if len(listed) == 0 {
 		return nil
 	}
-	piece := func(flag string, own, list []string) unit {
-		var secs float64
-		for _, t := range own {
-			secs += pr.tests[t]
-		}
-		frac := (pr.setup + secs) / pr.wall
-		slices.Sort(list)
-		return unit{pkg: p, flag: flag, pattern: anchored(list), tests: list,
-			weight: pr.weight*frac + pr.compile, wall: pr.wall * frac}
-	}
-	var units []unit
+	units := make([]unit, len(bins))
 	for i, bin := range bins {
-		if i != catch && len(bin) > 0 {
-			units = append(units, piece("-run", bin, slices.Clone(bin)))
+		flag, list := "-run", slices.Sorted(slices.Values(bin))
+		if i == catch {
+			flag, list = "-skip", slices.Sorted(maps.Keys(listed))
+		} else if len(bin) == 0 {
+			continue
 		}
+		weight, wall := pr.piece(bin)
+		units[i] = unit{pkg: p, flag: flag, pattern: anchored(list), tests: list, weight: weight, wall: wall}
 	}
-	return append(units, piece("-skip", bins[catch], slices.Sorted(maps.Keys(listed))))
+	return units
 }
 
 // shard names one of N shards of a half, numbered from 1 as `-shard I/N` reads.
@@ -811,13 +836,103 @@ func parseShard(s string) (shard, error) {
 // piece of its package, so the answer depends on the list and the weights
 // alone. Each shard is then ordered longest first by wall, stably.
 func deal(half []string, profs map[string]profile, n, slots int) [][]unit {
+	var shards [][]unit
+	if slots > 1 {
+		shards = spread(half, profs, n, slots)
+	} else {
+		shards = fill(half, profs, n)
+	}
+	for _, s := range shards {
+		slices.SortStableFunc(s, func(a, b unit) int { return cmp.Compare(b.wall, a.wall) })
+	}
+	return shards
+}
+
+// overfull is how far past an even share, of that share, a shard is filled
+// before a package is cut for it. A tenth is what whole tests leave between the
+// shards anyway; at a twentieth it cuts packages of half a minute into a piece
+// for every shard, and at a fifth a shard ends a minute after the rest.
+const overfull = 0.1
+
+// fill deals a half whose shards each run one unit at a time; see the package
+// doc. The heaviest package left goes to the emptiest shard that holds none of
+// it. What does not fit there is cut: the shard takes its longest tests, then
+// every shorter one it still has room for, and the rest is a package left.
+func fill(half []string, profs map[string]profile, n int) [][]unit {
+	type part struct {
+		pkg    string
+		weight float64
+		tests  []string // longest first
+	}
+	var total float64
+	left := make([]part, len(half))
+	for i, p := range half {
+		left[i] = part{p, profs[p].weight + profs[p].compile, profs[p].longestFirst()}
+		total += left[i].weight
+	}
+	share := total / float64(n)
+	loads, held := make([]float64, n), make([]int, n)
+	bins, at := map[string][][]string{}, map[string][]int{}
+	for len(left) > 0 {
+		slices.SortStableFunc(left, func(a, b part) int { return cmp.Compare(b.weight, a.weight) })
+		own, pr := left[0], profs[left[0].pkg]
+		left = left[1:]
+		to := -1
+		for i := range n {
+			if !slices.Contains(at[own.pkg], i) && (to < 0 || loads[i] < loads[to] || (loads[i] == loads[to] && held[i] < held[to])) {
+				to = i
+			}
+		}
+		if len(at[own.pkg]) < n-1 && len(own.tests) > 1 && loads[to]+own.weight > share*(1+overfull) {
+			var took, rest []string
+			for _, t := range own.tests {
+				if weight, _ := pr.piece(append(took, t)); len(took) == 0 || loads[to]+weight <= share {
+					took = append(took, t)
+				} else {
+					rest = append(rest, t)
+				}
+			}
+			if len(rest) > 0 {
+				weight, _ := pr.piece(rest)
+				left = append(left, part{own.pkg, weight, rest})
+				own.tests = took
+				own.weight, _ = pr.piece(took)
+			}
+		}
+		loads[to] += own.weight
+		held[to]++
+		bins[own.pkg] = append(bins[own.pkg], own.tests)
+		at[own.pkg] = append(at[own.pkg], to)
+	}
+	shards := make([][]unit, n)
+	for _, p := range half {
+		pr := profs[p]
+		var units []unit
+		if len(bins[p]) > 1 {
+			units = unitsOf(p, pr, bins[p], maxPattern)
+		}
+		if units == nil {
+			units = []unit{{pkg: p, weight: pr.weight + pr.compile, wall: pr.wall}}
+		}
+		for i, u := range units {
+			if u.pkg != "" {
+				shards[at[p][i]] = append(shards[at[p][i]], u)
+			}
+		}
+	}
+	return shards
+}
+
+// spread deals a half whose shards run several units at once: pieces of one
+// length ([split]), and every unit longest first, to the least loaded shard.
+func spread(half []string, profs map[string]profile, n, slots int) [][]unit {
 	var total, walls float64
 	for _, p := range half {
 		total += profs[p].weight
 		walls += profs[p].wall
 	}
 	share := total / float64(n)
-	span := walls / float64(n*max(slots, 1))
+	span := walls / float64(n*slots)
 	weights := make(map[string]float64, len(half))
 	room := n
 	for _, p := range half {
@@ -856,9 +971,6 @@ func deal(half []string, profs map[string]profile, n, slots int) [][]unit {
 		}
 		shards[least] = append(shards[least], u)
 		loads[least] += u.weight
-	}
-	for _, s := range shards {
-		slices.SortStableFunc(s, func(a, b unit) int { return cmp.Compare(b.wall, a.wall) })
 	}
 	return shards
 }
