@@ -48,7 +48,6 @@ import {
   UsersGlyph,
 } from "@crewlethq/icons/glyphs";
 import { href } from "~/app/router.tsx";
-import { ModuleLogo } from "~/components/AppMark.tsx";
 import type { McpCatalogueEntry, McpMemberServerStatus, McpProbeAnswer } from "~/contract/mcp.ts";
 import type { StoreModule } from "~/contract/modules.ts";
 import { fmtDate } from "~/lib/format.ts";
@@ -56,6 +55,7 @@ import { refusalText } from "~/lib/refusal.ts";
 import { useRest } from "~/lib/useRest.ts";
 import type { RestError } from "~/protocol/rest.ts";
 import { storeHref, useShelf } from "../../integrations/store/modules.ts";
+import { StoreMark } from "../../integrations/store/StoreMark.tsx";
 import { says, searched, type Hit } from "../../integrations/store/search.ts";
 import { probeAddress, readCatalogue } from "../api.ts";
 import { ServerMark } from "../parts.tsx";
@@ -119,7 +119,7 @@ function InTheStore({ found }: { found: readonly Hit<StoreModule>[] }) {
         items={found.map(({ it: m, by }) => ({
           id: m.name,
           name: `${m.title} has an integration`,
-          avatar: <ModuleLogo logo={m.logo} size="lg" />,
+          avatar: <StoreMark module={m} size="lg" />,
           // The app's own words, since not every one brings tools; and the
           // product it was found by, as the store says it.
           fact: by ? `With ${by}. ${m.summary}` : m.summary,
@@ -244,12 +244,7 @@ function Curated({
     curated.filter((e) => !addedIds.has(e.id)).map((e) => ({ ...e, summary: e.description })),
     asked,
   ).map(({ it }) => it);
-  const integrations = asked.trim()
-    ? searched(
-        shelf.map((m) => ({ ...m, products: m.newest?.asks.products })),
-        asked,
-      )
-    : [];
+  const integrations = asked.trim() ? searched(shelf, asked) : [];
   return (
     <div className="mcp-stack">
       <Input

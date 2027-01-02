@@ -3,7 +3,6 @@ package storeindex_test
 import (
 	"cmp"
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"os"
@@ -22,7 +21,7 @@ import (
 
 var tuesday = monday.AddDate(0, 0, 1)
 
-// lastList is the list of folder as a store has it from the day before: made, signed and read again.
+// lastList is the store of folder from the day before: made, published and read again.
 func lastList(t *testing.T, s *shelf, folder fstest.MapFS) *storeindex.Index {
 	t.Helper()
 	index, err := storeindex.Build(t.Context(), folder, s, programs{}, monday, storeindex.Options{})
@@ -30,9 +29,10 @@ func lastList(t *testing.T, s *shelf, folder fstest.MapFS) *storeindex.Index {
 		t.Fatal(err)
 	}
 	public, private := newKey(t)
-	last, err := storeindex.Open(sealed(t, index, private), []ed25519.PublicKey{public})
-	if err != nil {
-		t.Fatal(err)
+	s.keeps(t, index, private)
+	last, err := reader(t, s, public).Index(t.Context(), func(line string) { t.Error(line) })
+	if err != nil || !reflect.DeepEqual(last, index) {
+		t.Fatalf("it reads as\n%+v\nand was made as\n%+v: %v", last, index, err)
 	}
 	return last
 }
@@ -132,6 +132,47 @@ func TestOnlyWhatIsNewIsRead(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// A FILE CHANGES ONLY WITH WHAT IT SAYS, whenever and however the list was made, so that a
+// store sends no more than what is new.
+func TestTheSameModuleIsTheSameFiles(t *testing.T) {
+	t.Parallel()
+	s := newShelf()
+	_, private := newKey(t)
+	folder := store("1.5.0", s.published(t, "1.5.0"), "1.4.0", s.published(t, "1.4.0"))
+	last := lastList(t, s, folder)
+	index, err := storeindex.Build(t.Context(), folder, s, programs{}, tuesday, storeindex.Options{Last: last})
+	if err != nil {
+		t.Fatal(err)
+	}
+	was, is := apart(t, last, private), apart(t, index, private)
+	if !reflect.DeepEqual(was.Files, is.Files) || slices.Equal(was.List, is.List) {
+		t.Errorf("a day later the files are\n%s\nand were\n%s", is.Files, was.Files)
+	}
+}
+
+// ONE MODULE WHOSE FILES CAN'T BE READ is read from its packages again, and no other is.
+func TestAModuleWithoutItsFilesIsReadAnew(t *testing.T) {
+	t.Parallel()
+	s := newShelf()
+	public, private := newKey(t)
+	folder := store("1.5.0", s.published(t, "1.5.0"))
+	index, err := storeindex.Build(t.Context(), folder, s, programs{}, monday, storeindex.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.keeps(t, index, private)
+	delete(s.files, pack.Digest(apart(t, index, private).Files[0].Details))
+	var said told
+	last, err := reader(t, s, public).Index(t.Context(), said.log)
+	if err != nil || len(last.Modules) != 0 || len(said) != 1 || !strings.HasPrefix(said[0], "nothing is taken over of tracker: ") {
+		t.Fatalf("%v, %+v, and says %q", err, last, said)
+	}
+	again, err := storeindex.Build(t.Context(), folder, s, programs{}, monday, storeindex.Options{Last: last, Log: said.log})
+	if err != nil || !reflect.DeepEqual(again, index) || said[len(said)-1] != "read tracker 1.5.0" {
+		t.Errorf("%v, %+v, and says %q", err, again, said)
 	}
 }
 
@@ -260,10 +301,17 @@ func TestAListIsSignedOnlyAsTheFolderHasIt(t *testing.T) {
 		"to be listed once": func(x *storeindex.Index) {
 			x.Modules[0].Versions = append(x.Modules[0].Versions[:1:1], x.Modules[0].Versions...)
 		},
-		"listed twice":                 func(x *storeindex.Index) { x.Modules = append(x.Modules, x.Modules[0]) },
-		"needs a name, a title":        func(x *storeindex.Index) { x.Modules[0].Title = "" },
-		"the list needs its format":    func(x *storeindex.Index) { x.Format = 2 },
-		"is not on the list, which ha": func(x *storeindex.Index) { x.Modules[0].Versions = x.Modules[0].Versions[1:] },
+		`is offered asks for, and no other's: "1.5.0"`: func(x *storeindex.Index) { x.Modules[0].Versions[0].Asks = nil },
+		`is offered asks for, and no other's: "1.4.0"`: func(x *storeindex.Index) {
+			x.Modules[0].Versions[1].Asks = x.Modules[0].Versions[0].Asks
+		},
+		"listed twice":              func(x *storeindex.Index) { x.Modules = append(x.Modules, x.Modules[0]) },
+		"needs a name, a title":     func(x *storeindex.Index) { x.Modules[0].Title = "" },
+		"the list needs its format": func(x *storeindex.Index) { x.Format++ },
+		"is not on the list, which ha": func(x *storeindex.Index) {
+			had := x.Modules[0].Versions
+			had[1].Asks, x.Modules[0].Versions = had[0].Asks, had[1:]
+		},
 	} {
 		var spoiled storeindex.Index
 		if err := json.Unmarshal(file, &spoiled); err != nil {

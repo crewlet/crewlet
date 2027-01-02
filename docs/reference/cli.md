@@ -983,7 +983,7 @@ crewlet module add ghcr.io/acme/crewlet-stripe@sha256:9f2c…
 crewlet module add ./stripe-2.1.0.tar.gz
 ```
 
-One word names a module of the [store](../getting-started/configuration.md#modules). The node fetches the package from its public registry, or takes the file, and the command prints who made it by the store's list, and **what the module asks for**: the hosts it sends requests to, the hosts of the pages it links people to, the secrets it holds, what one of you signs in there for, the account it asks each of your people for, what it puts in each agent's box, the host it signs each agent's git in to, what it gives you to run at the app, whether it answers for the company's code, whether its agents may ask to spend money, its tools and which of them ask an administrator first, for every call or for some, what wakes agents, and what they are told. For a module with [products](../getting-started/configuration.md#connecting-a-modules-products) it prints the same of each, for once you connect it. Then it asks, and on a yes changes [`modules`](../getting-started/configuration.md#modules) in the company's settings, which takes `config.write`. An address without a version takes the highest one that is three plain numbers.
+One word names a module of the [store](../getting-started/configuration.md#modules). The node fetches the package from its public registry, or takes the file, and the command prints who made it by the store, and **what the module asks for**: the hosts it sends requests to, the hosts of the pages it links people to, the secrets it holds, what one of you signs in there for, the account it asks each of your people for, what it puts in each agent's box, the host it signs each agent's git in to, what it gives you to run at the app, whether it answers for the company's code, whether its agents may ask to spend money, its tools and which of them ask an administrator first, for every call or for some, what wakes agents, and what they are told. For a module with [products](../getting-started/configuration.md#connecting-a-modules-products) it prints the same of each, for once you connect it. Then it asks, and on a yes changes [`modules`](../getting-started/configuration.md#modules) in the company's settings, which takes `config.write`. An address without a version takes the highest one that is three plain numbers.
 
 - Over an installed version it prints what is new and which words changed, and asks only where the update can do or reach something new, comes from another address, removes an answer the new version no longer takes, or needs one nobody gave. The answers it removes leave the settings in the same change.
 - `-name` installs it under a name of your own, so one module can be installed twice.
@@ -1075,7 +1075,7 @@ crewlet module store DIR -unsigned [-since ADDRESS] [-all-of NAME] > list.json
 CREWLET_STORE_SIGNING_KEY="$(cat store.pem)" crewlet module store DIR ADDRESS -list list.json [-all-of NAME]
 ```
 
-For whoever publishes a store, the signed list of modules a node [offers](../getting-started/configuration.md#modules). `DIR` holds one file for each module, `NAME.yaml`:
+For whoever publishes a store, the modules a node [offers](../getting-started/configuration.md#modules). `DIR` holds one file for each module, `NAME.yaml`:
 
 ```yaml
 publisher: Acme
@@ -1091,14 +1091,27 @@ The command fetches every version named, reads it as an install does, compiles i
 The list is made in two halves, which can run on two machines, so that the one with the key never opens a package:
 
 1. `-unsigned` reads the packages and writes the list, unsigned, to the standard output. It needs no key. A version whose registry has no such package anymore is left out, and named on the standard error.
-2. `-list FILE` signs that list and publishes it at the address, in place of the one before. It signs in to the registry and reads the list back as [`push`](#crewlet-module-push) does. The key is an Ed25519 private key as `openssl genpkey -algorithm ed25519` writes it, and an engine takes a list only from a key it ships. This half fetches no package, and refuses a list with a module, a publisher, an address, a version, a day or a digest that `DIR` doesn't have. A version that `DIR` has and the list lacks is named on the standard error, and refused only with `-all-of`. It can't check the title, summary, category, logo, README, licence and what a module asks for, which are as the first half wrote them. A node reads the package itself before anybody agrees to install it.
+2. `-list FILE` signs that list and publishes it at the address, in place of the one before, [in parts](#how-a-store-is-kept). It signs in to the registry and reads the list back as [`push`](#crewlet-module-push) does. The key is an Ed25519 private key as `openssl genpkey -algorithm ed25519` writes it, and an engine takes a list only from a key it ships. This half fetches no package, and refuses a list with a module, a publisher, an address, a version, a day or a digest that `DIR` doesn't have. A version that `DIR` has and the list lacks is named on the standard error, and refused only with `-all-of`. It can't check the title, summary, category, logo, README, licence and what a module asks for, which are as the first half wrote them. A node reads the package itself before anybody agrees to install it.
 
 | Flag | Description |
 |------|-------------|
 | `-unsigned` | Write the list to the standard output, and publish nothing |
-| `-since ADDRESS` | With `-unsigned`: take over what the signed list at this address says of a version with the same address and digest, and only ask whether its package is still there. What is new is read. If that list can't be used, every version is read. Leave the flag out now and then, to read everything: only then does the list say what this engine reads in every package, and only then is a wrong word on the last list put right |
+| `-since ADDRESS` | With `-unsigned`: take over what the store at this address says of a version with the same address and digest, and only ask whether its package is still there. What is new is read. If that store's list can't be used, every version is read, and if one module's details can't be, every version of that module is. Leave the flag out now and then, to read everything: only then does the list say what this engine reads in every package, and only then is a wrong word on the last list put right |
 | `-list FILE` | With an address: the list to sign |
 | `-all-of NAME` | With `-unsigned` or `-list`: refuse a list without every version of this publisher's. Name yourself: if your own package seems to be gone, it's the registry that is wrong |
+
+#### How a store is kept
+
+A store is a container repository with one tag for the list and one for each module, so that a node downloads only what somebody looks at:
+
+| Tag | Holds | Read by a node |
+|-----|-------|----------------|
+| The address's own, `latest` if it names none | The signed list: each module's title, summary, category and publisher, the versions a node can be offered with their products, and the digest and size of its details and its logo | When somebody opens the store, at most once an hour |
+| `NAME`, one for each module | Its details (README, licence, every version, and what those a node can be offered ask for) and its logo, each a file of its own | The details when somebody opens its page, the logo when its tile is on screen |
+
+Only the list is signed. It names every other file by its digest, and a node refuses one that has changed. `-list` uploads only the files that a module's tag doesn't have yet, and the list last, so the list there never names a file that isn't. No module can therefore have the name of the list's tag, nor the name `latest`.
+
+A node may have a list for an hour after the next one is out, and then asks for files whose image has lost its tag. Where a run stops before the list is out, the list from before it goes on naming such files until a run gets to its end. So let the registry keep images without a tag for a month or so, which is longer than a failed run goes unnoticed. To copy a store, copy every tag, the list's last. Where a file is missing, the page says that the README can't be read, or shows a plug for the logo. The module can still be installed.
 
 ---
 
