@@ -726,8 +726,8 @@ func (in ReanchorInputs) splittingPassed(which ReanchorCase) error {
 		}
 	}
 	if in.Out != "" && !in.goesOn() {
-		return refuseReanchor("%s already re-anchored %s past this node's rows. Adopt %s instead. %s", have, in.Stream,
-			snapshot, in.outRemedy())
+		return refuseReanchor("%s already re-anchored %s past this node's rows. %s. %s", have, in.Stream,
+			in.adopting(snapshot, in.ReanchoredPeers), in.outRemedy())
 	}
 	if which == ReanchorReplaced && in.Followed != nil {
 		alone := ""
@@ -797,7 +797,7 @@ func (in ReanchorInputs) splittingPassed(which ReanchorCase) error {
 		"this node's rows would open that generation over a different prefix "+
 		"of the lost history, and the identity claim would be violated "+
 		"silently and for ever, with no log left to reconcile the two from. "+
-		"Adopt %s instead. %s", have, in.Stream, they, in.Generation, snapshot, gone)
+		"%s. %s", have, in.Stream, they, in.Generation, in.adopting(snapshot, in.ReanchoredPeers), gone)
 }
 
 // evictedBefore is refusal, which may be nil, saying of each evicted node further along, or among those it sends to, why this
@@ -807,9 +807,9 @@ func (in ReanchorInputs) evictedBefore(refusal error, among ...string) error {
 	ahead := in.further()
 	var told *Telling
 	var nodes []string
-	for _, row := range in.Others {
-		if row.Evicted && (slices.Contains(among, row.Node) || slices.ContainsFunc(ahead, func(p AheadPeer) bool { return p.Node == row.Node })) {
-			nodes = append(nodes, row.Node)
+	for _, node := range in.EvictedPeers() {
+		if slices.Contains(among, node) || slices.ContainsFunc(ahead, func(p AheadPeer) bool { return p.Node == node }) {
+			nodes = append(nodes, node)
 		}
 	}
 	if len(nodes) == 0 || !errors.As(refusal, &told) {
@@ -907,8 +907,8 @@ func (in ReanchorInputs) pastRemedy() string {
 	}
 	peers := words.And(in.ReanchoredPeers)
 	return fmt.Sprintf("That log lost its first records since, so nobody can tell whether who wrote an eviction "+
-		"there was evicted itself before that.%s This node takes the snapshot of a node at that log's newest "+
-		"generation by itself, so start one if any is left. If none is, stop %s and re-run here with the force "+
+		"there was evicted itself before that.%s A snapshot can only come from a node at that log's "+
+		"newest generation, so start one if any is left. If none is, stop %s and re-run here with the force "+
 		"flag. That gives up what only their rows hold, and what they were told is applied: one that comes back "+
 		"takes this node's snapshot. It gives up something here too: this node counts again, whoever evicted it, and "+
 		"where a generation record is left on the log, that says who else is evicted, not this node's rows. So look "+
@@ -934,7 +934,7 @@ func (in ReanchorInputs) outRemedy() string {
 		"void what counts it again. A node left behind as this one is, and not evicted there, can readmit it (%s). "+
 		"If there's none, start a data node under another id with an empty "+
 		"database. It gets its state from the log, or this node's snapshot where the log lost its beginning. If it comes "+
-		"to stand where %s did, this node takes its snapshot, which gives up what only this node's rows hold. If it "+
+		"to stand where %s did, go on with its snapshot in the same way, which gives up what only this node's rows hold. If it "+
 		"stops where this one did, readmit this node on it. Then evict %s here and re-run, which gives up what only "+
 		"%s rows hold", in.Out, back.verb, peers, peers, their)
 }
@@ -983,7 +983,7 @@ func (in ReanchorInputs) splittingElsewhere() error {
 		}
 	}
 	instead := fmt.Sprintf("Re-anchor %s on %s too, with `-force` if it refuses because this node reaches "+
-		"further, which gives up what only this node holds. This node then adopts its snapshot by itself",
+		"further, which gives up what only this node holds. This node then adopts its snapshot by itself. "+unlessKept,
 		stream, first.Peer)
 	if !first.Needs {
 		instead = fmt.Sprintf("%s's rows end within %s, so there's nothing to re-anchor there: that log "+
@@ -1366,12 +1366,12 @@ func (in ReanchorInputs) Case() (ReanchorCase, uint64, error) {
 		"good, re-anchors once it's evicted)"
 	if len(in.ReanchoredPeers) > 0 {
 		have, snapshot, evict := reanchoredPast(in.ReanchoredPeers)
-		onward = fmt.Sprintf("%s re-anchored it past this node. Adopt %s instead, "+
-			"or evict a peer that's gone for good (%s) and re-run", have, snapshot, evict)
+		adopt := in.adopting(snapshot, in.ReanchoredPeers)
+		onward = fmt.Sprintf("%s re-anchored it past this node. %s. Or evict a peer that's gone for good (%s) and re-run", have, adopt, evict)
 		if in.OwnOpened > in.Generation {
 			onward = fmt.Sprintf("this node opened generation %d itself, so its database was replaced by an older "+
-				"copy since, and other nodes went on from there. Adopt %s instead, or evict a peer that's gone for "+
-				"good (%s) and re-run", in.OwnOpened, snapshot, evict)
+				"copy since, and other nodes went on from there. %s. Or evict a peer that's gone for "+
+				"good (%s) and re-run", in.OwnOpened, adopt, evict)
 		}
 		if in.belowFloor() {
 			// NO EVICTION IS NAMED: this log takes none from rows below the trim's floor.
@@ -1380,12 +1380,16 @@ func (in ReanchorInputs) Case() (ReanchorCase, uint64, error) {
 				past = fmt.Sprintf("this node opened generation %d itself, so its database was replaced since, and other "+
 					"nodes went on from there", in.OwnOpened)
 			}
-			onward = fmt.Sprintf("%s. Adopt %s: this node takes it by itself while a node is there to give one. A trim "+
-				"may take what is below %d at any time, so from these rows this node can evict nobody. %s. %s", past,
-				snapshot, in.Trim.Floor, in.putBack(), in.withoutReplaced())
+			if own, sure := in.tailBeside(in.ReanchoredPeers); own == nil || in.TailGivenUp.Made() {
+				adopt = fmt.Sprintf("Adopt %s: this node takes it by itself while a node is there to give one", snapshot)
+				if own != nil {
+					adopt += ". That " + in.givesTailUp(own, sure)
+				}
+			}
+			onward = fmt.Sprintf("%s. %s. A trim may take what is below %d at any time, so from these rows this node can evict nobody. %s. %s",
+				past, adopt, in.Trim.Floor, in.putBack(), in.withoutReplaced())
 			if len(in.evictable()) > 0 {
-				onward = fmt.Sprintf("%s. Adopt %s: this node takes it by itself while a node is there to give one. %s",
-					past, snapshot, in.someRemedy())
+				onward = fmt.Sprintf("%s. %s. %s", past, adopt, in.someRemedy())
 			}
 		}
 	}
@@ -1618,14 +1622,14 @@ func (in ReanchorInputs) unsure() bool { return in.Followed != nil && in.Followe
 func (in ReanchorInputs) skipping() error {
 	lost := in.Skipped
 	keeps := "None of them is evicted. If one can still come back with its rows, start it, and this node " +
-		"takes its snapshot, which keeps them. "
+		"takes its snapshot, which keeps them. " + unlessKept + ". "
 	if slices.Contains(lost.Writers, in.Node) {
 		keeps = "This node wrote there, so its database was replaced since, by an older copy or an empty one. " + in.putBack() + ". "
 	} else if lost.Unstood > 0 {
 		keeps = fmt.Sprintf("No record of this node stands in generation %d, and a trim removed the one that opened it. So "+
 			"it may have been opened by a node that was evicted, or this node stood there and lost that with its database. "+
 			"%s. If one that wrote there can still come back with its rows, start it%s. This node "+
-			"then takes its snapshot, which keeps them. ", lost.Unstood, in.putBack(), in.thenReadmit(". Where it's evicted, ", in.evictedOthers()...))
+			"then takes its snapshot, which keeps them. "+unlessKept+". ", lost.Unstood, in.putBack(), in.thenReadmit(". Where it's evicted, ", in.evictedOthers()...))
 	}
 	return refuseReanchor("%s holds %s by %s that this node's rows don't, in generations this reanchor "+
 		"skips. They'd be applied on no node, and what they wrote is lost to whoever it was acknowledged to. "+
@@ -1837,11 +1841,34 @@ func (in ReanchorInputs) told(refusal error) error {
 	return &Telling{Say: first + ". " + said, Err: stands}
 }
 
-// OutFirst says of a node that stands evicted that its rows go on only once it's readmitted, and where that counts. "" for any other,
+// OutFirst is what a node that stands evicted is told before anything else: how its rows go on ([ReanchorInputs.outSaid]), and where
+// nobody gave up all they hold, that they keep it from a snapshot and what ends that. ONE PLACE FOR EVERY ANSWER, those that name no
+// snapshot included, "" where shown, what else the operator reads, says so itself.
+func (in ReanchorInputs) OutFirst(shown ...string) string {
+	all := strings.Join(shown, "\n")
+	first, own := in.outSaid(all), in.OwnTail
+	if len(in.ReanchoredPeers) > 0 {
+		own, _ = in.tailBeside(in.ReanchoredPeers)
+	} else if !in.tailAsked() {
+		own = nil
+	}
+	if !in.OwnEvicted || own == nil || in.TailGivenUp.evictedAlready() == "" || strings.Contains(all, "evict it once more") ||
+		first == "" && len(in.ReanchoredPeers) == 0 {
+		return first
+	}
+	keeps := fmt.Sprintf("This node's rows hold %s, and nothing shows that its eviction covers that. So it adopts no snapshot by itself "+
+		"that may lack what they hold. To give that up, evict it once more", own)
+	if first == "" {
+		return keeps
+	}
+	return first + ". " + keeps
+}
+
+// outSaid says of a node that stands evicted that its rows go on only once it's readmitted, and where that counts. "" for any other,
 // where shown, what else the operator reads, says how, and where nobody is evicted or outlasted: it follows the log, or takes up a
 // generation that is there, or gives up what its own database asks about.
-func (in ReanchorInputs) OutFirst(shown ...string) string {
-	back, all := in.readmits(in.Node), strings.Join(shown, "\n")
+func (in ReanchorInputs) outSaid(all string) string {
+	back := in.readmits(in.Node)
 	says := fmt.Sprintf("`crewlet retention readmit %s -confirm %s", in.Node, in.Node) // with the flag or without
 	if !in.OwnEvicted || strings.Contains(all, says) || back.refuse != "" && strings.Contains(all, back.refuse) {
 		return ""

@@ -3643,6 +3643,9 @@ type joinNeed struct {
 	kept   []statelog.LostRows
 	unread []string
 
+	// sinceEvicted is the logs, by domain, whose newest record this node's own eviction doesn't cover.
+	sinceEvicted []string
+
 	// untold is the one of kept, if any, that nobody has to decide about: what shows that the
 	// log of emails lost records, until email is stopped for it ([stateLog.emailRowsUntold]).
 	untold *statelog.LostRows

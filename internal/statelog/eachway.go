@@ -246,14 +246,28 @@ func (in ReanchorInputs) givesTailUp(own *LostRecord, sure bool) string {
 	return fmt.Sprintf("may give up %s for good, as was decided %s: nobody can tell whether the rows that come instead hold that", own, in.TailGivenUp.said())
 }
 
-// tailKeepsOut says what a snapshot of nodes' takes from this node, and that it doesn't take one by itself for it.
+// adopting tells this node to adopt snapshot, which nodes give, in an answer that doesn't go into what each way costs. WHERE ITS ROWS KEEP
+// IT OUT the answer says that and what ends it, for a node that is evicted too: an eviction gives up only what it held by then.
+func (in ReanchorInputs) adopting(snapshot string, nodes []string) string {
+	own, sure := in.tailBeside(nodes)
+	switch {
+	case own == nil:
+		return fmt.Sprintf("Adopt %s instead", snapshot)
+	case in.TailGivenUp.Made():
+		return fmt.Sprintf("Adopt %s instead. That %s", snapshot, in.givesTailUp(own, sure))
+	}
+	return in.tailKeepsOut(own, snapshot, nodes) + ". To take the snapshot all the same, stop this node. Then " + EvictOrMoveAside + ". " + AsksOnce
+}
+
+// tailKeepsOut says what a snapshot of nodes' takes from this node, that it doesn't take one by itself for it, and of a node evicted
+// before it read that, that it takes another eviction ([evictedAlready]).
 func (in ReanchorInputs) tailKeepsOut(own *LostRecord, snapshot string, nodes []string) string {
 	arent := "isn't"
 	if len(nodes) > 1 {
 		arent = "aren't"
 	}
 	return fmt.Sprintf("This node's rows hold %s, which the log doesn't hold any more and %s %s known to hold. So this node doesn't "+
-		"adopt %s by itself: that would give it up", own, words.And(nodes), arent, snapshot)
+		"adopt %s by itself: that would give it up%s", own, words.And(nodes), arent, snapshot, in.TailGivenUp.evictedAlready())
 }
 
 // eachWaySaid is the choice between these rows and those of each node that would make void what the log holds, "" for none.

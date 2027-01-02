@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"cmp"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"maps"
@@ -12,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/advisordomain"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/doclet"
@@ -63,6 +66,7 @@ func stageUnplacedPair(t *testing.T, lost bool) unplacedPair {
 	waitUntil(t, 30*time.Second, "B to admit seats", hydrated(t, e))
 	writesPage(t, e, bothsPage)
 	p.nodeB = e.core.Load().log.nodeID
+	e.core.Load().log.publishPositions(t.Context()) // so the older broker's register has a row of B's, from before what comes
 	stopNode(e, back)
 	becomes(t, &p.a, &p.b)
 	older := filepath.Join(t.TempDir(), "older-stream")
@@ -73,6 +77,7 @@ func stageUnplacedPair(t *testing.T, lost bool) unplacedPair {
 	e, back = bootNode(t, &p.b, cfg)
 	waitUntil(t, 30*time.Second, "B to admit seats", hydrated(t, e))
 	writesPage(t, e, ownPage)
+	raiseAlarmsOn(t, e, p.nodeB, 1) // on a second log, whose rows stay whole
 	if _, err := e.Backups().Take(t.Context(), filepath.Dir(p.backup)); err != nil {
 		t.Fatal(err)
 	}
@@ -104,6 +109,14 @@ func writesPage(t *testing.T, e *Engine, title string) {
 	t.Helper()
 	createEventually(t, e.PagesStore(), unplacedJane, doclet.NewPage{Container: "HOME", Title: title, Body: "a"})
 	waitApplied(t, e.core.Load().log.Domain(doclet.Domain{}.Name()))
+}
+
+// lastsPast waits until an eviction gives up all that B had read.
+func (p unplacedPair) lastsPast(t *testing.T) {
+	t.Helper()
+	waitUntil(t, 2*statelog.UnplacedRoom, "an eviction to give up all that B had read", func() bool {
+		return statelog.EvictedAfterAll(time.Now(), p.stopped)
+	})
 }
 
 func holdsPage(t *testing.T, e *Engine, title string) bool {
@@ -193,9 +206,7 @@ func TestBothWaysOutOfRowsWithoutAPlaceCanBeWalked(t *testing.T) {
 			p := stageUnplacedPair(t, lost)
 			ea, backA := bootNode(t, &p.a, p.cfg)
 			waitUntil(t, 30*time.Second, "A to admit seats", hydrated(t, ea))
-			waitUntil(t, 2*statelog.EvictionRoom, "an eviction to give up all that B had read", func() bool {
-				return statelog.LostRead{Read: statelog.HeldRecord{StoredAt: p.stopped}}.GivenUpBy(time.Now())
-			})
+			p.lastsPast(t)
 			if res, err := ea.core.Load().gate.Evict(t.Context(), GateRequest{Node: p.nodeB,
 				OpID: statelog.NewOpID(time.Now(), "evict-b"), By: gateOperator, Force: true}); err != nil || !res.Complete() {
 				t.Fatalf("evict B: %v, %+v", err, res)
@@ -267,23 +278,39 @@ func TestBothWaysOutOfRowsWithoutAPlaceCanBeWalked(t *testing.T) {
 	}
 }
 
-// ONE EVICTED RIGHT AFTER ITS LAST RECORD STILL ASKS about that one ([statelog.EvictionRoom]), once it has the peer's rows and
-// counts again. What it says then leads to the end: one answer for each log that asks, and it takes agents, after a start too.
+// ONE EVICTED RIGHT AFTER THE LAST RECORD THAT ANYTHING NAMES KEEPS ITS ROWS, since it may have read on by then
+// ([statelog.UnplacedRoom]), and says to evict it once more. Evicted so, it takes the peer's rows, and serves once it's readmitted: ALSO A
+// LOG THAT THOSE HOLD NOTHING OF, which went on without what its own rows held, and there its peer writes again as well.
 //
-// Mutation: have an eviction give up whatever the node had read.
-func TestADamagedNodeEvictedRightAfterItsLastRecordServesOnceAnswered(t *testing.T) {
+// Mutations: have an eviction give up whatever the node had read; go by the place that it names, which the next one names again; keep
+// what was found of a log that the new rows hold nothing of; have no beat ever judge the new rows.
+func TestADamagedNodeEvictedRightAfterItsLastRecordIsEvictedOnceMore(t *testing.T) {
 	t.Parallel()
-	p, pages := stageUnplacedPair(t, true), doclet.Domain{}
+	for name, lacks := range map[string]bool{"its peer's rows": false, "its peer's rows, which hold nothing of the advisor's log": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			isEvictedOnceMore(t, lacks)
+		})
+	}
+}
+
+func isEvictedOnceMore(t *testing.T, lacks bool) {
+	t.Helper()
+	p, pages, second := stageUnplacedPair(t, true), doclet.Domain{}, advisordomain.Domain{}
 	n := &lostRead{node: p.b, aged: p.a, cfg: p.cfg}
 	n.node.Node.ID = p.nodeB // which the node took from its host, and a presence has to name
 	n.together(t)
 	a, _ := bootPresent(t, &n.aged, n.cfg)
 	quietRetention(t, a)
 	waitUntil(t, 30*time.Second, "A to admit seats", hydrated(t, a))
+	offersItsRows(t, a) // OF ROWS FROM BEFORE EITHER EVICTION, which B has to find on the log
+	onOffer, _ := newestSnapshot(a.core.Load().log.snapshotDir)
+	if lacks {
+		onOffer = offersNothingOf(t, a, second)
+	}
 	evicted := evictedAt(t, a, p.nodeB, "evict-b", pages)
 	_, read := n.saysEarlier(t, pages, 0)
-	n.saysEarlier(t, pages, read.Sub(evicted.Add(time.Millisecond-statelog.EvictionRoom))) //fixedwait:stated instants of the model's clock
-	offersItsRows(t, a)
+	n.saysEarlier(t, pages, read.Sub(evicted.Add(time.Millisecond-statelog.UnplacedRoom))) //fixedwait:stated instants of the model's clock
 
 	b, back := bootPresent(t, &n.node, n.cfg)
 	quietRetention(t, b)
@@ -295,41 +322,199 @@ func TestADamagedNodeEvictedRightAfterItsLastRecordServesOnceAnswered(t *testing
 		a.core.Load().log.publishPositions(t.Context())
 		s.publishPositions(t.Context())
 	}
-	waitUntil(t, 60*time.Second, "B to take A's snapshot", func() bool {
+	for range 3 {
 		beats()
-		return adoptions(t, back) > 0 && joinIsOver(s)
-	})
+		joinEnds(t, "B", b)
+	}
+	need, err := s.replayable(t.Context(), s.openLogs())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, said := adoptions(t, back), statelog.BesidesSaid(need.kept, nil); got > 0 || !strings.Contains(said, "evict it once more") {
+		t.Fatalf("B took %d snapshots, and keeps %v: %q; want none, and that it's evicted once more", got, need.kept, said)
+	}
+	if on := s.Domain(second.Name()).runner; !on.Diverged() {
+		t.Fatalf("the advisor's log went on without what B's rows hold, and B finds %v of it", on.StreamIdentity())
+	}
+	p.lastsPast(t) // or that one is within the room of what the rows name, and asks as well
+	evictedAt(t, a, p.nodeB, "evict-b-again", pages)
+	takesTheSnapshot(t, "B", b, beats)
+	endsItsQuestions(t, "B, on A's rows,", b, beats) // and says so in its row, which the readmission goes by
+	if newest, _ := newestSnapshot(a.core.Load().log.snapshotDir); newest.Artifact != onOffer.Artifact {
+		t.Fatalf("A offered %s by then, and this case is about %s", newest.Artifact, onOffer.Artifact)
+	}
 	if res, err := a.core.Load().gate.Readmit(t.Context(), GateRequest{Node: p.nodeB,
 		OpID: statelog.NewOpID(time.Now(), "readmit-b"), By: gateOperator}); err != nil || !res.Complete() {
 		t.Fatalf("readmit B: %v, %+v", err, res)
 	}
-	asked := s.Domain(pages.Name()).runner
-	waitUntil(t, 30*time.Second, "B to ask about its last record as one that counts", func() bool {
-		beats()
-		lost := asked.LostRead()
-		return lost != nil && lost.Evicted == "" && len(lost.ServedBy) > 0
-	})
-	if said := asked.StreamIdentity().Error(); !strings.Contains(said, "`-discard`") {
-		t.Errorf("it is refused with %q, want the answer that ends it", said)
+	endsItsQuestions(t, "B, readmitted,", b, beats)
+	servesEveryLog(t, "B, readmitted,", b)
+	beats() // A goes by what B's row says of its rows
+	if err := a.core.Load().log.Domain(second.Name()).runner.Truncated(); err != nil {
+		t.Errorf("beside B, which follows the advisor's log again, A refuses to write to it: %v", err)
 	}
-	for _, running := range s.running() {
-		if running.runner.LostRead() == nil {
-			continue
-		}
-		if done, err := answersWith(t, b, running.spec.Name, false); err != nil || done.Case != statelog.ReanchorServed {
-			t.Fatalf("the answer on %s = %+v (%v), want case %s", running.spec.Name, done, err, statelog.ReanchorServed)
-		}
-	}
-	waitUntil(t, 30*time.Second, "every question to end", func() bool {
-		beats()
-		return !slices.ContainsFunc(s.running(), func(running *runningLog) bool { return running.runner.LostRead() != nil })
-	})
-	servesEveryLog(t, "B, once it is answered,", b)
+	raiseAlarmsOn(t, a, p.a.Node.ID, 1)
+	raiseAlarmsOn(t, b, p.nodeB, 1)
 	stopNode(b, back)
 	b, _ = bootPresent(t, &n.node, n.cfg)
 	asksNothing(t, b)
 	servesEveryLog(t, "B, started again,", b)
 	writesPage(t, b, "after all")
+}
+
+// offersNothingOf puts a snapshot on offer that holds what e's newest one does but nothing of domain's log, as one taken before the
+// node had read any of it, and names it.
+func offersNothingOf(t *testing.T, e *Engine, domain statelog.Domain) statelog.Manifest {
+	t.Helper()
+	s, dir, apart := e.core.Load().log, t.TempDir(), t.TempDir()
+	newest, have := newestSnapshot(s.snapshotDir)
+	if !have {
+		t.Fatalf("%s offers no snapshot", s.nodeID)
+	}
+	file := filepath.Join(dir, "rows.db")
+	if err := copyFile(file, filepath.Join(s.snapshotDir, newest.Artifact)); err != nil {
+		t.Fatal(err)
+	}
+	db, _ := storetest.OpenEstate(t, filepath.Join(dir, "node.db"), store.Options{ReplicatedPath: file}, 1)
+	defer func() { _ = db.Close() }()
+	if err := db.Replicated().Tx(t.Context(), func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(t.Context(), `SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE ? || '\_%' ESCAPE '\'`, domain.Name())
+		if err != nil {
+			return err
+		}
+		var clear []string
+		for rows.Next() {
+			var table string
+			if err := rows.Scan(&table); err != nil {
+				return errors.Join(err, rows.Close())
+			}
+			clear = append(clear, `DELETE FROM `+table)
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return err
+		}
+		for _, table := range []string{"statelog_cursor", "statelog_consumed", "statelog_anchor"} {
+			clear = append(clear, `DELETE FROM `+table+` WHERE stream = '`+domain.Stream().Name+`'`)
+		}
+		for _, do := range clear {
+			if _, err := tx.ExecContext(t.Context(), do); err != nil {
+				return fmt.Errorf("%s: %w", do, err)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	lag := uint64(0)
+	var registered []statelog.Registered
+	for _, d := range registeredDomains() {
+		registered = append(registered, statelog.Registered{Domain: d, Spec: d.Stream(),
+			Health: func() statelog.Health { return statelog.Health{Drained: true, Lag: &lag} }})
+	}
+	snapper, err := statelog.NewSnapshotter(statelog.SnapshotDeps{Domains: registered, File: db.Replicated(), Dir: apart,
+		NodeID: s.nodeID, EngineVersion: "v0.0.0-test", Interval: 24 * time.Hour,
+		Recipients: func(context.Context) (int, error) { return 1, nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	taken, err := snapper.Take(t.Context())
+	if err != nil || taken.Domains[domain.Name()].Seq != 0 {
+		t.Fatalf("a snapshot that holds nothing of %s: %+v (%v)", domain.Name(), taken.Domains[domain.Name()], err)
+	}
+	// BESIDE THE NODE'S OWN, which is too recent for another to be taken there, and the manifest last, as the engine writes it.
+	left, err := os.ReadDir(apart)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.SortFunc(left, func(a, b os.DirEntry) int {
+		return cmp.Compare(strings.Count(a.Name(), ".json"), strings.Count(b.Name(), ".json"))
+	})
+	for _, entry := range left {
+		if err := copyFile(filepath.Join(s.snapshotDir, entry.Name()), filepath.Join(apart, entry.Name())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return taken
+}
+
+// AFTER A RESTORE THE REGISTER SAYS WHERE A NODE STOOD BEFORE THAT, so an eviction of it names an earlier place than its rows end at. Made
+// within [statelog.UnplacedRoom] after the newest record of those it covers nothing past that place: a node that needs a snapshot keeps
+// its rows, and says what ends that. Evicted once more it takes the peer's, also where it didn't run in between, so that the second
+// eviction names the same place.
+//
+// Mutations: let the first eviction cover them; go by the place alone, and a node that stays off is evicted in vain for ever.
+func TestAnEvictionSoonAfterANodesNewestRecordIsMadeOnceMore(t *testing.T) {
+	t.Parallel()
+	advisor := advisordomain.Domain{}
+	stream := advisor.Stream().Name
+	for name, runs := range map[string]bool{"the node runs in between": true, "it is off until after the second": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := stageUnplacedPair(t, true) // the damaged pages have B ask for a snapshot, and its rows of the advisor's log are whole
+			file := store.ReplicatedPath(p.b.Store.Path, p.b.Store.ReplicatedPath)
+			evicts := func(op string) (at time.Time, names *statelog.PeerStands) {
+				t.Helper()
+				e, back := bootNode(t, &p.a, p.cfg)
+				waitUntil(t, 30*time.Second, "A to admit seats", hydrated(t, e))
+				at = evictedAt(t, e, p.nodeB, op, advisor)
+				on := e.core.Load().log.Domain(advisor.Name())
+				seq, found, err := on.log.LastSeq(t.Context(), advisordomain.EvictionSubject(p.nodeB).Wire())
+				if err != nil || !found {
+					t.Fatalf("find the last word on B: %v, %v", found, err)
+				}
+				_, payload, _, held, err := on.standing().At(t.Context(), seq)
+				if err != nil || !held {
+					t.Fatalf("read the record at %d: %v, %v", seq, held, err)
+				}
+				gate, err := advisor.Evicts(payload)
+				if err != nil {
+					t.Fatal(err)
+				}
+				p.offered = snapshotOf(t, e, p.a.Node.ID)
+				stopNode(e, back)
+				return at, gate.Stands
+			}
+			at, first := evicts("soon")
+			if first == nil || first.StreamCreatedAt.IsZero() {
+				t.Fatalf("the premise: the first eviction says that B stood at %+v, want a place", first)
+			}
+			// Its newest record there is as old as it can be for the eviction to be too soon, however long A took to start.
+			newest := at.Add(time.Millisecond - statelog.UnplacedRoom).UnixMicro()
+			execsOnFile(t, file, fmt.Sprintf(`UPDATE statelog_consumed SET stored_at = %[1]d WHERE stream = '%[2]s' AND position =
+				(SELECT MAX(position) FROM statelog_consumed WHERE stream = '%[2]s')`, newest, stream))
+			execsOnFile(t, file, fmt.Sprintf(`UPDATE statelog_cursor SET stored_at = %[1]d, newest_stored_at = %[1]d WHERE stream = '%[2]s'`, newest, stream))
+			if runs {
+				e, back := bootNodeWith(t, &p.b, p.cfg, p.offered)
+				s := e.core.Load().log
+				held, _, err := statelog.NewestConsumed(t.Context(), s.estate().Reader(), advisor)
+				if err != nil || held.Seq <= first.Seq {
+					t.Fatalf("the premise: B's rows end at %+v (%v), want them past %+v, which the eviction names", held, err, first)
+				}
+				need, err := s.replayable(t.Context(), s.openLogs())
+				if err != nil {
+					t.Fatal(err)
+				}
+				keeps := slices.ContainsFunc(need.kept, func(l statelog.LostRows) bool { return l.Stream == stream && l.SinceEvicted })
+				if said := statelog.BesidesSaid(need.kept, nil); !keeps || !strings.Contains(said, "evict it once more") {
+					t.Errorf("B keeps %v and says %q, want the advisor's among them, and that it's evicted once more", need.kept, said)
+				}
+				if got := adoptions(t, back); got > 0 || !holdsPage(t, e, ownPage) {
+					t.Fatalf("B took %d snapshots over records that nobody gave up", got)
+				}
+				s.publishPositions(t.Context())
+				stopNode(e, back)
+			}
+			p.lastsPast(t) // for the pages, whose rows are damaged
+			_, second := evicts("once-more")
+			if second == nil || (second.Seq > first.Seq) != runs {
+				t.Fatalf("the premise: the evictions say that B stood at %+v and %+v, want further on only where it ran: %v", first, second, runs)
+			}
+			e, _ := adoptsAtBoot(t, &p.b, p.cfg, p.offered)
+			if !holdsPage(t, e, "A wrote on") || holdsPage(t, e, ownPage) {
+				t.Error("evicted once more, B doesn't hold what A does")
+			}
+		})
+	}
 }
 
 // NO BACKUP IS MADE OF ROWS THAT CAN'T SAY WHERE THEY ARE, whichever row it is: the newest backup's database is what a node
@@ -619,9 +804,8 @@ func TestAnEvictedNodeIsReadmittedOnceItsDamagedRowIsReplaced(t *testing.T) {
 	a, _ := bootPresent(t, &n.aged, n.cfg)
 	quietRetention(t, a)
 	waitUntil(t, 30*time.Second, "A to admit seats", hydrated(t, a))
-	evicted := evictedAt(t, a, p.nodeB, "evict-b", pages)
-	_, read := n.saysEarlier(t, pages, 0)
-	n.saysEarlier(t, pages, read.Sub(evicted.Add(time.Millisecond-statelog.EvictionRoom))) //fixedwait:stated instants of the model's clock
+	p.lastsPast(t)
+	evictedAt(t, a, p.nodeB, "evict-b", pages)
 	offersItsRows(t, a)
 
 	holds := &refusingHolds{} // or B takes these rows as it starts

@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/store"
 )
 
 // ROWS WHOSE CHECKPOINT CAN'T BE READ NEED A SNAPSHOT, and may be all that holds a record. So the join weighs them by the
@@ -26,6 +28,14 @@ type placedRows struct {
 
 	// untold is why nothing tells how far these rows go either, so that nobody can say whether the log holds what they do.
 	untold error
+
+	// latest is, under unread, the latest instant of a record that anything names as read by this node, zero where nothing does, and
+	// named that of the newest the rows themselves name: what an eviction is held against ([statelog.Standings.EvictedPast]).
+	named, latest time.Time
+
+	// newest is, under unread, the newest record they are known to hold, as a donor is asked for it: a checkpoint can stand on a
+	// read's barrier, which no rows name.
+	newest statelog.ConsumedRecord
 }
 
 // rowsOf is where this node's rows have domain's log l. stats reads the log, and is asked only of a row that can't be read.
@@ -37,8 +47,34 @@ func (s *stateLog) rowsOf(ctx context.Context, domain statelog.Domain, l *jetstr
 		return placedRows{}, err
 	}
 	out := placedRows{cp: place.Checkpoint, found: place.Found, unread: place.Unread}
-	if place.Unread == nil || place.Stands || !domain.ClaimsIdentity() {
+	if place.Unread == nil || !domain.ClaimsIdentity() {
 		return out, nil // what only this node has of its usage is kept beside a snapshot, whatever the row says
+	}
+	// BEFORE THE LOG'S END, as the rows are: a loop that goes on moves this node's word with each beat, and a record read
+	// after that end would look like one the log lost.
+	known := s.knownReads(domain)
+	names := func(at time.Time) {
+		if at.After(out.latest) {
+			out.latest = at
+		}
+	}
+	out.named = place.Newest.StoredAt
+	names(out.named)
+	for _, word := range known {
+		names(word.Stood.StoredAt)
+	}
+	if place.Stands {
+		at := place.Checkpoint
+		names(at.StoredAt)
+		out.newest = statelog.ConsumedRecord{Generation: at.At.Generation, Seq: at.At.Seq, StoredAt: at.StoredAt}
+		newest, named, readErr := statelog.NewestConsumed(ctx, s.estate().Reader(), domain)
+		switch {
+		case ctx.Err() != nil || store.Unanswered(readErr):
+			return placedRows{}, readErr
+		case readErr == nil && named:
+			out.newest, out.named = newest, newest.StoredAt
+		}
+		return out, nil
 	}
 	if place.Unnamed != nil {
 		out.untold = place.Unnamed
@@ -47,9 +83,6 @@ func (s *stateLog) rowsOf(ctx context.Context, domain statelog.Domain, l *jetstr
 	if l == nil {
 		return placedRows{}, fmt.Errorf("engine: the %s log was not provisioned before the join asked what it holds", domain.Name())
 	}
-	// BEFORE THE LOG'S END, as the rows are: a loop that goes on moves this node's word with each beat, and a record read
-	// after that end would look like one the log lost.
-	known := s.knownReads(domain)
 	live, err := stats(ctx)
 	if err != nil {
 		return placedRows{}, err
@@ -82,6 +115,7 @@ func (s *stateLog) rowsOf(ctx context.Context, domain statelog.Domain, l *jetstr
 		StreamCreatedAt: of, Generation: newest.Generation, Seq: newest.Seq, StoredAt: newest.StoredAt}}
 	at, _ := statelog.Furthest(live.CreatedAt, append([]statelog.KnownRead{rows}, known...)...)
 	out.cp, out.found = statelog.LastReadAt(domain.Stream().Name, at.Stood), true
+	out.newest = statelog.ConsumedRecord{Generation: at.Stood.Generation, Seq: at.Stood.Seq, StoredAt: at.Stood.StoredAt}
 	return out, nil
 }
 
@@ -103,16 +137,8 @@ func (s *stateLog) standingsOf(ctx context.Context, domain statelog.Domain, spec
 
 // untoldRows is what keeps these rows where nothing tells how far they go: records of the log that they may hold alone.
 // Nil where an eviction of this node gives them up.
-func (s *stateLog) untoldRows(ctx context.Context, domain statelog.Domain, l *jetstream.DomainLog) (*statelog.LostRows, error) {
-	verifier, err := s.verifierFor(domain)
-	if err != nil {
-		return nil, err
-	}
-	out, err := s.evictedForGood(ctx, domain, domain.Stream(), statelog.StandingOf(l, verifier))
-	if err != nil || out {
-		return nil, err
-	}
-	return &statelog.LostRows{Stream: domain.Stream().Name, Untold: true}, nil
+func (s *stateLog) untoldRows(ctx context.Context, domain statelog.Domain, l *jetstream.DomainLog, rows placedRows) (*statelog.LostRows, error) {
+	return s.unlessEvicted(ctx, domain, l, rows, nil, &statelog.LostRows{Stream: domain.Stream().Name, Untold: true})
 }
 
 // placeToReanchor is where the rows have running's log, as the loop and the join read it ([statelog.PlaceOf]), and the
@@ -159,14 +185,14 @@ func (s *stateLog) keepsNoRows(domains []string) bool {
 // asksUnplaced is [stateLog.asksFor] of rows whose checkpoint can't be read. WHO GAVE THEM UP BY A REANCHOR can't be told
 // without it, so nobody did: the node asks a donor, or a person, once too often and never too seldom.
 func (s *stateLog) asksUnplaced(ctx context.Context, domain statelog.Domain, l *jetstream.DomainLog, rows placedRows,
-	fleet uint32) (*statelog.AskedRecord, error) {
+	fleet uint32) (asks *statelog.AskedRecord, since bool, err error) {
 
-	kept, err := s.untoldRows(ctx, domain, l)
+	kept, err := s.untoldRows(ctx, domain, l, rows)
 	if err != nil || kept == nil {
-		return nil, err // evicted, which gives these up as it does those that nothing can tell of
+		return nil, false, err // evicted, which gives these up as it does those that nothing can tell of
 	}
-	return s.askedOf(ctx, domain, l, statelog.ConsumedRecord{Generation: rows.cp.At.Generation, Seq: rows.cp.At.Seq,
-		StoredAt: rows.cp.StoredAt}, fleet)
+	asks, err = s.askedOf(ctx, domain, l, rows.newest, fleet)
+	return asks, kept.SinceEvicted, err
 }
 
 // askedOf is newest as a donor is asked for it over the reanchor to generation fleet.

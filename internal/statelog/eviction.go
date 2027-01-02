@@ -710,11 +710,11 @@ func (e *ReadmissionRefusal) Remedy() GateRemedy {
 		Detail: fmt.Sprintf("start %s if it isn't running: it catches up on its "+
 			"own, replaying what the log still holds and adopting a peer's snapshot "+
 			"where it doesn't (the retention report's snapshots say whether any "+
-			"peer can donate one). Readmit it once it has applied every record up to "+
+			"peer can donate one). %s. Readmit it once it has applied every record up to "+
 			"the one just before the higher of the floor and the first surviving "+
 			"sequence this refusal names: its position on that log in the retention "+
 			"report at that bound minus one or above, at the log's current "+
-			"generation", e.NodeID),
+			"generation", e.NodeID, afterReadingOn),
 	}
 }
 
@@ -736,9 +736,9 @@ func (e *ReadmissionRefusal) forced() string {
 			e.NodeID, setAside(e.NodeID), on)
 	}
 	return fmt.Sprintf("start %[1]s if it isn't running, let it take the snapshot of a node that is at the "+
-		"log's current generation, and readmit it then; that gives up what only its own rows hold. To keep that, "+
+		"log's current generation, and readmit it then; that gives up what only its own rows hold. %[3]s. To keep that, "+
 		"force the readmission, which changes no node's rows, and re-anchor %[2]s on %[1]s: its answer names what "+
-		"that gives up, if anything. Until %[1]s has done either, %[2]s isn't trimmed", e.NodeID, on)
+		"that gives up, if anything. Until %[1]s has done either, %[2]s isn't trimmed", e.NodeID, on, afterReadingOn)
 }
 
 // named is the log in a sentence: by its name where it isn't the only one.

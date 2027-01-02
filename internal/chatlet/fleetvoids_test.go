@@ -533,6 +533,104 @@ func TestWhoOpenedAGenerationMayHoldWhatItWasOpenedOver(t *testing.T) {
 	}
 }
 
+// AN EVICTED HOLDER THAT ONLY THE LOG SHOWS IS NAMED ITS WAY TOO. b went on in generation 1, which was opened over room-2, and generation 2
+// brought its eviction along, which doesn't show whether it came before that loss. The register has no row of b. Its readmission lands
+// while the log holds its beginning. Where a trim took that nobody knows whether b lacks what is gone: it has to start first, which
+// writes its row, and is then named the way of any other evicted holder. ONE WHOSE ROW SAYS THAT ITS DATABASE IS DAMAGED isn't sent to
+// start for that, since its row would say the same: nothing goes on from its rows, and it's told so.
+//
+// Mutations: ask about it and name no way; take a node without a row for one whose rows can't go on; take a damaged row for none.
+func TestAnEvictedHolderWithoutARowIsNamedItsWay(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ trimmed, damaged bool }{
+		"on a whole log":                         {},
+		"on a trimmed one":                       {trimmed: true},
+		"on a whole log, and its row is damaged": {damaged: true},
+		"on a trimmed one, and it is too":        {trimmed: true, damaged: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			trimmed := tc.trimmed
+			w, a, b, c := fleetOf(t, "d")
+			d := w.nodes[3]
+			w.goesAway(c)
+			a.opensRoom(1)
+			for _, n := range w.nodes {
+				n.sync()
+			}
+			keep := len(w.log.recs)
+			a.opensRoom(5) // a tail of its own
+			a.sync()
+			w.restored(keep)
+			w.onlyRuns("b", "d")
+			d.build()
+			b.build()
+			d.opensRoom(2)
+			d.sync()
+			opens := func() {
+				w.onlyRuns("d")
+				d.build()
+				if said, _, done := d.goesOnAnyhow(); !done {
+					w.fails("d opens no generation: %s", said)
+				}
+			}
+			w.restored(keep)
+			opens()
+			w.onlyRuns("b", "d")
+			b.build()
+			b.adoptsFrom("d")
+			b.opensRoom(3)
+			b.sync()
+			d.sync()
+			d.takes("b", false)
+			d.sync()
+			w.restored(len(w.log.recs) - 1)
+			opens()
+			w.onlyRuns("a")
+			a.build()
+			const uncovered, readmitted = `"b" is evicted, but nothing shows that this covers all it has read`, "retention readmit b -confirm b"
+			if tc.damaged {
+				w.damages(b)
+			} else {
+				delete(w.register, "b")
+			}
+			if trimmed {
+				w.trimmedTo(2)
+			}
+			said := a.asksUnflagged()
+			a.says(said, voidSaid, uncovered)
+			if tc.damaged {
+				a.says(said, "It can't go on from its rows: ", "as its database is damaged there")
+				if err := d.readmitsAsTold(b); err == nil || strings.Contains(said, readmitted) || strings.Contains(said, "ask here again once") {
+					w.fails("b is readmitted over a damaged row (%v), or a is told to, or to ask again: %s", err, said)
+				}
+				return
+			}
+			if trimmed {
+				a.says(said, "Whether it can go on from its rows isn't known", "Start it if it doesn't run, and ask here again")
+				if err := d.readmitsAsTold(b); err == nil || strings.Contains(said, readmitted) {
+					w.fails("b is readmitted without a row (%v), or a is told to: %s", err, said)
+				}
+				w.onlyRuns("a", "b")
+				b.build()
+				b.sync()
+				said = a.asksUnflagged()
+				a.says(said, uncovered)
+			}
+			a.says(said, readmitted)
+			w.onlyRuns("b", "d")
+			if err := d.readmitsAsTold(b); err != nil {
+				w.fails("b isn't readmitted, where a sent the operator: %v", err)
+			}
+			b.build()
+			b.beat(true, w.runs)
+			if out, err := a.evictedOn(t.Context(), "b"); err != nil || out["b"] || !slices.Contains(b.rooms(), "room-2") {
+				w.fails("b is evicted %v (%v) with %v, want it counted again with the room", out, err, b.rooms())
+			}
+		})
+	}
+}
+
 // WHERE NOTHING IS RE-ANCHORED NOTHING GOES VOID: the log still holds all that a's rows are missing, so its reanchor is refused for that,
 // whatever b's generation was opened over, and that answer asks about no record.
 //

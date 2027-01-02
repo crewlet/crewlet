@@ -1578,7 +1578,7 @@
         "floor": 9000,
         "floor_generation": 1,
         "generation": 1,
-        "hint": "Start node-4 if it isn't running: it catches up on its own, replaying what the log still holds and adopting a peer's snapshot where it doesn't (the retention report's snapshots say whether any peer can donate one). Readmit it once it has applied every record up to the one just before the higher of the floor and the first surviving sequence this refusal names: its position on that log in the retention report at that bound minus one or above, at the log's current generation.",
+        "hint": "Start node-4 if it isn't running: it catches up on its own, replaying what the log still holds and adopting a peer's snapshot where it doesn't (the retention report's snapshots say whether any peer can donate one). If it takes none, since it had read on after its eviction, its alarm `log_stopped` says so: evict it once more then. Readmit it once it has applied every record up to the one just before the higher of the floor and the first surviving sequence this refusal names: its position on that log in the retention report at that bound minus one or above, at the log's current generation.",
         "message": "That node can't be counted again yet, so nothing was written. The detail says why.",
         "node": "node-4",
         "op_id": "01a0c450-6c00-7f2e-8314-ccf84cf44c32.readmit-node-4",

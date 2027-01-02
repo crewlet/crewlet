@@ -432,6 +432,174 @@ func TestANodeThatWasDownKeepsWhatTheReanchorDidNotKnowOf(t *testing.T) {
 	waitForSpendOf(t, eb, day)
 }
 
+// AN EVICTION GIVES UP WHAT THE NODE HELD BY THEN, and nothing that it read afterwards. B is evicted and reads on, as an evicted node
+// does, what node C writes. A restore takes that off the log, and A re-anchors without having heard of it. B's rows are then the
+// only ones that hold it, and nobody decided that it goes: B keeps it and says what ends that, a second eviction, which does. NOR DOES
+// ONE THAT A BROUGHT ALONG to a log it built again, which was made later and says nothing of where B stood.
+//
+// Mutations: take an eviction for a word on all that the node holds; say nothing of the second one; go by the instant of one brought
+// along.
+func TestAnEvictedNodeKeepsWhatItReadSince(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ rebuilt, carried bool }{
+		"the log restored":                               {},
+		"and built again since":                          {rebuilt: true},
+		"and built again since, by A, who had evicted B": {carried: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			anEvictedNodeKeepsWhatItReadSince(t, tc.rebuilt, tc.carried)
+		})
+	}
+}
+
+func anEvictedNodeKeepsWhatItReadSince(t *testing.T, rebuilt, carried bool) {
+	t.Helper()
+	d := stageRestoredBroker(t)
+	tracker := worklet.Domain{}.Name()
+	loseAlarmsOfA(t, d, readUnasked()...)
+	c := d.b
+	c.Node.ID = "node-c"
+	c.Store.Path = filepath.Join(filepath.Dir(filepath.Dir(d.b.Store.Path)), "c", "crewlet.db")
+	if err := os.CopyFS(filepath.Dir(c.Store.Path), os.DirFS(filepath.Dir(d.b.Store.Path))); err != nil {
+		t.Fatalf("copy node B's store as node C's: %v", err)
+	}
+
+	// B IS EVICTED on every log, as the verb evicts.
+	eb, backB := bootNode(t, &d.b, d.cfg)
+	waitUntil(t, 20*time.Second, "node B to admit seats", hydrated(t, eb))
+	for _, running := range eb.core.Load().log.running() {
+		if name := running.domain.Name(); running.domain.ClaimsIdentity() {
+			w := evictedWriters[name]
+			appendRecord(t, running, w.evictionSubject(d.b.Node.ID), w.eviction(t, d.b.Node.ID))
+			waitApplied(t, running)
+		}
+	}
+	eb.Stop(context.Background())
+	backB.Close(context.Background())
+
+	// WHAT B READS ON, off a broker that goes on from there and is lost.
+	aloneB, aloneC := d.b, c
+	copied := filepath.Join(t.TempDir(), "evicted")
+	copyStoppedBroker(t, copied, d.b.Stream.StoreDir)
+	restoreBroker(t, copied, &aloneB, &aloneC)
+	ec, backC := bootNode(t, &aloneC, d.cfg)
+	waitUntil(t, 20*time.Second, "node C to admit seats", hydrated(t, ec))
+	last := ""
+	for i := 0; ec.core.Load().log.Domain(tracker).runner.Committed().Seq < d.checkpoint.at.Seq+4; i++ {
+		last = fmt.Sprintf("read by B alone %d", i)
+		mustApply(t, ec, "an edit on C", func() (worklet.WriteResult, error) {
+			return ec.native.Load().writer.UpdateTask(t.Context(), fmt.Sprintf("op-c-%d", i), "t-1", "ENG",
+				worklet.NoIfMatch, worklet.TaskPatch{Title: &last}, worklet.ChangeFields, nil)
+		})
+	}
+	ec.Stop(context.Background())
+	backC.Close(context.Background())
+	eb, backB = bootNode(t, &aloneB, d.cfg)
+	waitApplied(t, eb.core.Load().log.Domain(tracker))
+	if got := taskState(t, eb, "t-1").title; got != last {
+		t.Fatalf("the premise: B, evicted, reads the task as %q, want C's %q", got, last)
+	}
+	eb.Stop(context.Background())
+	backB.Close(context.Background())
+
+	// A RE-ANCHORS, and offers its rows.
+	ea, backA := bootNode(t, &d.a, d.cfg)
+	if carried { // A evicts B as well, going by a row from before what B read alone, and brings that along to the log it builds
+		reanchorWhatItIsAheadOn(t, ea)
+		if res, err := ea.core.Load().gate.Evict(t.Context(), GateRequest{Node: d.b.Node.ID, Force: true,
+			OpID: statelog.NewOpID(time.Now(), "by-a"), By: gateOperator}); err != nil || !res.Complete() {
+			t.Fatalf("A's eviction of B = %+v, %v, want every log to hold it", res, err)
+		}
+		if at := lastEvictionOf(t, ea.core.Load().log.Domain(tracker), d.b.Node.ID).Stands; at == nil || at.Seq > d.checkpoint.at.Seq+3 {
+			t.Fatalf("the premise: A's eviction says that B stood at %+v, want a place from before what B read alone", at)
+		}
+	}
+	if rebuilt || carried {
+		js := jetStreamOn(t, backA)
+		ea.StopInstead()
+		ea.Stop(context.Background())
+		if err := js.DeleteStream(t.Context(), worklet.Domain{}.Stream().Name); err != nil { // the next start builds it anew
+			t.Fatalf("delete the tracker's log: %v", err)
+		}
+		backA.Close(context.Background())
+		ea, backA = bootNode(t, &d.a, d.cfg)
+	}
+	if did := reanchorWhatItIsAheadOn(t, ea); !slices.Contains(did, tracker) {
+		t.Fatalf("A re-anchored %v, want the tracker among them", did)
+	}
+	ea.core.Load().log.publishPositions(t.Context())
+	offered := snapshotOf(t, ea, d.a.Node.ID)
+	ea.Stop(context.Background())
+	backA.Close(context.Background())
+
+	eb, backB = bootNodeWith(t, &d.b, d.cfg, offered)
+	if got := taskState(t, eb, "t-1").title; got != last {
+		t.Fatalf("B's task reads %q, want %q: A's snapshot replaced what B read after its eviction, and nobody decided that", got, last)
+	}
+	b := eb.core.Load().log
+	cause, already := statelog.StopUndecided, true
+	if rebuilt || carried {
+		cause, already = statelog.StopUndecidedRebuilt, carried // that log alone says who is evicted, and A never heard of B's
+	}
+	waitUntil(t, saidWithin, "B to say what keeps it from adopting, and that it takes another eviction", func() bool {
+		b.publishPositions(t.Context())
+		halt, stands := b.Domain(tracker).runner.Halted(time.Now())
+		return stands && halt.Cause == cause && strings.Contains(halt.Kept, worklet.Domain{}.Stream().Name) &&
+			strings.Contains(halt.Besides, "evicted already") == already
+	})
+	held, found, err := statelog.NewestConsumed(t.Context(), b.estate().Reader(), worklet.Domain{})
+	if err != nil || !found {
+		t.Fatalf("read B's newest record: %v, %v", found, err)
+	}
+	keyed := b.Domain(tracker).runner.KeyedTo()
+	view, err := eb.ReanchorStatus(t.Context(), worklet.Domain{}.Stream().Name)
+	if err != nil {
+		t.Fatalf("read how B's log stands: %v", err)
+	}
+	_, err = eb.Reanchor(t.Context(), ReanchorRequest{Stream: worklet.Domain{}.Stream().Name, Confirm: statelog.ConfirmationOf(view.CreatedAt),
+		By: reanchorOperator})
+	if err == nil || strings.Contains(err.Error(), "evict it once more") != already || !strings.Contains(err.Error(), "snapshot by itself") {
+		t.Errorf("B's reanchor without a flag = %v, want it to say that B takes no snapshot by itself, and that it takes another eviction: %v", err, already)
+	}
+	stopNode(eb, backB)
+
+	// EVICTED ONCE MORE, by an operator who knows by now what that gives up. The record says where B stands in its own log, which is
+	// what B goes by.
+	ea, backA = bootNode(t, &d.a, d.cfg)
+	if res, err := ea.core.Load().gate.Evict(t.Context(), GateRequest{Node: d.b.Node.ID, Force: true,
+		OpID: statelog.NewOpID(time.Now(), "once-more"), By: gateOperator}); err != nil || !res.Complete() {
+		t.Fatalf("A's second eviction of B = %+v, %v, want every log to hold it", res, err)
+	}
+	if at := lastEvictionOf(t, ea.core.Load().log.Domain(tracker), d.b.Node.ID).Stands; at == nil || at.Generation != held.Generation ||
+		at.Seq < held.Seq || !statelog.SameRecord(at.StreamCreatedAt, keyed) {
+		t.Fatalf("the second eviction says that B stood at %+v, want its place, at or past %+v of the log created at %s", at, held, keyed)
+	}
+	stopNode(ea, backA)
+	eb, _ = adoptsAtBoot(t, &d.b, d.cfg, offered)
+	if got := taskState(t, eb, "t-1").title; got != d.before.title {
+		t.Errorf("evicted once more, B reads the task as %q, want A's %q", got, d.before.title)
+	}
+}
+
+// lastEvictionOf is the newest record on node's standing that running's log holds.
+func lastEvictionOf(t *testing.T, running *runningLog, node string) statelog.NodeGate {
+	t.Helper()
+	seq, found, err := running.log.LastSeq(t.Context(), worklet.EvictionSubject(node).Wire())
+	if err != nil || !found {
+		t.Fatalf("find the last word on %s: %v, %v", node, found, err)
+	}
+	_, payload, _, held, err := running.standing().At(t.Context(), seq)
+	if err != nil || !held {
+		t.Fatalf("read the record at %d: %v, %v", seq, held, err)
+	}
+	gate, err := worklet.Domain{}.Evicts(payload)
+	if err != nil {
+		t.Fatalf("decode the record at %d: %v", seq, err)
+	}
+	return gate
+}
+
 // WHO GAVE A NODE'S ROWS UP: an eviction in force, and a reanchor that names them. A
 // readmission takes an eviction back, before the reanchor or after. One these rows hold the
 // readmission of counts no more, though a restored log lost that record. A reanchor names
@@ -464,7 +632,7 @@ func TestWhoGivesANodesRowsUp(t *testing.T) {
 	}
 	asks := func(when string, gen uint32, want bool) {
 		t.Helper()
-		got, err := s.asksFor(t.Context(), running.domain, running.log, cp, gen)
+		got, _, err := s.asksFor(t.Context(), running.domain, running.log, cp, gen)
 		if err != nil || (got != nil) != want || got != nil && got.Seq != cp.At.Seq {
 			t.Errorf("%s, the node asks for %+v (%v), want its newest record: %v", when, got, err, want)
 		}
@@ -508,6 +676,75 @@ func TestWhoGivesANodesRowsUp(t *testing.T) {
 		exec(`INSERT INTO tracker_evictions (node_id, log_stream, from_position, at, readmitted_position, readmitted_at)
 			VALUES (?, ?, 1, ?, 2, ?)`, s.nodeID, running.spec.Name, store.EncodeTime(c.rowAt), store.EncodeTime(c.rowAt))
 		asks(c.when, from+3, c.want)
+	}
+}
+
+// ONE MORE EVICTION ENDS THE QUESTION WHATEVER THE BROKER'S CLOCK SAYS: put back on another machine, it can stamp that one earlier than
+// the gate the rows hold, and the place it names still shows that it came later. A question that only time ended would be none.
+//
+// Mutation: take the earlier instant for the earlier gate.
+func TestOneMoreEvictionCoversTheRowsOnAClockThatIsBehind(t *testing.T) {
+	t.Parallel()
+	for name, back := range map[string]bool{"they read an eviction": false, "they read a readmission": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, _ := aRunningNode(t)
+			s := e.core.Load().log
+			running := s.Domain(worklet.Domain{}.Name())
+			quietHeartbeat(s)
+			stats, err := running.log.Stats(t.Context())
+			if err != nil {
+				t.Fatalf("read the log: %v", err)
+			}
+			from, gate := running.runner.Committed().Generation, time.Now().Add(time.Hour).UTC()
+			newest := gate.Add(time.Minute)
+			cp := statelog.Checkpoint{At: statelog.Position{Stream: running.spec.Name, Generation: from, Seq: 900}, StoredAt: newest, KeyedTo: stats.CreatedAt}
+			appendGeneration(t, running, from+1, []uint32{from}, "node-x", nil)
+			waitUntil(t, 20*time.Second, "the applier to stop", func() bool {
+				_, stopped := running.runner.Halted(time.Now())
+				return stopped
+			})
+			holdHeartbeat(t, s) // which would put the place of the applier over the one that the register is given here
+			at := func(seq uint64) int64 {
+				return statelog.Position{Stream: running.spec.Name, Generation: from, Seq: seq}.Packed()
+			}
+			var readmitted, readmittedAt any
+			if back {
+				readmitted, readmittedAt = at(850), store.EncodeTime(gate.Add(time.Second))
+			}
+			if err = s.estate().Tx(t.Context(), func(tx *sql.Tx) error {
+				_, execErr := tx.ExecContext(t.Context(), `INSERT INTO statelog_cursor (stream, generation, seq, stream_created_at, updated_at, stored_at)
+					VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (stream) DO UPDATE SET generation = excluded.generation, seq = excluded.seq,
+					stream_created_at = excluded.stream_created_at, stored_at = excluded.stored_at`, running.spec.Name, from, cp.At.Seq,
+					store.EncodeTime(stats.CreatedAt), store.EncodeTime(newest), store.EncodeTime(newest))
+				if execErr != nil {
+					return execErr
+				}
+				if _, execErr = tx.ExecContext(t.Context(), `INSERT INTO statelog_consumed (stream, position, stored_at) VALUES (?, ?, ?)`,
+					running.spec.Name, cp.At.Packed(), store.EncodeTime(newest)); execErr != nil {
+					return execErr
+				}
+				_, execErr = tx.ExecContext(t.Context(), `INSERT INTO tracker_evictions (node_id, log_stream, from_position, at, readmitted_position,
+					readmitted_at) VALUES (?, ?, ?, ?, ?, ?)`, s.nodeID, running.spec.Name, at(800), store.EncodeTime(gate), readmitted, readmittedAt)
+				return execErr
+			}); err != nil {
+				t.Fatalf("stage the rows: %v", err)
+			}
+			if err = e.backends.Fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: s.nodeID, Domains: map[string]coord.DomainPosition{
+				running.domain.Name(): {StreamCreatedAt: stats.CreatedAt, Generation: from, Seq: cp.At.Seq, CheckpointStoredAt: newest}}}); err != nil {
+				t.Fatalf("publish the node's place: %v", err)
+			}
+			asks := func(when string, want bool) {
+				t.Helper()
+				got, since, asksErr := s.asksFor(t.Context(), running.domain, running.log, cp, from+1)
+				if asksErr != nil || (got != nil) != want || since { // the peer that re-anchored carried no eviction on
+					t.Errorf("%s, the node asks for %+v, evicted already: %v (%v), want it to ask: %v, and not to be evicted", when, got, since, asksErr, want)
+				}
+			}
+			asks("before", true)
+			appendEvictionOf(t, s, running, "op-once-more", s.nodeID)
+			asks("evicted once more", false)
+		})
 	}
 }
 
@@ -580,7 +817,7 @@ func TestTheReanchorSaysWhatTheJoinWillDo(t *testing.T) {
 				t.Fatalf("have the rows end off the log: %v", err)
 			}
 
-			asked, err := s.asksFor(t.Context(), running.domain, running.log, cp, from+1)
+			asked, _, err := s.asksFor(t.Context(), running.domain, running.log, cp, from+1)
 			if err != nil {
 				t.Fatalf("ask as the join does: %v", err)
 			}
@@ -638,7 +875,7 @@ func TestTheLogDecidesTheRowsItStillHolds(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("%s: name the newest record: %v", when, err)
 		}
-		got, err := s.asksFor(t.Context(), running.domain, running.log, cp, gen)
+		got, _, err := s.asksFor(t.Context(), running.domain, running.log, cp, gen)
 		if err != nil || (got != nil) != want || got != nil && got.Seq != newest.Seq {
 			t.Errorf("%s, the node asks for %+v (%v), want its newest record: %v", when, got, err, want)
 		}

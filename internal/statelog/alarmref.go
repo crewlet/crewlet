@@ -85,7 +85,8 @@ var alarmMeaning = map[Kind]string{
 		"heartbeat, one alarm naming every such log with why. A shutdown " +
 		"and a snapshot install do not raise it, nor does a log a peer re-anchored: " +
 		"this node adopts that peer's snapshot by itself. The alarm is raised only " +
-		"where that needs somebody: the peer is gone, its own snapshots are held " +
+		"where that needs somebody: this node's rows hold what nobody gave up and no peer is " +
+		"known to hold, the peer is gone, its own snapshots are held " +
 		"up or do not fit this node, peers have said for an hour that one is coming " +
 		"and offered none, or this node could not install one, or it has failed for " +
 		"more than a minute to find out whether one is coming.",

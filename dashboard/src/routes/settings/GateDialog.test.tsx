@@ -387,6 +387,15 @@ test("an eviction says what becomes deletable and whose rows can be lost", () =>
   expect(screen.queryByRole("group", { name: "When you evict it" })).toBeNull();
 });
 
+/** What this dialog says of an eviction alone, beside a refusal that offers force. The engine's hint may name one in either. */
+const evictionsOwnWords = [
+  /The trim stops waiting for/,
+  "When you evict it",
+  "Finish an eviction started on another node",
+  "Force the eviction",
+  "Only if you know it’s gone. Its records stop applying everywhere.",
+];
+
 // AN UNJUDGED EVICTION — coordination unreachable, exactly when an absent node
 // most needs evicting — offers force too.
 test("an eviction nobody could judge offers force", async () => {
@@ -395,6 +404,7 @@ test("an eviction nobody could judge offers force", async () => {
   confirmAndPress("node-4", "Evict");
   await waitFor(() => expect(screen.getByText(/Couldn.t tell whether node-4/)).toBeTruthy());
   expect(screen.getByRole("checkbox", { name: "Force the eviction" })).toBeTruthy();
+  for (const words of evictionsOwnWords) expect(screen.getByText(words)).toBeTruthy();
 });
 
 // A REFUSED READMISSION SAYS WHAT TO DO, NOT ONLY WHY, offers no force where
@@ -423,7 +433,7 @@ test("a readmission refused over an earlier generation offers force", async () =
   confirmAndPress("node-4", "Readmit");
   const tick = await screen.findByRole("checkbox", { name: "Force the readmission" });
   expect(screen.getByText(/Re-anchor the log on node-4 afterwards/)).toBeTruthy();
-  expect(screen.queryByText(/eviction/i)).toBeNull();
+  for (const words of evictionsOwnWords) expect(screen.queryByText(words)).toBeNull();
   fireEvent.click(tick);
   fireEvent.change(screen.getByLabelText("Type node-4 again to force it"), {
     target: { value: "node-4" },

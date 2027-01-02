@@ -826,8 +826,8 @@ func TestACopyCoversWhatALogLostSinceTheseRowsAppliedIt(t *testing.T) {
 		"rows of another":                   {doclet.Domain{}, keyed.Add(-time.Hour), false},
 		"a log that keeps one record a key": {usage.Domain{}, keyed, false},
 	} {
-		at := statelog.Position{Stream: tc.domain.Stream().Name, Seq: 5}
-		got, err := s.lostInside(t.Context(), tc.domain, logs[tc.domain.Name()], at, tc.created, holed, 0)
+		at := placedRows{cp: statelog.Checkpoint{At: statelog.Position{Stream: tc.domain.Stream().Name, Seq: 5}, KeyedTo: tc.created}}
+		got, err := s.lostInside(t.Context(), tc.domain, logs[tc.domain.Name()], at, holed, 0)
 		if err != nil || (got != nil) != tc.keeps {
 			t.Errorf("%s: only these rows may hold %v (%v), want some %v", name, got, err, tc.keeps)
 		}

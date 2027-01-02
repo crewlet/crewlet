@@ -206,6 +206,30 @@ func (s *Standings) EvictedAt(ctx context.Context, node string) (time.Time, erro
 	return word.at, nil
 }
 
+// LastEvictedAt is [Standings.EvictedAt] ALSO WHERE THE LOG'S LAST WORD IS A READMISSION: of the last eviction of node that
+// applied, as rows that read both remember it. ONE THAT THE LOG'S ORDER CAN'T PLACE, or whose writer was out by then, is none:
+// it never reaches those rows. Zero where these rows answer: they hold it themselves. BEHIND A READMISSION it is zero as well over a
+// gate record that can't be read, whoever that is about: it may have put the eviction's writer out.
+func (s *Standings) LastEvictedAt(ctx context.Context, node string) (time.Time, error) {
+	word, found, err := s.word(ctx, node)
+	switch {
+	case err != nil || !found:
+		return time.Time{}, err
+	case word.evicts:
+		return word.at, nil
+	}
+	gates, err := s.known(ctx) // read by now, as the log answers
+	if err != nil || len(gates.unread) > 0 {
+		return time.Time{}, err
+	}
+	for _, gate := range slices.Backward(gates.appliedByNode()[node]) {
+		if gate.evicts {
+			return gate.at, nil
+		}
+	}
+	return time.Time{}, nil
+}
+
 // InForce is the evictions in force on the log, where rows are what this node's hold: rows
 // themselves but where [Standings.word] takes the log's word over them, as of a gate they have yet to read. unread is
 // what hides where a node stands: it is in none of them, and counts.
