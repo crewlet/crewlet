@@ -114,10 +114,10 @@ const watcherIdle = "while ! gone $$; do " + watcherPoll + "; done"
 // request came), endhalted (the harness's end is under way), harness (its pid
 // while it runs), endedas (for [Paths.JobEnded]), execs (the newest child that
 // execs) — and its browser relay's ([relayPrologue]), then [endFunction], the
-// handler endask (records the request, in [Paths.EndAsked] too, and ends the
-// harness while it runs), the trap, and only then the pid published as `1 <pid>`
-// ([Paths.JobScript]), moved into place whole. Published after the trap, a
-// request sent through the file always meets the handler, never SIGUSR1's
+// handler endask (records the request, in [Paths.EndAsked] too, and ends the harness
+// while it runs), that file's removal, since an earlier job's would stop this one, the
+// trap, and only then the pid published as `1 <pid>` ([Paths.JobScript]), moved into
+// place whole: a request sent through it always meets the handler, never SIGUSR1's
 // default, which kills. Then [startRefused], [heldRefresh], [heldStands] and `gone`.
 //
 // Every name is the protocol's own, apart from the one-letter variables the
@@ -126,6 +126,7 @@ func endPrologue(paths Paths, stop time.Duration) string {
 	next := shellword.Quote(paths.JobScript() + ".next")
 	return "endasked= endhalted= harness= endedas= execs=\n" + relayPrologue() + endFunction(stop) +
 		`endask() { endasked=1; printf 'asked\n' 2> /dev/null > ` + shellword.Quote(paths.EndAsked()) + `; [ -z "$harness" ] || endharness; }
+rm -f ` + shellword.Quote(paths.EndAsked()) + `
 trap endask USR1
 ` + fmt.Sprintf(`printf '%d %%s\n' "$$" > %s && mv -f %s %s
 `, jobScriptProtocol, next, next, shellword.Quote(paths.JobScript())) + startRefused(paths) +
@@ -153,18 +154,20 @@ func startRefused(paths Paths) string {
 
 // endHarness is the `endharness` a script's handler runs to end its harness
 // while it runs: SIGUSR1 ignored from here on, so a second request interrupts
-// neither the wait nor the pack; the end recorded as asked; before anything
-// else, the job's browser relay, while it is still the relay, sent SIGTERM,
-// so it goes within its own bound while the harness ends, never after it
-// ([relayStep]); then, where a script has one (OpenCode's interrupt through
-// its own server, Hermes's gateway stop), the step that settles what the
-// harness is doing; then the harness ended within the grace, and recorded as
-// killed where it had to be.
+// neither the wait nor the pack; ONCE, whoever calls it, the handler or the
+// launch's own look ([launched]), since a second end would take the first step
+// again and record as asked a harness it had killed; the end recorded as
+// asked; before anything else, the job's browser relay, while it is still the
+// relay, sent SIGTERM, so it goes within its own bound while the harness ends,
+// never after it ([relayStep]); then, where a script has one (OpenCode's
+// interrupt through its own server, Hermes's gateway stop), the step that
+// settles what the harness is doing; then the harness ended within the grace,
+// and recorded as killed where it had to be.
 func endHarness(first string) string {
 	if first != "" {
 		first += "; "
 	}
-	return `endharness() { trap '' USR1; endhalted=1 endedas=asked; relaying && kill "$relay" 2> /dev/null; ` +
+	return `endharness() { trap '' USR1; [ -z "$endhalted" ] || return 0; endhalted=1 endedas=asked; relaying && kill "$relay" 2> /dev/null; ` +
 		first + `end "$harness" || endedas=killed; }
 `
 }
@@ -261,9 +264,7 @@ func launched(harness, noted, watch string, paths Paths) string {
 	line(`%s <&3 3<&- &`, harness)
 	line(`harness=$!%s`, noted)
 	line(`exec 3<&-`)
-	// NOT WHERE THE HANDLER HAS ENDED IT SINCE ITS PID WAS KEPT: a second end would take its
-	// first step again and record as asked a harness the first one killed.
-	line(`[ -z "$endasked" ] || [ -n "$endhalted" ] || endharness`)
+	line(`[ -z "$endasked" ] || endharness`)
 	if watch != "" {
 		line(`%s`, watch)
 	}

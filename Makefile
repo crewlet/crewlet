@@ -629,7 +629,7 @@ REBUILD_CASES := ^(TestABombInAStoresSchemaEndsTheChildNotTheEngine|TestARebuild
 
 # A RUN'S END AS ITS HARNESS STARTS, under macOS's own sh, where no /proc says when a
 # child has become the harness (internal/sandbox/executor's end.go).
-END_CASES := ^(TestAChildThatLostTheSignalStartsNothing|TestAHarnessIsEndedOnceWhereverInItsLaunch|TestAnEndsWaitIsWithinItsGrace)$$
+END_CASES := ^(TestAChildThatLostTheSignalStartsNothing|TestAHarnessIsEndedOnceWhereverInItsLaunch|TestAnEndsWaitIsWithinItsGrace|TestAnEarlierJobsEndStopsNoRun)$$
 
 # THE NOTE HELPER'S RENAMES ON MACOS (internal/notehelper's rename_darwin.go): the move
 # that replaces nothing, by which a checkout's skills land, and the exchange of two

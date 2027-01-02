@@ -79,15 +79,17 @@ func TestAnEndsWaitIsWithinItsGrace(t *testing.T) {
 }
 
 // A HARNESS IS ENDED ONCE, AND RECORDED AS IT ENDED, wherever in its launch the request comes:
-// before the script has its pid, once it has, and after the launch's own look. The step that
-// some scripts end with first, a harness's interrupt or a gateway's stop, is taken once too.
+// before the script has its pid, once it has, after the launch's own look, and a second one
+// just as that look ends it. The step that some scripts end with first, a harness's interrupt
+// or a gateway's stop, is taken once too.
 //
-// Mutations, each red: end it again where the handler has; look whether it was ended in place
-// of whether that was asked.
+// Mutations, each red: end it again where it was ended; look whether it was ended in place of
+// whether that was asked.
 func TestAHarnessIsEndedOnceWhereverInItsLaunch(t *testing.T) {
 	t.Parallel()
 	const look = "[ -z \"$endasked\" ] || "
-	for when, at := range map[string]string{"before its pid is kept": "harness=$!", "before the look": look, "after the look": "wait \"$harness\"; code=$?"} {
+	for when, at := range map[string]string{"before its pid is kept": "harness=$!", "before the look": look, "after the look": "wait \"$harness\"; code=$?",
+		"again as the look ends it": "harness=$!"} {
 		t.Run(when, func(t *testing.T) {
 			t.Parallel()
 			forEachShell(t, func(t *testing.T, sh boxShell) {
@@ -97,6 +99,9 @@ func TestAHarnessIsEndedOnceWhereverInItsLaunch(t *testing.T) {
 				deaf := "sh -c " + shellword.Quote("trap '' TERM; : > "+up+"; i=0; while [ $i -lt 400 ]; do sleep 0.02; i=$((i+1)); done")
 				open, launch := executor.EndsAsItStarts(p, deaf, "steps=$((steps+1))", sandbox.JobStopGrace)
 				launch = cutInto(t, launch, cut{at, "until [ -e " + up + " ]; do command sleep 0.02; done; kill -USR1 $$\n" + at})
+				if when == "again as the look ends it" {
+					launch = cutInto(t, launch, cut{look + "endharness", look + "{ kill -USR1 $$; endharness; }"})
+				}
 				said := shellRun(t, sh, open+"steps=0; sleep() { command sleep 0.02; }\n"+launch+
 					"echo \"${endedas:-by itself} after $steps\"\n")
 				if want := "killed after 1\n"; said != want {
@@ -105,6 +110,24 @@ func TestAHarnessIsEndedOnceWhereverInItsLaunch(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A FILE LEFT BY AN EARLIER JOB'S END STOPS NO RUN: the script removes it before it can be
+// asked to end itself.
+//
+// Mutation: leave it there → red.
+func TestAnEarlierJobsEndStopsNoRun(t *testing.T) {
+	t.Parallel()
+	forEachShell(t, func(t *testing.T, sh boxShell) {
+		p := boxPaths(t)
+		if err := os.WriteFile(p.EndAsked(), []byte("asked\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		open, launch := executor.EndsAsItStarts(p, "sh -c 'echo ran; exit 7'", "", sandbox.JobStopGrace)
+		if said := shellRun(t, sh, open+launch+"echo \"$code ${endedas:-by itself}\"\n"); said != "ran\n7 by itself\n" {
+			t.Errorf("the run after it came to %q, want its own harness's end", said)
+		}
+	})
 }
 
 // A CHILD THAT LOST THE SIGNAL STARTS NOTHING, a harness, a step before it or a harness that
