@@ -294,8 +294,8 @@ func (c *Company) validateTeamLimits() error {
 		here := entry(at(field("limits"), "differ"), key)
 		if top, is := inside[key]; is {
 			p.add(here, ErrConflict, "%q is a team inside %q, and only a team at the top of the org "+
-				"chart is named here. Write token_budget on the team itself, in units, once an administrator "+
-				"has removed this key", key, top)
+				"chart is named here. An administrator has to remove this key. A limit for this team is "+
+				"token_budget on the team itself, in units", key, top)
 		}
 		if budget := c.Limits.Differ[key].TokenBudget; budget != nil && !budget.None &&
 			budget.Budget() == (TokenBudget{}) {
