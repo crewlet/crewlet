@@ -461,10 +461,12 @@ func TestAGateByANodeWhoseOwnGateIsUnreadEndsNothing(t *testing.T) {
 	}
 }
 
-// sentAway is err as the refusal of a node that a gate it can't read is about, nil for any other answer.
-func sentAway(err error) *statelog.Unavailable {
+// sentAway is err as the refusal of a node that a gate it can't read is about, with names as the records to name on the next one, nil for
+// any other answer.
+func sentAway(err error, names ...uint64) *statelog.Unavailable {
 	refused, is := errors.AsType[*statelog.Unavailable](err)
-	if !is || refused.Reason != statelog.ReasonEvictionUnknown || len(refused.Name) > 0 || !strings.Contains(refused.Detail, "this node itself") {
+	if !is || refused.Reason != statelog.ReasonEvictionUnknown || !strings.Contains(refused.Detail, "this node itself") ||
+		!slices.EqualFunc(refused.Name, names, func(at statelog.Position, seq uint64) bool { return at.Seq == seq }) {
 		return nil
 	}
 	return refused
@@ -478,7 +480,7 @@ func (n *fleetNode) standsAbove() {
 
 // A NODE THAT A GATE IT CAN'T READ IS ABOUT WRITES NO GATE, whatever is named: what it writes may count nowhere, and would use up the
 // operation under which another node ends it. ITS DATABASE MAY BE THE LAST is said there too, since the name that the next one is given
-// answers both. Mutations: let it write once the record is named; leave the second question out.
+// answers both. Mutations: let it write once the record is named; leave the second question out; name nothing for the next node.
 func TestANodeThatAnUnreadGateIsAboutWritesNone(t *testing.T) {
 	w := newFleetWorld(t, "a", "b", "c")
 	a, c := w.nodes[0], w.nodes[2]
@@ -492,7 +494,7 @@ func TestANodeThatAnUnreadGateIsAboutWritesNone(t *testing.T) {
 	op := w.op()
 	for _, past := range [][]statelog.Position{nil, {at}} {
 		_, err := c.gates("b", false, op, past...)
-		if refused := sentAway(err); refused == nil || refused.Uncounted || refused.MayHold != (past == nil) || uint64(len(w.log.recs)) != at.Seq {
+		if refused := sentAway(err, at.Seq); refused == nil || refused.Uncounted || refused.MayHold != (past == nil) || uint64(len(w.log.recs)) != at.Seq {
 			t.Fatalf("with %v named c's eviction of b, beside a gate about c, ended as %v with %d on the log, want it sent to another node, "+
 				"nothing written, and what b may hold said", past, err, len(w.log.recs))
 		}
@@ -518,14 +520,14 @@ func TestAGateFromBeforeAnUnreadOneAnswersItsRepeat(t *testing.T) {
 	if err != nil || first.Outcome != statelog.OutcomePending {
 		t.Fatalf("c's eviction of b ended as %+v, %v, want it pending", first, err)
 	}
-	w.bad(statelog.BadForged, gateSubject("c"))
+	about := w.bad(statelog.BadForged, gateSubject("c"))
 	c.standsAbove()
 	end := len(w.log.recs)
 	if again, err := c.gates("b", false, op); err != nil || again.Position != first.Position || again.Hidden != nil || len(w.log.recs) != end {
 		t.Errorf("repeated beside a gate about c it ended as %+v, %v with %d on the log, want the record at %s and %d", again, err, len(w.log.recs),
 			first.Position, end)
 	}
-	if _, err := c.gates("b", false, w.op()); sentAway(err) == nil {
+	if _, err := c.gates("b", false, w.op()); sentAway(err, about) == nil {
 		t.Errorf("another operation of c ended as %v, want it sent to another node", err)
 	}
 }
@@ -598,12 +600,12 @@ func TestAGateOfAHiddenNodeTakesAnotherOperationElsewhere(t *testing.T) {
 	}
 	byC := w.log.recs[len(w.log.recs)-1]
 	w.log.recs = w.log.recs[:len(w.log.recs)-1]
-	w.bad(statelog.BadForged, gateSubject("c"))
+	about := w.bad(statelog.BadForged, gateSubject("c"))
 	byC.at = w.log.instant()
 	w.log.recs = append(w.log.recs, byC)
 	c.standsAbove()
 	_, err := c.gates("b", false, op)
-	if refused := sentAway(err); refused == nil || !refused.Uncounted || !strings.Contains(refused.Detail, "on another data node, under a fresh operation id") {
+	if refused := sentAway(err, about); refused == nil || !refused.Uncounted || !strings.Contains(refused.Detail, "on another data node, under a fresh operation id") {
 		t.Errorf("repeated by c it ended as %v, want it sent to another node under another operation", err)
 	}
 }
