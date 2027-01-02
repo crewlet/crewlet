@@ -83,8 +83,8 @@ func (in ReanchorInputs) goWith(goes []LostRecord, evicted []string) []GoesToo {
 				theirs, shown = append(theirs, h.Node), shown || h.Proven
 				continue
 			}
-			if h.consents() {
-				continue // its own eviction gave that up
+			if h.staysOut(evicted) {
+				continue // its own eviction gave that up, and a reanchor can't make that void
 			}
 			stays, kept = append(stays, h.Node), kept || h.Proven && !h.Evicted
 		}

@@ -88,10 +88,19 @@ type LostHolder struct {
 	// Before is that its eviction isn't known to be later than the loss ([Standings.evictedAfter]), so it gave up what the node alone
 	// had and not this record. Not told of [ReanchorInputs.OwnTail].
 	Before bool
+
+	// OutFor is who isn't evicted and goes on in a generation that its eviction is in force in ([ReanchorInputs.goesOnIn]). Once none of
+	// them is left, the next reanchor can go past the one that it was written in, and the holder counts again.
+	OutFor []string
 }
 
 // consents is whether evicting it was the decision to do without what it holds.
 func (h LostHolder) consents() bool { return h.Evicted && !h.Before }
+
+// staysOut is whether it consents and goes on doing so once evicted are, whoever re-anchors the log then.
+func (h LostHolder) staysOut(evicted []string) bool {
+	return h.consents() && slices.ContainsFunc(h.OutFor, func(node string) bool { return !slices.Contains(evicted, node) })
+}
 
 // WhoHolds fills in who may still hold each record that in's rows would go on without for good ([Followed.Held]), and who
 // holds what the log's newest generation was opened over and the log lost since ([ReanchorInputs.Kept]), or these rows' own last
@@ -162,7 +171,7 @@ func WhoHolds(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 		if err = count.each(ctx, f.Lost, f.Rows, f.Held); err != nil {
 			return err
 		}
-		if err = beforeLoss(ctx, spec.Name, standings, f.Held, f.Lost); err != nil {
+		if err = in.beforeLoss(ctx, lines, standings, f.Held, f.Lost); err != nil {
 			return err
 		}
 	}
@@ -211,7 +220,7 @@ func WhoHolds(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 	if err = count.each(ctx, lost, lines.of[newest].rows, in.Kept); err != nil {
 		return err
 	}
-	if err = beforeLoss(ctx, spec.Name, standings, in.Kept, lost); err != nil {
+	if err = in.beforeLoss(ctx, lines, standings, in.Kept, lost); err != nil {
 		return err
 	}
 	tails, err := openedLine{rows: line}.lost(ctx, cp.At.Generation, in.StreamCreatedAt, onLog)
@@ -242,13 +251,15 @@ func WhoHolds(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 			in.Voids[i].Holders = append(slices.Clip(r.Holders), LostHolder{RegisterRow: said, Proven: keeps == keepsIt})
 		}
 	}
-	return beforeLoss(ctx, spec.Name, standings, in.Voids, lost)
+	return in.beforeLoss(ctx, lines, standings, in.Voids, lost)
 }
 
-// beforeLoss sets [LostHolder.Before] of each evicted holder of records. lost is what a generation and each one it stands after were
+// beforeLoss sets [LostHolder.Before] and [LostHolder.OutFor] of each evicted holder of records. lost is what a generation and each one it stands after were
 // opened over, ONE RECORD OF EACH, the last that its opener's own rows had read: what others read there is no part of it. records is
 // made of these, and each generation stands in a line once, so none is taken for another loss's record at the same place.
-func beforeLoss(ctx context.Context, stream string, standings func() (*Standings, error), records []LostRecord, lost []ReanchoredRows) error {
+func (in ReanchorInputs) beforeLoss(ctx context.Context, lines openedLines, standings func() (*Standings, error), records []LostRecord,
+	lost []ReanchoredRows) error {
+
 	for i, r := range records {
 		at := slices.IndexFunc(lost, func(l ReanchoredRows) bool { return l.Opened == r.Opened && l.Held.is(r.Held) })
 		records[i].Holders = slices.Clone(r.Holders)
@@ -262,12 +273,45 @@ func beforeLoss(ctx context.Context, stream string, standings func() (*Standings
 			}
 			after, err := who.evictedAfter(ctx, h.Node, lost[at])
 			if err != nil {
-				return fmt.Errorf("statelog: read whether %s was evicted before %s lost %s: %w", h.Node, stream, r.Held, err)
+				return fmt.Errorf("statelog: read whether %s was evicted before %s lost %s: %w", h.Node, in.Stream, r.Held, err)
 			}
 			records[i].Holders[k].Before = !after
+			records[i].Holders[k].OutFor = nil
+			for gen, nodes := range in.goesOnIn(lines, who.own()) {
+				out, outErr := who.keepsOut(ctx, h.Node, gen)
+				if outErr != nil {
+					return fmt.Errorf("statelog: read whether %s stays evicted from %s in generation %d: %w", h.Node, in.Stream, gen, outErr)
+				}
+				if out {
+					records[i].Holders[k].OutFor = append(records[i].Holders[k].OutFor, nodes...)
+				}
+			}
+			slices.Sort(records[i].Holders[k].OutFor)
 		}
 	}
 	return nil
+}
+
+// goesOnIn is who isn't evicted by the generation of the log that each goes on in, this node, whose rows stand at own, in the open one that
+// it goes on over. NOT ONE WHOSE ROW CAN'T SAY IT, as where it was opened by another record than the log's of that number.
+func (in ReanchorInputs) goesOnIn(lines openedLines, own uint32) map[uint32][]string {
+	gens := map[uint32][]string{max(own, in.over()): {in.Node}}
+	for _, row := range in.Others {
+		if row.Evicted || row.Unread {
+			continue
+		}
+		at, on := uint32(0), false
+		for _, stands := range []RegisterRow{{Held: row.Held, Opener: row.Opener}, {Held: row.Seen, Opener: row.SeenBy}} {
+			line, known := lines.of[stands.Held.Generation]
+			if SameRecord(stands.Held.StreamCreatedAt, lines.live) && (!known || line.openedBy(stands.Opener)) {
+				at, on = max(at, stands.Held.Generation), true
+			}
+		}
+		if on {
+			gens[at] = append(gens[at], row.Node)
+		}
+	}
+	return gens
 }
 
 // seen is who opened a generation of the log or wrote in it, each in its newest, as that one's record has it where there is one. WHAT THAT
@@ -489,6 +533,11 @@ type openedLine struct {
 	rows   []ReanchoredRows
 }
 
+// openedBy is whether opener can be the record of it: rows that name none say nothing against that.
+func (l openedLine) openedBy(opener Opener) bool {
+	return opener.Seq == 0 || opener.Seq == l.opener.Seq && SameRecord(opener.StoredAt, l.opener.StoredAt)
+}
+
 // lostRecords is who may hold what each of lost was opened over. standsOnLog is whether the log holds that very record.
 func lostRecords(ctx context.Context, lost []ReanchoredRows, register []RegisterRow, lines openedLines,
 	standsOnLog func(context.Context, HeldRecord) (bool, error)) ([]LostRecord, error) {
@@ -547,8 +596,7 @@ func (row RegisterRow) keeps(ctx context.Context, r ReanchoredRows, lines opened
 		return r.within(ctx, row.Held, row.Unplaced, standsOnLog)
 	}
 	line, known := lines.of[row.Held.Generation]
-	if !known || len(line.rows) == 0 || row.Opener.Seq > 0 && (row.Opener.Seq != line.opener.Seq ||
-		!SameRecord(row.Opener.StoredAt, line.opener.StoredAt)) {
+	if !known || len(line.rows) == 0 || !line.openedBy(row.Opener) {
 		return mayKeep, nil
 	}
 	went := wentThrough(line.rows, row.Held.Generation, row.Held.StreamCreatedAt)

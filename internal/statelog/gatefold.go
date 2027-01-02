@@ -103,6 +103,11 @@ func (f foldedGates) left(gen uint32, below uint64) gateView {
 	return f.replay(events, f.seeded)
 }
 
+// keepsOut is whether node is evicted still once a reanchor of rows at generation gen made every later one void.
+func (f foldedGates) keepsOut(node string, gen uint32) bool {
+	return f.left(gen, math.MaxUint64).standing[f.reader.subject(node)].evicts
+}
+
 // leftWord is where the node of subject stands to one a peer re-anchored past at generation gen:
 // what the log says, but for a later gate that holds whoever goes on ([foldedGates.left]) and
 // that the peers alone don't apply, having evicted its writer or left its generation. So

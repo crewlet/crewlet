@@ -3,6 +3,7 @@ package statelog
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -152,6 +153,21 @@ func (s *Standings) evictedAfter(ctx context.Context, node string, r ReanchoredR
 		return true, nil
 	}
 	return s.unreadBy(ctx, node, r)
+}
+
+// keepsOut is [foldedGates.keepsOut], false where a gate that nobody can read hides it.
+func (s *Standings) keepsOut(ctx context.Context, node string, gen uint32) (bool, error) {
+	if s.gated && s.gates.evicting(node) {
+		return true, nil
+	}
+	gates, err := s.about(ctx, node)
+	if hidden := (UnreadGates)(nil); errors.As(err, &hidden) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return gates.keepsOut(node, gen), nil
 }
 
 // unreadBy is whether the reanchor of r says that its rows never read the eviction of node. r.Held is THOSE VERY ROWS' last record, so

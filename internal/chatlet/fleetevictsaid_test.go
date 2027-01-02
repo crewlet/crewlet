@@ -40,11 +40,48 @@ func covers(r statelog.LostRecord, seq uint64) bool {
 	return seq <= r.Held.Seq && (r.Records == 0 || r.AtLeast || seq+r.Records > r.Held.Seq)
 }
 
+// lastGate is the generation that the log's last gate on node was written in, and whether that evicts it.
+func (w *fleetWorld) lastGate(node string) (gen uint32, evicts bool) {
+	for _, a := range w.accepted {
+		if a.seq == 0 || a.seq > uint64(len(w.log.recs)) || w.log.recs[a.seq-1].id != a.op {
+			continue
+		}
+		switch a.what {
+		case "evict " + node:
+			gen, evicts = a.gen, true
+		case "readmit " + node:
+			evicts = false
+		}
+	}
+	return gen, evicts
+}
+
+// outForGood is whether m is evicted in a generation that one goes on in who isn't, and who isn't among nodes: no reanchor skips that then,
+// whatever became of who wrote it.
+func (w *fleetWorld) outForGood(m *fleetNode, nodes []string) bool {
+	gen, evicted := w.lastGate(m.id)
+	if !evicted {
+		return false
+	}
+	for id, at := range w.register {
+		stands := at.gen >= gen && sameLog(at.created, w.log.created) ||
+			at.stood.Generation >= gen && sameLog(at.stood.StreamCreatedAt, w.log.created) // whose database was replaced since
+		if _, out := w.lastGate(id); out || slices.Contains(nodes, id) || !stands {
+			continue
+		}
+		i := slices.IndexFunc(w.nodes, func(n *fleetNode) bool { return n.id == id })
+		if i < 0 || !w.nodes[i].past()[gen] {
+			return true
+		}
+	}
+	return false
+}
+
 // gaveUp is whether m was evicted once the log had lost the record at, which gave that up with the rest. ONE EVICTED BEFORE THAT STILL
 // HOLDS IT, and nobody has decided to do without it. An eviction that is pending counts where n wrote it, or once it's in force by the
 // rows of a node that applied the whole log.
-func (w *fleetWorld) gaveUp(n, m *fleetNode, at statelog.HeldRecord) bool {
-	evicted := w.evictedFrom(n, m) || w.evictedBefore(m, w.log.created, uint64(len(w.log.recs))+1) ||
+func (w *fleetWorld) gaveUp(n, m *fleetNode, nodes []string, at statelog.HeldRecord) bool {
+	evicted := w.evictedFrom(n, m) || w.outForGood(m, nodes) || w.evictedBefore(m, w.log.created, uint64(len(w.log.recs))+1) ||
 		slices.ContainsFunc(w.truths(), func(t *fleetNode) bool { return t.rows()[m.id] })
 	lost := len(w.accepted) // later than every gate, where the log is never seen to lose it
 	for _, l := range w.losses {
@@ -55,13 +92,33 @@ func (w *fleetWorld) gaveUp(n, m *fleetNode, at statelog.HeldRecord) bool {
 	return evicted && w.lastEvicted(m) >= lost
 }
 
+// shows is whether anything tells a node that there is m: its row in the register, or a record of its on the log.
+func (w *fleetWorld) shows(m *fleetNode) bool {
+	if _, listed := w.register[m.id]; listed {
+		return true
+	}
+	w.log.mu.Lock()
+	defer w.log.mu.Unlock()
+	return slices.ContainsFunc(w.log.recs, func(rec fleetRecord) bool {
+		body, err := statelog.OpenRecord(w.verifier, rec.frame)
+		if err != nil {
+			return false // nobody can read that one
+		}
+		env, err := chatlet.Domain{}.Envelope(body)
+		return err == nil && env.Writer == m.id
+	})
+}
+
 // sureOfWhatGoes fails where n says of a record that evicting nodes gives it up, for sure, though a node that stays holds it, or one that
-// was evicted before the log lost it.
+// was evicted before the log lost it. NOT FOR ONE THAT NOTHING SHOWS, as where the register came from a copy without its row.
+//
+// ONLY WHAT A REANCHOR WAS OPENED OVER ([statelog.ReanchorInputs.GoesWith]), so silence here isn't the whole answer's: the record that the
+// evicted node's own row stands on is the engine's DomainGate.GivesUp, which TestAnEvictionNamesOnlyWhatTheLogLost there holds.
 func (w *fleetWorld) sureOfWhatGoes(n *fleetNode, nodes []string, goes []statelog.GoesToo) {
 	w.t.Helper()
 	for _, l := range goes {
 		for _, m := range w.nodes {
-			if l.May != "" || slices.Contains(nodes, m.id) || w.gaveUp(n, m, l.Held) {
+			if l.May != "" || slices.Contains(nodes, m.id) || !w.shows(m) || w.gaveUp(n, m, nodes, l.Held) {
 				continue
 			}
 			holds, err := statelog.RowsHold(w.t.Context(), chatlet.Domain{}, chatlet.Domain{}.Stream(), m.estate.Reader(),
@@ -282,6 +339,125 @@ func TestOneEvictedBeforeTheLossHasntGivenItUp(t *testing.T) {
 			}
 		})
 	}
+}
+
+// AN EVICTION IS NO CONSENT ONCE THE GENERATION IT WAS WRITTEN IN CAN BE SKIPPED: the node that it took out counts again then, and holds
+// what it had. It can't while one that stays goes on in there, whoever opened it. c is evicted in b's generation, b is gone, and a is asked
+// what evicting d gives up, which holds the same as c.
+//
+// Mutations: count c's eviction wherever it was written; count none that an evicted node's generation holds.
+func TestAnEvictionInAGenerationThatCanBeSkippedGivesNothingUpForSure(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		follows []string // who took b's rows
+		want    string
+	}{
+		"nobody goes on in it":                {nil, `may still hold`},
+		"only the evicted one goes on in it":  {[]string{"d"}, `may still hold`},
+		"the asked one does, without its own": {[]string{"a"}, "no node that stays holds"},
+		"another that stays does, and has it": {[]string{"e"}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w, a, b, c := fleetOf(t, "d", "e")
+			a.opensRoom(1)
+			for _, n := range w.nodes {
+				n.sync()
+			}
+			keep := len(w.log.recs)
+			b.opensRoom(2)
+			for _, n := range []*fleetNode{b, c, w.nodes[3]} {
+				n.sync()
+			}
+			w.restored(keep)
+			for _, n := range w.nodes {
+				n.build()
+				n.sync()
+			}
+			w.onlyRuns("b")
+			if said, _, done := b.goesOnAnyhow(); !done {
+				w.fails("b doesn't open generation 1: %s", said)
+			}
+			for _, n := range w.nodes {
+				if slices.Contains(tc.follows, n.id) {
+					n.adoptsFrom("b")
+				}
+			}
+			b.takes("c", false)
+			for _, n := range w.nodes {
+				if n == b || slices.Contains(tc.follows, n.id) {
+					n.sync()
+				}
+			}
+			w.onlyRuns("a")
+			if slices.Contains(tc.follows, "a") {
+				a.replaced(nil)
+			}
+			a.takes("b", false)
+			in, err := a.inputs(t.Context())
+			w.must(err)
+			said := statelog.SayGoesToo(in.GoesWith("d"))
+			if !strings.Contains(said, tc.want) || tc.want == "" && said != "" || strings.Contains(tc.want, "may") && !strings.Contains(said, `"c"`) {
+				w.fails("evicting d is said to cost %q, want %q in it", said, tc.want)
+			}
+			a.takes("d", false)
+			if slices.Contains(tc.follows, "a") { // c's eviction stands as it goes on: it's asked about its own loss, and c is out like the others
+				if said, _, done := a.goesOnAnyhow(); !done || !strings.Contains(said, `"b", "c" and "d" are evicted`) {
+					w.fails("a goes on (%v), and is told %q, want c among the evicted", done, said)
+				}
+				a.reads("b", "c", "d")
+			}
+		})
+	}
+}
+
+// AN EVICTION FROM A GENERATION THAT THE ASKED NODE STANDS IN IS ONE FOR GOOD, also where who opened that is long evicted. They all follow
+// b's, and b is taken out. The log loses a record of it that a never read, c is evicted there, and e opens the next over that record.
+//
+// Mutation: count no eviction that an evicted node's generation holds.
+func TestAnEvictionInAGenerationTheFleetGoesOnInIsConsentForGood(t *testing.T) {
+	t.Parallel()
+	w, a, b, c := fleetOf(t, "d", "e")
+	d, e := w.nodes[3], w.nodes[4]
+	a.opensRoom(1)
+	for _, n := range w.nodes {
+		n.sync()
+	}
+	w.deleted()
+	b.goesOn(false)
+	for _, n := range []*fleetNode{a, c, d, e} {
+		n.adoptsFrom("b")
+	}
+	a.takes("b", false)
+	w.goesAway(b)
+	for _, n := range w.nodes {
+		n.sync()
+	}
+	keep := len(w.log.recs)
+	d.opensRoom(2)
+	for _, n := range []*fleetNode{c, d, e} {
+		n.sync()
+	}
+	w.restored(keep)
+	for _, n := range w.nodes {
+		n.build()
+		n.sync()
+	}
+	a.takes("c", false)
+	a.sync()
+	w.onlyRuns("e")
+	if said, _, done := e.goesOnAnyhow(); !done {
+		w.fails("e doesn't open the next generation: %s", said)
+	}
+	w.onlyRuns("a")
+	a.takes("e", false)
+	in, err := a.inputs(t.Context())
+	w.must(err)
+	said, want := statelog.SayGoesToo(in.GoesWith("d")), "no node that stays holds"
+	if !strings.Contains(said, want) || strings.Contains(said, "may give up") {
+		w.fails("evicting d is said to cost %q, want %q in it", said, want)
+	}
+	a.takes("d", false)
 }
 
 // NOBODY SAYS FOR SURE WHAT GOES WHERE THE REGISTER LACKS A NODE THAT THE LOG SHOWS, the evicted one too: a copy it was restored from can
