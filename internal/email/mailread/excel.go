@@ -19,6 +19,8 @@ type excelBook struct {
 	looks []excelLook   // which they name as well
 	late  bool          // whether its days are counted from 1904 on
 	anew  bool          // whether a program works out every formula when it opens the book
+
+	palette []color // the colors that it names by their number
 }
 
 // excelText is a piece of the text of a cell, with a look of its own or none.
@@ -421,9 +423,7 @@ func (b *excelBook) showCell(g *excelGrid, c *excelCell, last int) int {
 	}
 	around, format := c.look, cmp.Or(c.words, &excelWords{holds: true})
 	b.r.spend(len(format.before) + len(format.behind)) // many cells can have one long format
-	if format.white {
-		around.ink = &white
-	}
+	around.ink = cmp.Or(b.inkOf(format.ink), around.ink)
 	say(format.before, around)
 	for _, t := range c.texts {
 		if !b.r.spend(40+len(t.text)) || b.isFull() { // many cells can name one long text
@@ -470,8 +470,22 @@ func (b *excelBook) text(x *officeXML) (texts []excelText) {
 	return texts
 }
 
-// readLooks reads the looks that cells name.
+// readLooks reads the looks that cells name. Where the book has a palette of its own, that stands
+// behind all that goes by it, so all is read once more then.
 func (b *excelBook) readLooks(part string) {
+	for digits := range strings.FieldsSeq(excelPalette) {
+		c, _ := hexColor(digits)
+		b.palette = append(b.palette, c)
+	}
+	if own := b.looksIn(part); own != nil {
+		copy(b.palette[:64], own)
+		b.looks = nil
+		b.looksIn(part)
+	}
+}
+
+// looksIn reads the looks by the palette that is known, and returns the one that stands there.
+func (b *excelBook) looksIn(part string) (palette []color) {
 	formats := map[string]excelFormat{}
 	for id, code := range excelFormats {
 		formats[id] = formatOf(code)
@@ -500,11 +514,18 @@ func (b *excelBook) readLooks(part string) {
 							look.officeLook = look.with(fills[n])
 						}
 						b.looks = append(b.looks, look)
+					case "s:colors":
+						x.each(func(c *officeTag) {
+							if e.name == "s:indexedColors" && len(palette) < 64 {
+								palette = append(palette, excelDigits(c))
+							}
+						})
 					}
 				})
 			})
 		})
 	})
+	return palette
 }
 
 // font reads the font of a cell, or of a piece of its text.
@@ -536,25 +557,58 @@ func (b *excelBook) fill(x *officeXML) (look officeLook) {
 	return look
 }
 
-// excelColors are the names in the theme of the colors that a cell counts.
-var excelColors = strings.Fields("lt1 dk1 lt2 dk2 accent1 accent2 accent3 accent4 accent5 accent6 hlink folHlink")
+// excelPalette are the colors that a cell can name by a number, from 0 on: 64, of which the first
+// eight stand there twice, and the two of a window, for its text and for what is behind that (ECMA-376,
+// part 1, section 18.8.27).
+const excelPalette = "000000 ffffff ff0000 00ff00 0000ff ffff00 ff00ff 00ffff 000000 ffffff ff0000 00ff00 0000ff ffff00 ff00ff 00ffff " +
+	"800000 008000 000080 808000 800080 008080 c0c0c0 808080 9999ff 993366 ffffcc ccffff 660066 ff8080 0066cc ccccff " +
+	"000080 ff00ff ffff00 00ffff 800080 800000 008080 0000ff 00ccff ccffff ccffcc ffff99 99ccff ff99cc cc99ff ffcc99 " +
+	"3366ff 33cccc 99cc00 ffcc00 ff9900 ff6600 666699 969696 003366 339966 003300 333300 993300 993366 333399 333333 " +
+	"000000 ffffff"
 
-// color is the color that a tag says, or one that is not known: a shade of another, or one of
-// the old table of 64, but for its black and white.
+// color is the color that a tag says: by its number in the theme, in digits, or by its number in the
+// palette. Excel goes by the first of these that is there (Microsoft's notes on section 18.8.19), and
+// makes it lighter or darker then.
 func (b *excelBook) color(e *officeTag) *color {
-	if argb := e.attr("rgb"); len(argb) == 8 {
-		if c, ok := hexColor(argb[2:]); ok { // the first two are how much of it shows, and nobody goes by them
-			return &c
+	c, n := pattern, int(e.number("indexed", -1))
+	switch theme := int(e.number("theme", -1)); {
+	case e.attr("theme") != "":
+		if 0 <= theme && theme < len(themeColors) {
+			c = *b.o.themed(themeColors[theme])
 		}
+	case e.attr("rgb") != "":
+		c = excelDigits(e)
+	case 0 <= n && n < len(b.palette):
+		c = b.palette[n]
 	}
-	if n := int(e.number("theme", -1)); 0 <= n && n < len(excelColors) && e.number("tint", 0) == 0 {
-		return b.o.themed(excelColors[n])
+	tint := 0.0
+	if e.attr("tint") != "" {
+		tint = e.number("tint", math.NaN())
 	}
-	switch e.attr("indexed") {
-	case "0", "8", "64":
-		return &black
-	case "1", "9", "65":
-		return &white
+	return new(b.o.changed(c, lit(tint)))
+}
+
+// excelDigits is the color that a tag says in digits. The first two of eight are how much of it
+// shows, and nobody goes by them.
+func excelDigits(e *officeTag) color {
+	digits := e.attr("rgb")
+	if len(digits) == 8 {
+		digits = digits[2:]
 	}
-	return &pattern
+	return sixDigits(digits)
+}
+
+// formatInks are the colors that the format of a number calls by a name. Those of the palette it
+// counts from 1 on, as color1, of which that is the eighth.
+var formatInks = colorTable("black 000000 blue 0000ff cyan 00ffff green 00ff00 magenta ff00ff red ff0000 white ffffff yellow ffff00")
+
+// inkOf is the color that a format names, or nil where it names none.
+func (b *excelBook) inkOf(name string) *color {
+	if c, ok := hexColor(formatInks()[name]); ok {
+		return &c
+	}
+	if n, err := strconv.Atoi(strings.TrimPrefix(name, "color")); err == nil && 1 <= n && n <= 56 {
+		return &b.palette[7+n]
+	}
+	return nil
 }

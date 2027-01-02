@@ -221,12 +221,40 @@ wherever that is the safe reading.
 
 **The broker is a fixed few members.** Three survive one member lost; five
 survive two, and five is recommended for a fleet whose company runs Worklet at
-scale. No stream keeps more than five copies (`stream.replicas` stops at five,
-JetStream's ceiling), so a sixth member holds no copy anybody asked for and
-only adds a voter every election and create waits on. `crewlet validate` warns
-about a peer list naming more than four other members, and so does every start
-of such a member, as `config_advisory`. **Beyond five, grow by adding leaves,
-not members.**
+scale. **The logs survive what their copies do, not what the members do**: with
+five members and `stream.replicas: 3`, two stopped members can be two of one log's
+three, and that log takes no write until one is back. To survive any two lost,
+keep five copies (`crewlet fleet set stream.replicas=5 -wait`), which costs five
+times each byte in disk. No stream keeps more than five copies (JetStream's
+ceiling), so a sixth member holds no copy anybody asked for and only adds a voter
+every election and create waits on. `crewlet validate` warns about a peer list
+naming more than four other members, and so does every start of such a member, as
+`config_advisory`. **Beyond five, grow by adding leaves, not members.**
+
+**A node can start while a stream has no leader, except for a few.** Beside a log
+without one it starts too, and serves nothing of that log until it has one again.
+Where it has to ask that log's leader something, the start ends (below the table).
+Of the other streams, these matter to a start once nobody leads them any more:
+
+| Without a leader | A node that starts |
+|---|---|
+| `CREWLET_NOTIFICATIONS`, `CREWLET_CUSTODY`, `crewlet_config`, `crewlet_duties`, `crewlet_epochs`, `crewlet_statelog_positions` | ends with an error, within about two minutes. Start it again once the stream has a leader |
+| `crewlet_sandbox_runs` | ends with an error after more than five minutes. `/health` answers `503` until then, so a shorter startup probe ends it sooner |
+| `crewlet_secrets` | waits, and goes on by itself. Meanwhile `/health` answers `200` and `/ready` `503`, and each try logs `secret_store_unreadable` with `no company is built until the secret store answers` |
+| `crewlet_leases` | starts, and takes no seats |
+
+**A log without a leader ends a start that has to ask it what only a leader
+answers.** The error names the log. That is so for any log where no member that
+keeps it runs, as where `stream.replicas` is 1 and that member is down. For every
+log but the usage one it is also so where:
+
+- the node needs a peer's snapshot for any of its logs, as after a trim passed it,
+  and has rows of the log without a leader: it first asks whether that log lost
+  any of them
+- a peer's row in `statelog_positions` can't be read, or stands at a later
+  generation of the log than any rows this node has
+- the trim's row for the log is [damaged](retention.md#an-unreadable-trim-floor)
+- this node's own checkpoint row for the log can't be read
 
 **A member of a fleet persists.** A member that names a cluster, lists peers or
 opens a leaf listener holds the fleet's streams for every node reaching it

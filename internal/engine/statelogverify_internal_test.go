@@ -5,7 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"testing/synctest"
 
+	"github.com/nats-io/nats.go"
+	natsjs "github.com/nats-io/nats.go/jetstream"
+
+	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -33,7 +39,9 @@ func TestADivergenceWhoseRecordFailedIsStillNamed(t *testing.T) {
 	diverged := fmt.Errorf("%w: this node's checkpoint is at sequence 3", statelog.ErrLogDiverged)
 	unrecorded := errors.New("statelog: record that the log diverged: the node's database refused the write")
 
-	s.verifyCheckpoint(t.Context(), "tracker", answeredVerification{established: diverged, err: unrecorded})
+	if err := s.verifyCheckpoint(t.Context(), "tracker", answeredVerification{established: diverged, err: unrecorded}); !errors.Is(err, unrecorded) {
+		t.Errorf("a divergence whose record failed ends with %v, want %v", err, unrecorded)
+	}
 	lines := map[string]map[string]any{}
 	for _, record := range logs.records(t) {
 		if msg, _ := record["msg"].(string); msg != "" {
@@ -51,10 +59,77 @@ func TestADivergenceWhoseRecordFailedIsStillNamed(t *testing.T) {
 	}
 
 	before := len(logs.records(t))
-	s.verifyCheckpoint(t.Context(), "tracker", answeredVerification{})
+	if err := s.verifyCheckpoint(t.Context(), "tracker", answeredVerification{}); err != nil {
+		t.Errorf("a verification that found and failed nothing ends with %v", err)
+	}
 	for _, record := range logs.records(t)[before:] {
 		if msg := record["msg"]; msg == "statelog_log_diverged" || msg == "statelog_checkpoint_unverified" {
 			t.Errorf("a verification that found and failed nothing logged %v", record)
 		}
+	}
+}
+
+// verifies is a runner whose checkpoint verification is the function.
+type verifies func(context.Context) error
+
+func (v verifies) VerifyCheckpoint(ctx context.Context) (established, err error) { return nil, v(ctx) }
+
+// says is a log whose members say stats of it, or nothing but err.
+type says struct {
+	stats jetstream.LogStats
+	err   error
+}
+
+func (s says) AnyStats(context.Context) (jetstream.LogStats, error) { return s.stats, s.err }
+
+// ROWS THAT NOBODY HELD AGAINST THE LOG AT THEIR CHECKPOINT ARE NOT SERVED by a start, whichever way it learns that nobody
+// did: a member says that the log's leader is gone, the question ends with that answer although another leads by now, or in
+// silence while no member says anything, or over a connection that is down. AN ERROR THAT WAS ANSWERED is not that: the same record is answered so at every
+// beat, and a log with one damaged file would be served never again.
+//
+// Mutations: take silence, or a connection found down, for an answer; go by what the members say alone; hold the rows back for any error, or for the
+// deadline that an unreadable record's answer carries.
+func TestAStartServesNoRowsThatNobodyHeldAtTheirCheckpoint(t *testing.T) {
+	t.Parallel()
+	led, unled, silent := says{stats: jetstream.LogStats{Led: true}}, says{}, says{err: nats.ErrTimeout}
+	answers := func(err error) verifies {
+		return func(context.Context) error {
+			if err == nil {
+				return nil
+			}
+			return fmt.Errorf("statelog: read the record at the checkpoint to verify it: %w", err)
+		}
+	}
+	for name, tc := range map[string]struct {
+		members says
+		asked   verifies
+		unheld  bool
+	}{
+		"the record is the one":        {led, answers(nil), false},
+		"its leader goes meanwhile":    {unled, func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }, true},
+		"another leader came since":    {led, answers(&natsjs.APIError{Code: 503, ErrorCode: 10008}), true},
+		"nobody answers, nor a member": {silent, answers(context.DeadlineExceeded), true},
+		"a request that timed out":     {silent, answers(nats.ErrTimeout), true},
+		"its connection is down":       {silent, answers(nats.ErrDisconnected), true},
+		"the pass over it broke off":   {led, answers(jsapi.ErrPassLost), false},
+		"its file can't be read":       {led, answers(jsapi.ErrUnread), false},
+		"asked again until the end":    {led, answers(fmt.Errorf("%w (before it: %w)", context.DeadlineExceeded, jsapi.ErrUnread)), false},
+		"the leader refuses it":        {led, answers(&natsjs.APIError{Code: 500, ErrorCode: 10049}), false},
+		"this node's database does":    {led, answers(errors.New("the node's database refused the write")), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				s := &stateLog{nodeID: "node-a"}
+				if unheld, err := s.unheldAtCheckpoint(t.Context(), "tracker", tc.members, tc.asked); err != nil || unheld != tc.unheld {
+					t.Errorf("the rows are held back: %v, %v, want %v", unheld, err, tc.unheld)
+				}
+				ended, end := context.WithCancel(t.Context())
+				end()
+				if _, err := s.unheldAtCheckpoint(ended, "tracker", tc.members, tc.asked); !errors.Is(err, context.Canceled) {
+					t.Errorf("a start that was called off goes on with %v", err)
+				}
+			})
+		})
 	}
 }

@@ -28,7 +28,7 @@ func site(t *testing.T) (*research.Reader, *atomic.Int32, *time.Time) {
 			t.Errorf("the fetch sent %v", r.Header)
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte(`<html><head><title>Origin rules</title><script>steal()</script>
+		_, _ = w.Write([]byte(`<html><head><title>Origin rules</title><script>steal(); <!-- a < b <script></script> steal()</script>
 			</head><body><nav>Menu</nav><h1>Origin rules</h1><p>Host header overrides need
 			the <b>Enterprise</b> plan.</p><p>DNS overrides too.</p></body></html>`))
 	})

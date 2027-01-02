@@ -61,11 +61,18 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 	shaded := func(clear string) string {
 		return `<w14:shadow w14:dist="38100"><w14:srgbClr w14:val="000000"><w14:alpha w14:val="` + clear + `"/></w14:srgbClr></w14:shadow>`
 	}
-	listed := func(own, label, text string) string { // an item whose level has these looks
-		return wordOf(t, `<w:p><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>`+text+`</w:t></w:r></w:p>`, map[string]string{
+	listed := func(about, own, label, text string) string { // an item, what its paragraph says, and the looks of its level
+		return wordOf(t, `<w:p><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr>`+about+`</w:pPr><w:r><w:t>`+text+`</w:t></w:r></w:p>`, map[string]string{
+			"word/styles.xml": styles(`<w:style w:styleId="white"><w:rPr><w:color w:val="FFFFFF"/></w:rPr></w:style>` +
+				`<w:style w:type="paragraph" w:styleId="lit"><w:rPr><w:color w:val="FFFFFF"/><w:shadow/></w:rPr></w:style>` +
+				`<w:style w:type="character" w:styleId="lit too"><w:rPr><w:shadow/><w:shd w:val="clear" w:fill="000000"/></w:rPr></w:style>` +
+				`<w:style w:type="character" w:styleId="gone"><w:rPr><w:vanish/></w:rPr></w:style>`)["word/styles.xml"],
 			"word/numbering.xml": `<w:numbering` + officeNames + `><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:lvlText w:val="` + label + `"/>` + own + `</w:lvl></w:abstractNum>` +
 				`<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>`,
 		})
+	}
+	label := func(end, own string) string { // one whose words are its label, by the looks of the end of its paragraph and of its level
+		return listed(`<w:rPr>`+end+`</w:rPr>`, `<w:rPr>`+own+`</w:rPr>`, "SECRET", "x")
 	}
 	table := func(look, letters string) string {
 		return `<w:tbl><w:tblPr>` + look + `</w:tblPr><w:tr><w:tc>` + run(letters) + `</w:tc></w:tr></w:tbl>`
@@ -111,6 +118,82 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 	themed := func(color string) string {
 		return wordOf(t, run(`<w:color w:val="112233" w:themeColor="`+color+`"/>`), map[string]string{"word/theme/theme1.xml": theme})
 	}
+	tinted := func(look string) string { // a word with that look, and one of which the color is said by it
+		return wordOf(t, run(look), map[string]string{"word/theme/theme1.xml": theme})
+	}
+	mapped := func(names string) string { // a word in the color that the letter calls its text
+		return wordOf(t, run(`<w:color w:themeColor="text1"/>`), settings(`<w:clrSchemeMapping `+names+`/>`))
+	}
+	headed := func(ground, color string) string { // on a page with a color, by what stands above its text
+		return wordOf(t, ground, map[string]string{
+			"word/settings.xml": `<w:settings` + officeNames + `><w:displayBackgroundShape/></w:settings>`,
+			"word/header1.xml":  `<w:hdr` + officeNames + `>` + run(`<w:color w:val="`+color+`"/>`) + `</w:hdr>`,
+		})
+	}
+	// dyed is a cell, or a number with a format, whose letters have the color that is said so.
+	dyed := func(table, color, format, palette string) string {
+		return excelOf(t, table, map[string]string{"xl/styles.xml": `<styleSheet` + excelNames + `><numFmts><numFmt numFmtId="164" formatCode="` + format + `"/></numFmts><fonts><font/><font>` + color + `</font></fonts>` +
+			`<cellXfs><xf/><xf fontId="1"/><xf fontId="1" numFmtId="164"/></cellXfs>` + palette + `</styleSheet>`})
+	}
+	in := func(color string) string { return dyed(secret("1"), color, "0", "") }
+	debt := cells(`<c r="A1" s="2"><v>-1</v></c>`)
+	palette := func(number int, argb string) string { // that of the book, with one color that is not black
+		return `<colors><indexedColors>` + strings.Repeat(`<rgbColor rgb="00000000"/>`, number) + `<rgbColor rgb="` + argb + `"/></indexedColors></colors>`
+	}
+	// charted is a letter with a chart, by the parts of that in their order. more is what it uses.
+	chart := func(before, title, plot, about string) string {
+		return officeWords + `<c:chartSpace` + officeNames + `>` + before + `<c:chart>` + title + `<c:plotArea>` + plot + `</c:plotArea></c:chart>` + about + `</c:chartSpace>`
+	}
+	charted := func(before, title, plot, about string, more ...string) string {
+		return wordOf(t, `<w:p/>`, map[string]string{"word/charts/chart1.xml": chart(before, title, plot, about), "word/charts/_rels/chart1.xml.rels": usedBy(more...)})
+	}
+	covered := func(title, about string) string { // a book with one over its cells
+		return excelOf(t, "", map[string]string{
+			"xl/drawings/drawing1.xml":            `<xdr:wsDr` + officeNames + `/>`,
+			"xl/drawings/_rels/drawing1.xml.rels": usedBy("rId1", "chart", "../charts/chart1.xml"),
+			"xl/charts/chart1.xml":                chart("", title, "", about),
+		})
+	}
+	said := func(color string) string {
+		return `<c:tx><c:rich><a:bodyPr/><a:p><a:r><a:rPr><a:solidFill><a:srgbClr val="` + color + `"/></a:solidFill></a:rPr><a:t>SECRET</a:t></a:r></a:p></c:rich></c:tx>`
+	}
+	drawn := func(fill, ink string) string { // a letter with a box that is drawn into its chart
+		return wordOf(t, `<w:p/>`, drawnInto("word", "", shape(fill, ">"+ink, "SECRET")))
+	}
+	titled := func(color, own string) string { return `<c:title>` + said(color) + own + `</c:title>` }
+	area := func(fill string) string { return `<c:spPr>` + fill + `</c:spPr>` }
+
+	diagram := func(own, color string) string { // a letter with one, of a shape that says this of itself
+		return wordOf(t, `<w:p/>`, map[string]string{
+			"word/_rels/document.xml.rels": usedBy("rId1", "diagramData", "diagrams/data1.xml"),
+			"word/diagrams/data1.xml": `<dgm:dataModel` + officeNames + ` xmlns:dgm="` + officeOpen + `drawingml/2006/diagram"><dgm:ptLst><dgm:pt>` + own +
+				`<dgm:t><a:bodyPr/><a:p><a:r><a:rPr><a:solidFill><a:srgbClr val="` + color + `"/></a:solidFill></a:rPr><a:t>SECRET</a:t></a:r></a:p></dgm:t></dgm:pt></dgm:ptLst></dgm:dataModel>`,
+		})
+	}
+	// turned is a letter whose drawings have the theme's light color for their text, and its dark one
+	// for what is behind that.
+	turned := func(body, chart string) string {
+		parts := settings(`<w:clrSchemeMapping w:bg1="dark1" w:t1="light1"/>`)
+		parts["word/charts/chart1.xml"] = chart
+		return wordOf(t, body, parts)
+	}
+	styled := func(number string) string { // one that says no fill, with a white title
+		return turned(`<w:p/>`, chart(`<c:style val="`+number+`"/>`, titled("FFFFFF", ""), "", ""))
+	}
+
+	// turning is a word by what the styles of its paragraph and of its letters say, what it says itself,
+	// and what its letter says of all words.
+	turning := func(paragraph, letters, own, all string) string {
+		return word(`<w:p><w:pPr><w:pStyle w:val="P"/></w:pPr><w:r><w:rPr><w:rStyle w:val="C"/>`+own+`</w:rPr><w:t>SECRET</w:t></w:r></w:p>`,
+			`<w:docDefaults><w:rPrDefault><w:rPr>`+all+`</w:rPr></w:rPrDefault></w:docDefaults><w:style w:type="paragraph" w:styleId="P"><w:rPr>`+paragraph+`</w:rPr></w:style>`+
+				`<w:style w:type="character" w:styleId="C"><w:rPr>`+letters+`</w:rPr></w:style>`)
+	}
+	onLine := func(line, letters string) string { // white letters in a box of glass, on a line of letters that look so
+		one := strings.Replace(boxed(`<a:noFill/>`), `<w:r><w:drawing>`, `<w:r><w:rPr>`+line+`</w:rPr><w:drawing>`, 1)
+		return word(strings.Replace(one, `<w:color `, letters+`<w:color `, 1), "")
+	}
+	const navy, byStyle, onBlack = `<w:color w:val="000080"/>`, `<w:rStyle w:val="white"/>`, `<w:shd w:val="clear" w:fill="000000"/>`
+	const ink, shadow, noShadow, shown, notShown = `<w:color w:val="FFFFFF"/>`, `<w:shadow/>`, `<w:shadow w:val="0"/>`, `<w:vanish w:val="0"/>`, `<w:vanish/>`
 
 	for name, c := range map[string]struct {
 		file         string
@@ -190,11 +273,37 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		"one with an even edge":                  {"a.docx", word(run(`<w14:props3d><w14:bevelT w14:w="0" w14:h="0"/></w14:props3d><w:color w:val="FFFFFF"/>`), ""), word(run(`<w14:props3d w14:contourW="12700"/><w:color w:val="FFFFFF"/>`), ""), same},
 		"one of a dull stuff":                    {"a.docx", word(run(`<w14:props3d w14:prstMaterial="matte"/><w:color w:val="FFFFFF"/>`), ""), word(run(`<w14:props3d w14:prstMaterial="metal"/><w:color w:val="FFFFFF"/>`), ""), same},
 		"one that is raised":                     {"a.docx", word(run(`<w:color w:val="FFFFFF"/><w:emboss w:val="0"/>`), ""), word(run(`<w:color w:val="FFFFFF"/><w:emboss/>`), ""), same},
+		"one without color in relief":            {"a.docx", word(run(`<w14:textFill><w14:noFill/></w14:textFill>`), ""), word(run(`<w14:textFill><w14:noFill/></w14:textFill><w:imprint/>`), ""), clear},
+		"one that turns its shadow off":          {"a.docx", turning(shadow, "", noShadow+ink, ""), turning(shadow, "", `<w:emboss w:val="0"/>`+ink, ""), same},
+		"one whose two styles have a shadow":     {"a.docx", turning(shadow, shadow, ink, ""), turning(shadow, noShadow, ink, ""), same},
+		"one that makes its letters flat":        {"a.docx", turning(`<w14:props3d w14:contourW="12700"/>`, "", `<w14:props3d/>`+ink, ""), turning(`<w14:props3d w14:contourW="12700"/>`, "", ink, ""), same},
+		"one in a box on a line with a shadow":   {"a.docx", onLine(shadow, ""), onLine("", shadow), same},
+		"a word that only one style hides":       {"a.docx", turning(notShown, shown, "", ""), turning(notShown, notShown, "", ""), none},
+		"one that two styles show":               {"a.docx", turning(shown, shown, "", notShown), turning(shown, "", "", notShown), none},
+		"one in a box on a line that is hidden":  {"a.docx", onLine(notShown, shown+shadow), onLine("", shown+shadow), none},
 		"a white word on a color nobody sees":    {"a.docx", wordOf(t, `<w:background w:color="000000"/>`+run(`<w:color w:val="FFFFFF"/>`), settings(`<w:displayBackgroundShape w:val="0"/>`)), wordOf(t, `<w:background w:color="000000"/>`+run(`<w:color w:val="FFFFFF"/>`), settings(`<w:displayBackgroundShape/>`)), same},
+		"one in a tint of black":                 {"a.docx", tinted(`<w:color w:val="112233" w:themeColor="text1" w:themeTint="0D"/>`), tinted(`<w:color w:val="112233" w:themeColor="text1" w:themeTint="80"/>`), same},
+		"one in a shade of white":                {"a.docx", tinted(`<w:color w:val="112233" w:themeColor="background1" w:themeShade="F2"/>`), tinted(`<w:color w:val="112233" w:themeColor="background1" w:themeShade="80"/>`), same},
+		"one on a tint of black":                 {"a.docx", tinted(`<w:color w:val="FFFFFF"/><w:shd w:val="clear" w:fill="112233" w:themeFill="text1" w:themeFillTint="0D"/>`), tinted(`<w:color w:val="FFFFFF"/><w:shd w:val="clear" w:fill="FFFFFF" w:themeFill="text1" w:themeFillTint="D9"/>`), same},
+		"one on a shade of white":                {"a.docx", tinted(`<w:color w:val="FFFFFF"/><w:shd w:val="clear" w:fill="112233" w:themeFill="background1" w:themeFillShade="F2"/>`), tinted(`<w:color w:val="FFFFFF"/><w:shd w:val="clear" w:fill="FFFFFF" w:themeFill="background1" w:themeFillShade="80"/>`), same},
+		"one whose tint is no number":            {"a.docx", tinted(`<w:color w:val="112233" w:themeColor="background1" w:themeTint="FF"/>`), tinted(`<w:color w:val="112233" w:themeColor="background1" w:themeTint="x"/>`), same},
+		"one in what the letter calls its text":  {"a.docx", mapped(`w:bg1="dark1" w:t1="light1"`), mapped(`w:bg1="light1" w:t1="dark1"`), same},
+		"one in the green of a marker":           {"a.docx", word(run(`<w:color w:val="00FF00"/><w:highlight w:val="green"/>`), ""), word(run(`<w:color w:val="008000"/><w:highlight w:val="green"/>`), ""), same},
+		"one in a yellow that no page knows":     {"a.docx", word(run(`<w:color w:val="808000"/><w:highlight w:val="darkYellow"/>`), ""), word(run(`<w:color w:val="FFFF00"/><w:highlight w:val="darkYellow"/>`), ""), same},
+		"one with a marker over its shading":     {"a.docx", word(run(`<w:color w:val="FFFFFF"/><w:highlight w:val="white"/><w:shd w:val="clear" w:fill="000000"/>`), ""), word(run(`<w:color w:val="FFFFFF"/><w:highlight w:val="black"/><w:shd w:val="clear" w:fill="FFFFFF"/>`), ""), same},
+		"one whose style has another in it":      {"a.docx", word(run(`<w:rStyle w:val="a"/>`), `<w:style w:styleId="a"><w:style><w:style/></w:style><w:rPr><w:vanish/></w:rPr></w:style>`), word(run(`<w:rStyle w:val="a"/>`), `<w:style w:styleId="a"><w:style><w:rPr><w:vanish/></w:rPr></w:style></w:style>`), none},
+		"one whose style has the marker":         {"a.docx", word(run(`<w:rStyle w:val="a"/><w:color w:val="FFFFFF"/>`), `<w:style w:styleId="a"><w:rPr><w:highlight w:val="black"/></w:rPr></w:style>`), word(run(`<w:rStyle w:val="a"/><w:highlight w:val="black"/>`), `<w:style w:styleId="a"><w:rPr><w:color w:val="FFFFFF"/></w:rPr></w:style>`), same},
+		"one in a letter that has one":           {"a.docx", word(run(`<w:color w:val="FFFFFF"/>`), `<w:docDefaults><w:rPrDefault><w:rPr><w:highlight w:val="black"/></w:rPr></w:rPrDefault></w:docDefaults>`), word(run(`<w:highlight w:val="black"/>`), `<w:docDefaults><w:rPrDefault><w:rPr><w:color w:val="FFFFFF"/></w:rPr></w:rPrDefault></w:docDefaults>`), same},
+		"one filled with black that is lighter":  {"a.docx", filled(`srgbClr w14:val="000000"`, `<w14:lumMod w14:val="5000"/><w14:lumOff w14:val="95000"/>`), filled(`srgbClr w14:val="000000"`, `<w14:lumMod w14:val="50000"/><w14:lumOff w14:val="50000"/>`), same},
+		"one on a fill that is left to Word":     {"a.docx", word(run(`<w:color w:val="FFFFFF"/><w:shd w:val="clear" w:color="auto" w:fill="auto"/>`), ""), word(run(`<w:color w:val="FFFFFF"/><w:shd w:val="solid" w:color="auto" w:fill="auto"/>`), ""), same},
+		"one on a page that is left to Word":     {"a.docx", wordOf(t, `<w:background w:color="auto"/>`+run(`<w:color w:val="FFFFFF"/>`), settings(`<w:displayBackgroundShape/>`)), wordOf(t, `<w:background w:color="auto"/>`+run(`<w:color w:val="000000"/>`), settings(`<w:displayBackgroundShape/>`)), same},
+		"one above the text of a dark page":      {"a.docx", headed(`<w:background w:color="000080"/>`, "000080"), headed(`<w:background w:color="000080"/>`, "FFFFFF"), same},
 		"a small word":                           {"a.docx", word(run(`<w:sz w:val="2"/>`), ""), word(run(`<w:sz w:val="12"/>`), ""), tiny},
 		"a small word as Arabic ones are":        {"a.docx", word(run(`<w:cs/><w:szCs w:val="2"/>`), ""), word(run(`<w:szCs w:val="2"/>`), ""), tiny},
+		"one whose style goes to the left":       {"a.docx", word(run(`<w:rStyle w:val="a"/><w:sz w:val="2"/><w:szCs w:val="24"/>`), `<w:style w:styleId="a"><w:rPr><w:rtl/></w:rPr></w:style>`), word(run(`<w:rStyle w:val="a"/><w:rtl/>`), `<w:style w:styleId="a"><w:rPr><w:sz w:val="2"/><w:szCs w:val="24"/></w:rPr></w:style>`), tiny},
 		"one that goes to the left":              {"a.docx", word(run(`<w:rtl/><w:sz w:val="24"/><w:szCs w:val="2"/>`), ""), word(run(`<w:rtl/><w:sz w:val="2"/><w:szCs w:val="24"/>`), ""), tiny},
 		"one that is narrow in percent":          {"a.docx", word(run(`<w:w w:val="1%"/>`), ""), word(run(`<w:w w:val="80%"/>`), ""), tiny},
+		"a narrow word of a usual size":          {"a.docx", word(run(`<w:w w:val="1"/><w:sz w:val="24"/>`), ""), turning(`<w:w w:val="1"/>`, "", `<w:w w:val="100"/>`, ""), tiny},
 		"a narrow word":                          {"a.docx", word(run(`<w:w w:val="1"/>`), ""), word(run(`<w:w w:val="80"/>`), ""), tiny},
 		"a paragraph off the page":               {"a.docx", word(`<w:p><w:pPr><w:ind w:left="-20000"/></w:pPr>`+run("")[5:], ""), word(`<w:p><w:pPr><w:ind w:left="720"/></w:pPr>`+run("")[5:], ""), off},
 		"a deleted word":                         {"a.docx", word(`<w:p><w:del><w:r><w:delText>SECRET</w:delText></w:r></w:del></w:p>`, ""), word(`<w:p><w:ins><w:r><w:t>SECRET</w:t></w:r></w:ins></w:p>`, ""), gone},
@@ -206,10 +315,36 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		"a box without room":                     {"a.docx", word(strings.Replace(drawing("0", ""), "<wp:docPr", `<wp:extent cx="900000" cy="9"/><wp:docPr`, 1), ""), word(strings.Replace(drawing("0", ""), "<wp:docPr", `<wp:extent cx="900000" cy="900000"/><wp:docPr`, 1), ""), noRoom},
 		"a table off the page":                   {"a.docx", word(table(`<w:tblInd w:w="-20000"/>`, ""), ""), word(table(`<w:tblInd w:w="-108"/>`, ""), ""), off},
 		"a table that is moved below it":         {"a.docx", word(table(`<w:tblpPr w:tblpX="9" w:tblpY="20000"/>`, ""), ""), word(table(`<w:tblpPr w:tblpX="9" w:tblpY="2000"/>`, ""), ""), off},
-		"a white label of an item":               {"a.docx", listed(`<w:rPr><w:color w:val="FFFFFF"/></w:rPr>`, "SECRET", "x"), listed(`<w:rPr><w:color w:val="000080"/></w:rPr>`, "SECRET", "x"), same},
-		"an item off the page":                   {"a.docx", listed(`<w:pPr><w:ind w:left="-20000"/></w:pPr>`, "", "SECRET"), listed(`<w:pPr><w:ind w:left="720"/></w:pPr>`, "", "SECRET"), off},
+		"a white label of an item":               {"a.docx", label("", ink), label("", navy), same},
+		"one with a white style":                 {"a.docx", label("", ink), label("", byStyle), same},
+		"one that is white on a marker":          {"a.docx", label("", ink+`<w:highlight w:val="black"/>`), label("", ink+onBlack), same},
+		"one by the end of its paragraph":        {"a.docx", label(ink, ""), label(ink, navy), same},
+		"one by the style of that":               {"a.docx", label(byStyle, ""), label(byStyle+navy, ""), same},
+		"one as small as that":                   {"a.docx", label(`<w:sz w:val="2"/>`, ""), label(`<w:sz w:val="2"/>`, `<w:sz w:val="24"/>`), tiny},
+		"one on its marker":                      {"a.docx", label(navy+`<w:highlight w:val="darkBlue"/>`, ""), label(ink+`<w:highlight w:val="darkBlue"/>`, ""), same},
+		"one, and not on its shading":            {"a.docx", label(ink+onBlack, ""), label(`<w:color w:val="000000"/>`+onBlack, ""), same},
+		"one whose shadow it turns off":          {"a.docx", listed(`<w:rPr><w:rStyle w:val="lit too"/></w:rPr><w:pStyle w:val="lit"/>`, "", "SECRET", "x"), listed(`<w:pStyle w:val="lit"/>`, "", "SECRET", "x"), same},
+		"one that is not shown, as its end is":   {"a.docx", label("", notShown), label(`<w:rStyle w:val="gone"/>`+notShown, ""), none},
+		"an item off the page":                   {"a.docx", listed("", `<w:pPr><w:ind w:left="-20000"/></w:pPr>`, "", "SECRET"), listed("", `<w:pPr><w:ind w:left="720"/></w:pPr>`, "", "SECRET"), off},
 		"an element that no program knows":       {"a.docx", word(`<w:p>`+other+run("")[5:len(run(""))-6]+`</zzz:x></w:p>`, ""), word(`<w:p><w:smartTag>`+run("")[5:len(run(""))-6]+`</w:smartTag></w:p>`, ""), none},
 		"a box off the page":                     {"a.docx", word(drawing("-20000000", ""), ""), word(drawing("2000000", ""), ""), off},
+		"a white title of a chart":               {"a.docx", charted("", titled("FFFFFF", ""), "", ""), charted("", titled("FFFFFF", ""), "", area(blue)), same},
+		"one in the color of the chart":          {"a.docx", charted("", titled("000080", ""), "", area(blue)), charted("", titled("000080", ""), "", ""), same},
+		"one in the color of its box":            {"a.docx", charted("", titled("000080", area(blue)), "", ""), charted("", titled("FFFFFF", area(blue)), "", ""), same},
+		"one of an axis":                         {"a.docx", charted("", "", `<c:valAx>`+titled("000080", "")+area(white)+`</c:valAx>`+area(white), area(blue)), charted("", "", `<c:valAx>`+titled("FFFFFF", "")+area(white)+`</c:valAx>`+area(white), area(blue)), same},
+		"one on a chart that is not filled":      {"a.docx", charted("", titled("FFFFFF", ""), "", area(`<a:noFill/>`)), charted("", titled("FFFFFF", ""), "", area(`<a:gradFill/>`)), same},
+		"one on a chart in a dark style":         {"a.docx", charted(`<c:style val="42"/>`, titled("000000", ""), "", ""), charted(`<c:style val="42"/>`, titled("FFFFFF", ""), "", ""), same},
+		"one by the later number of a style":     {"a.docx", charted(`<c:style val="102"/>`, titled("FFFFFF", ""), "", ""), charted(`<c:style val="148"/>`, titled("FFFFFF", ""), "", ""), same},
+		"one that is moved":                      {"a.docx", charted("", titled("FFFFFF", `<c:layout/>`), "", ""), charted("", titled("FFFFFF", `<c:layout><c:manualLayout/></c:layout>`), "", ""), same},
+		"one that lies over the bars":            {"a.docx", charted("", titled("FFFFFF", `<c:overlay val="0"/>`), "", ""), charted("", titled("FFFFFF", `<c:overlay/>`), "", ""), same},
+		"one of a chart with a theme":            {"a.docx", charted("", titled("FFFFFF", ""), "", "", "rId1", "image", "x"), charted("", titled("FFFFFF", ""), "", "", "rId1", "themeOverride", "x"), same},
+		"one, and not the label of a bar":        {"a.docx", charted("", titled("000080", area(blue)), "", ""), charted("", "", `<c:ser>`+area(blue)+`<c:dLbls><c:dLbl>`+said("000080")+`</c:dLbl></c:dLbls></c:ser>`, ""), same},
+		"one of a chart in the theme's light":    {"a.docx", styled("34"), styled("2"), same}, // whatever the letter calls that
+		"a word of a diagram":                    {"a.docx", diagram(`<dgm:spPr>`+blue+`</dgm:spPr>`, "000080"), diagram("", "FFFFFF"), same},
+		"one in a box in the color of a text":    {"a.docx", turned(boxed(`<a:solidFill><a:schemeClr val="tx1"/></a:solidFill>`), chart("", "", "", "")), word(boxed(`<a:solidFill><a:schemeClr val="tx1"/></a:solidFill>`), ""), same},
+		"a box in a chart, in its color":         {"a.docx", drawn(blue, blue), drawn(blue, white), same},
+		"one that lets the chart through":        {"a.docx", drawn(white, white), drawn(`<a:noFill/>`, white), same},
+		"one in a chart that is not shown":       {"a.docx", wordOf(t, `<w:p/>`, drawnInto("word", "", strings.Replace(shape("", "", "SECRET"), `name="x"`, `name="x" hidden="1"`, 1))), drawn("", ""), none},
 		"a box that is not shown":                {"a.docx", word(drawing("0", `hidden="1"`), ""), word(drawing("0", `hidden="0"`), ""), none},
 
 		"a table that is not shown":        {"a.xlsx", state(`state="hidden"`), state(`state="visible"`), none},
@@ -229,6 +364,17 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		"a cell in black on black":      {"a.xlsx", book(secret("18")), book(secret("16")), same},
 		"a white cell on a pattern":     {"a.xlsx", book(secret("15")), book(secret("19")), same},
 		"a cell in a shade of white":    {"a.xlsx", book(secret("2")), book(secret("17")), same},
+		"a cell in a tint of white":     {"a.xlsx", in(`<color theme="0" tint="-0.0499893185216834"/>`), in(`<color theme="0" tint="-0.499984740745262"/>`), same},
+		"a cell in a tint of black":     {"a.xlsx", in(`<color theme="1" tint="0.95"/>`), in(`<color theme="1" tint="0.5"/>`), same},
+		"one in six digits":             {"a.xlsx", in(`<color rgb="FFFFFF"/>`), in(`<color rgb="000080"/>`), same},
+		"one in a color of the palette": {"a.xlsx", in(`<color indexed="26"/>`), in(`<color indexed="12"/>`), same},
+		"one in that of its own":        {"a.xlsx", dyed(secret("1"), `<color indexed="12"/>`, "0", palette(12, "00FFFFFF")), dyed(secret("1"), `<color indexed="9"/>`, "0", palette(12, "00FFFFFF")), same},
+		"one that says two colors":      {"a.xlsx", in(`<color indexed="8" rgb="FF000000" theme="0"/>`), in(`<color indexed="9" rgb="FFFFFFFF" theme="1"/>`), same},
+		"one whose format is yellow":    {"a.xlsx", dyed(secret("2"), `<color rgb="FF000000"/>`, "[Yellow]@", ""), dyed(secret("2"), `<color rgb="FFFFFFFF"/>`, "[Red]@", ""), same},
+		"a number in yellow words":      {"a.xlsx", dyed(debt, `<color rgb="FF000000"/>`, "0;[Yellow]&quot;SECRET&quot;", ""), dyed(debt, `<color rgb="FFFFFFFF"/>`, "0;[Red]&quot;SECRET&quot;", ""), same},
+		"one whose format has a number": {"a.xlsx", dyed(secret("2"), `<color rgb="FF000000"/>`, "[Color 19]@", ""), dyed(secret("2"), `<color rgb="FFFFFFFF"/>`, "[Color10]@", ""), same},
+		"one whose format has another":  {"a.xlsx", dyed(secret("2"), `<color rgb="FFFFFFFF"/>`, "[Color 57]@", ""), dyed(secret("2"), `<color rgb="FF000000"/>`, "[Color 57]@", ""), same},
+		"a white title over the cells":  {"a.xlsx", covered(titled("FFFFFF", ""), ""), covered(titled("FFFFFF", ""), area(blue)), same},
 		"a cell in small letters":       {"a.xlsx", book(secret("3")), book(secret("0")), tiny},
 		"a text that its format hides":  {"a.xlsx", book(secret("4")), book(secret("8")), none},
 		"one that it writes over":       {"a.xlsx", book(secret("14")), book(secret("13")), none},
@@ -252,6 +398,7 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		"letters that shine":             {"a.pptx", slides(shape(white, ">"+white+`<a:effectLst><a:blur/><a:reflection/><a:softEdge/></a:effectLst>`, "SECRET")), slides(shape(white, ">"+white+with(light("glow", around, "000000", "40000")), "SECRET")), same},
 		"hollow letters":                 {"a.pptx", slides(shape("", `><a:noFill/>`, "SECRET")), slides(shape("", `><a:ln>`+blue+`</a:ln><a:noFill/>`, "SECRET")), clear},
 		"hollow letters with a shadow":   {"a.pptx", slides(shape("", `><a:grpFill/>`, "SECRET")), slides(shape("", `><a:noFill/>`+with(light("outerShdw", beside, "000000", "40000")), "SECRET")), clear},
+		"letters that do so by steps":    {"a.pptx", slides(shape("", ">"+strings.Replace(glass("000000", "50000"), `</a:srgbClr>`, `<a:alphaMod val="10000"/></a:srgbClr>`, 1), "SECRET")), slides(shape("", ">"+strings.Replace(glass("000000", "50000"), `</a:srgbClr>`, `<a:alphaOff val="10000"/></a:srgbClr>`, 1), "SECRET")), clear},
 		"letters in a shade of white":    {"a.pptx", slides(shape(white, ">"+white, "SECRET")), slides(shape(white, ">"+strings.Replace(white, `"/>`, `"><a:lumMod val="50000"/></a:srgbClr>`, 1), "SECRET")), same},
 		"letters without ink on a slide": {"a.pptx", slides(shape("", `><a:noFill/>`, "SECRET")), slides(shape("", ">"+blue, "SECRET")), clear},
 		"letters that do so in percent":  {"a.pptx", slides(shape("", ">"+glass("000000", "0%"), "SECRET")), slides(shape("", ">"+glass("000000", "90%"), "SECRET")), clear},
@@ -293,6 +440,88 @@ func checkMarked(t *testing.T, file, hides, shows string, way mailread.SignKind)
 	}
 	if hidden, got := marked(shows); hidden || strings.Contains(got, "\u27e6hidden, ") {
 		t.Errorf("everybody sees it, and it reads as\n%s", got)
+	}
+}
+
+// TestAWordStandsOnTheShadingThatWordShows holds what is behind a word of a letter: its own shading, or
+// that of its paragraph, of its cell or of the page. Each can come from a style, and where it is taken
+// away what is behind it shows. A word in that color is marked, and one in another is not.
+func TestAWordStandsOnTheShadingThatWordShows(t *testing.T) {
+	t.Parallel()
+	const (
+		page, fill, unknown = "FFFFFF", "1F497D", ""
+
+		dark   = `<w:shd w:val="clear" w:color="auto" w:fill="1F497D"/>`
+		none   = `<w:shd w:val="clear" w:color="auto" w:fill="auto"/>` // which Word calls "No color"
+		passed = `<w:shd w:val="nil" w:color="auto" w:fill="1F497D"/>` // and this one it passes over
+	)
+	style := func(kind, name, base, looks string) string {
+		return `<w:style w:type="` + kind + `" w:styleId="` + name + `"><w:basedOn w:val="` + base + `"/>` + looks + `</w:style>`
+	}
+	of := func(element, look string) string { return `<w:` + element + `Pr>` + look + `</w:` + element + `Pr>` }
+	looks := style("paragraph", "P", "", of("p", dark)) + style("paragraph", "P0", "P", of("p", none)) + style("paragraph", "plain", "", "") +
+		style("paragraph", "L", "", of("r", dark)) + style("paragraph", "PL0", "P", of("r", none)) +
+		style("character", "C", "", of("r", dark)) + style("character", "C0", "", of("r", none)) +
+		style("table", "T", "", of("tc", dark)) + style("table", "T0", "", of("tc", none))
+	all := func(letters, paragraph string) string { // what a letter says of all its paragraphs
+		return `<w:docDefaults><w:rPrDefault>` + of("r", letters) + `</w:rPrDefault><w:pPrDefault>` + of("p", paragraph) + `</w:pPrDefault></w:docDefaults>`
+	}
+	usual := func(look string) string {
+		return `<w:style w:type="paragraph" w:default="1" w:styleId="usual">` + look + `</w:style>`
+	}
+	as := func(kind, name string) string { return `<w:` + kind + `Style w:val="` + name + `"/>` }
+	word := func(look string) string {
+		return `<w:r>` + of("r", look+`<w:color w:val="INK"/>`) + `<w:t>SECRET</w:t></w:r>`
+	}
+	in := func(look, inside string) string { return `<w:p>` + of("p", look) + inside + `</w:p>` }
+	cell := func(table, look, inside string) string {
+		return `<w:tbl>` + of("tbl", table) + `<w:tr><w:tc>` + of("tc", look) + inside + `</w:tc></w:tr></w:tbl>`
+	}
+	glass := `<w:r><w:drawing><wp:inline><wps:wsp><wps:spPr><a:noFill/></wps:spPr><wps:txbx><w:txbxContent>` + in("", word("")) + `</w:txbxContent></wps:txbx></wps:wsp></wp:inline></w:drawing></w:r>`
+
+	for name, c := range map[string]struct{ body, more, on string }{
+		"a word":                              {in("", word(dark)), "", fill},
+		"one that says no fill":               {in(as("p", "L"), word(`<w:shd w:val="clear"/>`)), "", page},
+		"one that Word passes over":           {in("", word(passed)), "", page},
+		"its style":                           {in("", word(as("r", "C"))), "", fill},
+		"it says so before it names that":     {in("", word(none+as("r", "C"))), "", page},
+		"it takes that of its style away":     {in("", word(as("r", "C")+none)), "", page},
+		"its style takes one away":            {in(as("p", "L"), word(as("r", "C0"))), "", page},
+		"the letters of its paragraph":        {in(as("p", "L"), word("")), "", fill},
+		"it takes that of those away":         {in(as("p", "L"), word(none)), "", page},
+		"it takes its own away":               {in(as("p", "P"), word(none)), "", fill},
+		"a marker covers that":                {in(as("p", "L"), word(`<w:highlight w:val="white"/>`)), "", page},
+		"a paragraph":                         {in(dark, word("")), "", fill},
+		"one that is passed over too":         {in(passed, word("")), "", page},
+		"and leaves that of its style":        {in(as("p", "P")+strings.Replace(passed, fill, page, 1), word("")), "", fill},
+		"the style of it":                     {in(as("p", "P"), word("")), "", fill},
+		"the paragraph takes that away":       {in(as("p", "P")+none, word("")), "", page},
+		"a style that takes it away":          {in(as("p", "P0"), word("")), "", page},
+		"one that takes that of letters away": {in(as("p", "PL0"), word("")), "", fill},
+		"a box of glass on a paragraph":       {in(dark, glass), "", fill},
+		"all letters":                         {in("", word("")), all(dark, ""), fill},
+		"a word takes that away":              {in("", word(none)), all(dark, ""), page},
+		"all paragraphs":                      {in("", word("")), all("", dark), fill},
+		"a style takes that away":             {in(as("p", "P0"), word("")), all("", dark), page},
+		"the usual style":                     {in("", word("")), usual(of("p", dark)), fill},
+		"another one in its place":            {in(as("p", "plain"), word("")), usual(of("p", dark)), page},
+		"a cell":                              {cell("", dark, in("", word(""))), "", fill},
+		"one that is passed over as well":     {cell("", passed, in("", word(""))), "", page},
+		"a paragraph without one in it":       {cell("", dark, in(as("p", "P0"), word(""))), "", fill},
+		"the style of its table":              {cell(as("tbl", "T"), "", in("", word(""))), "", unknown}, // since that goes by where the cell stands
+		"a cell takes that away":              {cell(as("tbl", "T"), none, in("", word(""))), "", page},
+		"a style that fills nothing":          {cell(as("tbl", "T0"), "", in("", word(""))), "", page},
+		"a table, which fills no cell":        {cell(dark, "", in("", word(""))), "", page},
+		"a cell without one in another":       {cell("", dark, cell(as("tbl", "T"), none, in("", word("")))), "", fill},
+		"a table in a cell, and its style":    {cell("", dark, cell(as("tbl", "T"), "", in("", word("")))), "", unknown},
+	} {
+		for _, ink := range []string{page, fill} {
+			m := mailread.Read(withFile("a.docx", []byte(wordOf(t, strings.ReplaceAll(c.body, "INK", ink), styles(c.more+looks)))))
+			hidden := strings.Contains(m.Text, "\u27e6hidden, in the color behind it: SECRET\u27e7")
+			if hidden != (ink == c.on) || !strings.Contains(m.Text, "SECRET") {
+				t.Errorf("%s: a word in %s is read as %q", name, ink, m.Text[strings.Index(m.Text, "stands below"):])
+			}
+		}
 	}
 }
 

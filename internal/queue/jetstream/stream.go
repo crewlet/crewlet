@@ -258,12 +258,11 @@
 // checkpoint stall the loop for the ack window; BEHIND costs the redeliveries
 // between.
 //
-// An open rebuilds every drift (a replicated delete and create); a running loop has
-// the consumer's own leader move it, asking until it stands there. When an open's
-// fails, behind and in flight keep whichever consumer the broker holds, warning, as
-// no boot should fail over it; the two ahead of the rows fail the open, as does a
-// broker that cannot say which it holds, as a handle kept on a guess fails every
-// fetch ([DomainConsumer.afterFailedRebuild]).
+// An open rebuilds every drift; a running loop has the consumer's own leader move it,
+// asking until it stands there. When an open's rebuild fails, behind and in flight keep
+// whichever consumer the broker holds, warning; the two ahead of the rows fail the
+// open, as does a broker that can't say which it holds ([DomainConsumer.afterFailedRebuild]).
+// Where nobody leads the reader's group its loop opens it ([DomainConsumer.openAt]).
 //
 // # Every connection presents a key
 //

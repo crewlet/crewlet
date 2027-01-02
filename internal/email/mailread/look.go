@@ -42,10 +42,14 @@ const (
 	// faint is how much of the ink nobody sees. A tenth of black on white is the gray
 	// with which contrast becomes too low.
 	faint = 0.1
-	// noContrast is how little two colors may differ. #e6e6e6 on white has 1.25, and the
-	// palest gray that is in use for small print, #ddd, has 1.36. Red on the purple of a theme
-	// of Office, #c0504d on #8064a2, has 1.33.
+	// noContrast is how little two colors may differ by how light they are. #e6e6e6 on white
+	// has 1.25, and the palest gray that is in use for small print, #ddd, has 1.36.
 	noContrast = 1.25
+	// noRedness is how little they may by their red against their green, which the eye tells
+	// several times as finely (Chaparro and others, Nature 361, 1993, page 348). The gray that
+	// PowerPoint gives the foot of a slide has 1.12 on Office's blue, #898989 on #4f81bd, and can
+	// be read there. Lilac on a pale blue, #ccc1da on #c0c0ff, has 1.04.
+	noRedness = 1.1
 	// offPage is how far to the left or to the top a text is off the page: half of the
 	// screen. Centered boxes are moved by half of their own size.
 	offPage = -screen / 2
@@ -277,7 +281,7 @@ func oldStyle(tag, name, text string) []declaration {
 		}
 	case "href":
 		if tag == "a" {
-			return one(cssColor, value{paint: []color{{b: 0xee / 255.0, a: 1}}})
+			return one(cssColor, value{word: "link"})
 		}
 	case "dir":
 		way := lowered(text)
@@ -456,7 +460,7 @@ func (w *walk) letters(e *start, s *sets, l, up *look) {
 	if s[cssBidi].is("bidi-override", "isolate-override") {
 		l.turned = l.left
 	}
-	l.list = e.tag == "select" || l.list && e.tag != "option" && e.tag != "optgroup"
+	l.list = e.tag == "select" || l.list && e.tag != "option"
 }
 
 // colors reads what the letters of an element are drawn with, and what is behind them. A
@@ -469,6 +473,8 @@ func (w *walk) colors(s *sets, l *look) {
 		return c
 	}
 	switch c := s[cssColor]; {
+	case c.is("link"):
+		l.color = w.links
 	case c.says():
 		l.color = inked(c.paint[0])
 	case c.is("initial"):

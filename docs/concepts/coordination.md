@@ -505,10 +505,10 @@ needed. So:
   from its copy of the stream. So a node opens a stream that has no leader,
   though nothing can be written there until one of the two is back.
 - **A state log is started from without its leader's word too**, as while it
-  elects one, but only while the node's own reader of that log, a consumer on
-  it, still has a leader. The reader's copies are on the members that keep the
-  log. So where two of those three are down the reader has none either, and the
-  start ends. A member says where the log stands. Its copy may lack the newest
+  elects one. Where two of the three members that keep it are down, the node's
+  own reader of it has no leader either, and the node
+  [starts without that reader](../guides/replication.md#a-node-resumes-from-its-rows-never-from-its-reader).
+  A member says where the log stands. Its copy may lack the newest
   records, or still hold some that were trimmed, which the node finds at its
   first heartbeat with a leader: about a second after one leads, up to seven
   while another log has none, or twelve while a node's row in
@@ -518,13 +518,10 @@ needed. So:
   write `floor_unknown`, and a reanchor of that log says to run it again. So
   does going back to the node's own snapshot while any of its logs waits so. All
   of that clears by itself once each of them has a leader again.
-- **To come up a node still needs a leader** for what it reads and writes as it
-  starts: the `statelog_positions`, `objects`, `sandbox_runs` and `secrets`
-  buckets, its mailbox's consumer, its own reader of each state log, and a state
-  log where a node's row in `statelog_positions` can't be read or stands at a
-  later generation than this node's rows, or where the trim's row is
-  [damaged](../guides/retention.md#an-unreadable-trim-floor). Where one of them
-  has none, the node ends, or for the secrets [waits](secret-store.md).
+- **To come up a node still needs a leader** for some of what it reads and
+  writes as it starts. [The broker: members and leaves](../guides/fleet.md#the-broker-members-and-leaves)
+  says what it does beside each such stream without one, and when a state log is
+  one of them. Mostly the start ends; for the secrets it [waits](secret-store.md).
 - **A changed setting is written back with all the others**, since the broker
   takes no part of them alone. A start changes one where the `duties` bucket
   keeps its records for a shorter time than the node needs, or the file bucket

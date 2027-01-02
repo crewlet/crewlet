@@ -271,13 +271,23 @@ func worst(t testing.TB, length int) map[string]func() []byte {
 			}
 			return b.String()
 		}),
-		"a selector of many parts":   page(func(n int) string { return "<style>" + fill("a ", n-30) + "{color:red}</style><p>x" }),
-		"a selector of many classes": page(func(n int) string { return "<style>" + fill(".a", n-30) + "{color:red}</style><p>x" }),
-		"a list of many selectors":   page(func(n int) string { return "<style>" + fill("a,", n-40) + "a{color:red}</style><p>x" }),
-		"brackets":                   page(func(n int) string { return "<style>" + fill("(", n-30) }),
-		"brackets of a selector":     page(func(n int) string { return "<style>" + fill(":not(", n-30) }),
-		"brackets of a condition":    page(func(n int) string { return "<style>@supports " + fill("(", n-30) + "{" }),
-		"many short styles":          page(func(n int) string { return fill("<style>*{color:red}</style>", n) }),
+		"names for a set":                letter("text/html", func(n int) string { return fill("<meta charset=x>", n) }),
+		"a name for a set, in many ways": letter("text/html", func(n int) string { return "<meta " + fill("charset=x ", n-10) + ">" }),
+		"a name for a set behind many words": letter("text/html", func(n int) string {
+			return "<meta http-equiv=content-type content='" + fill("charset ", n-50) + "'>"
+		}),
+		"a name for a set, in references": letter("text/html", func(n int) string { return "<meta charset='" + fill("&amp", n-30) + "'>" }),
+		"scripts in scripts":              letter("text/html", func(n int) string { return fill("<script><!--<1<script></script></script>", n) }),
+		"a page of letters of two bytes":  letter("text/html; charset=shift_jis", func(n int) string { return fill("\x93\xfa", n) }),
+		"a page of letters of four bytes": letter("text/html; charset=gb18030", func(n int) string { return fill("\x81\x30\x81\x30", n) }),
+		"a page of escapes":               letter("text/html; charset=iso-2022-jp", func(n int) string { return fill("\x1b$B\x1b(B", n) }),
+		"a selector of many parts":        page(func(n int) string { return "<style>" + fill("a ", n-30) + "{color:red}</style><p>x" }),
+		"a selector of many classes":      page(func(n int) string { return "<style>" + fill(".a", n-30) + "{color:red}</style><p>x" }),
+		"a list of many selectors":        page(func(n int) string { return "<style>" + fill("a,", n-40) + "a{color:red}</style><p>x" }),
+		"brackets":                        page(func(n int) string { return "<style>" + fill("(", n-30) }),
+		"brackets of a selector":          page(func(n int) string { return "<style>" + fill(":not(", n-30) }),
+		"brackets of a condition":         page(func(n int) string { return "<style>@supports " + fill("(", n-30) + "{" }),
+		"many short styles":               page(func(n int) string { return fill("<style>*{color:red}</style>", n) }),
 		"rules in rules": page(func(n int) string {
 			return "<style>" + strings.Repeat("a,b,c,p{", 7) + strings.Repeat("color:red;b:c{}", (n-200_000)/15) + "</style>" + strings.Repeat("<p>x", 40_000)
 		}),

@@ -78,6 +78,12 @@ type DomainConsumer struct {
 	pull *puller
 	// closed is [DomainConsumer.Close] having run. Guarded by mu.
 	closed bool
+
+	// unopened is a reader that nobody has judged yet, whose start left it to the loop
+	// ([DomainConsumer.openAt]). Guarded by mu.
+	unopened bool
+	// opening watches an open for a group without a leader, and is nil outside one.
+	opening *noLeaderWatch
 }
 
 // domainConsumerMaxAckPending is how many records the broker may hand this
@@ -121,27 +127,38 @@ const requestsEnd = statelog.FetchWait + lateEnd
 // consumer existed, nor the beginning on a node with a checkpoint, which
 // redelivers everything for the applier to drop.
 //
-// An existing consumer is kept only when it hands over exactly what a fresh
-// one would ([driftOf]); any other is rebuilt through [DomainConsumer.Reset],
-// because the broker will not move a start sequence and a create-or-update
-// reports success without moving it. A failed rebuild is decided by
-// [DomainConsumer.afterFailedRebuild]; package doc, "A domain consumer is held
-// to its node's rows", has the four drifts and what each costs.
+// An existing consumer is kept only when it hands over what a fresh one would;
+// any other is rebuilt ([DomainConsumer.Reset]), and a failed rebuild decided by
+// [DomainConsumer.afterFailedRebuild] (package doc, "A domain consumer is held to
+// its node's rows"). WITHOUT A LEADER NO OPEN FAILS: the handle names no consumer
+// yet ([DomainConsumer.Placed]), as [Queue.UnplacedDomainConsumer]'s doesn't.
 func (q *Queue) DomainConsumer(ctx context.Context, stream, nodeID string,
 	after uint64) (*DomainConsumer, error) {
 
-	if nodeID == "" {
-		return nil, fmt.Errorf("jetstream: a domain consumer has no node id — " +
-			"every data node reads the whole log, so the consumer is named " +
-			"after the node and a shared name would deliver each record to " +
-			"one of them")
+	// The handle exists before the broker-side consumer, so the rebuild of an
+	// open is [DomainConsumer.Reset] itself, whose half-done state is repairable.
+	handle, err := q.UnplacedDomainConsumer(stream, nodeID)
+	if err != nil {
+		return nil, err
 	}
-	name := domainConsumerName(stream, nodeID)
-	config := domainConsumerConfig(name, after)
-	// The handle exists before the broker-side consumer, so the rebuild below
-	// is [DomainConsumer.Reset] itself, whose half-done state is repairable.
-	handle := &DomainConsumer{q: q, stream: stream, name: name}
 	handle.noteAcked(after)
+	watched, watch := watchNoLeader(ctx)
+	defer watch.close()
+	handle.opening = watch
+	err = handle.open(watched, after)
+	handle.opening = nil
+	unled := leaderless(err) || watch.over() && unsaid(watched, err)
+	if err != nil && (!unled || ctx.Err() != nil) {
+		return nil, fmt.Errorf("jetstream: open the domain consumer %s on %s: %w",
+			handle.name, stream, handle.refusal(err))
+	}
+	return handle, nil
+}
+
+// open is [Queue.DomainConsumer]'s requests.
+func (c *DomainConsumer) open(ctx context.Context, after uint64) error {
+	q, stream, name, watch := c.q, c.stream, c.name, c.opening
+	config := domainConsumerConfig(name, after)
 
 	// Only an absent consumer is created here, and whatever the broker ends up
 	// holding is judged by [DomainConsumer.resumeAt] — not through
@@ -163,7 +180,11 @@ func (q *Queue) DomainConsumer(ctx context.Context, stream, nodeID string,
 	// The lookup is a read, sized and re-asked as one ([askRead]) on its own
 	// ceiling; the create's budget starts once it returns, so a probe the
 	// group never answered cannot spend the create's budget.
-	cons, err := handle.lookup(ctx)
+	cons, err := c.lookup(ctx)
+	if watch.over() && err != nil {
+		stop()
+		return err
+	}
 	if jsprovision.Unanswered(ctx, err) {
 		// Told nothing, which is not "absent" ([jsprovision.Unanswered]).
 		// Reported as not-found: the create below settles it either way, as
@@ -195,7 +216,7 @@ func (q *Queue) DomainConsumer(ctx context.Context, stream, nodeID string,
 			q.noteConsumerProposal()
 			var e error
 			cons, e = q.js.CreateConsumer(ctx, stream, config)
-			return e
+			return watch.heard(ctx, e)
 		}, func() {
 			q.log.Info("jetstream_consumer_awaiting_peers", "stream", stream,
 				"consumer", name,
@@ -211,15 +232,7 @@ func (q *Queue) DomainConsumer(ctx context.Context, stream, nodeID string,
 			// whose rows are gone asks for its first boot's config
 			// (DeliverAll). So it is judged like any other, on the state the
 			// create returned; a really fresh one agrees by construction.
-			err = handle.resumeAt(ctx, cons, after)
-		case jsprovision.NoApplicableLimit(err):
-			// No limit applies to this consumer at all (the account's tiered
-			// limits carry none for the class `stream.replicas` puts this
-			// node in; server/consumer.go, acc.selectLimits). Never a lost
-			// race: read back, it would report a reader this node lost
-			// rather than an account with no limit for it.
-			err = fmt.Errorf("%w%s", err,
-				jsprovision.NoApplicableLimitDetail(q.cfg.Replicas))
+			err = c.resumeAt(ctx, cons, after)
 		case !jsprovision.Refused(err):
 			// The lookup fell inside the propagation window, so the create
 			// met a consumer THIS node made on an earlier boot (the name
@@ -238,7 +251,7 @@ func (q *Queue) DomainConsumer(ctx context.Context, stream, nodeID string,
 				})
 			switch {
 			case err == nil:
-				err = handle.resumeAt(ctx, cons, after)
+				err = c.resumeAt(ctx, cons, after)
 			default:
 				// The create's error is reported; the read-back's only
 				// confirms the consumer is absent.
@@ -249,15 +262,11 @@ func (q *Queue) DomainConsumer(ctx context.Context, stream, nodeID string,
 		// Stopped before the judgement: the breadcrumb names the lookup and
 		// the create, and a rebuild carries its own in [DomainConsumer.Reset].
 		stop()
-		err = handle.resumeAt(ctx, cons, after)
+		err = c.resumeAt(ctx, cons, after)
 	default:
 		stop()
 	}
-	if err != nil {
-		return nil, fmt.Errorf("jetstream: open the domain consumer %s on %s: %w%s",
-			name, stream, err, jsprovision.ConsumerRefusal(stream, err))
-	}
-	return handle, nil
+	return err
 }
 
 // domainConsumerConfig is the one configuration a domain consumer has,
@@ -296,7 +305,7 @@ func domainConsumerConfig(name string, after uint64) jetstream.ConsumerConfig {
 // so the handle is CLEARED once the delete has landed, and fetches nothing until
 // the applier's start has placed the reader ([DomainConsumer.ResumeAt]).
 func (c *DomainConsumer) Reset(ctx context.Context, after uint64) error {
-	config := domainConsumerConfig(c.name, after)
+	config, watch := domainConsumerConfig(c.name, after), c.opening
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	// One breadcrumb for both halves: a member stalled on either waits on the
@@ -322,7 +331,10 @@ func (c *DomainConsumer) Reset(ctx context.Context, after uint64) error {
 	remove := func(ctx context.Context) error {
 		ctx, cancel := outliving(ctx)
 		defer cancel()
-		err := c.q.deleteConsumer(ctx, c.stream, c.name)
+		// As [Queue.deleteConsumer] asks, with each answer heard rather than the last alone.
+		err := c.q.provisioning().Write(ctx, func(ctx context.Context) error {
+			return watch.heard(ctx, c.q.js.DeleteConsumer(ctx, c.stream, c.name))
+		}, nil)
 		if errors.Is(err, jetstream.ErrConsumerNotFound) {
 			return nil
 		}
@@ -336,6 +348,7 @@ func (c *DomainConsumer) Reset(ctx context.Context, after uint64) error {
 	// no longer has, and the standing pull's records came from it, so they go
 	// with its inbox; the new consumer hands them over again.
 	c.dropLocked()
+	c.unopened = false // nor is there one left to judge
 	c.acked.Store(after)
 	// Through [jsprovision.Timing.Remake], with a budget of its own: placed by
 	// the same metadata group as the durable consumers beside it, it meets the
@@ -349,7 +362,8 @@ func (c *DomainConsumer) Reset(ctx context.Context, after uint64) error {
 		func(ctx context.Context) error {
 			c.q.noteConsumerProposal()
 			var e error
-			if cons, e = c.q.js.CreateConsumer(ctx, c.stream, config); e != nil {
+			cons, e = c.q.js.CreateConsumer(ctx, c.stream, config)
+			if e = watch.heard(ctx, e); e != nil {
 				return e
 			}
 			// Within the create's budget, not the one request's term it was asked in.
@@ -436,12 +450,14 @@ func (c *DomainConsumer) dropLocked() {
 // ([DomainConsumer.standsAt]); one that stands elsewhere is put back there
 // ([DomainConsumer.putBack]), as what it delivered and nobody consumed comes back an ack
 // window later, behind newer records; one that is gone is rebuilt ([DomainConsumer.Reset]);
-// and no answer within [resumeBound] is an error, to be asked again.
-func (c *DomainConsumer) ResumeAt(ctx context.Context, after uint64) error {
+// and no answer within [resumeBound] is an error, to be asked again. One that the start left
+// to the loop is opened here ([DomainConsumer.openAt]), and a refusal says what an open's does.
+func (c *DomainConsumer) ResumeAt(ctx context.Context, after uint64) (err error) {
 	ctx, cancel := context.WithTimeout(ctx, resumeBound)
 	defer cancel()
+	defer func() { err = c.refusal(err) }()
 	c.mu.Lock()
-	closed, p := c.closed, c.pull
+	closed, unopened, p := c.closed, c.unopened, c.pull
 	there := c.cons != nil && p == nil && c.place == after+1
 	c.mu.Unlock()
 	switch {
@@ -452,6 +468,9 @@ func (c *DomainConsumer) ResumeAt(ctx context.Context, after uint64) error {
 		return nil
 	}
 	cons, err := c.lookup(ctx)
+	if unopened {
+		return c.openAt(ctx, cons, err, after)
+	}
 	if errors.Is(err, jetstream.ErrConsumerNotFound) {
 		return c.putBack(ctx, nil, driftGone, 0, after)
 	}
@@ -628,7 +647,7 @@ func (c *DomainConsumer) resumeAt(ctx context.Context, cons jetstream.Consumer,
 		// [domainConsumerConfig]. The rebuild below takes the boot's ctx, as
 		// [DomainConsumer.Reset] sets its own terms.
 		c.mu.Lock()
-		c.cons, c.place = cons, after+1
+		c.cons, c.place, c.unopened = cons, after+1, false
 		c.mu.Unlock()
 		return nil
 	}
@@ -749,7 +768,7 @@ func (c *DomainConsumer) afterFailedRebuild(ctx context.Context, drift consumerD
 		rebuilt = info != nil && !info.Created.Equal(judged.Created) &&
 			!errors.Is(resetErr, jsprovision.ErrLeftover)
 		c.mu.Lock()
-		c.cons, c.place = held, 0
+		c.cons, c.place, c.unopened = held, 0, false
 		if rebuilt {
 			c.place = after + 1
 		}
@@ -1001,8 +1020,10 @@ func (q *Queue) firstHeld(ctx context.Context, stream string, past uint64) (uint
 // lookup asks the broker for this node's consumer, as a read — see
 // [askRead].
 func (c *DomainConsumer) lookup(ctx context.Context) (jetstream.Consumer, error) {
+	watch := c.opening // before the asking: a request given up on can end after the open has
 	return askRead(ctx, c.q, func(ctx context.Context) (jetstream.Consumer, error) {
-		return c.q.js.Consumer(ctx, c.stream, c.name)
+		cons, err := c.q.js.Consumer(ctx, c.stream, c.name)
+		return cons, watch.heard(ctx, err)
 	})
 }
 
