@@ -692,6 +692,7 @@ func TestAReadmissionHidesNoEvictionThatTheRowsHaveYetToRead(t *testing.T) {
 		"on a log without its beginning":     {lines: []gateLine{{writer: "node-b", plain: true}, out, back}, trim: []uint64{1}, rows: unread},
 		"one of its writer can't be read":    {lines: []gateLine{{node: "node-b", broken: true}, out, readmitsNode("node-c", "node-b"), back}, rows: unread},
 		"one of another can't be read":       {lines: []gateLine{out, {node: "node-c", broken: true}, back}, rows: unread},
+		"and it was never taken back":        {lines: []gateLine{out, {node: "node-c", broken: true}}, rows: unread, want: time.Second},
 		"another node's":                     {lines: []gateLine{evictsNode("node-b", "node-c"), readmitsNode("node-b", "node-c"), back}, rows: unread},
 		"void by the reanchor that came next": {lines: []gateLine{{writer: "node-c", gen: 4, node: "node-a", evicts: true},
 			{writer: "node-b", gen: 5, opens: true, from: []uint32{3}, through: []uint32{3}}, {writer: "node-b", gen: 5, node: "node-a"}}, rows: unread},

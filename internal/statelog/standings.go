@@ -208,8 +208,8 @@ func (s *Standings) EvictedAt(ctx context.Context, node string) (time.Time, erro
 
 // LastEvictedAt is [Standings.EvictedAt] ALSO WHERE THE LOG'S LAST WORD IS A READMISSION: of the last eviction of node that
 // applied, as rows that read both remember it. ONE THAT THE LOG'S ORDER CAN'T PLACE, or whose writer was out by then, is none:
-// it never reaches those rows. Zero where these rows answer: they hold it themselves. ZERO AS WELL OVER A GATE RECORD THAT CAN'T BE
-// READ, whoever it is about: it may have put the eviction's writer out.
+// it never reaches those rows. Zero where these rows answer: they hold it themselves. BEHIND A READMISSION it is zero as well over a
+// gate record that can't be read, whoever that is about: it may have put the eviction's writer out.
 func (s *Standings) LastEvictedAt(ctx context.Context, node string) (time.Time, error) {
 	word, found, err := s.word(ctx, node)
 	switch {
