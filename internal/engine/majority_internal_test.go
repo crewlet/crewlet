@@ -396,7 +396,9 @@ type comparedQueue struct {
 	likely     []string
 	uncompared map[string][]string
 	// filling whose copies came and weren't found whole since.
-	filling  map[string][]string
+	filling map[string][]string
+	// unshown whose copies of mailboxes haven't shown that they have it all.
+	unshown  map[string][]string
 	unproven map[string][]string
 	settling []shortcopy.Settling
 	// last is which of this node's own copies, no longer written, may be the last whole ones, and lastNow says it in its
@@ -430,7 +432,7 @@ func (q *comparedQueue) OthersLack(context.Context) (shortcopy.Others, error) {
 		q.during()
 	}
 	return shortcopy.Others{Lacking: q.lacking, Stopped: q.still, Unlisted: q.unlisted, Fuller: q.fuller, CopyFirst: q.first,
-		Heard: q.heard, Untold: q.untold, Aside: q.aside, Elsewhere: q.elsewhere, Uncompared: q.uncompared, Filling: q.filling, Unproven: q.unproven,
+		Heard: q.heard, Untold: q.untold, Aside: q.aside, Elsewhere: q.elsewhere, Uncompared: q.uncompared, Filling: q.filling, Unshown: q.unshown, Unproven: q.unproven,
 		Settling: q.settling, Likely: q.likely, Last: q.LastCopies()}, q.fail
 }
 
@@ -585,6 +587,11 @@ func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
 			waits: `the copy of 1 stream on "node-c" is still being filled, or wasn't found whole since`},
 		"two that are being filled": {queue: comparedQueue{filling: map[string][]string{"A": {"node-b", "node-c"}, "B": {"node-c"}}},
 			waits: `the copies of 2 streams on "node-b" and "node-c" are still being filled, or weren't found whole since`},
+		// NOBODY KNOWS YET whether a mailbox's copy has every letter, so this node's may be the only one that does.
+		"one mailbox's copy that hasn't shown it has all": {queue: comparedQueue{unshown: map[string][]string{"A": {"node-c"}}},
+			waits: `whether the copy of 1 mailbox on "node-c" has all its messages isn't known yet`},
+		"two, of two mailboxes": {queue: comparedQueue{unshown: map[string][]string{"A": {"node-b", "node-c"}, "B": {"node-c"}}},
+			waits: `whether the copies of 2 mailboxes on "node-b" and "node-c" have all its messages isn't known yet`},
 		// WHETHER A COPY STAYS WHOLE AFTER A CRASH is told half a minute later. Nobody goes meanwhile.
 		"one that crashed, and can't be told of yet": {queue: comparedQueue{settling: []shortcopy.Settling{{Member: "node-c", Up: 11*time.Second + 1}}},
 			waits: `"node-c" started 12 seconds ago and may still drop messages, so it can't be told yet whether its copies are whole`},

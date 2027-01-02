@@ -327,7 +327,7 @@ func (r *record) stopWaits(now time.Time) {
 // looking is whether such a look goes on at now.
 func (r *record) looking(now time.Time) bool {
 	maps.DeleteFunc(r.closer, func(of versus, l closeLook) bool { return r.brokeOff(of, l, now) })
-	return len(r.closer) > 0
+	return len(r.closer)+len(r.hurriesTo(now)) > 0
 }
 
 // brokeOff is whether l, the look at of, got no answer for so long that it has to begin again. ONE THAT IS STILL COMING IN KEEPS IT, or
@@ -340,9 +340,9 @@ func (r *record) brokeOff(of versus, l closeLook, now time.Time) bool {
 
 // looksAt is whether a look goes on at now that member's answers are for.
 func (r *record) looksAt(member peerID, now time.Time) bool {
-	return r.looking(now) && slices.ContainsFunc(slices.Collect(maps.Keys(r.closer)), func(of versus) bool {
+	return r.looking(now) && (slices.Contains(r.hurriesTo(now), member) || slices.ContainsFunc(slices.Collect(maps.Keys(r.closer)), func(of versus) bool {
 		return of.member == member || of.against == member
-	})
+	}))
 }
 
 // open is what a look now may tell of stream beside member, which holds a copy too: whether that one stays whole
@@ -353,7 +353,7 @@ func (r *record) open(stream string, member peerID, now time.Time) (theirs, mine
 		return goesOn || unproven && !r.rests(of, now)
 	}
 	p, own := pair{stream, member}, versus{pair{stream, r.self}, member}
-	theirs = looks(versus{p, r.witness(stream, member, now)}, r.settling(member, now) && r.told(p) != copyWhole || r.mailbox(p) && (r.told(p) == copyLacking || r.undecidedNew(p)) || r.mayBeCut(p) && (r.met[stream] || r.mustMeet[stream]) && !r.awaitsWord(stream) && !r.proofs[p][r.self].twice())
+	theirs = looks(versus{p, r.witness(stream, member, now)}, r.settling(member, now) && r.told(p) != copyWhole || r.waitsFor(versus{p, r.witness(stream, member, now)}, now) || r.mailbox(p) && (r.told(p) == copyLacking || r.undecidedNew(p)) || r.mayBeCut(p) && (r.met[stream] || r.mustMeet[stream]) && !r.awaitsWord(stream) && !r.proofs[p][r.self].twice())
 	return theirs, looks(own, (r.settling(r.self, now) || r.mendsBeside(own) || r.hasToMeet(stream)) && !r.proofs[own.pair][own.against].stands() || r.seemsShort(own))
 }
 
@@ -370,7 +370,7 @@ func (r *record) proving(member peerID, now time.Time) bool {
 		return false
 	}
 	for stream, members := range r.groups {
-		if theirs, mine := r.open(stream, member, now); slices.Contains(members, member) && (theirs || mine) {
+		if theirs, mine := r.open(stream, member, now); slices.Contains(members, member) && (theirs || mine || r.waitsOn(stream, member, now)) {
 			return true
 		}
 	}
@@ -441,9 +441,10 @@ func (w *Watch) closely(now time.Time) {
 	}
 }
 
-// keepsLooking asks for counts every closeEvery while a look goes on.
+// keepsLooking asks for counts every closeEvery while a look goes on, and at once where none did: a stop waits for that
+// ([record.shows]), and where no mail comes one asking is all it takes.
 func (w *Watch) keepsLooking(ctx context.Context) {
-	for {
+	for last := (time.Time{}); ; last = time.Now() {
 		select {
 		case <-ctx.Done():
 			return
@@ -452,7 +453,7 @@ func (w *Watch) keepsLooking(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(closeEvery):
+		case <-time.After(closeEvery - time.Since(last)):
 		}
 		w.asksCloser((*record).looksAt)
 		w.mu.Lock()
@@ -736,6 +737,7 @@ func (w *Watch) answeredCloser(member peerID, own, theirs map[string]streamCopy,
 			r.counted[member][stream] = c
 		}
 		p := pair{stream, member}
+		r.showsAll(p, c, before[stream], own[stream], now)
 		if was, is := before[stream], own[stream]; was.level(c) || is.level(c) {
 			alike := was.alike(c) || is.alike(c)
 			if l := r.led[stream]; alike && l != nil {

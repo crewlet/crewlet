@@ -73,6 +73,10 @@ type BrokerNeedsNode struct {
 	// many streams those are of ([shortcopy.Others.Filling]).
 	Filling        []string
 	FillingStreams int
+	// Unshown are the members whose copies of mailboxes haven't shown in the last minute that they hold all that this node's do, and
+	// UnshownStreams how many mailboxes those are of ([shortcopy.Others.Unshown]).
+	Unshown        []string
+	UnshownStreams int
 	// Untold are the members that hold a copy of one of those streams too and don't say whether that has
 	// them, where the node would go if it did.
 	Untold []string
@@ -110,7 +114,7 @@ func (b *BrokerNeedsNode) Error() string {
 
 // nothing reports whether the node may go.
 func (b *BrokerNeedsNode) nothing() bool {
-	return len(b.Down)+len(b.Off)+len(b.Aside)+len(b.Behind)+len(b.Stopped)+len(b.Unlisted)+len(b.Short)+len(b.Filling)+len(b.Settling) == 0 &&
+	return len(b.Down)+len(b.Off)+len(b.Aside)+len(b.Behind)+len(b.Stopped)+len(b.Unlisted)+len(b.Short)+len(b.Filling)+len(b.Unshown)+len(b.Settling) == 0 &&
 		b.Moving == 0 && b.Unanswered == 0 && !b.TooFew()
 }
 
@@ -189,6 +193,14 @@ func (b *BrokerNeedsNode) Why() string {
 		}
 		why = append(why, words.Said(copies+words.Count(b.FillingStreams, "stream", "streams")+" on "+
 			words.AndMore(b.Filling, namesSaid)+are+found))
+	}
+	if len(b.Unshown) > 0 {
+		copies, have := "whether the copies of ", " have all its messages"
+		if len(b.Unshown) == 1 && b.UnshownStreams == 1 {
+			copies, have = "whether the copy of ", " has all its messages"
+		}
+		why = append(why, words.Said(copies+words.Count(b.UnshownStreams, "mailbox", "mailboxes")+" on "+
+			words.AndMore(b.Unshown, namesSaid)+have+" isn't known yet"))
 	}
 	if b.Unanswered > 0 {
 		why = append(why, words.Said(words.Count(b.Unanswered, "stream", "streams")+
@@ -473,6 +485,7 @@ func (e *Engine) brokerSpares(ctx context.Context, stays bool) (spare, error) {
 		needs.Untold, needs.Unproven = whoseOf(copies.Uncompared, streams), whoseOf(copies.Unproven, streams)
 	}
 	needs.Filling, needs.FillingStreams = whoseOf(needs.filling, slices.Collect(maps.Keys(needs.filling))), len(needs.filling)
+	needs.Unshown, needs.UnshownStreams = whoseOf(copies.Unshown, slices.Collect(maps.Keys(copies.Unshown))), len(copies.Unshown)
 	needs.Settling = copies.Settling
 	if !needs.nothing() {
 		return spare{}, needs
@@ -603,7 +616,7 @@ func (e *Engine) besideItsCopies(ctx context.Context, reason coord.AwayReason, r
 	if reason == coord.AwayRestart {
 		more.Last = e.lastCopies(copies.Last)
 	}
-	if len(more.Lacking)+len(copies.Uncompared)+len(copies.Elsewhere) == 0 && more.Last == nil {
+	if len(more.Lacking)+len(copies.Uncompared)+len(copies.Unshown)+len(copies.Elsewhere) == 0 && more.Last == nil {
 		return refusal
 	}
 	return more

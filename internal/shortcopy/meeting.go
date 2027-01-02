@@ -347,6 +347,7 @@ func (r *record) comes(stream string, mine streamCopy) {
 			delete(r.cut, p)
 			delete(r.lacked, p)
 			delete(r.glimpsed, p)
+			maps.DeleteFunc(r.shown, func(of versus, _ shown) bool { return of.stream == stream && (of.member == m || of.against == m) })
 			r.disproves(p)
 		}
 		if _, looked := r.full[stream][m]; beside && !looked {
@@ -604,7 +605,7 @@ func (r *record) asksAbout(member peerID, now time.Time) (streams []string) {
 		mine := r.own[stream]
 		if _, parted := r.parted[pair{stream, member}]; !slices.Contains(members, member) || !mine.dropsOnAcks && !parted || mine.group == "" {
 			continue
-		} else if theirs, own := r.open(stream, member, now); theirs || own || r.lookedAgainst(stream, member) {
+		} else if theirs, own := r.open(stream, member, now); theirs || own || r.lookedAgainst(stream, member) || r.waitsOn(stream, member, now) {
 			streams = append(streams, stream)
 		}
 	}

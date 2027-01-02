@@ -1,0 +1,284 @@
+package shortcopy
+
+import (
+	"slices"
+	"testing"
+	"testing/synctest"
+	"time"
+)
+
+// A STOP WAITS UNTIL EVERY OTHER COPY OF A MAILBOX HAS SHOWN BY THE LOG THAT NOTHING IS MISSING, and what it showed holds for a minute, as long
+// as nothing happens that may cost that copy a letter. What the counts say of it, and that it was found whole, lets nobody go.
+//
+// Mutations: go by one copy alone; go by the counts, or by what was found whole; take it for good; let it outlive that member's start, another
+// leader, another term, a refill or a loss that was found; pass over one that is up and silent; wait for one that is gone, whose streams are
+// off, or beside which this member's own copy is short; or wait for a stream that isn't a mailbox, or that this member doesn't write.
+func TestAStopWaitsUntilEveryCopyHasShown(t *testing.T) {
+	t.Parallel()
+	b, c := pair{"S", idOf("b")}, pair{"S", idOf("c")}
+	everyone := ids("b", "c")
+	for name, tc := range map[string]struct {
+		since func(r *record, mine *streamCopy) // What happened after both showed it.
+		there []peerID
+		later time.Duration
+		want  []pair
+	}{
+		"both showed it":           {},
+		"nearly a minute ago":      {later: shownFor - time.Second},
+		"a minute ago":             {later: shownFor, want: []pair{b, c}},
+		"one alone did":            {since: func(r *record, _ *streamCopy) { delete(r.shown, versus{c, r.self}) }, want: []pair{c}},
+		"c's server started again": {since: func(r *record, _ *streamCopy) { r.said[c.member] = with2(r.said[c.member], "c2") }, want: []pair{c}},
+		"another one leads":        {since: func(_ *record, mine *streamCopy) { mine.ledBy = c.member }, want: []pair{b, c}},
+		"in another term":          {since: func(_ *record, mine *streamCopy) { mine.term++ }, want: []pair{b, c}},
+		"c left the group and came back": {since: func(r *record, mine *streamCopy) {
+			r.comes("S", with(*mine, func(c *streamCopy) { c.members = ids("a", "b") }))
+			r.comes("S", *mine)
+		}, want: []pair{c}},
+		"c was found short, and whole again": {since: func(r *record, _ *streamCopy) {
+			r.weighed(c, copyLacking, lack{Missing: 1, Beside: r.self})
+			r.weighed(c, copyWhole, lack{})
+		}, want: []pair{c}},
+		"c was found short, whole again, and one asking showed it": {since: func(r *record, mine *streamCopy) {
+			r.weighed(c, copyLacking, lack{Missing: 1, Beside: r.self})
+			r.weighed(c, copyWhole, lack{})
+			r.showsAll(c, mail("c", 990), *mine, *mine, noon)
+		}},
+		"this one was short beside c, and isn't any more": {since: func(r *record, _ *streamCopy) {
+			delete(r.shown, versus{c, r.self})
+			r.differs[c] = difference{since: noon.Add(-2 * lookEvery), last: noon}
+			delete(r.differs, c)
+		}, want: []pair{c}},
+		"this one was, isn't any more, and one asking showed it": {since: func(r *record, mine *streamCopy) {
+			delete(r.shown, versus{c, r.self})
+			r.differs[c] = difference{since: noon.Add(-2 * lookEvery), last: noon}
+			delete(r.differs, c)
+			r.showsAll(c, mail("c", 990), *mine, *mine, noon)
+		}},
+		"c is found short":            {since: func(r *record, _ *streamCopy) { r.weighed(c, copyLacking, lack{Missing: 1, Beside: r.self}) }},
+		"c is up and gives no answer": {since: func(r *record, _ *streamCopy) { delete(r.shown, versus{c, r.self}); r.said[c.member] = report{} }, want: []pair{c}},
+		"c is gone":                   {since: func(r *record, _ *streamCopy) { delete(r.shown, versus{c, r.self}) }, there: ids("b")},
+		"c has its streams off": {since: func(r *record, _ *streamCopy) {
+			delete(r.shown, versus{c, r.self})
+			r.said[c.member] = report{off: true}
+		}},
+		"this one is short beside c": {since: func(r *record, _ *streamCopy) {
+			delete(r.shown, versus{c, r.self})
+			r.differs[c] = difference{since: noon.Add(-2 * lookEvery), last: noon}
+		}},
+		"this one may be, and may not": {since: func(r *record, _ *streamCopy) {
+			delete(r.shown, versus{c, r.self})
+			r.differs[c] = difference{since: noon}
+		}, want: []pair{c}},
+		"this member no longer writes": {since: func(r *record, mine *streamCopy) { clear(r.shown); mine.writes = writingStopped }},
+		"it isn't a mailbox":           {since: func(r *record, mine *streamCopy) { clear(r.shown); mine.dropsOnAcks = false }},
+		"both were only found whole":   {since: func(r *record, _ *streamCopy) { clear(r.shown) }, want: []pair{b, c}},
+	} {
+		r, mine := recordOf("a"), with(mail("a", 990), func(c *streamCopy) { c.term, c.ledBy = 4, idOf("b") })
+		r.own = copies(mine, false)
+		r.comes("S", mine)
+		for _, other := range []string{"b", "c"} {
+			r.hears(idOf(other), other+"1", copies(mail(other, 990), other == "b"), noon)
+			r.weighed(pair{"S", idOf(other)}, copyWhole, lack{})
+			r.showsAll(pair{"S", idOf(other)}, mail(other, 990), mine, mine, noon)
+		}
+		if tc.since != nil {
+			tc.since(r, &mine)
+		}
+		there := tc.there
+		if there == nil {
+			there = everyone
+		}
+		now := noon.Add(tc.later)
+		r.stopWaits(now)
+		got, over := r.unshown(copies(mine, false), there, now)
+		slices.SortFunc(got, func(a, b pair) int { return slices.Index(everyone, a.member) - slices.Index(everyone, b.member) })
+		if !slices.Equal(got, tc.want) || len(over) > 0 {
+			t.Errorf("%s: a stop waits for %v, want %v; given up: %v", name, got, tc.want, over)
+		}
+	}
+}
+
+// with2 is said by a server that started since.
+func with2(said report, server string) report {
+	said.server = server
+	return said
+}
+
+// A COPY SHOWS THAT IT LACKS NOTHING BY ONE ASKING OF THE LOG, and by its bytes where as many letters may be others: one that was lost, and
+// one that the other doesn't hold. What can't be told shows nothing, and a loss raises a doubt, which refuses the stop at once.
+//
+// Mutations: go by the counts alone; take bytes that can't be compared for equal, or different ones for a loss; take an asking over which
+// the lead changed; or let a loss by the log pass.
+func TestWhatShowsThatACopyLacksNothing(t *testing.T) {
+	t.Parallel()
+	c := pair{"S", idOf("c")}
+	quiet := sized(mail("a", 990), 5000)
+	before, level, after := placed(0, 0, false)
+	_, short, _ := placed(0, 2, false)
+	_, silent, _ := placed(0, 0, true)
+	more := with(level, func(c *streamCopy) { c.msgs++ })
+	// A letter came between the counts of a and c, and none was read until a's second one.
+	came := with(after, func(c *streamCopy) { c.msgs, c.last = level.msgs, level.last })
+	first := with(before, func(c *streamCopy) { c.msgs, c.last = level.msgs, level.last }) // Nothing came between those of a and c.
+	for name, tc := range map[string]struct {
+		before, theirs, after streamCopy
+		shown, doubted        bool
+	}{
+		"as many, in quiet mail":                   {quiet, sized(mail("c", 990), 5000), quiet, true, false},
+		"as many, of other bytes":                  {quiet, sized(mail("c", 990), 5001), quiet, false, false},
+		"as many, as the second count bears out":   {sized(before, 5000), sized(level, 5100), sized(came, 5100), true, false},
+		"and as it doesn't":                        {sized(before, 5000), sized(level, 5101), sized(came, 5100), false, false},
+		"as many, as the first count bears out":    {sized(first, 5100), sized(level, 5100), sized(after, 5200), true, false},
+		"as many, and the first one doesn't":       {sized(first, 5100), sized(level, 5101), sized(after, 5200), false, false},
+		"as many, and no count ends where it does": {before, level, after, false, false},
+		"two fewer":                     {before, short, came, false, true},
+		"its server doesn't say where":  {before, silent, after, false, false},
+		"one more than there should be": {before, more, came, false, false},
+		"another one leads since":       {quiet, sized(mail("c", 990), 5000), with(quiet, func(c *streamCopy) { c.ledBy = idOf("c") }), false, false},
+		"in another term since":         {quiet, sized(mail("c", 990), 5000), with(quiet, func(c *streamCopy) { c.term++ }), false, false},
+	} {
+		r := metTwice()
+		r.stopWaits(noon)
+		r.showsAll(c, tc.theirs, tc.before, tc.after, noon)
+		if shown, _ := r.wantsShown(versus{c, r.self}, tc.after, noon); shown != tc.shown {
+			t.Errorf("%s: it is shown that nothing is missing: %t, want %t", name, shown, tc.shown)
+		}
+		if doubted := r.told(c) == copyLacking; doubted != tc.doubted {
+			t.Errorf("%s: the copy is in doubt: %t, want %t", name, doubted, tc.doubted)
+		}
+	}
+}
+
+// NO STOP WAITS WITHOUT AN END for a copy that shows nothing: after ten minutes of asking it counts as not compared, by its member and mailbox,
+// and holds nobody up. Whoever asks for the first time waits anew, however long ago another one gave up.
+//
+// Mutations: never give it up, or sooner; count from the first asking of an earlier stop; or go on without a rest after that.
+func TestAStopThatWaitsInVainGoesAfterTenMinutes(t *testing.T) {
+	t.Parallel()
+	c := pair{"S", idOf("c")}
+	r, mine := recordOf("a"), mail("a", 990)
+	r.own, r.groups["S"] = copies(mine, false), mine.members
+	r.hears(c.member, "c1", copies(mail("c", 990), false), noon)
+	asks := func(at time.Time) (waits, over bool) {
+		staysHeard(r, c.member, at)
+		r.stopWaits(at)
+		w, o := r.unshown(copies(mine, false), ids("c"), at)
+		return slices.Contains(w, c), slices.Contains(o, c)
+	}
+	for at := time.Duration(0); at <= hurriesFor+time.Minute; at += 5 * time.Second {
+		now := noon.Add(at)
+		waits, over := asks(now)
+		if late := at >= hurriesFor; waits == late || over != late {
+			t.Fatalf("after %s the stop waits: %t, and has given up: %t", at, waits, over)
+		}
+		if !slices.Contains(r.asksAbout(c.member, now), "S") {
+			t.Fatalf("after %s the copy isn't asked about", at)
+		}
+		if looks, regular := r.looksAt(c.member, now), r.proving(c.member, now); looks == regular || regular != (at >= hurriesFor) {
+			t.Fatalf("after %s it is asked about without a rest: %t, and with the regular looks: %t", at, looks, regular)
+		}
+	}
+	gone := noon.Add(hurriesFor + time.Minute + asksWithin)
+	staysHeard(r, c.member, gone)
+	if r.looksAt(c.member, gone) || r.proving(c.member, gone) {
+		t.Error("the copy is asked about though no stop waits any more")
+	}
+	if waits, over := asks(gone); !waits || over {
+		t.Errorf("a later stop waits: %t, and has given up at once: %t", waits, over)
+	}
+}
+
+// WHOEVER ASKS FOR A STOP IS TOLD OF A COPY THAT SHOWS NOTHING by its member and mailbox: first as one to wait for, and after ten minutes as
+// not compared. It never counts as whole meanwhile, for a member that wants to leave the cluster either.
+//
+// Mutations: say neither; or count it as whole.
+func TestACopyThatShowsNothingIsNamedToWhoeverStops(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		mine := mail("a", 990)
+		says := map[string]report{"b": {copies: copies(mail("b", 990), false)}, "c": {copies: copies(with(mail("c", 990), func(c *streamCopy) {
+			c.place, c.least, c.most, c.ends = place{}, 0, 0, 0
+		}), false)}}
+		w := answering(t, func(time.Duration) streamCopy { return mine }, func(time.Duration) map[string]report { return says })
+		for asked, began := 0, time.Now(); asked < 2; time.Sleep(5 * time.Second) {
+			w.mu.Lock()
+			w.record.stopWaits(time.Now())
+			for member, said := range says { // What a closer look asks for.
+				w.record.showsAll(pair{"S", idOf(member)}, said.copies["S"], mine, mine, time.Now())
+			}
+			w.mu.Unlock()
+			got, err := w.OthersLack(t.Context())
+			if err != nil || len(got.Lacking) > 0 {
+				t.Fatalf("%+v, %v; want nobody found short", got, err)
+			}
+			waits, uncompared := got.Unshown["S"], got.Uncompared["S"]
+			switch late := time.Since(began) > hurriesFor; {
+			case !late && asked == 0 && slices.Equal(waits, []string{"c"}) && len(uncompared) == 0:
+				asked = 1
+			case late && len(waits) == 0 && slices.Equal(uncompared, []string{"c"}):
+				asked = 2
+			case late:
+				t.Fatalf("after %s a stop waits for %q, and %q weren't compared; want c not compared", time.Since(began), waits, uncompared)
+			case !slices.Equal(waits, []string{"c"}):
+				t.Fatalf("after %s a stop waits for %q, want c", time.Since(began), waits)
+			}
+			if held, err := w.Held(t.Context(), nil, true); err != nil || len(held) != 1 || !slices.Equal(held[0].Whole, []string{string(idOf("b"))}) ||
+				!slices.Equal(held[0].Uncompared, []string{string(idOf("c"))}) {
+				t.Fatalf("one that wants to leave is told %+v, %v; want b whole and c not compared", held, err)
+			}
+		}
+	})
+}
+
+// A LOSS THAT NOBODY SAW LETS NOBODY GO. b lost two letters while it ran, and holds two that the others don't, so that every count of it
+// agrees. On that word one of the others stopped, b led meanwhile and stepped over what it lacks, and the one that came back dropped it too: a
+// minute and a half after the loss the last member that held the two was free to stop. Each of these two stops waits now, until b's log stands
+// where its letters can be told.
+//
+// Mutation: go by the counts.
+func TestALossThatTheCountsHideLetsNobodyGo(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		lost map[string]uint64
+		want []string
+	}{
+		"the first stop, which has b lead":           {map[string]uint64{"b": 2, "c": 0}, []string{"b"}},
+		"the second, of the last one that holds all": {map[string]uint64{"b": 2, "c": 2}, []string{"b", "c"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				rests, mine := false, mail("a", 990)
+				says := func(time.Duration) map[string]report {
+					out := map[string]report{}
+					for member, lost := range tc.lost {
+						is := mail(member, 990-lost)
+						if lost > 0 && !rests { // As many entries of the log behind as it lacks letters, each of which drops one.
+							is = with(mail(member, 990), func(c *streamCopy) { c.place.index, c.least, c.most = 2000-lost, 2000-lost, 2000-lost })
+						}
+						out[member] = report{copies: copies(is, false)}
+					}
+					return out
+				}
+				w := answering(t, func(time.Duration) streamCopy { return mine }, says)
+				asks := func() (Others, error) {
+					w.mu.Lock()
+					w.record.stopWaits(time.Now())
+					for member, said := range says(0) { // What a closer look asks for.
+						w.record.showsAll(pair{"S", idOf(member)}, said.copies["S"], mine, mine, time.Now())
+					}
+					w.mu.Unlock()
+					return w.OthersLack(t.Context())
+				}
+				got, err := asks()
+				if err != nil || len(got.Lacking)+len(got.Uncompared) > 0 || !slices.Equal(got.Unshown["S"], tc.want) {
+					t.Fatalf("%+v, %v; want nobody found short, and the stop to wait for %q", got, err, tc.want)
+				}
+				rests = true
+				if got, err = asks(); err != nil || !slices.Equal(got.Lacking["S"], tc.want) {
+					t.Errorf("once their logs rest: %+v, %v; want %q found short", got, err, tc.want)
+				}
+			})
+		})
+	}
+}

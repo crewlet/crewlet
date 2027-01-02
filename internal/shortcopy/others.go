@@ -47,6 +47,10 @@ type Others struct {
 	// Uncompared is the members, by stream, that hold a copy of one this one writes and of which it
 	// couldn't be told whether that lacks messages: they gave no answer, or none that decides it.
 	Uncompared map[string][]string
+	// Unshown is the members, by stream, whose copies of a mailbox haven't shown within the last minute that they lack nothing of this
+	// member's, by the stream's log: NOBODY KNOWS YET, and it isn't to stop before they do ([record.shows]). Those that
+	// didn't in ten minutes of asking are in Uncompared instead.
+	Unshown map[string][]string
 	// Filling is the members, by stream, whose copies came into its group and weren't found whole since: they are being filled, or may
 	// be ([record.arrives]). Who gave no answer, and one that is in Lacking, aren't.
 	Filling map[string][]string
@@ -99,12 +103,14 @@ func (w *Watch) OthersLack(ctx context.Context) (Others, error) {
 	}
 	var own map[string]streamCopy
 	var asked time.Time
+	var waits, over []pair
 	w.mu.Lock()
 	w.record.forgetsGlimpsed(time.Now())
 	c := comparison{found: map[pair]difference{}, seen: w.record.seenLacking(), whole: map[pair]bool{}}
 	w.mu.Unlock()
 	for began := time.Now(); ; {
-		asked = w.hear(ctx, w.voters()...)
+		voters := w.voters()
+		asked = w.hear(ctx, voters...)
 		var unread error
 		own, unread = w.ownCopies()
 		if ctx.Err() != nil {
@@ -123,14 +129,20 @@ func (w *Watch) OthersLack(ctx context.Context) (Others, error) {
 		now := time.Now()
 		w.mu.Lock()
 		w.record.lookAtOthers(&c, own, asked, now)
+		waits, over = w.record.unshown(own, w.record.up(voters, asked), now)
+		w.closely(now)
 		w.mu.Unlock()
 		undecided := slices.ContainsFunc(slices.Collect(maps.Values(c.found)), func(d difference) bool { return !d.lasts() })
-		if !undecided || now.Add(lacksEvery).Sub(began) > lacksWithin {
+		next := lacksEvery
+		if !undecided {
+			next = closeEvery
+		}
+		if !undecided && len(waits) == 0 || now.Add(next).Sub(began) > lacksWithin {
 			break
 		}
 		select {
 		case <-ctx.Done():
-		case <-time.After(lacksEvery):
+		case <-time.After(next):
 		}
 	}
 	w.mu.Lock()
@@ -148,6 +160,12 @@ func (w *Watch) OthersLack(ctx context.Context) (Others, error) {
 	out := r.answered(asked)
 	out.Lacking, out.Stopped = r.names.byStream(lacks), r.names.byStream(c.still)
 	uncompared := r.uncompared(c, lacks, own, asked)
+	for _, p := range over {
+		if !slices.Contains(uncompared, p) && !slices.Contains(lacks, p) {
+			uncompared = append(uncompared, p)
+		}
+	}
+	out.Unshown = r.names.byStream(slices.DeleteFunc(waits, func(p pair) bool { return slices.Contains(lacks, p) }))
 	out.Uncompared, out.Untold = r.names.byStream(uncompared), r.names.list(membersOf(c.unsure))
 	out.Filling = r.names.byStream(r.comingIn(c, lacks, own, asked))
 	for _, member := range membersOf(uncompared) {
@@ -203,6 +221,17 @@ func (r *record) answered(asked time.Time) Others {
 	}
 	slices.Sort(out.Aside)
 	return out
+}
+
+// up is voters and whoever else answered since asked.
+func (r *record) up(voters []peerID, asked time.Time) []peerID {
+	up := slices.Clone(voters)
+	for member, said := range r.said {
+		if !said.at.Before(asked) && !slices.Contains(up, member) {
+			up = append(up, member)
+		}
+	}
+	return up
 }
 
 // voters is the members the cluster's metadata group counts and has lately heard from. One
