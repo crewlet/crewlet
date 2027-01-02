@@ -121,6 +121,12 @@
 // made eleven shards compile what five need to. Replayed over three runs, the
 // same rule for every package's own compile won nothing more.
 //
+// SUCH A PIECE FILLS ITS SHARD, so a package cut for its length gets no more
+// pieces than the shards those leave. internal/sandbox/executor's wall asks for
+// one on every shard: eleven then held a piece of each, 3,080 CPU-seconds
+// beside 2,043 on the other twenty (2027-01-02). In twenty pieces it leaves
+// every shard at 2,368.
+//
 // # Units: what a shard runs
 //
 // `-units` prints a shard's units, one per line, each the trailing arguments
@@ -595,25 +601,26 @@ func admits(flag string, re *regexp.Regexp, name string) bool {
 }
 
 // piecesOf is how many pieces a package is dealt in: enough that none weighs
-// more than share or runs longer than span, at most n and one per measured
-// test. A package with no measured tests is never split. One whose compile is
+// more than share, and that none runs longer than span as far as room, the
+// shards no weighed compile fills, allows; at most n and one per measured test.
+// A package with no measured tests is never split. One whose compile is
 // weighed is cut by weight alone, into pieces that fit a share beside it, and
 // never so many that a piece compiles for longer than it tests.
-func piecesOf(pr profile, share, span float64, n int) int {
+func piecesOf(pr profile, share, span float64, n, room int) int {
 	if len(pr.tests) == 0 {
 		return 1
 	}
-	k := 1
 	if pr.compile > 0 {
 		share, span = max(share-pr.compile, pr.compile), 0
+	}
+	k := 1
+	if span > 0 {
+		k = min(int(math.Ceil(pr.wall/span-1e-9)), room)
 	}
 	if share > 0 {
 		k = max(k, int(math.Ceil(pr.weight/share-1e-9)))
 	}
-	if span > 0 {
-		k = max(k, int(math.Ceil(pr.wall/span-1e-9)))
-	}
-	return min(k, n, len(pr.tests))
+	return max(1, min(k, n, len(pr.tests)))
 }
 
 // split deals a package's measured tests into k pieces, longest first, each to
@@ -717,13 +724,17 @@ func deal(half []string, profs map[string]profile, n, slots int) [][]unit {
 	share := total / float64(n)
 	span := walls / float64(n*max(slots, 1))
 	weights := make(map[string]float64, len(half))
+	room := n
 	for _, p := range half {
 		weights[p] = profs[p].weight
+		if profs[p].compile > 0 {
+			room -= piecesOf(profs[p], share, span, n, n)
+		}
 	}
 	var units []unit
 	for _, p := range order(half, weights) {
 		pr := profs[p]
-		if k := piecesOf(pr, share, span, n); k > 1 {
+		if k := piecesOf(pr, share, span, n, room); k > 1 {
 			if pieces := split(p, pr, k, maxPattern); pieces != nil {
 				units = append(units, pieces...)
 				continue
@@ -1333,13 +1344,12 @@ func writeMeasurement(w io.Writer, m measurement) error {
 // and the dashboard's unit suite, which times only its run line.
 var suiteNames = []string{"parallel", "solo", "dashboard"}
 
-// maxShards bounds a suite's shards: at the shortest a shard is sized to
-// ([minShardSeconds]), the parallel half's 10,500 seconds of runners are 35, so
-// it stops nothing the measurement asks for and only holds a suite it does not
-// time, or one grown past it. IT IS NO LIMIT OF THE RUNNERS', which is not
-// known: on 2026-12-24 GitHub ran 146 jobs of this repository at once with
-// none of 1,287 waiting over eleven seconds, and later that day, several pull
-// requests together, 164 to 181 with waits of up to 254 seconds.
+// maxShards bounds a suite's shards, because every run shares the runners: at
+// 36 a pull request's is about 75 jobs, and two run at once before any job
+// waits. On 2026-12-24 GitHub ran 146 jobs of this repository at once with none
+// of 1,287 waiting over eleven seconds, and later that day 164 to 181 with
+// waits of up to 254 seconds. The parallel half has grown past it: it would ask
+// for 39 at its longest floor (2027-01-02).
 const maxShards = 36
 
 // minShardSeconds is the shortest a shard is sized to run its tests: a shard

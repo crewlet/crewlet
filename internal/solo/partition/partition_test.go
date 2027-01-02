@@ -691,8 +691,54 @@ func TestAPackageWhoseCompileIsWeighedIsCutByItsWeightAlone(t *testing.T) {
 	}
 	// Shards smaller than the compile: a piece still tests for as long as it
 	// compiles, 300/40, rounded up.
-	if got := piecesOf(profs["x/heavy"], 30, 10, 26); got != 8 {
+	if got := piecesOf(profs["x/heavy"], 30, 10, 26, 26); got != 8 {
 		t.Errorf("over shards of 30 it is cut into %d, want 8", got)
+	}
+}
+
+// A PACKAGE CUT FOR ITS LENGTH KEEPS OFF THE SHARDS A WEIGHED COMPILE FILLS,
+// so every shard weighs alike: a piece of it on each of them weighed most
+// where there was no room, and the run waited for those.
+func TestAPackageCutForItsLengthKeepsOffTheShardsACompileFills(t *testing.T) {
+	t.Parallel()
+
+	tests := func(n int, each float64) map[string]float64 {
+		m := map[string]float64{}
+		for i := range n {
+			m[fmt.Sprintf("Test%02d", i)] = each
+		}
+		return m
+	}
+	// Ten shards of 100. Beside a compile of 40 a piece of x/fills holds 60,
+	// so it is in five; x/waits runs long enough for one on every shard.
+	half := []string{"x/fills", "x/waits"}
+	profs := map[string]profile{
+		"x/fills": {weight: 300, wall: 300, compile: 40, tests: tests(60, 5)},
+		"x/waits": {weight: 400, wall: 4000, tests: tests(50, 80)},
+	}
+	for i := range 30 {
+		p := fmt.Sprintf("x/p%02d", i)
+		half = append(half, p)
+		profs[p] = profile{weight: 10, wall: 10}
+	}
+	shards := deal(half, profs, 10, 4)
+	for p, want := range map[string]int{"x/fills": 5, "x/waits": 5} {
+		if pieces, _ := piecesIn(shards, p); len(pieces) != want {
+			t.Errorf("%s is in %d pieces, want %d", p, len(pieces), want)
+		}
+	}
+	for i, s := range shards {
+		var load float64
+		for _, u := range s {
+			load += u.weight
+		}
+		if abs(load-120) > 1e-9 {
+			t.Errorf("shard %d weighs %.1f, want an even 120", i+1, load)
+		}
+	}
+	// A package heavier than the shards left it still fits a share a piece.
+	if got := piecesOf(profile{weight: 400, wall: 4000, tests: tests(50, 80)}, 100, 50, 10, 2); got != 4 {
+		t.Errorf("a package weighing four shares, with room on two shards, is in %d pieces, want 4", got)
 	}
 }
 
