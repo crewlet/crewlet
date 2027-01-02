@@ -571,6 +571,29 @@ var coordinatorEntries = map[string][]entryDrive{
 		name: "a delivery decided on the seat's runs",
 		call: func(t *testing.T, rig *coordRig) { rig.coordinator.RunsRead(t.Context(), "swe") },
 	}},
+	"AwaitMeet": {{
+		// IT ENDS NOTHING: it asks what it was given until that is answered, then hands mail
+		// back, and writes no run's row.
+		name: "a meet's messages waiting until what decides them can be read",
+		call: func(t *testing.T, rig *coordRig) {
+			rig.coordinator.AwaitMeet(t.Context(), "swe", uuid.New(),
+				func(context.Context) error { return nil }, coord.ErrUnavailable)
+			rig.fireRetries()
+		},
+	}},
+	"AwaitsMeet": {{
+		name: "whether a meet's messages wait for what decides them to be read",
+		call: func(t *testing.T, rig *coordRig) { rig.coordinator.AwaitsMeet("swe", uuid.New()) },
+	}},
+	"WaitingMeets": {{
+		name: "which meets' messages a reader of the inbox can't see",
+		call: func(t *testing.T, rig *coordRig) { rig.coordinator.WaitingMeets("swe") },
+	}},
+	"MeetRead": {{
+		// IT ENDS NOTHING: a wait in memory is forgotten.
+		name: "a meet's message decided",
+		call: func(t *testing.T, rig *coordRig) { rig.coordinator.MeetRead(t.Context(), "swe", uuid.New()) },
+	}},
 	"HandBackFrom": {{
 		// IT ENDS NOTHING: it recounts the seat from the store and hands mail back
 		// on its inbox, and writes no run's row.

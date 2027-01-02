@@ -2,6 +2,7 @@ package meet_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"slices"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -76,6 +78,49 @@ func TestAMeetIsReadBackWhole(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, m) {
 		t.Errorf("the meet read back as\n%+v\nwritten as\n%+v", got, m)
+	}
+}
+
+// unreadableMeets is a fleet's meets, each record there with one value no build of this one
+// wrote.
+type unreadableMeets struct {
+	coord.Meets
+	spoil func(*coord.Meet)
+}
+
+func (s unreadableMeets) Meet(ctx context.Context, id uuid.UUID) (coord.Meet, bool, error) {
+	rec, found, err := s.Meets.Meet(ctx, id)
+	s.spoil(&rec)
+	return rec, found, err
+}
+
+// A RECORD WHOSE VALUES DO NOT DECODE IS SAID TO BE UNREADABLE, never a store that said
+// nothing: a caller waits for the second and would wait for good on the first.
+//
+// Mutation: wrap the decoder's error alone at any of them, and its case goes red.
+func TestARecordThatDoesNotDecodeIsUnreadable(t *testing.T) {
+	t.Parallel()
+	for name, spoil := range map[string]func(*coord.Meet){
+		"its work item":         func(m *coord.Meet) { m.WorkItem = json.RawMessage(`"t-1"`) },
+		"whom it works for":     func(m *coord.Meet) { m.WorkingFor = json.RawMessage(`"ceo"`) },
+		"who posts its outcome": func(m *coord.Meet) { m.Outcome = &coord.MeetOutcome{Seq: 1, By: 9} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fleet := memory.NewFleet()
+			m, _, err := meet.Open(uuid.New(), meet.Call{Caller: meet.Caller{Seat: "lead", TurnID: "turn-1"},
+				Summary: "settle it"}, []meet.Participant{{Seat: "eng", State: meet.StateCalled}}, opened)
+			if err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			if err := meet.NewStore(fleet).Create(t.Context(), m); err != nil {
+				t.Fatalf("Create: %v", err)
+			}
+			if _, err := meet.NewStore(unreadableMeets{fleet, spoil}).Get(t.Context(), m.ID); !errors.Is(err,
+				coord.ErrMeetUnreadable) {
+				t.Errorf("Get = %v, want ErrMeetUnreadable", err)
+			}
+		})
 	}
 }
 

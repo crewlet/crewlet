@@ -2063,7 +2063,7 @@ func decodeMeetRecord(raw []byte) (coord.Meet, error) {
 func decodeMeet(id uuid.UUID, raw []byte) (coord.Meet, error) {
 	m, err := decodeMeetRecord(raw)
 	if err != nil {
-		return coord.Meet{}, unavailable("decode the meet", err)
+		return coord.Meet{}, unavailable("decode the meet", fmt.Errorf("%w: %w", coord.ErrMeetUnreadable, err))
 	}
 	m.ID = id
 	return m, nil
