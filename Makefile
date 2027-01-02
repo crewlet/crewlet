@@ -1008,8 +1008,9 @@ listed-modules: $(if $(STORE),,require-npm) ## fail if this engine refuses a mod
 	  $(GO) run ./cmd/crewlet module store "$$store" -unsigned -all-of Crewlet >/dev/null; \
 	fi
 
+# Two packages at a time, as ci.yml's step says why.
 vet: ## run go vet (ci: build + vet)
-	$(GO) vet ./...
+	$(GO) vet -p 2 ./...
 
 # No version is pinned here on purpose. ci.yml runs golangci-lint-action at
 # `latest`, so pinning one in this file would be a second answer to "which
