@@ -2806,7 +2806,9 @@ every character that is not a letter or digit, compared ignoring case) is `KEY`,
 `GIT_CONFIG_KEY_<n>`, where git reads the name of a setting. The same
 rule refuses a credential in a profile's `passthrough_env` or `env`
 ([above](#configuration-reference)); a variable the profile sets is refused too
-where such a setting's name holds a login (`url.https://user:password@…`). `doctor` counts the name, not whether the
+where such a setting's name holds a login (`url.https://user:password@…`), or where
+a `GIT_CONFIG_VALUE_<n>` gives the setting its key names a credential (a header, a
+password, a login in an address). `doctor` counts the name, not whether the
 provider accepts the key; the smoke test proves that, and for a model served by an
 endpoint that takes no key, an answered smoke test clears the "no sign-in"
 problem.

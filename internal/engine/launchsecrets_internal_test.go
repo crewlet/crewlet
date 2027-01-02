@@ -15,7 +15,8 @@ import (
 // A LAUNCH'S SECRETS ARE ITS CREDENTIAL POSITIONS, AND ONLY THOSE: what each
 // reference in the run's environment resolved to, the seat's and the entry's alike,
 // whole or a part; a variable whose name says it holds a credential; the entry's
-// sign-in; a setup file that was one reference; and a login in a git setting's name.
+// sign-in; a setup file that was one reference; and a login in a git setting's name or
+// its value.
 // Nothing else: a handle, a literal setting or a step's own script is no secret, and
 // scrubbed by value it is lost from every kept transcript.
 //
@@ -61,7 +62,7 @@ roles:
 		"NODE_ENV":    "production-settings",
 		"TEAM":        "the-seats-own-team",
 
-		"GIT_CONFIG_COUNT":   "5",
+		"GIT_CONFIG_COUNT":   "6",
 		"GIT_CONFIG_KEY_0":   "core.abbrev",
 		"GIT_CONFIG_VALUE_0": "12",
 		"GIT_CONFIG_KEY_1":   "url.https://user:made-up-password@git.example.com/.insteadOf",
@@ -72,6 +73,8 @@ roles:
 		"GIT_CONFIG_VALUE_3": "https://git.example.com/",
 		"GIT_CONFIG_KEY_4":   "http.https://git.example.com/.sslVerify",
 		"GIT_CONFIG_VALUE_4": "true",
+		"GIT_CONFIG_KEY_5":   "http.https://git.example.com/.extraHeader",
+		"GIT_CONFIG_VALUE_5": "Authorization: Bearer made-up-header-token",
 	}}, steps, nil)
 	member, err := c.Models.Head(seat, phase.Execute)
 	if err != nil {
@@ -84,6 +87,7 @@ roles:
 	for class, want := range map[string]string{
 		"a reference inside a setting":        "the-proxys-own-password",
 		"a reference in the entry's env":      "the-entrys-proxy-password",
+		"a git setting's value":               "made-up-header-token",
 		"a credential's name, written":        "npm-token-written-in-the-document",
 		"the entry's sign-in":                 "sk-ant-company-entry-key",
 		"a setup file that was one reference": "the-deploy-keys-own-body",
@@ -101,6 +105,7 @@ roles:
 		"a setting written in the document": "production-settings",
 		"one written in the entry":          "entry-settings",
 		"a reference the seat's won over":   "the-entrys-value-the-seat-replaced",
+		"a git setting's own value":         "https://git.example.com/",
 		"the setting a reference is inside": "http://agent:the-proxys-own-password@proxy.example.com",
 		"a setup step's own script":         "git config user.name the-seats-own-script-line",
 		"a git setting's name":              "core.abbrev",

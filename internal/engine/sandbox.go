@@ -4821,8 +4821,9 @@ func launchSecrets(agent *harness.Provider, run runEnv, env map[string]string) [
 	secrets := slices.Concat(run.secrets, agent.EnvReferences(env))
 	profile := agent.Profile()
 	for _, key := range slices.Sorted(maps.Keys(env)) {
-		if signInName(&profile, key) || harnessprofile.CarriesCredential(key, env[key]) {
+		if signInName(&profile, key) || harnessprofile.CarriesCredential(env, key) {
 			secrets = append(secrets, env[key])
+			secrets = append(secrets, harnessprofile.GitValueSecrets(env, key)...)
 		}
 	}
 	return secrets
