@@ -332,7 +332,7 @@
             "generation": 1,
             "seq": 4410
           },
-          "gives_up": "The eviction of node-4 gives up 2 records up to record 4630 of generation 0, stored at 2026-09-20T12:00:00Z, which the log lost and no node that stays holds"
+          "gives_up": "The eviction of node-4 gives up 2 records up to record 4630 of generation 0, stored at 2026-09-20T12:00:00Z, which the log lost and by the positions register no node that stays holds"
         },
         {
           "domain": "iam",
@@ -1400,7 +1400,7 @@
             "generation": 1,
             "seq": 4410
           },
-          "gives_up": "The eviction of node-4 gives up 2 records up to record 4630 of generation 0, stored at 2026-09-20T12:00:00Z, which the log lost and no node that stays holds",
+          "gives_up": "The eviction of node-4 gives up 2 records up to record 4630 of generation 0, stored at 2026-09-20T12:00:00Z, which the log lost and by the positions register no node that stays holds",
           "hint": "the record is on the log at 4410, and a node that reads that far applies it. This node doesn't get there: the record at CREWLET_PAGES_LOG@1:4408 is not signed by this fleet. It decided by the log's own records of who is evicted, not by its rows, which end before that record. Nothing gets this log past such a record yet, so keep what there is. Don't evict this node, since the trim waits for it. Don't delete the log or restore another copy over it, which loses everything written after the record. And copy each data node's databases with their `-wal` files while that node is stopped"
         },
         {

@@ -92,25 +92,15 @@ func (w *fleetWorld) gaveUp(n, m *fleetNode, nodes []string, at statelog.HeldRec
 	return evicted && w.lastEvicted(m) >= lost
 }
 
-// shows is whether anything tells a node that there is m: its row in the register, or a record of its on the log.
-func (w *fleetWorld) shows(m *fleetNode) bool {
-	if _, listed := w.register[m.id]; listed {
-		return true
-	}
-	w.log.mu.Lock()
-	defer w.log.mu.Unlock()
-	return slices.ContainsFunc(w.log.recs, func(rec fleetRecord) bool {
-		body, err := statelog.OpenRecord(w.verifier, rec.frame)
-		if err != nil {
-			return false // nobody can read that one
-		}
-		env, err := chatlet.Domain{}.Envelope(body)
-		return err == nil && env.Writer == m.id
-	})
+// listed is whether the register has a row of m.
+func (w *fleetWorld) listed(m *fleetNode) bool {
+	_, has := w.register[m.id]
+	return has
 }
 
 // sureOfWhatGoes fails where n says of a record that evicting nodes gives it up, for sure, though a node that stays holds it, or one that
-// was evicted before the log lost it. NOT FOR ONE THAT NOTHING SHOWS, as where the register came from a copy without its row.
+// was evicted before the log lost it. BUT FOR ONE WITHOUT A ROW in the register, which the answer goes by and says so: a copy it was restored
+// from can lack it, and nothing else shows each node that read the log.
 //
 // ONLY WHAT A REANCHOR WAS OPENED OVER ([statelog.ReanchorInputs.GoesWith]), so silence here isn't the whole answer's: the record that the
 // evicted node's own row stands on is the engine's DomainGate.GivesUp, which TestAnEvictionNamesOnlyWhatTheLogLost there holds.
@@ -118,7 +108,7 @@ func (w *fleetWorld) sureOfWhatGoes(n *fleetNode, nodes []string, goes []statelo
 	w.t.Helper()
 	for _, l := range goes {
 		for _, m := range w.nodes {
-			if l.May != "" || slices.Contains(nodes, m.id) || !w.shows(m) || w.gaveUp(n, m, nodes, l.Held) {
+			if l.May != "" || slices.Contains(nodes, m.id) || !w.listed(m) || w.gaveUp(n, m, nodes, l.Held) {
 				continue
 			}
 			holds, err := statelog.RowsHold(w.t.Context(), chatlet.Domain{}, chatlet.Domain{}.Stream(), m.estate.Reader(),
@@ -163,7 +153,7 @@ func (w *fleetWorld) keptToItsWord(s evictionSaid, asked []statelog.LostRecord) 
 // was deleted; name what nobody holds any more.
 func TestWhatAnEvictionGivesUpIsNamedBeforeIt(t *testing.T) {
 	t.Parallel()
-	const gone = "which the log lost and no node that stays holds"
+	const gone = "which the log lost and by the positions register no node that stays holds"
 	// first is b that writes rooms 1 to 3, which everybody reads, and 9 and 10, which those of reads do, of which it lost the last.
 	first := func(w *fleetWorld, reads ...*fleetNode) (a, b *fleetNode) {
 		a, b = w.nodes[0], w.nodes[1]
@@ -354,7 +344,7 @@ func TestAnEvictionInAGenerationThatCanBeSkippedGivesNothingUpForSure(t *testing
 	}{
 		"nobody goes on in it":                {nil, `may still hold`},
 		"only the evicted one goes on in it":  {[]string{"d"}, `may still hold`},
-		"the asked one does, without its own": {[]string{"a"}, "no node that stays holds"},
+		"the asked one does, without its own": {[]string{"a"}, "by the positions register no node that stays holds"},
 		"another that stays does, and has it": {[]string{"e"}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -453,11 +443,56 @@ func TestAnEvictionInAGenerationTheFleetGoesOnInIsConsentForGood(t *testing.T) {
 	a.takes("e", false)
 	in, err := a.inputs(t.Context())
 	w.must(err)
-	said, want := statelog.SayGoesToo(in.GoesWith("d")), "no node that stays holds"
+	said, want := statelog.SayGoesToo(in.GoesWith("d")), "by the positions register no node that stays holds"
 	if !strings.Contains(said, want) || strings.Contains(said, "may give up") {
 		w.fails("evicting d is said to cost %q, want %q in it", said, want)
 	}
 	a.takes("d", false)
+}
+
+// WHERE A NODE THAT STAYS HAS NO ROW IN THE REGISTER the answer doesn't know of it, though it wrote on the log before the loss and holds the
+// record: so it says that it goes by the register, and the guide which nodes to start before an eviction.
+//
+// Mutations: say it of every node; say nothing of what goes.
+func TestWhatNoRowShowsIsSaidByTheRegisterAlone(t *testing.T) {
+	t.Parallel()
+	w, a, b, c := fleetOf(t)
+	a.opensRoom(1)
+	c.opensRoom(7)
+	for _, n := range w.nodes {
+		n.sync()
+	}
+	keep := len(w.log.recs)
+	b.opensRoom(2)
+	b.sync()
+	c.sync()
+	w.restored(keep)
+	for _, n := range w.nodes {
+		n.build()
+		n.sync()
+	}
+	w.onlyRuns("b")
+	if said, _, done := b.goesOnAnyhow(); !done {
+		w.fails("b doesn't open generation 1: %s", said)
+	}
+	w.onlyRuns("a")
+	a.build()
+	const sure = "gives up record 4 of generation 0"
+	for _, row := range []struct {
+		listed bool
+		want   string // "" where c is shown to hold it
+	}{{true, ""}, {false, "which the log lost and by the positions register no node that stays holds"}} {
+		if !row.listed {
+			delete(w.register, "c") // as a copy of it lacks that one
+		}
+		in, err := a.inputs(t.Context())
+		w.must(err)
+		if said := statelog.SayGoesToo(in.GoesWith("b")); row.want == "" && said != "" ||
+			row.want != "" && (!strings.Contains(said, row.want) || !strings.HasPrefix(said, sure)) {
+			w.fails("with c's row there: %v, evicting b is said to cost %q, want %q in it", row.listed, said, row.want)
+		}
+	}
+	a.takes("b", false)
 }
 
 // NOBODY SAYS FOR SURE WHAT GOES WHERE THE REGISTER LACKS A NODE THAT THE LOG SHOWS, the evicted one too: a copy it was restored from can
@@ -517,7 +552,7 @@ func TestARegisterThatLacksANodeTheLogShowsGivesNothingUpForSure(t *testing.T) {
 			}
 			in, err := a.inputs(t.Context())
 			w.must(err)
-			said, want := statelog.SayGoesToo(in.GoesWith("b")), "which the log lost and no node that stays holds"
+			said, want := statelog.SayGoesToo(in.GoesWith("b")), "which the log lost and by the positions register no node that stays holds"
 			if tc.of != "" {
 				want = fmt.Sprintf(unsure, tc.of)
 			}

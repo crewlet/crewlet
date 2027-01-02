@@ -373,6 +373,10 @@ new one. **An id that the backup's logs have [evicted](retention.md#eviction) is
 that of a server which was [removed](fleet.md#removing-a-node): they would drop everything
 the node writes.
 
+**Start every data node that still runs or can be started before you evict any.** The
+positions register comes back as it was at the backup, so it can lack one. What an
+[eviction gives up](retention.md#a-node-a-peer-re-anchored-past) is told by that register.
+
 **It refuses a node that already holds a company**, naming what it holds: a
 store file at `store.path` or the replicated path, a [snapshot](retention.md#snapshots)
 of its own in `store.snapshot_dir`, a stream it would replace,
