@@ -677,7 +677,7 @@ func (f *fakeNodeGate) Readmit(_ context.Context, req engine.GateRequest) (engin
 	return f.answer(req, "readmit", f.readmit)
 }
 
-// WHAT AN EVICTION COMES TO IS ASKED WITHOUT A CONFIRMATION AND EVICTS NOTHING, and is refused where the eviction would be, under no operation.
+// WHAT AN EVICTION COMES TO IS ASKED WITHOUT A CONFIRMATION AND EVICTS NOTHING, and refuses a node as the eviction does, under no operation.
 // A flag that says neither true nor false is refused before either is asked.
 //
 // Mutations: take the check for the eviction, or a misspelt one; ask for the confirmation; drop force; name an operation.

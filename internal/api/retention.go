@@ -62,7 +62,7 @@ type NodeGate interface {
 	// happened to serve the request. See [engine.GateRequest.By].
 	Evict(ctx context.Context, req engine.GateRequest) (engine.GateResult, error)
 
-	// CheckEviction says what evicting node comes to and writes nothing. It refuses what Evict would.
+	// CheckEviction says what evicting node comes to and writes nothing. It refuses a node as Evict does; that a log refuses, Evict alone says.
 	CheckEviction(ctx context.Context, node string, force bool) (engine.EvictionCheck, error)
 
 	// Readmit answers a [*statelog.ReadmissionRefusal], wrapped, for a node

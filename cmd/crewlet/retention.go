@@ -873,7 +873,7 @@ func retentionGate(environ config.Source, args []string, stdout, stderr io.Write
 		return err
 	}
 	if evict && node != "" && *confirm == "" && *opID == "" {
-		return evictionCheck(client, node, *force, stdout)
+		return evictionCheck(client, node, *force, past, stdout)
 	}
 	if node == "" || *confirm != node {
 		fmt.Fprintf(stderr, "usage: crewlet retention %s <node-id> -confirm <node-id>\n", verb)
@@ -907,9 +907,7 @@ func retentionGate(environ config.Source, args []string, stdout, stderr io.Write
 	if forced {
 		again += " -force"
 	}
-	for _, at := range past {
-		again += " -past " + at
-	}
+	again += pastFlags(past)
 
 	// THE WATERMARK BEFORE AND AFTER, so an operator sees what the gesture
 	// did rather than being told it succeeded. The trim floor is what an
@@ -1092,8 +1090,9 @@ func gateRefused(err error, c gateAdviceContext) error {
 
 // evictionCheck says what evicting node comes to, as a node of the fleet answers it, and that nothing was done. WHERE NO ANSWER COMES the
 // eviction can be confirmed all the same: it's for a fleet that isn't whole. WHATEVER THE CHECK IS REFUSED WITH THE EVICTION IS TOO, a 503
-// included, so -confirm alone is no way on there.
-func evictionCheck(client *nodeClient, node string, force bool, stdout io.Writer) error {
+// included, so -confirm alone is no way on there. NOT THE OTHER WAY ROUND: a log refuses its own record as it's written, as where past has to
+// name one first, and the eviction's answer says so. past is asked of no log here, and goes into the command that evicts.
+func evictionCheck(client *nodeClient, node string, force bool, past []string, stdout io.Writer) error {
 	query := url.Values{authz.DryRunQuery: {"true"}}
 	if force {
 		query.Set("force", "true")
@@ -1101,7 +1100,7 @@ func evictionCheck(client *nodeClient, node string, force bool, stdout io.Writer
 	var says evictionCheckAnswer
 	err := client.post(context.Background(), "/worklet/retention/evict/"+url.PathEscape(node)+"?"+query.Encode(), &says)
 	if _, unanswered := errors.AsType[noAnswer](err); err != nil && !unanswered {
-		return gateRefused(err, gateAdviceContext{check: true, forced: force, node: node})
+		return gateRefused(err, gateAdviceContext{check: true, forced: force, node: node, past: past})
 	}
 	fmt.Fprintf(stdout, "evict %s\n", node)
 	nothing := err == nil && says.AllRead
@@ -1127,7 +1126,16 @@ func evictionCheck(client *nodeClient, node string, force bool, stdout io.Writer
 		again += " -force"
 	}
 	return fmt.Errorf("nothing was evicted yet: an eviction stops that machine's records applying anywhere in the fleet. To evict it, "+
-		"run this again with %s", again)
+		"run this again with %s. A log can still refuse it then, and its line says what to do", again+pastFlags(past))
+}
+
+// pastFlags is past as the flags that name it again.
+func pastFlags(past []string) string {
+	var flags strings.Builder
+	for _, at := range past {
+		flags.WriteString(" -past " + at)
+	}
+	return flags.String()
 }
 
 // evictionCheckAnswer is what the eviction's route answers a check with, as this command reads it.
@@ -1255,7 +1263,7 @@ func gateAdvice(actions []string, c gateAdviceContext) []string {
 				out = append(out, "or, to keep what only "+c.node+"'s rows hold, readmit it with -force and "+
 					"re-anchor there: `crewlet retention reanchor` on "+c.node+" says what that gives up")
 			case c.check:
-				out = append(out, "or, if you know "+c.node+" is gone, evict it with -confirm "+c.node+" -force. With "+
+				out = append(out, "or, if you know "+c.node+" is gone, evict it with -confirm "+c.node+" -force"+pastFlags(c.past)+". With "+
 					"-force alone this says what that gives up")
 			default:
 				out = append(out, "or, if you know "+c.node+" is gone, evict it with "+
@@ -1271,7 +1279,7 @@ func gateAdvice(actions []string, c gateAdviceContext) []string {
 			out = append(out, "give "+c.stream+" more room with `crewlet fleet set`, then "+
 				"run this again with "+c.again)
 		case statelog.GateNameRecord:
-			out = append(out, "to go past it, run this again with "+c.again+" -past "+strings.Join(c.past, " -past "))
+			out = append(out, "to go past it, run this again with "+c.again+pastFlags(c.past))
 		case statelog.GateWait:
 			if line := waitAdvice(c.refusal); line != "" {
 				out = append(out, line)

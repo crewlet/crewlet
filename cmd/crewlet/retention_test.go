@@ -739,10 +739,11 @@ func TestAGateGestureRequiresTheNodeIdTwice(t *testing.T) {
 
 // WHAT AN EVICTION COMES TO IS SAID BEFORE IT'S CONFIRMED, each log's loss on a line of its own, what a later re-anchor costs on another, and
 // that no log is known to lose anything ONLY WHERE ALL WAS READ. Nothing is confirmed by it, and where no answer comes, or not of every log, the
-// way to confirm is given all the same. What the eviction would be refused with refuses this: confirming it alone is no way on then.
+// way to confirm is given all the same, whole, and with it that a log can still refuse. Where the node may not be evicted this is refused as well:
+// confirming it alone is no way on then.
 //
 // Mutations: send the confirmation with it, or ask for the eviction; say "no log" although one was unread or named something; end well; drop the
-// way on where nothing answers; give it where nobody can tell whether the node runs; leave out -force; put both prices on one line.
+// way on where nothing answers; give it where nobody can tell whether the node runs; leave out -force, or a record that was named; put both prices on one line; promise that no log refuses.
 func TestAnEvictionSaysWhatItComesToBeforeItIsConfirmed(t *testing.T) {
 	t.Parallel()
 	at := statelog.HeldRecord{StreamCreatedAt: time.Date(2026, 9, 1, 8, 0, 0, 0, time.UTC), Seq: 4630, StoredAt: time.Date(2026, 9, 20, 12, 0, 0, 0, time.UTC)}
@@ -788,7 +789,12 @@ func TestAnEvictionSaysWhatItComesToBeforeItIsConfirmed(t *testing.T) {
 			not: rowsGivenUp, fails: "LIVE column", ways: []string{forced}},
 		"the node is going down": {reply: refuses(http.StatusServiceUnavailable, `{"error":"draining"}`), not: rowsGivenUp, fails: "draining"},
 		"it may not ask":         {reply: refuses(http.StatusUnauthorized, `{"error":"unauthorized"}`), not: rowsGivenUp, fails: apiTokenEnv},
-		"forced":                 {args: []string{"-force"}, says: []string{none}, fails: confirm + " -force"},
+		"forced":                 {args: []string{"-force"}, says: []string{none}, fails: confirm + " -force. A log can still refuse it"},
+		"two records are named": {args: []string{"-past", "CREWLET_TRACKER_LOG@0:3", "-past", "CREWLET_PAGES_LOG@1:9"}, says: []string{none},
+			fails: confirm + " -past CREWLET_TRACKER_LOG@0:3 -past CREWLET_PAGES_LOG@1:9. A log can still refuse it"},
+		"it still runs, and a record is named": {args: []string{"-past", "CREWLET_TRACKER_LOG@0:3"},
+			err: statelog.PermitEviction("node-4", statelog.NodeSeen{Live: true}, false), not: rowsGivenUp, fails: "LIVE column",
+			ways: []string{forced + " -past CREWLET_TRACKER_LOG@0:3"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -817,7 +823,7 @@ func TestAnEvictionSaysWhatItComesToBeforeItIsConfirmed(t *testing.T) {
 			if tc.not != "" && strings.Contains(stdout, tc.not) {
 				t.Errorf("it says %q:\n%s", tc.not, stdout)
 			}
-			if asked := node.lastGate(); asked.Get(authz.DryRunQuery) != "true" || asked.Has("confirm") || asked.Has("force") != (len(tc.args) > 0) {
+			if asked := node.lastGate(); asked.Get(authz.DryRunQuery) != "true" || asked.Has("confirm") || asked.Has("force") != slices.Contains(tc.args, "-force") {
 				t.Errorf("it asked %v, want a check alone", asked)
 			}
 		})
