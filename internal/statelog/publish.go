@@ -585,7 +585,7 @@ func (p *Publisher) Publish(ctx context.Context, req Request) (Result, error) {
 		res, err = p.gateRebuilt(ctx, req, err)
 	}
 	if err == nil {
-		res = p.waitsAtRecord(req, res)
+		res = p.waitsAtRecord(ctx, req, res)
 	}
 	p.observe(started, req, res, err)
 	return res, err

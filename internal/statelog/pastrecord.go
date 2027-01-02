@@ -180,7 +180,7 @@ func (p *Publisher) namesUnread(req Request, unread UnreadGates, mayHold string)
 	}
 	if mayHold != "" {
 		bad, _ := p.identity.StandsAt()
-		name, also = append(name, bad.At), also+" "+p.standsSaid(req, bad, mayHold)+"."
+		name, also = append(name, bad.At), also+" This"+p.standsSaid(req, bad, mayHold)+"."
 	}
 	return &Unavailable{
 		Reason: ReasonNameRecord,
@@ -213,22 +213,44 @@ func (p *Publisher) asksFirst(req Request, gates foldedGates, mayHold string) er
 	bad, _ := p.identity.StandsAt()
 	return &Unavailable{
 		Reason: ReasonNameRecord,
-		Detail: fmt.Sprintf("%s. Nothing was written: name that record to evict %s all the same, and keep its database",
+		Detail: fmt.Sprintf("this%s. Nothing was written: name that record to evict %s all the same, and keep its database",
 			p.standsSaid(req, bad, mayHold), p.gateReader().nodeOf(p.subjectOf(req.Subject))),
 		Position: bad.At, Name: p.named(req, bad.At), OpID: req.OpID,
 	}
 }
 
+// standsSaid is a sentence that begins with "this".
 func (p *Publisher) standsSaid(req Request, bad BadRecord, mayHold string) string {
-	return fmt.Sprintf("this node stands on %s: %s. %s. Once %s is evicted, no node takes its copy any more", p.stream, bad.said(), mayHold,
+	return fmt.Sprintf(" node stands on %s: %s. %s. Once %s is evicted, no node takes its copy any more", p.stream, bad.said(), mayHold,
 		p.gateReader().nodeOf(p.subjectOf(req.Subject)))
+}
+
+// standsAt is the record this node stands at, without the peers that the log has evicted in what gets it past that one: a beat
+// named them, and of two that are evicted before the next one the second would pass for one that isn't the last.
+func (p *Publisher) standsAt(ctx context.Context) (BadRecord, error) {
+	bad, _ := p.identity.StandsAt()
+	if len(bad.By) == 0 {
+		return bad, nil
+	}
+	gates := p.gateReader()
+	log, err := gates.foldRead(ctx, nil)
+	if err != nil {
+		return BadRecord{}, err
+	}
+	bad.By = slices.DeleteFunc(slices.Clone(bad.By), func(peer string) bool {
+		return log.leftWord(p.generation(), gates.subject(peer)).evicts
+	})
+	return bad, nil
 }
 
 // mayHold is why the node req evicts may be the one that gets this log past the record this node stands at, "" where it can't be or
 // req names that record. ONCE EVICTED, NO NODE TAKES ITS COPY. Of a record THE LOG LOST it is never "", however far the node's row says
 // it had read: the register is beats behind, and what was lost is nowhere else.
 func (p *Publisher) mayHold(ctx context.Context, req Request, snap Snap) (string, error) {
-	bad, _ := p.identity.StandsAt()
+	bad, err := p.standsAt(ctx)
+	if err != nil {
+		return "", err
+	}
 	node := p.gateReader().nodeOf(p.subjectOf(req.Subject))
 	if !bad.without(node) || slices.ContainsFunc(req.Past, func(at Position) bool {
 		return at.Stream == p.stream && at.Seq == bad.At.Seq
@@ -287,12 +309,14 @@ func (p *Publisher) pastOf(req Request) *GatePast {
 	return &out
 }
 
-// waitsAtRecord is res with the record this node stands at, where that keeps it from ever applying the gate res is about.
-func (p *Publisher) waitsAtRecord(req Request, res Result) Result {
+// waitsAtRecord is res with the record this node stands at, where that keeps it from ever applying the gate res is about. A LOG THAT
+// CAN'T BE READ NOW adds nothing: the gate is on it, and asked again this says it.
+func (p *Publisher) waitsAtRecord(ctx context.Context, req Request, res Result) Result {
 	if !req.NodeGate || res.Outcome != OutcomePending || res.AfterReanchor {
 		return res
 	}
-	if bad, _ := p.identity.StandsAt(); bad.without(p.gateReader().nodeOf(p.subjectOf(req.Subject))) && res.Position.Seq > bad.At.Seq {
+	bad, err := p.standsAt(ctx)
+	if err == nil && bad.without(p.gateReader().nodeOf(p.subjectOf(req.Subject))) && res.Position.Seq > bad.At.Seq {
 		res.StandsAt = &bad
 	}
 	return res
