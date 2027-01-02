@@ -151,7 +151,7 @@ func (w *Watch) OthersLack(ctx context.Context) (Others, error) {
 	r, now := w.record, time.Now()
 	lacks := slices.Clone(c.lacking)
 	for p, d := range c.found {
-		if !d.lasts() && !c.seen[p] || r.glimpsed[p].over {
+		if !d.lasts() && !c.seen[p] || r.pastDoubt(p, now) {
 			continue
 		}
 		if lacks = append(lacks, p); r.mailbox(p) && r.told(p) != copyLacking {
@@ -367,10 +367,10 @@ func (r *record) comingIn(c comparison, lacks []pair, own map[string]streamCopy,
 	return of, over
 }
 
-// glimpse is when somebody's asking found a copy short, and whether that was given up undecided.
+// glimpse is when somebody's asking found a copy short, whether that was given up undecided, and whether it was the log that showed it.
 type glimpse struct {
-	at   time.Time
-	over bool
+	at           time.Time
+	over, logged bool
 }
 
 // glimpses notes that somebody's asking at now found the copy p names to lack what lacks says: two answers a second apart, by their counts, or a
@@ -388,6 +388,11 @@ func (r *record) glimpses(p pair, lacks lack, now time.Time) {
 	}
 	r.weighed(p, copyLacking, lacks)
 	r.glimpsed[p] = glimpse{at: now}
+	of := versus{p, r.self}
+	if is := r.shown[of]; now.Sub(is.wanted) < asksWithin && now.Sub(is.asked) >= hurriesFor && !is.doubted.After(is.asked) {
+		is.doubted = now
+		r.shown[of] = is
+	}
 }
 
 // onlyGlimpsed is whether nothing but somebody's asking speaks against the copy p names.
@@ -405,9 +410,9 @@ func (r *record) forgetsGlimpsed(now time.Time) {
 		switch {
 		case now.Sub(is.at) >= 2*hurriesFor:
 			delete(r.glimpsed, p)
-		case !is.over && (now.Sub(is.at) >= hurriesFor || r.outwaited(p, is.at, now)):
+		case !is.over && (now.Sub(is.at) >= hurriesFor || r.outwaited(p, is, now)):
 			r.weighed(p, copyUnseen, lack{})
-			r.glimpsed[p] = glimpse{is.at, true}
+			r.glimpsed[p] = glimpse{at: is.at, over: true, logged: is.logged}
 		}
 	}
 }

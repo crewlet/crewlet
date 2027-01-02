@@ -14,13 +14,13 @@ const shownFor = lookEvery
 
 // shown is when an asking by the log showed that one copy of a mailbox lacks nothing that another holds, which process ran its
 // member then, and who led the mailbox in which term. wanted is when somebody last asked for that, missed whether it didn't hold then, and asked
-// since when somebody has asked without a break, whether or not it showed meanwhile.
+// since when somebody has asked without a break, whether or not it showed meanwhile. doubted is when the first doubt came after ten minutes of that.
 type shown struct {
-	at, wanted, asked time.Time
-	missed            bool
-	server            string
-	term              uint64
-	leader            peerID
+	at, wanted, asked, doubted time.Time
+	missed                     bool
+	server                     string
+	term                       uint64
+	leader                     peerID
 }
 
 // shows takes c, the copy of names, as it was counted between before and after, which are of the one it is held against, and mine, this member's
@@ -33,8 +33,8 @@ type shown struct {
 //
 // What may take letters from c ends it: its server's start, another leader or term, and a loss that was found. A refill does only where
 // a look sees the member out of the group: the counts of whoever asks see that the new copy doesn't go as far yet.
-// One asking by which c lacks some of this member's is a doubt, as one by the counts is ([record.glimpses]), while a stop waits. Else nobody
-// has to know before the next look finds it.
+// One asking by which c lacks some of this member's is a doubt, as one by the counts is ([record.glimpses]), while a stop asks, HOWEVER LONG IT
+// HAS. Else nobody has to know before the next look finds it.
 func (r *record) shows(of versus, c, before, after, mine streamCopy, now time.Time) {
 	by := c.lacks(before, after)
 	_, short := r.fullest(of.stream)
@@ -42,14 +42,17 @@ func (r *record) shows(of versus, c, before, after, mine streamCopy, now time.Ti
 	case !by.tells:
 	case by.most == 0 && told && same:
 		is := r.shown[of]
-		r.shown[of] = shown{at: now, missed: is.missed, wanted: is.wanted, asked: is.asked, server: r.said[of.member].server, term: mine.term, leader: mine.ledBy}
+		r.shown[of] = shown{at: now, missed: is.missed, wanted: is.wanted, asked: is.asked, doubted: is.doubted, server: r.said[of.member].server, term: mine.term, leader: mine.ledBy}
 		if of.against == r.self && !before.unfilled { // It goes as far, or nothing would tell.
 			r.hasArrived(of.pair)
 		}
 	case by.least > 0:
 		r.unshows(of.pair)
-		if _, glimpsed := r.glimpsed[of.pair]; of.against == r.self && !glimpsed && !short && (r.hurries(now) || r.hurriesAbout(of, now)) && !r.doubted(of) {
+		is, glimpsed := r.glimpsed[of.pair]
+		news := !glimpsed && !r.doubted(of) || glimpsed && !is.logged // Also of one in doubt by the counts, whose minute may be over in a second.
+		if of.against == r.self && news && !short && (r.hurries(now) || now.Sub(r.shown[of].wanted) < asksWithin) {
 			r.glimpses(of.pair, lack{Missing: by.least, Messages: before.msgs, Last: before.last, Beside: r.self}, now)
+			r.glimpsed[of.pair] = glimpse{at: now, logged: true}
 		}
 	}
 }
@@ -79,7 +82,7 @@ func (r *record) showsAll(p pair, c, before, mine streamCopy, now time.Time) {
 func (r *record) unshows(p pair) {
 	for of, is := range r.shown {
 		if of.pair == p {
-			r.shown[of] = shown{missed: is.missed, wanted: is.wanted, asked: is.asked}
+			r.shown[of] = shown{missed: is.missed, wanted: is.wanted, asked: is.asked, doubted: is.doubted}
 		}
 	}
 }
@@ -166,11 +169,20 @@ func (r *record) unshown(own map[string]streamCopy, there []peerID, now time.Tim
 	return waits, over
 }
 
-// outwaited is whether whoever stops has asked for hurriesFor by now what the copy p names lacks, which seems short since then. NOT WITHIN THE FIRST
+// outwaited is whether whoever stops has asked for hurriesFor by now what the copy p names lacks, which is in the doubt is. NOT WITHIN THE FIRST
 // MINUTE OF THAT: a stop may have waited as long for something else, and a true doubt would end as it came. The looks decide most by then.
-func (r *record) outwaited(p pair, since, now time.Time) bool {
+// BUT ONCE FOR EACH COPY, as long as the stop goes on asking: the counts of a whole one are fewer now and then, and an asking that saw nothing
+// missing in between had the minute begin again and again. What the log showed has its own always.
+func (r *record) outwaited(p pair, is glimpse, now time.Time) bool {
 	of := versus{p, r.self}
-	return r.waitsFor(of, now) && now.Sub(r.shown[of].asked) >= hurriesFor && now.Sub(since) >= shownFor
+	return r.waitsFor(of, now) && now.Sub(r.shown[of].asked) >= hurriesFor && (now.Sub(is.at) >= shownFor || !is.logged && r.pastDoubt(p, now))
+}
+
+// pastDoubt is whether the counts raise no more doubt about the copy p names at now: one was given up, or has had its minute after the ten of whoever
+// asks. A loss that the log shows still counts.
+func (r *record) pastDoubt(p pair, now time.Time) bool {
+	is := r.shown[versus{p, r.self}]
+	return r.glimpsed[p].over || is.doubted.After(is.asked) && now.Sub(is.doubted) >= shownFor
 }
 
 // waitsFor is whether somebody waits at now for what of shows.
@@ -181,9 +193,11 @@ func (r *record) waitsFor(of versus, now time.Time) bool {
 
 // hurriesAbout is whether it is asked for without a rest then: FOR AS LONG AS THE TEN MINUTES OF THAT COPY RUN ([record.wantsShown]), however long the
 // stop has waited for something else, or one that took longer to be filled would be asked about once a minute in its own. Not while it is
-// filled, which shows nothing, but for the first ten minutes of a stop.
+// filled, which shows nothing, but for the first ten minutes of a stop. AND WHILE IT IS IN DOUBT BY THE LOG, also after them: the next asking that can
+// tell makes a find of that, or ends it, and the doubt has a minute.
 func (r *record) hurriesAbout(of versus, now time.Time) bool {
-	return r.waitsFor(of, now) && !r.shown[of].late(now) && (of.against != r.self || !r.arrivals[of.pair].filling || r.hurries(now))
+	doubt := r.glimpsed[of.pair]
+	return r.waitsFor(of, now) && (!r.shown[of].late(now) || doubt.logged && !doubt.over) && (of.against != r.self || !r.arrivals[of.pair].filling || r.hurries(now))
 }
 
 // keepsFromRefill is whether this member's own copy is short, and isn't made anew until the one that of names has shown that it lacks nothing of the

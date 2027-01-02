@@ -419,6 +419,120 @@ func TestALateDoubtEndsWithTheWaitOfTheStop(t *testing.T) {
 	}
 }
 
+// A COPY'S LATE DOUBTS HAVE ONE MINUTE BETWEEN THEM, as long as the stop goes on asking: the counts of a whole one are fewer now and then, and an asking
+// that saw nothing missing had the next doubt begin anew, so a stop beside six copies waited six minutes longer. What the log shows holds it up by
+// then too, and has a minute of its own, once.
+//
+// Mutations: give each late doubt its minute, or each after the copy showed that it lacks nothing; end what the log showed with the others' minute, or as it comes; let the log show it again and
+// again; only while the copy is asked about without a rest; or have the looks rest meanwhile.
+func TestTheLateDoubtsOfACopyShareOneMinute(t *testing.T) {
+	t.Parallel()
+	const (
+		first = hurriesFor + 10*time.Second
+		ends  = first + shownFor
+		shows = ends + 5*time.Second
+		loses = shows + shownFor + 2*closeFor // No longer asked about without a rest.
+	)
+	of, mine := versus{pair{"S", idOf("c")}, idOf("a")}, mail("a", 990)
+	r := recordOf("a")
+	r.own, r.met["S"] = copies(mine, false), true
+	r.hears(of.member, "c1", copies(mail("c", 990), false), noon)
+	r.weighed(of.pair, copyWhole, lack{})
+	for after := time.Duration(0); after <= loses+2*shownFor; after += 5 * time.Second {
+		now := noon.Add(after)
+		staysHeard(r, of.member, now)
+		r.wantsShown(of, mine, now)
+		r.forgetsGlimpsed(now)
+		switch after {
+		case first, first + 40*time.Second:
+			r.glimpses(of.pair, lack{Missing: 1, Beside: r.self}, now)
+		case first + 20*time.Second: // An asking saw nothing missing.
+			r.showsAll(of.pair, mail("c", 990), mine, mine, now)
+			r.weighed(of.pair, copyWhole, lack{})
+		case shows:
+			r.showsAll(of.pair, mail("c", 990), mine, mine, now)
+		case loses, loses + shownFor + 5*time.Second:
+			r.showsAll(of.pair, mail("c", 989), mine, mine, now)
+		}
+		want := after >= first && after < first+20*time.Second || after >= first+40*time.Second && after < ends || after >= loses && after < loses+shownFor
+		if got := r.onlyGlimpsed(of.pair); got != want {
+			t.Fatalf("after %s the copy is in doubt: %t, want %t", after, got, want)
+		}
+		if quick := slices.Contains(r.hurriesTo(now), of.member); after > loses && quick != (after < loses+shownFor) {
+			t.Fatalf("after %s it is asked about without a rest: %t", after, quick)
+		}
+		if past := r.pastDoubt(of.pair, now); past != (after >= ends && (after < loses || after >= loses+shownFor)) && after < loses {
+			t.Fatalf("after %s its counts raise no more doubt: %t", after, past)
+		}
+	}
+}
+
+// WHAT THE LOG SHOWS OF A COPY THAT IS IN DOUBT BY THE COUNTS HAS ITS OWN MINUTE TOO. The counts see a loss first as a rule, and the stop went seconds
+// after the log had shown it.
+//
+// Mutation: leave a doubt that stands as it is.
+func TestTheLogTakesADoubtByTheCountsOver(t *testing.T) {
+	t.Parallel()
+	const (
+		first = hurriesFor + 10*time.Second
+		shows = first + shownFor - 5*time.Second
+	)
+	of, mine := versus{pair{"S", idOf("c")}, idOf("a")}, mail("a", 990)
+	r := recordOf("a")
+	r.own, r.met["S"] = copies(mine, false), true
+	r.hears(of.member, "c1", copies(mail("c", 990), false), noon)
+	r.weighed(of.pair, copyWhole, lack{})
+	for after := time.Duration(0); after <= shows+shownFor; after += 5 * time.Second {
+		now := noon.Add(after)
+		staysHeard(r, of.member, now)
+		r.wantsShown(of, mine, now)
+		r.forgetsGlimpsed(now)
+		switch after {
+		case first:
+			r.glimpses(of.pair, lack{Missing: 1, Beside: r.self}, now)
+		case shows, shows + 20*time.Second:
+			r.showsAll(of.pair, mail("c", 989), mine, mine, now)
+		}
+		if got, want := r.onlyGlimpsed(of.pair), after >= first && after < shows+shownFor; got != want {
+			t.Fatalf("after %s the copy is in doubt: %t, want %t", after, got, want)
+		}
+	}
+}
+
+// WHOEVER STOPS GOES PAST COUNTS THAT HAVE HAD THEIR MINUTE.
+//
+// Mutation: ask only whether a doubt was given up.
+func TestAStopGoesPastCountsThatHadTheirMinute(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		doubted time.Duration // How long ago the first late doubt came, 0 where none did.
+		want    []string
+	}{
+		"none came before":             {want: []string{"c"}},
+		"one came half a minute ago":   {doubted: shownFor / 2, want: []string{"c"}},
+		"one came more than one since": {doubted: shownFor + time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				fewer := with(mail("c", 980), func(c *streamCopy) { c.place, c.least, c.most, c.ends = place{}, 0, 0, 0 })
+				w := answering(t, func(time.Duration) streamCopy { return mail("a", 990) }, func(time.Duration) map[string]report {
+					return map[string]report{"b": {copies: copies(mail("b", 990), false)}, "c": {copies: copies(fewer, false)}}
+				})
+				now, of := time.Now(), versus{pair{"S", idOf("c")}, idOf("a")}
+				is := shown{missed: true, wanted: now, asked: now.Add(-hurriesFor - 2*shownFor)}
+				if tc.doubted > 0 {
+					is.doubted = now.Add(-tc.doubted)
+				}
+				w.record.shown[of] = is
+				if got, err := w.OthersLack(t.Context()); err != nil || !slices.Equal(got.Lacking["S"], tc.want) || slices.Contains(got.Uncompared["S"], "c") == (len(tc.want) > 0) {
+					t.Errorf("%+v, %v; want %q found short, and c else as not compared", got, err, tc.want)
+				}
+			})
+		})
+	}
+}
+
 // WHAT A COPY SHOWED GETS OLD, AND THE TEN MINUTES GO ON. b and c show that they lack nothing by turns, and never both within one minute, so none
 // of them is ever asked for in vain for ten: the stop waits for the one or the other until then, and goes. But not at the very moment at which what b
 // showed gets old: it is asked about without a rest for the length of a look before, which finds in quiet mail what it lost since.
@@ -615,8 +729,8 @@ func TestANewCopyHoldsAStopUpForTenMinutesOnceItIsFilled(t *testing.T) {
 	}
 }
 
-// A COPY'S OWN TEN MINUTES COUNT FOR ITS LOOKS TOO, where the stop has waited for longer for something else: they don't rest, and one asking by which
-// it lacks something is a doubt that refuses the stop, which would go beside it else once its ten minutes are over.
+// A COPY'S OWN TEN MINUTES COUNT FOR ITS LOOKS TOO, where the stop has waited for longer for something else: they don't rest. One asking by which
+// it lacks something is a doubt that refuses the stop, also once its ten minutes are over.
 //
 // Mutations: let the looks rest, or have no asking raise a doubt, by how long the stop has waited.
 func TestACopysOwnTenMinutesCountForItsLooks(t *testing.T) {
@@ -637,8 +751,8 @@ func TestACopysOwnTenMinutesCountForItsLooks(t *testing.T) {
 			t.Errorf("%s: its looks rest: %t, want %t", name, own, !own)
 		}
 		r.shows(of, lacks, before, after, after, now)
-		if _, doubted := r.glimpsed[of.pair]; doubted != own {
-			t.Errorf("%s: an asking by which it lacks something raises a doubt: %t, want %t", name, doubted, own)
+		if _, doubted := r.glimpsed[of.pair]; !doubted {
+			t.Errorf("%s: an asking by which it lacks something raises no doubt", name)
 		}
 	}
 }
@@ -679,7 +793,7 @@ func TestACopyThatShowsItLacksNothingIsNewNoMore(t *testing.T) {
 // Mutations: begin the ten minutes anew where a copy shows it, for the stop or for a doubt; or forget at once that a doubt was given up.
 func TestAStopBesideManyCopiesGoesAfterAboutTenMinutes(t *testing.T) {
 	t.Parallel()
-	for _, tells := range []int{625, 20, 0} {
+	for _, tells := range []int{625, 150, 20, 0} {
 		for seed := range uint64(3) {
 			if took := stopsBeside(3, tells, seed, time.Hour); took > hurriesFor+6*shownFor+asksWithin {
 				t.Errorf("%d in ten thousand askings tell, seed %d: the stop goes after %s", tells, seed, took)
@@ -735,7 +849,7 @@ func stopsBeside(mailboxes, tells int, seed uint64, most time.Duration) time.Dur
 		for stream := range own {
 			for _, member := range others {
 				p := pair{stream, member}
-				if rng.IntN(5) == 0 && !r.glimpsed[p].over && r.told(p) != copyLacking { // As [Watch.OthersLack] does.
+				if rng.IntN(5) == 0 && !r.pastDoubt(p, now) && r.told(p) != copyLacking { // As [Watch.OthersLack] does.
 					r.glimpses(p, lack{Missing: 1, Beside: r.self}, now)
 				}
 				goes = goes && r.told(p) != copyLacking
