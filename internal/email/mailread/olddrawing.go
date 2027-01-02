@@ -254,13 +254,13 @@ func (w *officeText) oldShape(e *officeTag, l *officeLook) {
 	if position == "absolute" && !inGroup {
 		w.afloat(l)
 	}
-	if visibility == "hidden" {
+	look := w.oldLook(e)
+	if visibility == "hidden" || look.isForm { // which is not shown itself
 		l.way = SignNotShown
 	}
-	look, was := w.oldLook(e), l.ground()
-	l.behind = look.ground(was)
+	art := l.within() // how the words look that it shows itself, which stand on what is behind it
+	l.behind = look.ground(art.under)
 	if look.isForm {
-		l.way = SignNotShown // for it is not shown itself
 		if id := e.attr("id"); id != "" {
 			if w.forms == nil {
 				w.forms = map[string]oldLook{}
@@ -276,18 +276,19 @@ func (w *officeText) oldShape(e *officeTag, l *officeLook) {
 		}
 	}
 	w.linkedBy(l, l.alt != "" || l.link != nil, func() {
-		w.oldWords(&look, officeLook{way: l.way, behind: was})
+		w.oldWords(&look, art)
 		w.x.each(func(e *officeTag) { w.stacked(e, l) })
 	})
 }
 
-// oldWords writes the words that a drawing shows itself, as WordArt does. They stand on what is behind it, and its
-// fill, its line and its shadow are theirs. Whether it shows them it says, and its outline (sections 19.1.2.23 and 19.1.2.14).
+// oldWords writes the words that a drawing shows itself, as WordArt does, where l is how it is hidden and what is behind
+// it. Its fill, its line and its shadow are theirs. Whether it shows them it says, and its outline (sections 19.1.2.23 and
+// 19.1.2.14).
 func (w *officeText) oldWords(look *oldLook, l officeLook) {
 	if look.words == "" {
 		return
 	}
-	l.ink, l.line = look.fill(l.behind), &color{}
+	l.ink, l.line = look.fill(l.under), &color{}
 	if look.lined && look.mayLine {
 		l.line = new(look.paint(oldLine))
 	}

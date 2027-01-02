@@ -86,8 +86,12 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 	picture := func(place string) string {
 		return `<w:drawing><wp:anchor>` + place + `<wp:docPr id="1" name="x" descr="SECRET"/></wp:anchor></w:drawing>`
 	}
-	grouped := func(about string) string {
-		return strings.NewReplacer(`<w:pict>`, `<w:pict><v:group `+about+`>`, `</w:pict>`, `</v:group></w:pict>`).Replace(old("rect", `style="position:absolute"`))
+	// art is WordArt in that form, which shows the word itself.
+	art := func(style string) string {
+		return `<w:pict><v:shape o:spt="136" style="` + style + `"><v:textpath string="SECRET"/></v:shape></w:pict>`
+	}
+	grouped := func(about, drawing string) string {
+		return strings.NewReplacer(`<w:pict>`, `<w:pict><v:group `+about+`>`, `</w:pict>`, `</v:group></w:pict>`).Replace(drawing)
 	}
 	// paged is a letter on a page with a color, and with a drawing that fills it.
 	paged := func(isShown, color, fill, body string) string {
@@ -216,12 +220,14 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 		"one in it that is placed in both ways":  {framed(below, box(`anchor simplePos="0"`, at("0", "0")+down("line"))), framed(below, box(`anchor simplePos="1"`, at("0", "0")+down("line"))), off},
 		"a picture in it":                        {framed(beside, picture("")), framed(beside, picture(from("page", "0"))), off},
 		"an old drawing in it":                   {framed(beside, old("rect", `style="position:absolute"`)), framed(`w:x="9"`, old("rect", `style="position:absolute"`)), off},
+		"old WordArt in it":                      {framed(below, art("position:absolute")), framed(`w:y="9"`, art("position:absolute")), off},
+		"that of a group in it":                  {framed(below, grouped(`style="position:absolute"`, art("position:absolute"))), framed(`w:y="9"`, grouped(`style="position:absolute"`, art("position:absolute"))), off},
 		"one that floats in a table":             {of(table(`<w:tblInd w:w="-20000"/>`, "", in("", run("", box("anchor", "")))), ""), of(table(`<w:tblInd w:w="-108"/>`, "", in("", run("", box("anchor", "")))), ""), off},
 		"one that is placed in the simple way":   {of(in("", run("", box(`anchor simplePos="1"`, at("-20000000", "0")))), ""), of(in("", run("", box(`anchor simplePos="0"`, at("-20000000", "0")))), ""), off},
 		"one that is not, and in the other":      {of(in("", run("", box(`anchor simplePos="0"`, at("0", "0")+from("page", "-20000000")))), ""), of(in("", run("", box(`anchor simplePos="1"`, at("0", "0")+from("page", "-20000000")))), ""), off},
 		"one that is placed by centimeters":      {of(in("", run("", box(`anchor simplePos="1"`, at("0", "-1000cm")))), ""), of(in("", run("", box(`anchor simplePos="1"`, at("0", "10cm")))), ""), off},
 		"an old drawing on a line off the page":  {of(in(left, run("", old("rect", `style="width:9pt;height:9pt"`))), ""), of(in(left, run("", old("rect", `style="position:absolute;width:9pt;height:9pt"`))), ""), off},
-		"one of a group of them there":           {of(in(left, run("", grouped(`style="width:9pt"`))), ""), of(in(left, run("", grouped(`style="position:absolute"`))), ""), off},
+		"one of a group of them there":           {of(in(left, run("", grouped(`style="width:9pt"`, old("rect", `style="position:absolute"`)))), ""), of(in(left, run("", grouped(`style="position:absolute"`, old("rect", `style="position:absolute"`)))), ""), off},
 		"an old drawing that is not shown":       {of(in("", run("", old("shape", `style="visibility:hidden"`))), ""), of(in("", run("", old("shape", `style="visibility:visible"`))), ""), none},
 		"a shape on a locked canvas":             {of(in("", run("", onLocked(`hidden="1"`))), ""), of(in("", run("", onLocked(`hidden="0"`))), ""), none},
 		"the form of old drawings, which is not": {of(in("", run("", old("shapetype", `id="a"`))), ""), of(in("", run("", old("shape", `id="a"`))), ""), none},
