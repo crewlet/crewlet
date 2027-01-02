@@ -106,5 +106,9 @@ nats-server refuses such a caller inside the handshake, and tells only its log.
 **nats-server's own TLS settings** take certificates from files, which somebody
 would have to make, hand out and renew on every node.
 
+**What it costs**, measured as ADR-4623 says: over the leaf port a GiB went to
+the member at 442 MiB/s and came from it at 455, against 642 and 670 in clear. A
+small request took no longer, and a server had its links as soon as before.
+
 The signing of ADR-0031 stands unchanged: a node that is let in can write what
 it likes.

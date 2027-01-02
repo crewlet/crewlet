@@ -21,7 +21,7 @@
   - `internal/engine.TestAMemberThatServesTheAPILetsNodesInByIt`
   - `internal/engine.TestTheWayInIsOpenBeforeANodeHasRecovered`
   - `internal/e2e.TestANodeThatKnowsTheDashboardsAddressAloneJoinsTheFleet`
-- **Measured:** both ends on one machine with four processors, so no wire between them. A small request and its reply took 93 µs at the median through the API, and 71 µs over the leaf port. A GiB went to the member at 338 MiB/s and came from it at 635, against 1,261 and 1,166. The server had both of its links 0.10 s after its start either way.
+- **Measured:** on a GitHub runner with four processors that had both ends, so no wire between them, as the median of three runs. A small request and its reply took 233 µs at the median through the API, and 161 µs over the leaf port. A GiB went to the member at 205 MiB/s and came from it at 338, against 442 and 455. The server had both of its links 0.10 s after its start either way.
 - **Tag-status:** unreleased
 
 ## The decision
