@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/inbox"
 	"github.com/crewlet/crewlet/internal/agent/steer"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/meet"
@@ -30,8 +31,8 @@ import (
 // on its own calls), or nobody can be told the run missed it
 // ([meetWaits]): the engine's own, and a member's in a meet that is over.
 // NOTHING ABOUT ONE MESSAGE STOPS THE SEAT'S INBOX: a deferral is for what holds
-// all of the seat's mail ([meetUndecided]), and where a write did not land the
-// message is offered again behind the rest ([meetSilent]).
+// all of the seat's mail ([meetUndecided]), and where the store did not answer the
+// message waits for that alone ([Engine.awaitMeet]).
 // docs/concepts/event-system.md, "A meet's message reaches a run", has the
 // order and why.
 
@@ -68,7 +69,7 @@ const (
 	meetWaits
 	// meetSilent: a write the decision needed did not land, on the meet's record or
 	// the run's row: the leave, the note, what the run heard, or the word that tells
-	// a writer its message found no room ([errMeetSilent]).
+	// a writer its message found no room ([Engine.awaitMeet]).
 	meetSilent
 )
 
@@ -387,19 +388,29 @@ func (e *Engine) meetSeatOf(ctx context.Context, handle, key string, msg *types.
 		mayCarryOn: func(run sandbox.PendingRun) meet.Reason { return e.meetMayCarryOn(ctx, run) }}
 }
 
-// routeMeets decides every meet message of mail for seat handle, held at its
-// run cap ([Engine.routeSeat]), and answers the rest: no meet message is left
-// to routing. listed is the seat's WHOLE listing. A held seat has no room for
-// a turn, so what no run takes leaves the meet at capacity (rule 6). answered is false
-// where the record of a meet, or of the run a message is for, did not answer: that
-// message is undecided, and the next read decides it.
+// routeMeets decides every meet message of mail for seat handle, a run of which holds it
+// ([Engine.routeSeat]), and answers the rest: no meet message is left to routing. listed is
+// the seat's WHOLE listing. What no run takes leaves the meet at capacity (rule 6), unless the
+// dispatcher starts a turn on it ([Engine.startsFromInbox]): then it is undecided here, as all is
+// that carries on no run parked in its meet WHERE NO RUN HOLDS THE SEAT. answered is false where
+// something a message is decided by did not answer: the next read decides it.
 //
-// WHERE NO RUN HOLDS THE SEAT it may well have the room, and the dispatcher reads its inbox:
-// a message that carries a run parked in its meet on is decided here, and no other.
+// NO MESSAGE IS DECIDED AHEAD OF AN OLDER ONE OF ITS MEET that is not decided yet: one that waits
+// aside, which mail never holds, or one whose record was silent, here or on a page before this
+// one (memo has them). NOR AHEAD OF ONE LEFT TO THE DISPATCHER, for the same participant alone:
+// another's run may be parked, and nobody else reads the inbox to it.
 func (e *Engine) routeMeets(ctx context.Context, handle string, listed []sandbox.PendingRun,
-	mail []*events.Event) (rest []*events.Event, answered bool) {
+	mail []*events.Event, memo *routeMemo) (rest []*events.Event, answered bool) {
 
 	rest, answered = mail[:0:0], true
+	behind := append(e.waitingMeets(handle), memo.waiting...)
+	holdBack := func(key string) {
+		behind, memo.waiting = append(behind, key), append(memo.waiting, key)
+	}
+	undecided := func(msg *types.MeetMessage) {
+		holdBack(sandbox.UnreadMeetKey(msg.MeetID))
+		answered = false
+	}
 	for _, ev := range mail {
 		msg, ok := meetWake(ev)
 		if !ok {
@@ -409,9 +420,18 @@ func (e *Engine) routeMeets(ctx context.Context, handle string, listed []sandbox
 		if e.meetSettled(ctx, handle, ev) {
 			continue
 		}
+		if slices.Contains(behind, sandbox.UnreadMeetKey(msg.MeetID)) {
+			answered = false
+			continue
+		}
+		if slices.Contains(behind, meetPlaceKey(msg)) {
+			continue
+		}
 		m, err := e.meetOf(ctx, handle, ev, msg)
 		if err != nil {
-			answered = answered && errors.Is(err, meet.ErrNoMeet)
+			if !errors.Is(err, meet.ErrNoMeet) {
+				undecided(msg)
+			}
 			continue
 		}
 		key, ok := meetKeyFor(ctx, handle, msg, m)
@@ -422,13 +442,59 @@ func (e *Engine) routeMeets(ctx context.Context, handle string, listed []sandbox
 		s := e.meetSeatOf(ctx, handle, key, msg, listed, e.conditionsFor(nil)(handle))
 		s.hear, s.hearsOnly = e.meetHearing(ctx, handle, key, ev, msg, listed), !holdsSeat(listed)
 		v := decideMeet(m, s, msg.From, func() meetVerdict {
+			switch starts, err := e.startsFromInbox(ctx, handle); {
+			case err != nil:
+				log.DebugContext(ctx, "meet_wake_room_unknown", "seat", handle, "meet", msg.MeetID.String(),
+					"error", err.Error())
+				return meetVerdict{act: meetSilent}
+			case starts:
+				return meetVerdict{act: meetUndecided}
+			}
 			return meetVerdict{act: meetLeave, why: meet.ReasonAtCapacity}
 		})
-		if e.actOnMeet(ctx, s, ev, msg, m, v) == meetSilent {
-			answered = false
+		held, isHeld := meetHeld(s.c)
+		switch act := e.actOnMeet(ctx, s, ev, msg, m, v); {
+		case act == meetSilent:
+			undecided(msg)
+		case act == meetUndecided:
+			holdBack(meetPlaceKey(msg))
+			if isHeld && held.act == meetUndecided {
+				// A SEAT'S PAUSE NOT READ YET did not answer either, and may before the page ends: taken for
+				// one left to the dispatcher, the message would lie behind the router's place.
+				answered = false
+			}
 		}
 	}
 	return rest, answered
+}
+
+// meetPlaceKey is what a message left to the dispatcher holds back: those of msg's meet for its
+// participant ([Engine.routeMeets]).
+func meetPlaceKey(msg *types.MeetMessage) string {
+	return sandbox.UnreadMeetKey(msg.MeetID) + " " + msg.For
+}
+
+// startsFromInbox reports whether handle's dispatcher can start a turn on mail that waits on its
+// inbox: with a slot free, and while the inbox takes new mail. WITH MORE ASIDE THAN IT KEEPS
+// ([queue.MaxAside]) a free slot is no room: nobody reads that mail until something aside has
+// gone, which may hang on a person for days. An error is a queue that could not say.
+func (e *Engine) startsFromInbox(ctx context.Context, handle string) (bool, error) {
+	if !e.startsBeside(handle) {
+		return false, nil
+	}
+	subject, group, err := seatHold{engine: e}.inboxOf(handle)
+	if err != nil {
+		return false, err
+	}
+	return e.backends.Queue.TakesNew(ctx, subject, group)
+}
+
+// waitingMeets is [sandbox.Coordinator.WaitingMeets], through the coordinator current when asked.
+func (e *Engine) waitingMeets(handle string) []string {
+	if rt := e.sandbox.Load(); rt != nil {
+		return rt.coordinator.WaitingMeets(handle)
+	}
+	return nil
 }
 
 // dispatchMeet decides a delivery of one meet's message on the inbox as it
@@ -448,7 +514,26 @@ func (e *Engine) dispatchMeet(ctx context.Context, handle string, evs []*events.
 		return nil, queue.Result{}, false
 	case screening.Action == inbox.ActionDrop || screening.Action == inbox.ActionDefer:
 		return nil, screening.Result(), true
-	case e.meetSettled(ctx, handle, ev):
+	}
+	room, result, decided := e.decideMeetWake(ctx, handle, ev, msg, c)
+	// DECIDED WHATEVER ON, unless it is offered again or waits for the store still.
+	if rt := e.sandbox.Load(); rt != nil && (!decided || result.Outcome == queue.OutcomeAck ||
+		result.Outcome == queue.OutcomeAside && !sandbox.IsUnreadKey(result.Key)) {
+		rt.coordinator.MeetRead(ctx, handle, msg.MeetID)
+	}
+	return room, result, decided
+}
+
+// decideMeetWake is [Engine.dispatchMeet] past the screening, of ev, which is msg.
+func (e *Engine) decideMeetWake(ctx context.Context, handle string, ev *events.Event, msg *types.MeetMessage,
+	c inbox.Conditions) (*sandbox.RoomClaim, queue.Result, bool) {
+
+	// BEHIND ONE OF ITS MEET THAT WAITS, asking nothing: decided now, where the store answers
+	// again by chance, it would reach the run ahead of the older one.
+	if rt := e.sandbox.Load(); rt != nil && rt.coordinator.AwaitsMeet(handle, msg.MeetID) {
+		return nil, queue.Aside(sandbox.UnreadMeetKey(msg.MeetID), meetUnreadReason), true
+	}
+	if e.meetSettled(ctx, handle, ev) {
 		return nil, queue.Ack(), true
 	}
 	m, err := e.meetOf(ctx, handle, ev, msg)
@@ -456,8 +541,7 @@ func (e *Engine) dispatchMeet(ctx context.Context, handle string, evs []*events.
 	case errors.Is(err, meet.ErrNoMeet):
 		return nil, queue.Ack(), true
 	case err != nil:
-		return nil, queue.NakNode(fmt.Errorf("%w: a message of meet %s to %s: %w",
-			errMeetSilent, msg.MeetID, msg.For, err)), true
+		return nil, e.awaitMeet(ctx, handle, msg, err), true
 	}
 	key, ok := meetKeyFor(ctx, handle, msg, m)
 	if !ok {
@@ -466,7 +550,7 @@ func (e *Engine) dispatchMeet(ctx context.Context, handle string, evs []*events.
 	}
 	listed, err := e.runSteers.store.ListActiveForSeat(ctx, handle)
 	if err != nil {
-		return nil, nakFailure(ctx, err), true
+		return nil, e.awaitMeet(ctx, handle, msg, err), true
 	}
 	s := e.meetSeatOf(ctx, handle, key, msg, listed, c)
 	s.hear = e.meetHearing(ctx, handle, key, ev, msg, listed)
@@ -475,8 +559,7 @@ func (e *Engine) dispatchMeet(ctx context.Context, handle string, evs []*events.
 	case meetWaits:
 		return nil, e.meetWordAside(ctx, handle, v.run), true
 	case meetSilent:
-		return nil, queue.NakNode(fmt.Errorf("%w: message %d of meet %s to %s is not decided yet",
-			errMeetSilent, msg.Seq, msg.MeetID, msg.For)), true
+		return nil, e.awaitMeet(ctx, handle, msg, errors.New("the decision was not recorded, or its run moved on")), true
 	case meetUndecided:
 		return nil, queue.Defer(queue.DeferExecutorHolds,
 			"engine: "+handle+": this node may not decide the seat's mail now"), true
@@ -486,16 +569,42 @@ func (e *Engine) dispatchMeet(ctx context.Context, handle string, evs []*events.
 	return nil, queue.Ack(), true
 }
 
-// errMeetSilent is a meet's record, or a run's row, that did not answer. NAKED AS THE NODE'S OWN
-// FAILURE, never deferred: a deferral stops the seat's inbox for one message,
-// while this comes back behind the waiting mail, spaced out, over about ten
-// minutes ([queue.NakNode]). That budget is its bound: the queue then keeps the
-// message with the seat's unhandled deliveries and says so
-// ([queue.LogDeadLettered]), each delivery's own line (`handler_failed`) naming the
-// meet, and a writer who waits in the meet was told at the wait's own bound who
-// has not answered. Read off the inbox a seat at its cap holds, it spends none of
-// it and stops nothing: it is read again until the inbox flows.
-var errMeetSilent = errors.New("engine: a record the meet's message needs did not answer")
+// errMeetUndecided is a meet's message that what decides it left undecided ([Engine.awaitMeet]).
+var errMeetUndecided = errors.New("engine: a meet's message is not decided yet")
+
+// meetUnreadReason is why a delivery waits under [sandbox.UnreadMeetKey].
+const meetUnreadReason = "what decides the meet's message cannot be read yet"
+
+// awaitMeet is the answer to msg, which what it is decided by left undecided, why saying how: IT
+// WAITS ASIDE until the meet's record and the seat's runs can be read ([Engine.meetAnswers]),
+// with no bound, as none of that is the message's own fault. A writer who waits in the meet is
+// told at the wait's own bound who has not answered. Never deferred: a deferral stops the
+// seat's inbox for one message.
+//
+// A RECORD THAT CANNOT BE READ IS NO SILENCE ([coord.ErrMeetUnreadable]): waiting does not mend
+// it, and nobody would ever hear of the message. It is NAKed as the node's own failure, over
+// about ten minutes, then kept with the seat's unhandled deliveries, which says so
+// ([queue.LogDeadLettered]); so is any where nothing would hand it back.
+func (e *Engine) awaitMeet(ctx context.Context, handle string, msg *types.MeetMessage, why error) queue.Result {
+	why = fmt.Errorf("%w: message %d of meet %s to %s: %w", errMeetUndecided, msg.Seq, msg.MeetID, msg.For, why)
+	rt := e.sandbox.Load()
+	if errors.Is(why, coord.ErrMeetUnreadable) || rt == nil || !rt.coordinator.AwaitMeet(ctx, handle, msg.MeetID,
+		func(ctx context.Context) error { return e.meetAnswers(ctx, handle, msg.MeetID) }, why) {
+		return queue.NakNode(why)
+	}
+	return queue.Aside(sandbox.UnreadMeetKey(msg.MeetID), meetUnreadReason)
+}
+
+// meetAnswers asks for what decides a message of meet id to handle, an error where the store
+// said nothing. A record gone or not to be read is an answer: its messages settle on it.
+func (e *Engine) meetAnswers(ctx context.Context, handle string, id uuid.UUID) error {
+	if _, err := e.meets.Get(ctx, id); err != nil && !errors.Is(err, meet.ErrNoMeet) &&
+		!errors.Is(err, coord.ErrMeetUnreadable) {
+		return err
+	}
+	_, err := e.runSteers.store.ListActiveForSeat(ctx, handle)
+	return err
+}
 
 // meetWordAside sets a meet's message to run aside until run's next job opens, it
 // leaves the seat or it waits in a meet ([Engine.handBackWords]), under a key of

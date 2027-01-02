@@ -69,19 +69,19 @@ func TestAgentsThatNoNodeCanRunAreFoundByWhatTheirModelsRunIn(t *testing.T) {
 			[]placement.NodeProfile{node("b", "us", noContainer)}, map[string]statelog.ModelUnserved{}},
 		{"with one that starts no container", time.Minute, node("a", "eu", noContainer), nil,
 			map[string]statelog.ModelUnserved{"claude": {Seats: []string{"dev", "ops", "qa"},
-				Lacks: []statelog.ModelLack{lack("no container starts on", "a")}}}},
+				Lacks: []statelog.ModelLack{lack("no run starts in a container on", "a")}}}},
 		{"with a second that is without a program", 3 * time.Minute, node("a", "eu", noContainer),
 			[]placement.NodeProfile{node("b", "us", noCodex)}, map[string]statelog.ModelUnserved{
 				"claude": {Seats: []string{"ops", "qa"}, For: 2 * time.Minute,
-					Lacks: []statelog.ModelLack{lack("no container starts on", "a")}},
+					Lacks: []statelog.ModelLack{lack("no run starts in a container on", "a")}},
 				"codex": {Seats: []string{"qa"}, Lacks: []statelog.ModelLack{lack("the engine doesn't find `codex` on", "b")}}}},
 		{"with that one whole, and draining", 4 * time.Minute, node("a", "eu", noContainer), []placement.NodeProfile{drains},
 			map[string]statelog.ModelUnserved{"claude": {Seats: []string{"ops"}, For: 3 * time.Minute,
-				Lacks: []statelog.ModelLack{lack("no container starts on", "a")}}}},
+				Lacks: []statelog.ModelLack{lack("no run starts in a container on", "a")}}}},
 		{"with all of them running", 5 * time.Minute, node("a", "eu"), nil, map[string]statelog.ModelUnserved{}},
 		{"once it starts none again", 6 * time.Minute, node("a", "eu", noContainer, noCodex), nil,
 			map[string]statelog.ModelUnserved{
-				"claude": {Seats: []string{"dev", "ops", "qa"}, Lacks: []statelog.ModelLack{lack("no container starts on", "a")}},
+				"claude": {Seats: []string{"dev", "ops", "qa"}, Lacks: []statelog.ModelLack{lack("no run starts in a container on", "a")}},
 				"codex":  {Seats: []string{"qa"}, Lacks: []statelog.ModelLack{lack("the engine doesn't find `codex` on", "a")}}}},
 	} {
 		leases := coordmemory.New()

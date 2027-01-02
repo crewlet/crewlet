@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/accessreview"
@@ -1226,6 +1227,7 @@ func (e *Engine) readSeat(ctx context.Context, handle, subject, group string, me
 	if e.dispatch != nil && e.dispatch.Running(handle) {
 		return routeRead{}, nil
 	}
+	memo.waiting = e.waitingMeets(handle)
 	listed, err := e.runSteers.store.ListActiveForSeat(ctx, handle)
 	if err != nil {
 		log.DebugContext(ctx, "seat_router_runs_unread", "seat", handle, "error", err.Error())
@@ -1258,15 +1260,18 @@ type furtherRead struct {
 	// since is when a pass last began at the front, and more that this one is not at the end yet.
 	since time.Time
 	more  bool
+	// left is what the pages of this pass left undecided, as [routeMemo.waiting] has it.
+	left []string
 }
 
 // readFurther reads the next [routeReadLimit] letters from the place kept for it, for the runs of
 // listed in a meet alone: its messages, and mail for one parked there. That run may be what all
 // mail aside waits for, so nothing else would bring them nearer. A letter that couldn't be decided
 // ends no pass, or one damaged for good would hide what lies behind it, but the place stays before
-// its page. FROM THE FRONT AGAIN where the runs in meets or the room for their jobs changed, and
-// every [routeBackstop] whatever did not, but never in the middle of a pass, which might then not
-// end: a letter handed back after its page was read lies behind the place, and nobody fetches it.
+// its page. A letter handed back after its page was read lies behind the place, and nobody fetches
+// it, so FROM THE FRONT AGAIN every [routeBackstop], but never in the middle of a pass, which might
+// then not end; and at once where the runs in meets or the room for their jobs changed, or where a
+// meet's messages were handed back, or a later one would be read before them.
 // further is that there is more, failed that something didn't answer, on a page before it too.
 func (e *Engine) readFurther(ctx context.Context, handle, subject, group string, memo *routeMemo,
 	listed []sandbox.PendingRun, inboxRead func()) (further, failed bool) {
@@ -1289,12 +1294,15 @@ func (e *Engine) readFurther(ctx context.Context, handle, subject, group string,
 		inboxRead()
 		return false, false
 	}
-	if now := e.now(); at.runs != runs || !passing && now.Sub(at.since) >= routeBackstop {
+	if now := e.now(); memo.meetsBack.Swap(false) || at.runs != runs || !passing && now.Sub(at.since) >= routeBackstop {
 		*at, passing = furtherRead{runs: runs, since: now}, false
 	}
 	if !passing {
-		at.on = at.place
+		at.on, at.left = at.place, nil
 	}
+	// BEHIND WHAT THE PAGES BEFORE THIS ONE LEFT UNDECIDED, the oldest letters' among them.
+	memo.waiting = slices.Concat(memo.waiting, memo.oldest, at.left)
+	before := len(memo.waiting)
 	mail, next, err := e.backends.Queue.BacklogFrom(ctx, subject, group, at.on, routeReadLimit)
 	inboxRead()
 	undecoded, read := memo.undecoded(ctx, handle, err)
@@ -1302,6 +1310,7 @@ func (e *Engine) readFurther(ctx context.Context, handle, subject, group string,
 		return false, true
 	}
 	_, ok := e.routeForMeets(ctx, handle, listed, mail, memo)
+	at.left = append(at.left, memo.waiting[before:]...)
 	if held() {
 		return false, !ok
 	}
@@ -1320,7 +1329,7 @@ func (e *Engine) routeForMeets(ctx context.Context, handle string, listed []sand
 
 	// A MEET'S MESSAGE IS DECIDED HERE whatever runs take wakes, on the whole
 	// listing: it never waits on the held inbox (meetroute.go).
-	rest, ok = e.routeMeets(ctx, handle, listed, mail)
+	rest, ok = e.routeMeets(ctx, handle, listed, mail, memo)
 	if slices.ContainsFunc(listed, waitsInMeet) && e.startsBeside(handle) {
 		ok = e.carryParked(ctx, handle, listed, rest, memo) && ok
 	}
@@ -1370,7 +1379,9 @@ func (e *Engine) routeRuns(ctx context.Context, handle, subject, group string, m
 		return nil, false, false
 	}
 	full = len(mail)+undecoded == routeReadLimit
+	before := len(memo.waiting)
 	mail, ok = e.routeForMeets(ctx, handle, listed, mail, memo)
+	memo.oldest = slices.Clone(memo.waiting[before:])
 	if !held {
 		return nil, full, ok
 	}
@@ -1849,6 +1860,14 @@ type routeMemo struct {
 	again map[string]bool
 	// further is how far past the inbox's oldest letters was read ([Engine.readFurther]).
 	further furtherRead
+	// waiting is what later messages wait behind in the read under way: the meets whose messages
+	// waited aside as it began, one handed back since being missing from what it read, and what was
+	// left undecided before ([Engine.routeMeets]). oldest is what the last read of the oldest
+	// letters left so.
+	waiting, oldest []string
+	// meetsBack is that a meet's messages were handed back since the last pass over the inbox
+	// began ([seatHold.Readmit]): they may lie behind its place ([furtherRead]).
+	meetsBack atomic.Bool
 	// garbled is the last letter logged as one that doesn't decode, by mailbox.
 	garbled map[string]uint64
 }

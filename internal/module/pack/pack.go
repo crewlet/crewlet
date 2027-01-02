@@ -369,7 +369,7 @@ func text(body []byte) string {
 	return ""
 }
 
-// licence accepts text that names itself, which a store's list shows of every module.
+// licence accepts text that names itself, which a store shows of every module.
 func licence(body []byte) string {
 	if wrong := text(body); wrong != "" {
 		return wrong

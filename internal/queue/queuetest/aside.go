@@ -366,8 +366,7 @@ func (s *suite) runAside(t *testing.T) {
 					return "k"
 				}), nil)
 				s.holdTakenIn(ctx, t, q, "aside.t", "g", holdReason)
-				publish(ctx, t, q, "aside.t", a)
-				publish(ctx, t, q, "aside.t", b)
+				publishCounted(ctx, t, q, "aside.t", "g", a, b)
 				if err := q.ResumeTopic(ctx, "aside.t", "g", attachmentOf(ctx, t, q, "aside.t", "g"), holdReason); err != nil {
 					t.Fatalf("ResumeTopic: %v", err)
 				}
@@ -540,6 +539,53 @@ func (s *suite) runAside(t *testing.T) {
 		j.awaitHanded(t, queue.MaxAside)
 		publish(ctx, t, q, "aside.t", newConvEvent("free", "free"))
 		j.await(t, "the one that waits for nothing", func([][]string) bool { return len(j.leftOf("free")) == 1 })
+	})
+
+	t.Run("a_client_says_whether_its_mailbox_takes_new_mail", func(t *testing.T) {
+		t.Parallel()
+		// What a seat's router goes by where a slot is free: mail left to a mailbox
+		// that takes none is read by nobody. A hold is no part of it, and a client
+		// that is not attached holds nothing aside.
+		//
+		// Mutations: answer yes past the bound, or no at it, or under a hold.
+		topic := topics.AgentInbox(uuid.New())
+		q := s.start(ctx, t)
+		says := func(want bool, when string) {
+			t.Helper()
+			takes, err := q.TakesNew(ctx, topic, "g")
+			if err != nil {
+				t.Fatalf("TakesNew %s: %v", when, err)
+			}
+			if takes != want {
+				t.Errorf("TakesNew %s = %t, want %t", when, takes, want)
+			}
+		}
+		says(true, "before the client is attached")
+		j := newAsideJournal()
+		subscribeBatch(ctx, t, q, topic, "g", j.handler(func(_ context.Context, evs []*events.Event, before int) string {
+			if before > 0 {
+				return ""
+			}
+			return labelOf(evs[0])
+		}), nil)
+		says(true, "with nothing aside")
+		for i := range queue.MaxAside {
+			publish(ctx, t, q, topic, newConvEvent("e"+strconv.Itoa(i), strconv.Itoa(i)))
+		}
+		becomes := func(want bool, what string) {
+			t.Helper()
+			awaitState(t, what, func() bool { takes, err := q.TakesNew(ctx, topic, "g"); return err == nil && takes == want })
+		}
+		j.awaitHanded(t, queue.MaxAside)
+		says(true, "at the bound")
+		publish(ctx, t, q, topic, newConvEvent("one more", "one more"))
+		becomes(false, "the mailbox to take no new mail past the bound")
+		if _, err := q.Readmit(ctx, topic, "g", "e0"); err != nil {
+			t.Fatalf("Readmit: %v", err)
+		}
+		becomes(true, "the mailbox to take new mail once one has run")
+		s.holdTakenIn(ctx, t, q, topic, "g", holdReason)
+		says(true, "under a hold")
 	})
 
 	t.Run("a_drain_past_the_bound_sets_all_of_it_aside_and_new_mail_waits_for_the_last_of_them", func(t *testing.T) {
@@ -771,15 +817,12 @@ func (s *suite) readmitDuringATurn(ctx context.Context, t *testing.T, person boo
 	}), queue.NewBatchOptions(0, 20))
 	j.await(t, "a1 to be set aside", func(all [][]string) bool { return len(all) == 1 })
 	s.holdTakenIn(ctx, t, q, topic, "g", holdReason)
-	for _, ev := range []*events.Event{newConvEvent("b", "b"), newConvEvent("a2", "a")} {
-		if person {
-			queue.Prioritize(ev)
-		}
-		publish(ctx, t, q, topic, ev)
-	}
+	b, a2 := newConvEvent("b", "b"), newConvEvent("a2", "a")
 	if person {
-		s.awaitLane(ctx, t, q, topic, 2)
+		queue.Prioritize(b)
+		queue.Prioritize(a2)
 	}
+	publishCounted(ctx, t, q, topic, "g", b, a2)
 	s.awaitParked(ctx, t, q, topic, "g")
 	if err := q.ResumeTopic(ctx, topic, "g", attachmentOf(ctx, t, q, topic, "g"), holdReason); err != nil {
 		t.Fatalf("ResumeTopic: %v", err)

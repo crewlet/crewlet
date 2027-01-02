@@ -22,11 +22,11 @@ import (
 // mountBridge registers the bridge, or says why it did not.
 //
 // A nil bridge is an ordinary configuration — a node that names no
-// [mcpbridge.BaseURLVar] and has no direct box of its own to serve builds
-// none, and every executor launch that needs it is refused naming the
-// variable — and the route is then ABSENT rather than answering 503: an
-// endpoint that exists and refuses everything reads to an operator as broken,
-// while one that is not there matches what the config says.
+// [mcpbridge.BaseURLVar], publishes no address but its own loopback and has no
+// direct box of its own to serve builds none, and every executor launch that
+// needs it is refused naming the variable — and the route is then ABSENT rather
+// than answering 503: an endpoint that exists and refuses everything reads to an
+// operator as broken, while one that is not there matches what the config says.
 func mountBridge(mux httpjson.Router, bridge *mcpbridge.Bridge) {
 	if bridge == nil {
 		return
@@ -63,10 +63,13 @@ func mountBridge(mux httpjson.Router, bridge *mcpbridge.Bridge) {
 	// AND ITS MEMORY ROUTE, the same way: a hook of the run's saves there what its
 	// harness wrote in its own memory (internal/api/mcpbridge, memory.go).
 	mux.Handle(mcpbridge.MemoryPattern, bridge.MemoryHandler())
+	// AND WHERE A NODE ASKS whether this bridge is what answers at the fleet's own
+	// address, before it sends a box there (internal/api/mcpbridge, reach.go).
+	mux.Handle(mcpbridge.ReachPattern, bridge.ReachHandler())
 	log.Info("mcp_bridge_mounted", "path", mcpbridge.PathPrefix+"{token}",
 		"servers", mcpbridge.ServerPattern, "notes", mcpbridge.SteerPattern,
 		"skills", mcpbridge.SkillPattern, "browser", mcpbridge.BrowserPattern, "hold", mcpbridge.HoldPattern,
-		"memory", mcpbridge.MemoryPattern)
+		"memory", mcpbridge.MemoryPattern, "reach", mcpbridge.ReachPattern)
 }
 
 // mountOperator registers the operator surface's two transports — MCP for an

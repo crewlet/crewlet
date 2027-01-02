@@ -143,6 +143,14 @@ const copilotNotesUnkeptMessage = "crewlet: this run's notes could not be kept, 
 // transcript says ([copilotEvents]).
 const copilotWaitedMessage = "crewlet: Copilot was still waiting for a hook"
 
+// copilotKeptMessage opens the line copilot_steer.js logs where a hook of the box's refused
+// its main agent a prompt (its keptMessage), which names the prompt and what the hook said,
+// and copilotNoteKept is what it then says of a person's note ([copilotEvents.promptKept]).
+const (
+	copilotKeptMessage = "crewlet: a hook kept "
+	copilotNoteKept    = "a person's note from the model: "
+)
+
 // copilotArmedMessage is the line copilot_steer.js logs once it runs in the
 // session (its armedMessage): a run with a turn cap whose stream lacks it ran
 // with the cap unenforced ([copilotEvents]).

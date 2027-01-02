@@ -79,9 +79,9 @@ type fleet struct {
 // but a box's address is fixed at start, a load balancer sends a call
 // anywhere and a seat can move mid-run. So the node a call lands on reads the
 // seat's lease (the seat is in the token) and relays the whole exchange,
-// event stream included, to the holder (internal/httprelay). Hence
-// [BaseURLVar] is ONE address for the fleet, reaching even a node without
-// the ingress role.
+// event stream included, to the holder (internal/httprelay). Hence a box
+// dials ONE address for the fleet, reaching even a node without the ingress
+// role.
 func (b *Bridge) Join(ctx context.Context, opts FleetOptions) (queue.Unsubscribe, error) {
 	if b == nil {
 		return nil, errors.New("mcpbridge: no bridge to join to its fleet")

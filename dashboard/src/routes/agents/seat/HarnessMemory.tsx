@@ -40,11 +40,12 @@
  *
  * # A memory its vendor keeps is not here
  *
- * GitHub Copilot CLI keeps its memory on GitHub, never in the box, so nothing
- * of it is listed. The answer says where, in the engine's words, for each
- * harness of the seat's chain whose run is offered one (`vendor_kept`), so an
- * empty panel is not read as none: judged by the engine on the env the seat's
- * runs get, and sent to whoever may read the panel.
+ * What GitHub Copilot CLI saves with its memory tool is on GitHub, never in the
+ * box, so nothing of it is listed beside the files its runs keep. The answer
+ * says where, in the engine's words, for each harness of the seat's chain whose
+ * run is offered one (`vendor_kept`), so the panel is not read as all there is:
+ * judged by the engine on the env the seat's runs get, and sent to whoever may
+ * read the panel.
  */
 
 import { useEffect, useId, useState } from "react";

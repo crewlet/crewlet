@@ -2247,13 +2247,13 @@ func TestACopilotRunIsNotAbortedWithASubAgentItsEndCancels(t *testing.T) {
 }
 
 // A COPILOT RUN THAT TURNED A PROMPT AWAY KEEPS ITS ANSWER. Copilot exits 1 for any
-// prompt a hook refused, whatever its agent answered before; the run's own extension
-// refuses one only where the cap leaves no turn for it or the engine ended the run.
-// Another hook's refusal is the run's failure, as another status is, and as one turned
-// away is before Copilot was started over. Recorded runs.
+// prompt a hook refused, whatever its agent answered before: the run's own extension
+// where the cap leaves no turn for it or the engine ended the run, or a hook of a
+// person's. Another status is the run's failure, as the same one is with no prompt of
+// its main agent's refused since Copilot was started over. Recorded runs.
 //
-// Mutations, each red: know none of the three reasons, or two of them alone; take any
-// hook's for the run's; pass over any status for one; or keep it over a new launch.
+// Mutations, each red: take no refusal for what the status says, or the extension's
+// alone, or a sub-agent's too; pass over any status for one; or keep it over a new launch.
 func TestACopilotRunThatTurnedAPromptAwayKeepsItsAnswer(t *testing.T) {
 	t.Parallel()
 	for name, reason := range map[string]string{"unheard": copilotShortMessage, "unheardspent": copilotSpentMessage} {
@@ -2266,11 +2266,13 @@ func TestACopilotRunThatTurnedAPromptAwayKeepsItsAnswer(t *testing.T) {
 		for what, tc := range map[string]struct{ from, to, want string }{
 			"as recorded":             {},
 			"the engine ended it":     {reason, copilotEndingMessage, ""},
-			"another hook refused it": {reason, "no prompts after hours", "exited with status 1"},
-			"another status":          {exited, `{"type":"result","exitCode":2}`, "exited with status 2"},
-			"no answer before it":     {"MAIN-DONE", "", "no answer"},
+			"another hook refused it": {reason, "no prompts after hours", ""},
+			"a sub-agent's refused": {`"data":{` + refusal, `"agentId":"agent-1","data":{"warningType":"policy_blocked","message":"no"`,
+				"exited with status 1"},
+			"another status":      {exited, `{"type":"result","exitCode":2}`, "exited with status 2"},
+			"no answer before it": {"MAIN-DONE", "", "no answer"},
 			"one before it started over": {run, run + `{"type":"` + copilotRelaunchMark + `"}` + "\n" +
-				strings.ReplaceAll(run, reason, "no prompts after hours"), "exited with status 1"},
+				strings.ReplaceAll(run, refusal, `"warningType":"notice","message":"none"`), "exited with status 1"},
 		} {
 			res := (Copilot{}).Parse([]byte(strings.ReplaceAll(run, tc.from, tc.to)))
 			if res.Success != (tc.want == "") || !strings.Contains(res.Error, tc.want) {

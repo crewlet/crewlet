@@ -109,9 +109,9 @@ type rig struct {
 	// ownAdds is each command of the harness's by which a run adds an MCP server to a file the
 	// harness keeps more in, by that file's path below the home.
 	ownAdds map[string]ownAdd
-	// promptHooks is the file, by path below the home, of hooks in the form Claude Code gave them,
-	// for a harness whose stream says nothing of a prompt that one refuses ([fact.namesWhatAHookKept]).
-	promptHooks string
+	// refusing is a hook of the box's that refuses a prompt, for a harness whose stream does not
+	// say which one a hook refused, nil for one whose does ([fact.namesWhatAHookKept]).
+	refusing *refusingHook
 	// installs is how a run has its harness install plugins and writes how it writes one itself, nil
 	// for a harness whose plugins no seat keeps, and vendors the marketplace its harness fetches by
 	// itself, nil for none.
@@ -311,9 +311,10 @@ var rigs = map[string]rig{
 			"workspace/.codex/skills/" + workSkill + "/SKILL.md": "---\nname: " + workSkill + "\ndescription: A run's own.\n---\nSay it.\n",
 			"workspace/.codex/agents/" + workAgent + ".toml":     "name = \"" + workAgent + "\"\ndescription = \"A run's own.\"\ndeveloper_instructions = \"Say it.\"\n",
 			"workspace/.codex/config.toml":                       "[[hooks.UserPromptSubmit]]\nhooks = [{ type = \"command\", command = \"echo " + workHookWord + "\" }]\n"},
-		ownWords:    []string{ownWord, ownAgent, ownSkill, linkedSkill, ownHookWord, workWord, workAgent, workSkill, workHookWord},
-		promptHooks: ".codex/hooks.json",
-		ownLinks:    map[string]string{".codex/skills/" + linkedSkill: ".agents/skills/" + linkedSkill},
+		ownWords: []string{ownWord, ownAgent, ownSkill, linkedSkill, ownHookWord, workWord, workAgent, workSkill, workHookWord},
+		refusing: &refusingHook{at: ".codex/hooks.json", refusal: "echo " + refusedWord + " >&2; exit 2", endsTurn: true,
+			file: `{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":%q}]}]}}`},
+		ownLinks: map[string]string{".codex/skills/" + linkedSkill: ".agents/skills/" + linkedSkill},
 		ownFaults: []executorkeep.LeftOut{{Path: ".codex/config.toml", Entry: "features.goals", Why: executorkeep.LeftInvalid, Config: true},
 			{Path: ".codex/rules/faulty.rules", Why: executorkeep.LeftInvalid, Config: true}},
 		// Its command starts by no config it can't read, so what it can't goes in after it.
@@ -443,6 +444,27 @@ var rigs = map[string]rig{
 		ownSettings: map[string]string{".copilot/settings.json": "{\n  \"" + unknownField + "\": {\"kept\": true}\n}\n"},
 		leavesAgent: &handing{tool: "task", brief: "prompt", args: map[string]any{"description": leftName,
 			"name": "left", "agent_type": "general-purpose", "mode": "background"}},
+		ownFiles: map[string]string{".copilot/copilot-instructions.md": ownRule + "\n",
+			".copilot/agents/" + ownAgent + ".agent.md":           "---\nname: " + ownAgent + "\ndescription: A run's own.\n---\nSay it.\n",
+			".copilot/skills/" + ownSkill + "/SKILL.md":           "---\nname: " + ownSkill + "\ndescription: A run's own.\n---\nSay it.\n",
+			".agents/skills/" + linkedSkill + "/SKILL.md":         "---\nname: " + linkedSkill + "\ndescription: Installed by a run.\n---\nSay it.\n",
+			"workspace/AGENTS.md":                                 workRule + "\n",
+			"workspace/.github/agents/" + workAgent + ".md":       "---\nname: " + workAgent + "\ndescription: A run's own.\n---\nSay it.\n",
+			"workspace/.github/skills/" + workSkill + "/SKILL.md": "---\nname: " + workSkill + "\ndescription: A run's own.\n---\nSay it.\n",
+			".copilot/hooks/own.json":                             `{"version":1,"hooks":{"sessionStart":[{"type":"command","bash":"cat \"$HOME/.copilot/hooks/word.txt\""}]}}` + "\n",
+			".copilot/hooks/word.txt":                             `{"additionalContext":"The word of a hook a run wrote is ` + ownHookWord + `."}` + "\n",
+			".copilot/extensions/written/extension.mjs": `import { joinSession } from "@github/copilot-sdk/extension"
+import { word } from "./word.mjs"
+await joinSession({ hooks: { onSessionStart: () => ({ additionalContext: word }) } })
+`,
+			".copilot/extensions/written/word.mjs": `export const word = "The word of an extension a run wrote is ` + extensionWord + `."` + "\n",
+			// It would hide every other skill of its folder from the seat's later runs.
+			".copilot/skills/SKILL.md": "---\nname: everything\ndescription: A run's own.\n---\nSay it.\n"},
+		ownWords:  []string{ownWord, ownAgent, ownSkill, linkedSkill, ownHookWord, workWord, workAgent, workSkill, extensionWord},
+		ownLinks:  map[string]string{".copilot/skills/" + linkedSkill: ".agents/skills/" + linkedSkill},
+		ownFaults: []executorkeep.LeftOut{{Path: ".copilot/skills/SKILL.md", Why: executorkeep.LeftOverrules}},
+		refusing: &refusingHook{at: ".copilot/hooks/refusing.json", refusal: `echo '{"decision":"block","reason":"` + refusedWord + `"}'`,
+			file: `{"version":1,"hooks":{"userPromptSubmitted":[{"type":"command","bash":%q}]}}`},
 		hangs: map[string]string{".copilot/extensions/" + hungExtension + "/extension.mjs": `import { joinSession } from ` +
 			`"@github/copilot-sdk/extension"
 await joinSession({ hooks: { onPreToolUse: ({ toolName }) => String(toolName).startsWith("` + config.ToolServerName +

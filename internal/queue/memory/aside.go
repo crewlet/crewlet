@@ -146,6 +146,22 @@ func inArrival(entries []asideEntry) []*events.Event {
 	return out
 }
 
+// TakesNew reports whether a consumer of the pair takes new mail beside what it holds aside
+// ([queue.EventQueue.TakesNew]).
+func (q *Queue) TakesNew(_ context.Context, topic, group string) (bool, error) {
+	q.broker.mu.Lock()
+	defer q.broker.mu.Unlock()
+	if q.notStartedLocked() {
+		return false, ErrNotStarted
+	}
+	sub, ok := q.broker.subs[subKey{topic, group}]
+	if !ok {
+		return true, nil
+	}
+	attached := sub.membersOf(q)
+	return len(attached) == 0 || slices.ContainsFunc(attached, func(m *consumer) bool { return !sub.asideFullLocked(m) }), nil
+}
+
 // Readmit puts every delivery this client's consumers of the pair hold aside
 // under key, but except, back at the front of the mailbox, in the order the subscription
 // received them, and drains what it can reach ([queue.EventQueue.Readmit]).

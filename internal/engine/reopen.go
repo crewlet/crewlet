@@ -51,12 +51,12 @@ func (e *Engine) reopenAgentRun(ctx context.Context, run sandbox.PendingRun) {
 	}
 	switch {
 	case e.bridge == nil:
-		refuse("this node serves no tool bridge: " + mcpbridge.BaseURLVar + " is unset here, " +
-			"and this node serves no bridge route of its own")
+		refuse("this node has no tool bridge: it serves no bridge route of its own, and neither " +
+			mcpbridge.BaseURLVar + " nor its settings file names an address of the fleet's that a box reaches")
 		return
 	case !e.bridge.Reachable():
-		refuse("nothing reaches this node's tool bridge: " + mcpbridge.BaseURLVar + " is set but " +
-			"this node serves the API with api.port 0, so it binds no listener for the bridge's route")
+		refuse("nothing reaches this node's tool bridge: this node serves the API with api.port 0, so it " +
+			"binds no listener for the bridge's route")
 		return
 	}
 	rt := e.sandbox.Load()

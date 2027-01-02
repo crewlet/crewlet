@@ -634,6 +634,11 @@ type CoordinatorOptions struct {
 	// value. Nil tells nobody.
 	Busy func(handle string)
 
+	// MailBack is told that mail of the seat which waited for the store (unread.go) is on its
+	// inbox again: a router of a held inbox, which a hand-back wakes no other way, reads it now.
+	// Called outside the coordinator's lock. Nil tells nobody.
+	MailBack func(handle string)
+
 	// Hold holds a seat's inbox while one of its runs holds the seat or an
 	// answer it owes awaits its resume ([SeatHold]). Nil holds nothing (a test's
 	// coordinator).
@@ -966,6 +971,8 @@ type Coordinator struct {
 	readings ReadingTaker
 	// busy is [CoordinatorOptions.Busy].
 	busy func(handle string)
+	// mailBack is [CoordinatorOptions.MailBack].
+	mailBack func(handle string)
 	// node, boxes and nudge are [CoordinatorOptions.Node], Boxes and Nudge.
 	node  string
 	boxes BoxReader
@@ -1110,8 +1117,11 @@ type Coordinator struct {
 	// on its inbox where no run still holds them ([Coordinator.readmitFreed]).
 	// Under mu.
 	freed map[string][]freedKey
-	// unread is each seat whose mail waits for its runs to be read (unread.go). Under mu.
-	unread map[string]*unreadRuns
+	// unread is each wait of a seat's mail for the store to answer (unread.go). Under mu.
+	unread map[unreadWait]*unread
+	// returning is the keys whose mail is on its way back from such a wait, and in no mailbox
+	// yet, whatever becomes of the wait meanwhile ([Coordinator.WaitingMeets]). Under mu.
+	returning map[unreadWait][]string
 
 	// moves counts what this node has done to each seat's runs that a recount
 	// from the store must not be read across (every [Coordinator.adjustLocked]
@@ -1385,6 +1395,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		seatStart:          opts.SeatStart,
 		readings:           opts.Readings,
 		busy:               opts.Busy,
+		mailBack:           opts.MailBack,
 		node:               opts.Node,
 		incarnation:        cmp.Or(opts.Incarnation, opts.Node+":"+uuid.NewString()),
 		boxes:              opts.Boxes,
@@ -1433,7 +1444,8 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		freed:        map[string][]freedKey{},
 		marksFailed:  map[string]int{},
 		marksPutOff:  map[string]time.Time{},
-		unread:       map[string]*unreadRuns{},
+		unread:       map[unreadWait]*unread{},
+		returning:    map[unreadWait][]string{},
 		moves:        map[string]uint64{},
 		attempts:     map[answerKey]map[string]answerBudget{},
 		retries:      map[string]*answerRetry{},
@@ -1560,8 +1572,8 @@ func (c *Coordinator) Stop() {
 	for handle := range c.recounts {
 		c.dropRecountLocked(handle)
 	}
-	for handle := range c.unread {
-		c.dropUnreadLocked(handle)
+	for at := range c.unread {
+		c.dropWaitLocked(at)
 	}
 	// Kept completions' re-fires too: nothing waits for them
 	// ([Coordinator.keepLocked]) and the next holder owes the announcement.
@@ -7297,7 +7309,7 @@ func (c *Coordinator) ReleaseSeat(handle string) {
 	c.dropParksLocked(handle)
 	// AND A RECOUNT STILL OWED: the successor counts the seat afresh.
 	c.dropRecountLocked(handle)
-	// AND ITS MAIL'S WAIT for its runs to be read: the release hands the mail back.
+	// AND ITS MAIL'S WAITS for the store to answer: the release hands the mail back.
 	c.dropUnreadLocked(handle)
 	delete(c.runs, handle)
 	// AND THE WRITES OUT ON THE SEAT'S RUNS, same step: a later answer moves

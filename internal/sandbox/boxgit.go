@@ -14,17 +14,17 @@ import (
 // step. Out of the environment, the credential reaches no process that prints
 // or passes on its environment: a model's tool shell, a harness's hook.
 
-// BoxGitURLVar is the base a box dials for Gitlet: a Gitlet node's public
-// listener and the /box/git prefix (https://git.example.com/box/git), or a
-// balancer over every node's, read through [ParseBoxURL] by every node that
-// launches executors, in the engine host's network: a container box dials a
-// loopback one under its runtime's alias ([BoxGit.EngineHost]). Unlike the
-// tool bridge's URL, which must address the launching node, ANY Gitlet node
-// serves any box: every node reads the run's admitting row.
+// BoxGitURLVar names the base a box dials for Gitlet where that isn't the
+// fleet's own address and the /box/git prefix: a Gitlet node's public listener
+// and that prefix (https://git.example.com/box/git), or a balancer over every
+// Gitlet node's, read through [ParseBoxURL] by every node that launches
+// executors, in the engine host's network: a container box dials a loopback one
+// under its runtime's alias ([BoxGit.EngineHost]). ANY Gitlet node serves any
+// box: every node reads the run's admitting row.
 const BoxGitURLVar = "CREWLET_BOX_GIT_URL"
 
-// The variables an executor's git reaches Gitlet by: the launching node's
-// [BoxGitURLVar] as the box dials it ([BoxGit.Env]), which every clone step's
+// The variables an executor's git reaches Gitlet by: its base as the launching
+// node knows it and the box dials it ([BoxGit.Env]), which every clone step's
 // remote expands ([CloneRecipe]), and the absolute path in the box of the file
 // holding the run's credential, which the engine's helper reads to answer git
 // ([BoxGit]). Both are the ENGINE'S: config.ReservedSandboxEnv lists them, so
@@ -78,8 +78,8 @@ func GitConfigParameter(key, value string) string {
 // repositories on Gitlet: what [BoxGit.Env] puts in the launch's
 // environment.
 type BoxGit struct {
-	// Base is Gitlet's base in the engine host's network: [BoxGitURLVar] as
-	// [ParseBoxURL] read it, so with no trailing '/'.
+	// Base is Gitlet's base in the engine host's network, with no trailing '/':
+	// what [BoxGitURLVar] names, else Gitlet's routes at the fleet's own address.
 	Base string
 	// EngineHost is the name the engine host answers to inside the box
 	// ([Manager.EngineHost] of its cell), under which the box dials a loopback
@@ -133,9 +133,9 @@ func (g BoxGit) Env(run map[string]string) (map[string]string, error) {
 	case g.Token == "":
 		return nil, fmt.Errorf("sandbox: a box's git is given no credential")
 	case strings.Contains(g.Base, "="):
-		return nil, fmt.Errorf("sandbox: %s=%q holds an '=', which no %s item a box's git reads can "+
-			"name in a credential key; serve Gitlet's box path at a URL without one",
-			BoxGitURLVar, g.Base, GitConfigParametersVar)
+		return nil, fmt.Errorf("sandbox: Gitlet's address for a box, %q, holds an '=', which no %s item a "+
+			"box's git reads can name in a credential key; serve Gitlet's box path at a URL without one",
+			g.Base, GitConfigParametersVar)
 	case (g.Name == "") != (g.Email == ""):
 		return nil, fmt.Errorf("sandbox: a box's git identity is a name and an email together, or none for " +
 			"a box that acts as nobody")
