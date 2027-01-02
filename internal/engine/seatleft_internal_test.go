@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/inbox"
 	"github.com/crewlet/crewlet/internal/agent/ledger/ledgerstore"
+	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
@@ -298,6 +299,38 @@ func closedAsFailed(t *testing.T, q *memory.Queue, turnID string, goesBack bool)
 	newest := newestOf(append(rec.ends, rec.runLosses...))
 	if done, ok := newest.Data.(*types.TurnCompleted); ok && done.Suspended {
 		t.Errorf("the newest word on turn %s is its park's, so it reads parked for good", turnID)
+	}
+}
+
+// THE END OF A TURN WHOSE SEAT MOVED IS NEWER THAN ITS PARK, though the mint steps behind between
+// them, and a segment of its own on the turn's task: the park paid for what the turn did, so the
+// end pays none of it again and counts no second turn.
+//
+// Mutation: close the turn on the parking segment's own telemetry, or without its park's instant.
+func TestAMovedSeatsTurnEndsAfterItsParkAndIsChargedOnce(t *testing.T) {
+	t.Parallel()
+	mint := &parkMint{}
+	mint.lead.Store(int64(5 * time.Second))
+	e, served := spendingEngine(t, memory.Contract(queue.WithMint(mint.mint)))
+	e.mint = mint.mint
+	refusing := silenced(sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime))
+	refusing.says.Store(&storeSays{refuses: sandbox.ErrSeatNotHeld})
+	rigRunsOn(t, e, &parkStopsFirst{PendingStore: refusing, before: func() { mint.lead.Store(0) }}, halfwayPlay)
+
+	_, err := e.runTurn(t.Context(), Request{
+		Handle: "swe", WorkKey: "wk-1", RunID: "run-1", WorkSince: time.Now().UTC(),
+		Events: []*events.Event{taskWake("task-9", "ENG-9")},
+	})
+	if !errors.Is(err, seatpkg.ErrSeatMoved) {
+		t.Fatalf("runTurn = %v, want the turn handed on", err)
+	}
+	endedAfterItsPark(t, recordsOf(e.backends.Queue.(*memory.Queue), "run-1"))
+	turns, ops := served.recorded()
+	if len(turns) != 2 || ops[0] == ops[1] || turns[1].Outcome != string(phase.Failed) {
+		t.Fatalf("the task was charged %+v under %v; want the park and a failed close of its own", turns, ops)
+	}
+	if spent := turns[1].Spend; spent.Turns != 0 || spent.Tokens() != 0 || spent.WallMs != 0 || spent.Rounds != 0 {
+		t.Errorf("the close charged %+v; the park already paid for the segment", spent)
 	}
 }
 
