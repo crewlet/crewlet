@@ -552,18 +552,20 @@ told of pipes that aren't there doesn't start, and says so.
 ## `crewlet join`
 
 ```
-crewlet join <address> <code> [-dir DIR]
+crewlet join <address> <code> [-dir DIR] [-installed]
 ```
 
 Makes the machine that it runs on a server of a company's.
-[Adding a Server](../guides/adding-a-server.md) has the whole way, and the dashboard shows
-this line with both words filled in.
+[The line that the dashboard shows](../guides/adding-a-server.md) installs Crewlet and runs
+this; on a machine that the line has no program for, [you run it
+yourself](../guides/adding-a-server.md#installing-crewlet-yourself).
 
 - **`<address>`** is where the company's dashboard is opened, `https` or `http`.
 - **`<code>`** is for one machine, for an hour, and opens nothing before a person has let that
   machine in. So it may stand on a command line, which no token may.
 - **`-dir`** is the directory for the server's settings file and its store, the current one unless
   you name another. It is made where it isn't there.
+- **`-installed`** leaves out how to start the server, for that line, which starts it itself.
 
 It asks every 5 seconds, and prints the eight characters that tell this machine from another. Once
 somebody has let it in, it writes `crewlet.yaml` into the directory, readable by its user alone,
