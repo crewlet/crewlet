@@ -52,13 +52,13 @@ export function joinName(join: NodeJoin): string {
   return waitsForSomebody(join) ? own : join.node || (isUnused(join) ? "A new server" : own);
 }
 
-/** How far it is, in a sentence or two; "" for a step only a newer node knows. */
+/** How far it is, in a sentence; "" for a step only a newer node knows. */
 export function joinSentence(join: NodeJoin, now: number): string {
   switch (join.step as Step) {
     case "open":
       return `No server has asked with its line yet, which works until ${fmtAt(join.until, now)}.`;
     case "asked":
-      return `It asked to join ${ago(join.asked_at, now)}, from ${join.from}. Its own screen shows ${join.characters}.`;
+      return `It asked to join ${ago(join.asked_at, now)}, from ${join.from}.`;
     case "approved":
       return "It was let in, and gets its settings as soon as it asks again.";
     case "given":

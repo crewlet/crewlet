@@ -60,9 +60,7 @@ describe("a server that joins", () => {
     const said = JOIN_STEPS.map((step) => joinSentence({ ...JOIN, step }, now));
     expect(new Set(said).size).toBe(JOIN_STEPS.length);
     expect(said).not.toContain("");
-    expect(joinSentence(JOIN, now)).toBe(
-      "It asked to join 5 minutes ago, from 203.0.113.7. Its own screen shows K7QF-2M9D.",
-    );
+    expect(joinSentence(JOIN, now)).toBe("It asked to join 5 minutes ago, from 203.0.113.7.");
     expect(joinSentence({ ...JOIN, step: "drifting" }, now)).toBe("");
   });
 });

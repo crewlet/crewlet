@@ -112,7 +112,7 @@ async function mount(width: number) {
 const SPANS = ["div.crewlet-layer-host", "a.crewlet-data-grid__row-link"];
 
 // Mutations: keep a machine's name on one line; give a row's words no more room than they take; let a
-// row wrap where its own words don't fit.
+// row wrap where its own words don't fit; break the characters that somebody compares over two lines.
 test.each([1158, 620, 430, 390, 360])(
   "nothing runs out of the list or out of reach at %ipx",
   async (width) => {
@@ -138,6 +138,7 @@ test.each([1158, 620, 430, 390, 360])(
     };
     expect(new Set([edge("Withdraw"), edge("Forget")]).size).toBe(1);
     expect(edge(wide ? "Turn away" : "Let it in")).toBe(edge("Forget"));
+    expect(screen.getByText(ASKED.characters!).getClientRects()).toHaveLength(1);
   },
 );
 
