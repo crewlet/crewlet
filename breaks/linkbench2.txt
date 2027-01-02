@@ -1,0 +1,117 @@
+package jetstream
+
+import (
+	"fmt"
+	"slices"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/nats-io/nats.go"
+
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
+)
+
+// What a link costs over a member's leaf port and over its API: both of a leaf's links made, a small request
+// answered, and large messages each way. On loopback, so the wire costs nothing.
+func TestMeasureTheLinkOverTheAPI(t *testing.T) {
+	for _, over := range []string{"clear leaf port", "leaf port", "api"} {
+		var joins []time.Duration
+		for i := range 11 {
+			t.Run(fmt.Sprintf("%s/%d", over, i), func(t *testing.T) {
+				cfg := testTimings(Config{FleetAuth: testFleetAuth()})
+				cfg.LinksInClear = over == "clear leaf port"
+				m := cfg
+				m.ServerName, m.StoreDir, m.StoreMaxBytes = "member", brokertest.TempDir(t), brokertest.StoreMaxBytes
+				if over == "api" {
+					m.LeavesOverAPI = true
+				} else {
+					m.LeafHost, m.LeafPort = "127.0.0.1", AnyPort
+				}
+				member := startTestServer(t, m)
+				l := cfg
+				l.ServerName = "leaf"
+				if over == "api" {
+					l.LeafURLs = []string{apiOf(t, testFleetAuth(), member.DialLeafListener)}
+				} else {
+					l.LeafURLs = []string{fmt.Sprintf("nats-leaf://127.0.0.1:%d", member.LeafPort())}
+				}
+				began := time.Now()
+				leaf := startTestServer(t, l)
+				if err := leaf.AwaitLeafReady(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if err := leaf.AwaitLeaseLink(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				joins = append(joins, time.Since(began))
+				if i > 0 {
+					return
+				}
+				up, err := leaf.Conn()
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer up.Close()
+				down, err := member.Conn()
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer down.Close()
+				if _, err := down.Subscribe("bench.ask", func(m *nats.Msg) { _ = m.Respond(m.Data) }); err != nil {
+					t.Fatal(err)
+				}
+				_ = down.Flush()
+				var took []time.Duration
+				for range 5000 {
+					at := time.Now()
+					if _, err := up.Request("bench.ask", []byte("a small request"), 5*time.Second); err == nil {
+						took = append(took, time.Since(at))
+					}
+				}
+				slices.Sort(took)
+				t.Logf("MEASURED %s: a request and its reply p50 %v p99 %v (%d)", over, took[len(took)/2], took[len(took)*99/100], len(took))
+				const pieces, piece = 1024, 1 << 20
+				way := func(name string, from, to *nats.Conn) {
+					var got atomic.Int64
+					done := make(chan struct{})
+					sub, err := to.Subscribe("bench."+name, func(m *nats.Msg) {
+						if got.Add(1) == pieces {
+							close(done)
+						}
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+					_ = sub.SetPendingLimits(-1, -1)
+					_ = to.Flush()
+					until(t, "interest to cross", func() bool {
+						_, err := from.Request("bench."+name+".none", nil, 20*time.Millisecond)
+						return err != nil
+					})
+					time.Sleep(time.Second)
+					body := make([]byte, piece)
+					at := time.Now()
+					for i := range pieces {
+						if err := from.Publish("bench."+name, body); err != nil {
+							t.Fatal(err)
+						}
+						for int64(i)-got.Load() > 16 {
+							time.Sleep(50 * time.Microsecond)
+						}
+					}
+					select {
+					case <-done:
+					case <-time.After(2 * time.Minute):
+						t.Fatalf("%s: %d of %d arrived", name, got.Load(), pieces)
+					}
+					t.Logf("MEASURED %s: 1 GiB %s in %v, %.0f MiB/s", over, name, time.Since(at), pieces/time.Since(at).Seconds())
+				}
+				way("up", up, down)
+				way("down", down, up)
+			})
+		}
+		slices.Sort(joins)
+		t.Logf("MEASURED %s: both links made, from the leaf's start: p50 %v of %d, %v to %v", over, joins[len(joins)/2], len(joins), joins[0], joins[len(joins)-1])
+	}
+}
