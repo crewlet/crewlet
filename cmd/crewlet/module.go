@@ -848,7 +848,7 @@ func runStore(environ config.Source, args []string, stdout, stderr io.Writer, cl
 	}
 	switch {
 	case o.unsigned:
-		return json.NewEncoder(stdout).Encode(index)
+		return printJSON(stdout, index)
 	case o.address != "":
 		return publishList(ctx, environ, index, o.address, stdout, client)
 	}
