@@ -623,7 +623,7 @@ func TestRowsHeldAgainstNoLogYetStayAsTheyAre(t *testing.T) {
 	}
 	rep := next.retention.Load().Report(t.Context())
 	for _, d := range rep.Domains {
-		if d.Domain == tracker.Name() && (d.NotReady == nil || !strings.Contains(d.NotReady.Detail, "started while the log had no leader")) {
+		if d.Domain == tracker.Name() && (d.NotReady == nil || !strings.Contains(d.NotReady.Detail, "the log has had no leader")) {
 			t.Errorf("status says of a log that had no leader since the node started %+v, want what it waits for", d.NotReady)
 		}
 	}

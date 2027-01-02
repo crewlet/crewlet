@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nats-io/nats.go/jetstream"
+
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/keyring"
@@ -383,6 +385,10 @@ type Runner struct {
 	// `statelog_apply_faulted`, once per run ([Runner.faulted]). Cleared with
 	// fault.
 	faultReported bool
+
+	// faultUnsaid is that the run's `statelog_apply_retrying` named no reason of the broker's ([unanswered]), so the first
+	// one it gives is written too.
+	faultUnsaid bool
 	// faultSides is every part of the loop that has failed in this run and not
 	// succeeded since ([faultSide]); the run ends when the last does
 	// ([Runner.recoveredOn]). Cleared with fault.
@@ -1187,6 +1193,8 @@ func (r *Runner) verifyCheckpoint(ctx context.Context, ends *LogEnds) (establish
 // about a file a reanchor or adoption replaced, and is removed: those alone end
 // a divergence, never a reading of the log. ROWS THAT CAN'T SAY WHERE THEY ARE
 // tell neither, so beside them it is left as it is.
+//
+// WHERE THE DATABASE FAILS IT, nobody has compared the rows ([ErrUncompared]), but for a held verdict: that did.
 func (r *Runner) recallDiverged(ctx context.Context) (*divergedLog, error) {
 	r.mu.Lock()
 	cp, held, stored, rows, unplaced := r.checkpointLocked(), r.diverged, r.divergedStored, r.rows, r.unplaced != nil
@@ -1209,13 +1217,19 @@ func (r *Runner) recallDiverged(ctx context.Context) (*divergedLog, error) {
 		return nil, nil
 	}
 	recorded, found, err := readDiverged(ctx, r.node, r.spec.Name)
-	if err != nil || !found {
-		return nil, err
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf("%w: %w", ErrUncompared, err)
+	case !found:
+		return nil, nil
 	}
 	// A verdict is only reached against a checkpoint naming a record, so a row
 	// naming another, or none, is another file's.
 	if !recorded.about(cp) {
-		return nil, clearDiverged(ctx, r.node, r.spec.Name, recorded)
+		if err := clearDiverged(ctx, r.node, r.spec.Name, recorded); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrUncompared, err)
+		}
+		return nil, nil
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -2363,7 +2377,9 @@ const (
 // anything else is recorded as the fault being retried and swallowed.
 //
 // A run of failures is written as three lines, never as a level:
-// `statelog_apply_retrying` when it starts, `statelog_apply_faulted` ONCE on
+// `statelog_apply_retrying` when it starts (and ONCE more where it began with no answer and the broker
+// then gives a reason, which somebody may have to act on: never at every change,
+// for two failures may take turns), `statelog_apply_faulted` ONCE on
 // the first retry past [ApplyRetryBudget], and `statelog_apply_recovered` with
 // its duration. An ERROR per retry would count one incident as hundreds ([Tracker]
 // logs transitions, not levels). The level lives in [Runner.Fault] and
@@ -2383,6 +2399,10 @@ func (r *Runner) faultedAt(ctx context.Context, level slog.Level, side faultSide
 	if first {
 		r.faultSince = now
 	}
+	tell := first || r.faultUnsaid && !unanswered(ctx, err)
+	if tell {
+		r.faultUnsaid = unanswered(ctx, err)
+	}
 	r.fault = err
 	r.faultSides |= side
 	since := r.faultSince
@@ -2391,7 +2411,7 @@ func (r *Runner) faultedAt(ctx context.Context, level slog.Level, side faultSide
 		r.faultReported = true
 	}
 	r.mu.Unlock()
-	if first {
+	if tell {
 		r.logger.Log(ctx, level, "statelog_apply_retrying",
 			"domain", r.domain.Name(), "stream", r.spec.Name,
 			"position", r.Committed().String(), "error", err.Error(),
@@ -2408,6 +2428,18 @@ func (r *Runner) faultedAt(ctx context.Context, level slog.Level, side faultSide
 	}
 	r.count(metrics.StatelogApplyRetries)
 	return nil
+}
+
+// unanswered is whether err says no more than that nobody answered, or that nobody leads: what ends by itself, or is followed
+// by a reason. One that holds an answer of the broker's beside its silence has said that.
+func unanswered(ctx context.Context, err error) bool {
+	if jsprovision.Leaderless(err) {
+		return true
+	}
+	if _, answered := errors.AsType[*jetstream.APIError](err); answered {
+		return false
+	}
+	return jsprovision.Unanswered(ctx, err) || jsprovision.Reconnecting(err)
 }
 
 // recovered clears the fault a retry just outlived and closes its run: the next
