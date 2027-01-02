@@ -565,6 +565,12 @@ type verdict struct {
 	by span
 }
 
+// lastCount is what a member said last of a copy whose place it was asked for, and when that came.
+type lastCount struct {
+	streamCopy
+	at time.Time
+}
+
 // met is v of c beside other, counted earlier, with what that tells of a mailbox.
 func (v verdict) met(c, other, earlier streamCopy) verdict {
 	switch {
@@ -896,7 +902,7 @@ type record struct {
 	// aging is which first letter of a mailbox's copy the other one should have come to by its age limit ([record.ages]).
 	aging map[versus]aging
 	// counted is what each member said last of the copies whose place it was asked for ([record.asksAbout]).
-	counted map[peerID]map[string]streamCopy
+	counted map[peerID]map[string]lastCount
 	// fresh is when a stream's lead was won, or a member of it was last away, this
 	// one's own start included: for a lookEvery after, a copy may still be catching
 	// up, its counts open.
@@ -1153,7 +1159,7 @@ type consumer struct{ stream, name string }
 
 func newRecord(self string) *record {
 	return &record{waits: map[peerID]waiting{}, servers: map[peerID]heardOf{}, undecided: map[pair]undecidedLook{}, giving: map[string]peerID{},
-		self: idOf(self), names: names{idOf(self): self}, runs: map[peerID]run{}, noted: map[string]string{}, sole: map[string]time.Time{}, proofs: map[pair]map[peerID]proof{}, untold: map[versus]time.Time{}, closer: map[versus]closeLook{}, fewer: map[versus]fewer{}, aging: map[versus]aging{}, rest: map[versus]time.Time{}, closerAsked: map[peerID]question{}, mustMeet: map[string]bool{}, trusted: map[string]bool{}, awaited: map[string]map[peerID]bool{}, counted: map[peerID]map[string]streamCopy{}, differs: map[pair]difference{}, parted: map[pair]parting{}, likened: map[string]*likened{}, noMore: map[pair]bool{}, strayed: map[string]time.Time{}, shorter: map[pair]difference{}, handed: map[pair]handed{}, asks: map[string]int{}, lagged: map[string]bool{},
+		self: idOf(self), names: names{idOf(self): self}, runs: map[peerID]run{}, noted: map[string]string{}, sole: map[string]time.Time{}, proofs: map[pair]map[peerID]proof{}, untold: map[versus]time.Time{}, closer: map[versus]closeLook{}, fewer: map[versus]fewer{}, aging: map[versus]aging{}, rest: map[versus]time.Time{}, closerAsked: map[peerID]question{}, mustMeet: map[string]bool{}, trusted: map[string]bool{}, awaited: map[string]map[peerID]bool{}, counted: map[peerID]map[string]lastCount{}, differs: map[pair]difference{}, parted: map[pair]parting{}, likened: map[string]*likened{}, noMore: map[pair]bool{}, strayed: map[string]time.Time{}, shorter: map[pair]difference{}, handed: map[pair]handed{}, asks: map[string]int{}, lagged: map[string]bool{},
 		groups: map[string][]peerID{}, counts: map[string][]peerID{}, besideDoubt: map[pair]bool{}, arrived: map[pair]bool{}, heard: map[pair]bool{}, fresh: map[string]time.Time{},
 		judged: map[pair]bool{}, full: map[string]map[peerID]fullness{}, lacked: map[pair]lack{}, cut: map[pair]cut{}, met: map[string]bool{}, led: map[string]*led{}, still: map[string]time.Time{}, glimpsed: map[pair]glimpse{}, shown: map[versus]shown{}, moved: map[consumer]time.Time{}, kept: map[consumer]int{}, said: map[peerID]report{}, stores: map[peerID]store{}, healths: map[peerID]health{}, held: map[string]string{},
 		filling: map[string]Short{}, halted: map[string]lacks{}, unled: map[string]time.Time{}, requests: map[string]request{},
@@ -1356,8 +1362,8 @@ func (r *record) weigh(theirs, before map[string]streamCopy, now time.Time) {
 			r.weighs(p, c, c, c, now)
 		case !r.away(member, now) && fullest.writes != writingStopped:
 			was := fullest
-			if closer := r.counted[member][stream]; c.meets(closer) { // The regular looks ask for no places.
-				was = closer
+			if closer := r.counted[member][stream]; c.meets(closer.streamCopy) { // The regular looks ask for no places.
+				was = closer.streamCopy
 			}
 			r.weighs(p, c, fullest, was, now)
 		case r.full[stream][c.member] == copyWhole && judge(r.own[stream], c) == verdict{compared: true}:
@@ -1381,7 +1387,7 @@ func (r *record) weighs(p pair, c, fullest, before streamCopy, now time.Time) {
 		v.more = judge(fullest, c).missing > 0
 		if first, then := before, fullest; p.member != fullest.member {
 			if closer, asked := r.counted[fullest.member][p.stream]; asked { // The regular looks ask for no places.
-				first, then = closer, closer // May be the one of the asking before: a copy behind one entry doesn't change.
+				first, then = closer.streamCopy, closer.streamCopy // May be the one of the asking before: a copy behind one entry doesn't change.
 			}
 			v.by = r.ages(of, c, then).lacks(first, then)
 		}

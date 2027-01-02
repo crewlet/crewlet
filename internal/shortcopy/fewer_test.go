@@ -323,7 +323,7 @@ func TestAThirdCopyIsHeldAgainstTheCloserCount(t *testing.T) {
 	r, c, began := recordOf("a"), pair{"S", idOf("c")}, time.Now()
 	r.runs[c.member] = run{crashed: true, began: began}
 	regular := with(mail("b", 990), func(c *streamCopy) { c.place, c.least, c.most, c.ends = place{}, 0, 0, 0 })
-	r.counted[idOf("b")] = copies(mail("b", 990), false)
+	r.counted[idOf("b")] = map[string]lastCount{"S": {mail("b", 990), began}}
 	for d := time.Duration(0); d <= closeFor; d += closeEvery {
 		r.weighs(c, mail("c", 982), regular, regular, began.Add(d))
 	}

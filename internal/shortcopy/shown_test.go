@@ -428,3 +428,49 @@ func TestADoubtAndTheWaitRunTogether(t *testing.T) {
 		}
 	}
 }
+
+// THE TWO THAT STAY ARE HELD BESIDE EACH OTHER WHICHEVER ANSWERS FIRST. While mail comes no two askings find a log at one place, and where the
+// leader's answer always came last, the other one's was held against the leader's count of the asking before: a refill waited for good.
+//
+// Mutations: compare them only once the one that has to show it answers; take a count of an asking long past; or date what it shows by the
+// leader's answer.
+func TestTheTwoThatStayAreComparedWhicheverAnswersFirst(t *testing.T) {
+	t.Parallel()
+	of, mine := versus{pair{"S", idOf("c")}, idOf("b")}, mail("a", 987)
+	at := func(member string, round uint64) streamCopy { // Each asking finds ten letters more, of which all were read.
+		return with(mail(member, 990), func(c *streamCopy) {
+			c.last += 10 * round
+			c.place.index, c.least, c.most = 2000+40*round, 2000+40*round, 2000+40*round
+		})
+	}
+	for name, tc := range map[string]struct {
+		order []string
+		apart time.Duration // How long the second answer took.
+		shown bool
+	}{
+		"the leader first":                {[]string{"b", "c"}, 0, true},
+		"the leader last":                 {[]string{"c", "b"}, 0, true},
+		"the leader last, a second later": {[]string{"c", "b"}, time.Second, true},
+		"the leader last, and much later": {[]string{"c", "b"}, closeGap + time.Second, false},
+	} {
+		r := recordOf("a")
+		r.own = copies(mine, false)
+		r.wantsShown(of, mine, noon)
+		w, now := &Watch{record: r, closer: make(chan struct{}, 1)}, noon
+		for _, member := range []string{"b", "c"} {
+			r.hears(idOf(member), member+"1", copies(at(member, 0), member == "b"), noon)
+		}
+		first := now
+		for round := uint64(1); round <= 3; round++ {
+			first = now.Add(closeEvery)
+			for i, member := range tc.order {
+				now = first.Add(time.Duration(i) * tc.apart)
+				r.closerAsked[idOf(member)] = question{own: r.own}
+				w.answeredCloser(idOf(member), r.own, copies(at(member, round), member == "b"), now)
+			}
+		}
+		if shown, _ := r.wantsShown(of, mine, now); shown != tc.shown || shown && !r.shown[of].at.Equal(first) {
+			t.Errorf("%s: shown: %t, at %s; want %t, as of its own answer", name, shown, r.shown[of].at.Sub(noon), tc.shown) //fixedwait:stated both are counted from noon by this row
+		}
+	}
+}

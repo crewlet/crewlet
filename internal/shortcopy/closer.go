@@ -732,9 +732,9 @@ func (w *Watch) answeredCloser(member peerID, own, theirs map[string]streamCopy,
 		c.writes, c.keepsFor, c.dropsOnAcks, c.copies, c.lowered = was.writes, was.keepsFor, was.dropsOnAcks, was.copies, was.lowered
 		if c.place != (place{}) {
 			if r.counted[member] == nil {
-				r.counted[member] = map[string]streamCopy{}
+				r.counted[member] = map[string]lastCount{}
 			}
-			r.counted[member][stream] = c
+			r.counted[member][stream] = lastCount{c, now}
 		}
 		p := pair{stream, member}
 		r.showsAll(p, c, before[stream], own[stream], now)

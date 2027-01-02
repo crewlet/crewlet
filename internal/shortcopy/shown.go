@@ -55,8 +55,15 @@ func (r *record) showsAll(p pair, c, before, mine streamCopy, now time.Time) {
 	}
 	r.shows(versus{p, r.self}, c, before, mine, mine, now)
 	for of := range r.shown {
-		if other, counted := r.counted[of.against][p.stream]; of.pair == p && of.against != r.self && counted {
-			r.shows(of, c, other, other, mine, now)
+		switch p {
+		case of.pair:
+			if other, counted := r.counted[of.against][p.stream]; counted && of.against != r.self {
+				r.shows(of, c, other.streamCopy, other.streamCopy, mine, now)
+			}
+		case pair{of.stream, of.against}:
+			if its, counted := r.counted[of.member][p.stream]; counted && now.Sub(its.at) <= closeGap {
+				r.shows(of, its.streamCopy, c, c, mine, its.at)
+			}
 		}
 	}
 }
