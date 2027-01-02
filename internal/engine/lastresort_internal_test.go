@@ -200,6 +200,31 @@ func TestANodeAtABadRecordSeesToTheRemovalsOfNobodyElse(t *testing.T) {
 	})
 }
 
+// A DUTY GIVEN BACK WITHOUT AN ANSWER MAY BE ANOTHER NODE'S BY THEN, so the node asks for it again before it does anything, also where it has
+// just got past the record. Mutation: go by the claim of before for as long as the lease couldn't be given back.
+func TestADutyGivenBackWithoutAnAnswerIsAskedForAgain(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f, lease, stands := &removalFleet{}, &oneLease{}, true
+		_, records := f.duty()
+		asksFor(t, records, nil, "node-c")
+		d := lease.seesTo(f, records, "node-a", &stands)
+		looksFor(t, time.Hour, func() bool { return lease.by == "node-a" }, d)
+		d.giveBack = func(context.Context) (bool, error) {
+			lease.by = "node-b" // it landed, and another one was quick
+			return false, errors.New("no answer")
+		}
+		d.alone.since = d.alone.since.Add(-lastResortHolds)
+		if held, _, err := d.holds(t.Context()); held || err == nil {
+			t.Fatalf("with no answer to the give-back it holds the duty: %t, %v, want the error", held, err)
+		}
+		stands = false
+		if held, _, err := d.holds(t.Context()); held || err != nil {
+			t.Errorf("past the record it holds the duty: %t, %v, want it to find that node-b does", held, err)
+		}
+	})
+}
+
 // A COPY THAT NEVER COMES HOLDS NO REMOVAL UP where a node that stands at a record sees to it: it has the duty for longer than it takes to give
 // one up, and counts on over a gap.
 //

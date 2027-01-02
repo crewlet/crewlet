@@ -55,12 +55,13 @@ func (d *nodeRemovalsDuty) holds(ctx context.Context) (held bool, free time.Dura
 			return false, rest, nil
 		}
 	case now.Sub(d.alone.since) >= lastResortHolds:
+		d.claimed = time.Time{} // also where the answer is lost: it may be free then
 		if d.giveBack != nil {
-			if _, err = d.giveBack(ctx); err != nil { // it has it still, and tries again at its next look
+			if _, err = d.giveBack(ctx); err != nil { // it may have it still, and tries again at its next look
 				return false, nodeRemovalsLook, err
 			}
 		}
-		d.claimed, d.alone.left = time.Time{}, now
+		d.alone.left = now
 		return false, lastResortLeaves, nil
 	}
 	switch held, err = d.claims(ctx); {
