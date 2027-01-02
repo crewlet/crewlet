@@ -24,11 +24,11 @@ func TestWhatHidesANodeSaysWhatEndsIt(t *testing.T) {
 	}{
 		"one node, by a forged record": {is: statelog.Hides{By: statelog.UnreadGates{gate(7, "node-b", forged)}},
 			said: `CREWLET_CHAT_LOG@0:7 (about "node-b") can't be read here`,
-			ends: "It ends with an eviction or a readmission by a data node that no such record is about"},
+			ends: "It ends with a new eviction or readmission, under a fresh operation id, by a data node that no such record is about"},
 		"one node, for want of a key": {is: statelog.Hides{By: statelog.UnreadGates{gate(7, "node-b", unheld)}},
 			said: `CREWLET_CHAT_LOG@0:7 (about "node-b") can't be read here`,
-			ends: "Put the key that is missing back into this node's `secrets.keys` and restart it. Otherwise it ends with an eviction or a " +
-				"readmission by a data node that no such record is about"},
+			ends: "Put the key that is missing back into this node's `secrets.keys` and restart it. Otherwise it ends with a new eviction " +
+				"or readmission, under a fresh operation id, by a data node that no such record is about"},
 		"everybody": {is: statelog.Hides{By: statelog.UnreadGates{gate(7, "node-b", forged), gate(9, "", forged)}, Everybody: true},
 			said: `CREWLET_CHAT_LOG@0:7 (about "node-b") and CREWLET_CHAT_LOG@0:9 (opens a generation) can't be read here`,
 			ends: "Nothing ends that, no eviction and no re-anchor"},

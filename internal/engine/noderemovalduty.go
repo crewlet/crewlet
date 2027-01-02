@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // nodeRemovalsDutyName is the fleet singleton that sees to the removals, on the `worker:{duty}` lease ([Engine.workerDuty]). It may be
@@ -525,22 +527,37 @@ func (d *nodeRemovalsDuty) gate(ctx context.Context, is coord.NodeRemoval, evict
 		return removalSays(err), is.OpID, false
 	}
 	var past []statelog.Position
-	last := "" // the log that its database may be the last to get past a record
+	last := ""                     // the log that its database may be the last to get past a record
+	about := map[words.Said]bool{} // the nodes that no such record lets run the command
 	for _, on := range result.Domains {
-		if refused, is := errors.AsType[*statelog.Unavailable](on.Err); is {
-			past = append(past, refused.Name...)
-			if refused.MayHold {
-				last = cmp.Or(last, on.Domain)
+		refused, _ := errors.AsType[*statelog.Unavailable](on.Err)
+		if on.done() && on.Hidden != nil && !on.Hidden.Everybody || refused != nil && refused.Uncounted {
+			return "", newRemovalOp(d.now()), true // its record is on that log and ends nothing, and a repeat writes no other
+		}
+		if refused == nil {
+			continue
+		}
+		past = append(past, refused.Name...)
+		if refused.MayHold {
+			last = cmp.Or(last, on.Domain)
+		}
+		for _, gate := range unreadOf(refused) {
+			if gate.Node != "" && (gate.Node != is.Node || !evict) { // one to be evicted is down
+				about[words.Said(gate.Node)] = true
+			}
+			if len(refused.Name) == 0 { // this node can't run it ([statelog.Publisher] asks it for no name), and the next one is asked for them
+				past, about[words.Said(d.node)] = append(past, gate.At), true
 			}
 		}
 	}
 	for _, on := range result.Domains {
+		refused, _ := errors.AsType[*statelog.Unavailable](on.Err)
 		switch remedy := on.Remedy(); {
 		case on.done() && on.Hidden != nil: // it goes on counting the node, so this isn't over
 			why = cmp.Or(why, fmt.Sprintf("the %s log has the record. %s", on.Domain, on.Hidden.CountsOn()))
 		case remedy.IsZero(), on.done() && on.StandsAt != nil: // that log holds the record, which counts from there on
-		case remedy.Offers(statelog.GateNameRecord):
-			why = cmp.Or(why, asksForRecord(is, evict, on.Domain, last, past)+" "+remedy.Detail)
+		case remedy.Offers(statelog.GateNameRecord), len(unreadOf(refused)) > 0:
+			why = cmp.Or(why, asksForRecord(is, evict, on.Domain, last, past, about)+" "+remedy.Detail)
 		case remedy.Offers(statelog.GateNewGesture):
 			return "", newRemovalOp(d.now()), true
 		default:
@@ -550,25 +567,45 @@ func (d *nodeRemovalsDuty) gate(ctx context.Context, is coord.NodeRemoval, evict
 	return why, is.OpID, true
 }
 
+// unreadOf is the records about who is evicted that refused is over, none for another refusal.
+func unreadOf(refused *statelog.Unavailable) statelog.UnreadGates {
+	if refused == nil {
+		return nil
+	}
+	unread, _ := errors.AsType[statelog.UnreadGates](refused.Cause)
+	return unread
+}
+
 // asksForRecord is that somebody has to look at a record of log, with the command that goes past it. WHAT THAT COSTS STANDS BEFORE THE
 // COMMAND, since the record of a removal takes only so much and is cut at its end: last is the log that the node's own database may be the
 // only one to get past a record, "" for none. It says to have the node back, never to start it: by now it stays out, whoever starts it.
 //
+// NOT ON A NODE OF about, which an unread record may have evicted: what such a one writes counts for nobody ([statelog.Hides]).
+//
 // Where the names don't fit, the command without them comes first, AS THE QUESTION IT IS: a log that asks writes nothing until they are named.
-func asksForRecord(is coord.NodeRemoval, evict bool, log, last string, past []statelog.Position) string {
+func asksForRecord(is coord.NodeRemoval, evict bool, log, last string, past []statelog.Position,
+	about map[words.Said]bool) string {
+
 	before := "the " + log + " log asks for a record to be looked at first. To go past it, run "
 	if last != "" {
 		before = "its database may be the only one that gets the " + last + " log past a record, and no node takes that once it is evicted. " +
 			"Keep it, or have the node back with `crewlet fleet readmit " + is.Node + "`. To evict it all the same, run "
 	}
-	const (
-		after = " on a data node, and the removal goes on by itself."
-		lists = " on a data node: it writes nothing to such a log and lists what to name. Run it again with each as `-past`."
-	)
-	if whole := before + pastByHand(is, evict, past) + after; coord.TextBytes(whole) <= coord.MaxRemovalWaitsBytes {
+	on := " on a data node"
+	if nodes := slices.Sorted(maps.Keys(about)); len(nodes) > 2 {
+		on += " that none of those records is about"
+	} else if len(nodes) > 0 {
+		on += " other than " + words.Or(nodes)
+	}
+	after := ", and its return goes on by itself."
+	if evict {
+		after = ", and the removal goes on by itself."
+	}
+	const lists = ": it writes nothing to such a log and lists what to name. Run it again with each as `-past`."
+	if whole := before + pastByHand(is, evict, past) + on + after; coord.TextBytes(whole) <= coord.MaxRemovalWaitsBytes {
 		return whole
 	}
-	return before + pastByHand(is, evict, nil) + lists
+	return before + pastByHand(is, evict, nil) + on + lists
 }
 
 // pastByHand is the command that writes what the removal is asked about, with each of past named. A PERSON NAMES THEM, never the removal:

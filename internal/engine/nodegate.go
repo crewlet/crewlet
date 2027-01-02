@@ -555,6 +555,9 @@ func (d DomainGate) Remedy() statelog.GateRemedy {
 			return retry("the trim floor could not be read: the same gesture " +
 				"under the same operation id finishes it once coordination answers")
 		case statelog.ReasonEvictionUnknown:
+			if errors.As(refusal.Cause, new(statelog.UnreadGates)) { // no waiting tells it
+				return only(statelog.GateOtherNode, refusal.Detail)
+			}
 			return retry("this node could not read its own eviction state, which " +
 				"clears the moment it reads again: then the same gesture under the " +
 				"same operation id finishes it")

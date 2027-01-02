@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -229,4 +230,144 @@ func TestARemovalBesideAnOpenerNobodyCanReadSaysThatNothingEndsIt(t *testing.T) 
 		t.Fatalf("evicted by hand: %+v, %v", res.Domains, err)
 	}
 	waits("with the eviction on the log")
+}
+
+// A NODE THAT SUCH A RECORD IS ABOUT SEES TO A REMOVAL AS FAR AS IT CAN AND SENDS WHOEVER HAS TO DO THE REST TO ANOTHER NODE: it writes every
+// other log, nothing to that one whatever is named, and the command it gave ends it on the next node, under the same operation. WHERE IT IS
+// THE ONLY DATA NODE one started empty is that next node. The same for a node somebody has back.
+//
+// Mutations, each red: give the command for any data node; let it write that log once the record is named.
+func TestANodeThatAnUnreadRecordIsAboutSendsTheRestToAnother(t *testing.T) {
+	t.Parallel()
+	const goes, next = "node-x", "node-d"
+	for verb, step := range map[string]coord.RemovalStep{"evict": coord.RemovalLeaves, "readmit": coord.RemovalReturns} {
+		t.Run(verb, func(t *testing.T) {
+			t.Parallel()
+			quiet := func(e *Engine) {
+				e.stopNodeRemovals()
+				quietHeartbeat(e.core.Load().log)
+				quietTheCollector(e)
+				presentAsDataNode(t, e, e.id)
+			}
+			b, cfg := bootstrapOfB(t)
+			e, back := bootNode(t, &b, cfg)
+			quiet(e)
+			readsAsFarAs(t, e, goes)
+			if verb == "readmit" {
+				res, err := e.NodeGate().Evict(t.Context(), GateRequest{Node: goes, OpID: statelog.NewOpID(time.Now(), "evict"), By: gateOperator})
+				if err != nil || !res.Complete() {
+					t.Fatalf("evict %s: %+v, %v", goes, res.Domains, err)
+				}
+				waitUntil(t, time.Minute, "the eviction in every log's rows", func() bool { return len(unevictedOn(t, e, goes)) == 0 })
+				readsAsFarAs(t, e, goes)
+				presentAsDataNode(t, e, goes)
+			}
+			gate := forgesGate(t, e, worklet.EvictionSubject(e.id))
+			asksFor(t, e.backends.Fleet, func(is *coord.NodeRemoval) { is.Step = step }, goes)
+			_, looks := seesToRemovals(t, e, goes)
+			var is coord.NodeRemoval
+			op, command := "", ""
+			for look := range 3 {
+				var found bool
+				is, found = looks()
+				if op == "" {
+					op = is.OpID
+					command = fmt.Sprintf("`crewlet retention %s %s -confirm %s -op-id %s -past %s` on a data node other than %s", verb, goes, goes,
+						op, gate, e.id)
+				}
+				if !found || is.OpID != op || !strings.Contains(is.Waits, command) {
+					t.Fatalf("after look %d it stands as %q under %s and waits for %q, want %q", look+1, is.Step, is.OpID, is.Waits, command)
+				}
+			}
+
+			byHand := func(e *Engine) GateResult {
+				t.Helper()
+				gesture := e.NodeGate().Evict
+				if verb == "readmit" {
+					gesture = e.NodeGate().Readmit
+				}
+				res, err := gesture(t.Context(), GateRequest{Node: goes, OpID: op, By: gateOperator, Past: []statelog.Position{gate}})
+				if err != nil {
+					t.Fatalf("%s by hand on %s: %v", verb, e.id, err)
+				}
+				return res
+			}
+			res := byHand(e)
+			for _, on := range res.Domains {
+				if on.Domain == (worklet.Domain{}).Name() {
+					remedy := on.Remedy()
+					if on.done() || !remedy.Offers(statelog.GateOtherNode) || on.Retry() || !strings.Contains(remedy.Detail, "is about "+e.id+", this node itself") {
+						t.Errorf("run on %s the tracker log ends as %+v (%q), want it sent to another node", e.id, on, remedy)
+					}
+				} else if !on.done() {
+					t.Errorf("run on %s the %s log ends as %+v, want it written", e.id, on.Domain, on)
+				}
+			}
+			stats, err := e.core.Load().log.Domain(worklet.Domain{}.Name()).log.Stats(t.Context())
+			if err != nil || stats.LastSeq != gate.Seq {
+				t.Fatalf("the tracker log ends at %d (%v), want nothing above %s", stats.LastSeq, err, gate)
+			}
+
+			stopNode(e, back)
+			b.Node.ID, b.Store.Path = next, filepath.Join(filepath.Dir(b.Store.Path), "..", "d", "crewlet.db")
+			SeedStore(t, &b)
+			e, _ = bootNode(t, &b, cfg)
+			quiet(e)
+			waitUntil(t, time.Minute, "the same operation to end on every log from "+next, func() bool { res = byHand(e); return res.Complete() })
+			if said := trackerGate(t, res); len(res.Domains) < len(logsThatCount()) || said.Hidden != nil {
+				t.Errorf("run on %s it ends on %d logs and says %q, want all of them and nothing that hides %s", next, len(res.Domains), said.Remedy().Detail, goes)
+			}
+			want := len(logsThatCount())
+			if verb == "readmit" {
+				want = 0
+			}
+			waitUntil(t, time.Minute, "every log to say so", func() bool {
+				on := e.readEvictions(t.Context())
+				return on.on(goes) == want && on.untold(goes) == 0
+			})
+		})
+	}
+}
+
+// THE NEXT ONE THAT SEES TO A REMOVAL TAKES A NEW OPERATION AT ITS FIRST LOOK where the one before it used the first up: what that one wrote
+// landed just above a record about itself that nobody reads, so it ends nothing, and a repeat under its id would write no other.
+//
+// Mutations: ask for the record under the operation that is on the log already; name a record once for each of what it hides.
+func TestTheNextHolderTakesANewOperationWhereTheOneBeforeUsedItUp(t *testing.T) {
+	t.Parallel()
+	const goes, before = "node-x", "node-c"
+	e, _, _ := bootRejoinNode(t)
+	e.stopNodeRemovals()
+	quietHeartbeat(e.core.Load().log)
+	quietTheCollector(e)
+	readsAsFarAs(t, e, goes)
+	asksFor(t, e.backends.Fleet, func(is *coord.NodeRemoval) { is.Step = coord.RemovalLeaves }, goes)
+	op := removalOf(t, e.backends.Fleet, goes).OpID
+	gate := forgesGate(t, e, worklet.EvictionSubject(before))
+	tracker := e.core.Load().log.Domain(worklet.Domain{}.Name())
+	appendEvictionAs(t, tracker, statelog.NewOpID(time.Now(), "before"), goes, gate.Generation, before)
+	appendEvictionAs(t, tracker, domainOpID(op, false, tracker.domain.Name(), goes), goes, gate.Generation, before)
+
+	if by := e.readEvictions(t.Context())[tracker.domain.Name()].hides[goes].By; len(by) != 1 || by[0].At.Seq != gate.Seq {
+		t.Errorf("after two evictions by %s it says that %v hide %s, want the record at %d once", before, by, goes, gate.Seq)
+	}
+	_, looks := seesToRemovals(t, e, goes)
+	is, _ := looks()
+	if is.OpID == op || is.Step != coord.RemovalLeaves {
+		t.Fatalf("after the first look it stands as %q under %s and waits for %q, want it to go on under another operation", is.Step, is.OpID, is.Waits)
+	}
+	renewed := is.OpID
+	command := fmt.Sprintf("`crewlet retention evict %s -confirm %s -op-id %s -past %s` on a data node other than %s", goes, goes, renewed, gate, before)
+	for look := range 2 {
+		if is, _ = looks(); is.OpID != renewed || !strings.Contains(is.Waits, command) {
+			t.Fatalf("look %d after that it waits under %s for %q, want %q", look+1, is.OpID, is.Waits, command)
+		}
+	}
+	res, err := e.NodeGate().Evict(t.Context(), GateRequest{Node: goes, OpID: renewed, By: gateOperator, Past: []statelog.Position{gate}})
+	if err != nil || !res.Complete() || trackerGate(t, res).Hidden != nil {
+		t.Fatalf("the command ended as %+v, %v, want the eviction on every log and nothing that hides %s", res.Domains, err, goes)
+	}
+	if is, _ = looks(); is.Waits != "" {
+		t.Errorf("with the command run the removal stands as %q and waits for %q, want it to wait for nothing", is.Step, is.Waits)
+	}
 }

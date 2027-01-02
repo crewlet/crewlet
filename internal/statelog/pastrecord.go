@@ -95,7 +95,7 @@ func (h Hides) Ends() string {
 	}
 	ends := "nothing ends that, no eviction and no re-anchor"
 	if !h.Everybody {
-		ends = "it ends with an eviction or a readmission by a data node that no such record is about"
+		ends = "it ends with a new eviction or readmission, under a fresh operation id, by a data node that no such record is about"
 	}
 	if key == "" {
 		return strings.ToUpper(ends[:1]) + ends[1:]
@@ -167,7 +167,7 @@ func (f foldedGates) hidden() (map[string]UnreadGates, error) {
 		case len(by) > 0 && e.opens:
 			return nil, f.unread.InOrder()
 		case len(by) > 0:
-			hides[e.node] = append(hides[e.node], by...)
+			hides[e.node] = append(hides[e.node], by...).InOrder()
 		case !e.opens && f.places(e):
 			delete(hides, e.node)
 		}
@@ -195,25 +195,77 @@ func (f foldedGates) places(e gateEvent) bool {
 // the next answer names the rest.
 const unreadShown = 20
 
+// gatesFor is the log's gates as req goes by them: without those it names, and refused while others are unread ([Publisher.namesUnread]).
+//
+// A NODE THAT AN UNREAD ONE HIDES ITSELF WRITES NO GATE, whatever is named: a name doesn't say whether what it writes counts, and where that
+// doesn't it hides its target too and uses the operation up ([foldedGates.hidden]). itself is that refusal where the log holds req's record
+// from before, which then answers req: this node counted as it wrote that, so only another record is refused.
+func (p *Publisher) gatesFor(ctx context.Context, req Request, mayHold string) (gates foldedGates, itself *Unavailable, err error) {
+	gates, err = p.gateReader().foldRead(ctx, nil)
+	uncounted := err == nil && gates.landed(req.OpID) > 0 && len(gates.hides[p.gateReader().nodeOf(p.subjectOf(req.Subject))]) > 0
+	if err == nil && len(gates.hides[p.nodeID]) > 0 {
+		itself = p.hiddenItself(req, gates, mayHold, uncounted)
+		if uncounted || gates.landed(req.OpID) == 0 {
+			return foldedGates{}, nil, itself
+		}
+		return gates, itself, nil
+	}
+	if err != nil || len(gates.unread) > 0 {
+		gates, err = p.gateReader().without(req.Past).fold(ctx)
+	}
+	if unread := (UnreadGates)(nil); errors.As(err, &unread) {
+		return foldedGates{}, nil, p.namesUnread(req, unread, mayHold, uncounted)
+	}
+	if err == nil {
+		err = p.asksFirst(req, gates, mayHold)
+	}
+	return gates, nil, err
+}
+
+// hiddenItself refuses req because a record nobody here can read hides this node. ANOTHER MAY READ IT, and count what this one writes: that
+// one can write the same itself. WHERE TO GO COMES FIRST: what shows this may cut it. Its cause is every record that the gesture has to name there.
+func (p *Publisher) hiddenItself(req Request, gates foldedGates, mayHold string, uncounted bool) *Unavailable {
+	by := gates.hides[p.nodeID][0]
+	about := p.nodeID + ", this node itself"
+	if by.Node != p.nodeID {
+		about = by.Node + ", which evicted this node or took it back"
+	}
+	under := ""
+	if uncounted {
+		under = ", under a fresh operation id, since the log holds this one's record already"
+	}
+	unread := gates.hiding()
+	for i := range unread {
+		unread[i].At.Generation = p.generation()
+	}
+	by.At.Generation = p.generation()
+	said := fmt.Sprintf("An unread record on %s is about %s, so nobody can tell from here whether what it writes counts. Do the same "+
+		"on another data node%s. Where there is none, put the missing key back, or start another data node first", p.stream, about, under)
+	if mayHold != "" {
+		bad, _ := p.identity.StandsAt()
+		said += ". This" + p.standsSaid(req, bad, mayHold)
+	}
+	said += fmt.Sprintf(". The unread record is %s", by)
+	return &Unavailable{Reason: ReasonEvictionUnknown, Detail: said, Position: by.At, MayHold: mayHold != "", Uncounted: uncounted,
+		OpID: req.OpID, Cause: unread}
+}
+
 // namesUnread refuses req over gate records nobody here can read, until somebody names them. mayHold is what [Publisher.mayHold]
 // says of the record this node stands at: NAMING ONE ANSWERS BOTH, so where that is a gate itself both are said.
-func (p *Publisher) namesUnread(req Request, unread UnreadGates, mayHold string) error {
+func (p *Publisher) namesUnread(req Request, unread UnreadGates, mayHold string, uncounted bool) error {
 	shown := unread[:min(len(unread), unreadShown)]
 	said, name := make([]words.Said, len(shown)), make([]Position, len(shown))
-	own := false
 	for i, g := range shown {
 		g.At.Generation = p.generation() // what it was written in can't be read either, and a name goes by the sequence
 		said[i], name[i] = words.Said(g.String()), g.At
-		own = own || g.Node == p.nodeID
 	}
 	more := ""
 	if rest := len(unread) - len(shown); rest > 0 {
 		more = fmt.Sprintf(", and %d more", rest)
 	}
 	also := ""
-	if own {
-		also = fmt.Sprintf(" One is about %s, this node itself: if that evicted it, nothing it writes here counts, so run this on "+
-			"another data node", p.nodeID) + "."
+	if uncounted {
+		also = " The log holds this operation's record already, which doesn't settle it, so name them under a fresh operation id."
 	}
 	if mayHold != "" {
 		bad, _ := p.identity.StandsAt()
@@ -224,7 +276,7 @@ func (p *Publisher) namesUnread(req Request, unread UnreadGates, mayHold string)
 		Detail: fmt.Sprintf("this node can't read %s%s. Each can have evicted its node or taken it back, so without it nobody can "+
 			"say who is evicted from %s. Where a key is missing in this node's `secrets.keys`, put that back instead.%s Nothing was "+
 			"written: name each to decide by the ones below it", words.And(said), more, p.stream, also),
-		Position: name[0], Name: p.named(req, name...), MayHold: mayHold != "", OpID: req.OpID, Cause: unread,
+		Position: name[0], Name: p.named(req, name...), MayHold: mayHold != "", Uncounted: uncounted, OpID: req.OpID, Cause: unread,
 	}
 }
 

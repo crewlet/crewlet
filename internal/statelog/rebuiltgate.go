@@ -274,7 +274,11 @@ func (p *Publisher) gateStands(ctx context.Context, req Request, res Result) (Re
 	if err == nil && found && rec.writer != p.nodeID {
 		return res, nil // asked already ([Publisher.copyStands])
 	}
-	gates, foldErr := p.gateReader().without(req.Past).fold(ctx)
+	// WHAT IT CAN'T READ ABOVE THE RECORD says nothing of where this node stood as it wrote that.
+	gates, foldErr := p.gateReader().foldRead(ctx, nil)
+	if foldErr != nil || slices.ContainsFunc(gates.unread, func(g UnreadGate) bool { return g.At.Seq < res.Position.Seq }) {
+		gates, foldErr = p.gateReader().without(req.Past).fold(ctx)
+	}
 	if err = errors.Join(err, foldErr); err != nil || !found {
 		p.logger.WarnContext(ctx, "statelog_publish_unknown",
 			"domain", p.domain.Name(), "subject", p.subjectOf(req.Subject), "op_id", req.OpID,
@@ -325,14 +329,8 @@ func (p *Publisher) expectOnLog(ctx context.Context, req Request, snap Snap) (ex
 	if err != nil {
 		return nil, nil, err
 	}
-	gates, err := p.gateReader().without(req.Past).fold(ctx)
-	if unread := (UnreadGates)(nil); errors.As(err, &unread) {
-		return nil, nil, p.namesUnread(req, unread, mayHold)
-	}
+	gates, itself, err := p.gatesFor(ctx, req, mayHold)
 	if err != nil {
-		return nil, nil, err
-	}
-	if err = p.asksFirst(req, gates, mayHold); err != nil {
 		return nil, nil, err
 	}
 	subject := p.subjectOf(req.Subject)
@@ -352,6 +350,9 @@ func (p *Publisher) expectOnLog(ctx context.Context, req Request, snap Snap) (ex
 				return nil, nil, err // another from here would apply nowhere either
 			}
 		}
+	}
+	if itself != nil {
+		return nil, nil, itself
 	}
 	last := gates.last[subject]
 	if last == 0 {
