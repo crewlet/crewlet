@@ -5,17 +5,21 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 )
 
 // settingsCut is how a harness's settings file, one JSON object, is cut into entries, each a file of its
-// own that holds one setting where it stands: whether an entry each holds the members of the file's
-// object name, and the items of its list member. A list of hooks is one of groups, and an entry each
-// holds its hooks.
+// own that holds one setting where it stands.
 type settingsCut struct {
-	members func(name string) bool
-	items   func(name, member string) bool
+	// apart reports whether what stands at the names on the way down to it, of that kind, is cut: an
+	// object into its members and a list into its items, one of groups of hooks into the hooks of each.
+	apart func(kind jsontext.Kind, at ...string) bool
+
+	// ranked is a file of whose rules the last that fits decides, so an item of a list stands where the list
+	// says it last: a file of other rules keeps the first.
+	ranked bool
 }
 
 // settingsHooks is the object a settings file holds its hooks in, and a group of them its list.
@@ -24,22 +28,21 @@ const settingsHooks = "hooks"
 // settingsDigestLen is the length of the digest in the key of what has no name an entry's key takes.
 const settingsDigestLen = 16
 
-// settingsNameMax is the most of a key an object's name has: what [EntryKeyMaxBytes] leaves of it beside
-// a member and an item that are a digest each.
-const settingsNameMax = EntryKeyMaxBytes - len(".~/") - 2*settingsDigestLen
-
 // split is file's entries, keyed by where each stands: `<object>.<member>`, `<object>.<list>/<digest>` for
 // an item of a list, a hook's with what its group says of it, and by its name what is kept whole.
 func (c settingsCut) split(file *settingsValue) []Entry {
 	var out []Entry
-	said := map[string]bool{}
+	said := map[string]int{}
 	c.each(file, func(s settingAt) {
-		if !said[s.key] {
-			said[s.key] = true
-			out = append(out, Entry{Key: s.key, Text: strings.TrimSuffix(s.file.print(), "\n")})
+		if was, had := said[s.key]; had && !c.ranked {
+			return
+		} else if had {
+			out[was].Key = "" // no setting's
 		}
+		said[s.key] = len(out)
+		out = append(out, Entry{Key: s.key, Text: strings.TrimSuffix(s.file.print(), "\n")})
 	})
-	return out
+	return slices.DeleteFunc(out, func(e Entry) bool { return e.Key == "" })
 }
 
 // settingAt is one setting of a file: the key of its entry, the file it is by itself, and where it stands
@@ -52,33 +55,59 @@ type settingAt struct {
 }
 
 // each hands yield each setting of file, in its order.
-func (c settingsCut) each(file *settingsValue, yield func(settingAt)) {
-	for i, name := range file.names {
-		held := file.values[i]
-		if held.kind != '{' || !c.members(name) {
-			yield(settingAt{key: settingsTopKey(name, EntryKeyMaxBytes), file: objectOf(name, held), place: name})
-			continue
-		}
-		in := settingsTopKey(name, settingsNameMax) + "."
-		for j, member := range held.names {
-			value, place := held.values[j], name+"."+member
-			if value.kind != '[' || !c.items(name, member) {
-				yield(settingAt{key: in + settingsKey(member, "-_.@", EntryKeyMaxBytes-len(in)),
-					file: objectOf(name, objectOf(member, value)), place: place})
-				continue
-			}
-			list := in + settingsKey(member, "-_.", EntryKeyMaxBytes-len(in+"/")-settingsDigestLen)
-			for _, item := range value.items(name == settingsHooks) {
-				at := settingAt{key: list + "/" + item.value.digest(), file: objectOf(name, objectOf(member, listOf(item.value))),
+func (c settingsCut) each(file *settingsValue, yield func(settingAt)) { c.below(file, "", nil, yield) }
+
+// below hands yield each setting of v, the object at the names at, where each one's key begins with in.
+func (c settingsCut) below(v *settingsValue, in string, at []string, yield func(settingAt)) {
+	for i, name := range v.names {
+		held, down := v.values[i], append(slices.Clip(at), name)
+		cut := c.apart(held.kind, down...)
+		key, place := in+c.key(in, down, held.kind, cut), strings.Join(down, ".")
+		switch {
+		case !cut:
+			yield(settingAt{key: key, file: settingAlone(held, down), place: place})
+		case held.kind == '{':
+			c.below(held, key+".", down, yield)
+		default:
+			for _, item := range held.items(down[0] == settingsHooks) {
+				s := settingAt{key: key + "/" + item.value.digest(), file: settingAlone(listOf(item.value), down),
 					place: place + "." + strconv.Itoa(item.at)}
 				if item.hook >= 0 {
-					at.group = at.place
-					at.place += "." + settingsHooks + "." + strconv.Itoa(item.hook)
+					s.group = s.place
+					s.place += "." + settingsHooks + "." + strconv.Itoa(item.hook)
 				}
-				yield(at)
+				yield(s)
 			}
 		}
 	}
+}
+
+// settingAlone is the file that holds v at the names at, and nothing else.
+func settingAlone(v *settingsValue, at []string) *settingsValue {
+	for _, name := range slices.Backward(at) {
+		v = objectOf(name, v)
+	}
+	return v
+}
+
+// key is what the last of the names at adds to in, the key of the object it is a member of, in an
+// entry's key, with room left for what each part of a value of that kind adds where it is cut. A NAME THAT
+// READS AS A MEMBER OF ANOTHER'S, which is cut too, is there by its digest.
+func (c settingsCut) key(in string, at []string, kind jsontext.Kind, cut bool) string {
+	more, room, last := "-_.@", EntryKeyMaxBytes-len(in), len(at)-1
+	switch {
+	case cut && kind == '{':
+		more, room = "-_", room-len(".~/")-2*settingsDigestLen
+	case cut:
+		more, room = "-_.", room-len("/")-settingsDigestLen
+	}
+	if last == 0 {
+		return settingsTopKey(at[last], room)
+	}
+	if other, _, dotted := strings.Cut(at[last], "."); dotted && c.apart('{', append(slices.Clip(at[:last]), other)...) {
+		more = "-_"
+	}
+	return settingsKey(at[last], more, room)
 }
 
 // settingsItem is an item of a list that is an entry of its own: a rule, or a hook in a group of its
@@ -121,23 +150,20 @@ func (c settingsCut) join(entries []Entry) string {
 // of it, and more in v's place elsewhere.
 func (c settingsCut) joined(v, more *settingsValue, at ...string) *settingsValue {
 	switch {
-	case v == nil || v.kind != more.kind || len(at) > 0 && !c.members(at[0]):
+	case v == nil || v.kind != more.kind || len(at) > 0 && !c.apart(v.kind, at...):
 		return more
-	case v.kind == '{' && len(at) < 2:
+	case v.kind == '{':
 		for i, name := range more.names {
 			v.set(name, c.joined(v.member(name), more.values[i], append(at, name)...))
 		}
-		return v
-	case v.kind == '[' && len(at) == 2 && c.items(at[0], at[1]) && at[0] != settingsHooks:
-		v.values = append(v.values, more.values...)
-		return v
-	case v.kind == '[' && len(at) == 2 && c.items(at[0], at[1]):
+	case at[0] == settingsHooks:
 		for _, group := range more.values {
 			v.group(group)
 		}
-		return v
+	default:
+		v.values = append(v.values, more.values...)
 	}
-	return more
+	return v
 }
 
 // group puts an event's group into the list of them v is: its hooks after those of the one that says
@@ -365,6 +391,25 @@ func (v *settingsValue) sorted() string {
 	text := jsontext.Value(v.compact(nil))
 	_ = text.Canonicalize() // likewise
 	return string(text)
+}
+
+// arranged is v with every object's members in one order, but for what a member ranked names holds, whose
+// own order says something.
+func (v *settingsValue) arranged(ranked func(name string) bool) *settingsValue {
+	out := &settingsValue{kind: v.kind, text: v.text}
+	for _, name := range slices.Sorted(slices.Values(v.names)) {
+		held := v.member(name)
+		if !ranked(name) {
+			held = held.arranged(ranked)
+		}
+		out.set(name, held)
+	}
+	if v.kind == '[' {
+		for _, held := range v.values {
+			out.values = append(out.values, held.arranged(ranked))
+		}
+	}
+	return out
 }
 
 // compact is b with v after it, in no more bytes than it takes.

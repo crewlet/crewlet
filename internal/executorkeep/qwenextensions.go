@@ -1,6 +1,7 @@
 package executorkeep
 
 import (
+	"encoding/json/jsontext"
 	"errors"
 	"strings"
 )
@@ -14,10 +15,7 @@ var QwenExtensionState Format = qwenExtensionState{}
 
 type qwenExtensionState struct{}
 
-var qwenStateCut = settingsCut{
-	members: func(string) bool { return true },
-	items:   func(string, string) bool { return false },
-}
+var qwenStateCut = settingsCut{apart: func(kind jsontext.Kind, at ...string) bool { return kind == '{' && len(at) == 1 }}
 
 func (qwenExtensionState) Name() string { return "qwen_extension_state" }
 
@@ -54,10 +52,9 @@ const (
 	qwenDeclared        = "extensions"
 )
 
-var qwenDeclaredCut = settingsCut{
-	members: func(name string) bool { return name == qwenDeclared },
-	items:   func(string, string) bool { return false },
-}
+var qwenDeclaredCut = settingsCut{apart: func(kind jsontext.Kind, at ...string) bool {
+	return kind == '{' && len(at) == 1 && at[0] == qwenDeclared
+}}
 
 func (qwenWorkExtensions) Name() string { return "qwen_work_extensions" }
 

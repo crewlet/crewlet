@@ -173,6 +173,9 @@ func (s *stateLog) usageGenerations() (usage.Generations, bool) {
 // THIS NODE'S OWN FROM ITS RUNNER, never its row: a reanchor reads the register
 // before writing it, so the row can still name the generation just left, and
 // this node's own rise is the one its publisher must see at once.
+//
+// ONE WHOSE ROWS CAN'T SAY WHERE THEY ARE stays in the generation it last stood in: at zero, its row would look like a
+// rise once they can again, and every node would publish its days once more.
 func (s *stateLog) observeUsageGenerations(rows []coord.NodePositions) {
 	name := usage.Domain{}.Name()
 	running := s.Domain(name)
@@ -182,7 +185,7 @@ func (s *stateLog) observeUsageGenerations(rows []coord.NodePositions) {
 	g := usage.Generations{}
 	for _, row := range rows {
 		if at, runs := row.Domains[name]; runs {
-			g[row.NodeID] = at.Generation
+			g[row.NodeID] = at.LastPlace().Generation
 		}
 	}
 	at, _ := running.runner.ReachedOn() // the last place known, or a row read again would look like a rise

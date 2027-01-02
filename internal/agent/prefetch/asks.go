@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/decision"
+	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -145,20 +147,19 @@ func personsOf(r Request) []Subject {
 // renderOwnAsks is one person's section: a heading line, a line per ask
 // shown, and the count of the rest with the read that lists them.
 //
-// NEUTRALISED under fence, the turn's token (ADR-0040): an item's title and
-// the person's name are somebody else's words, and the question is a stored
-// field, so nothing here may open or close one of the turn's fences.
+// UNDER fence, the turn's token (ADR-0040): an item's title and the question are
+// somebody's words, quoted each on its line, and the person's name stays on its own.
 func renderOwnAsks(fence provenance.Boundary, asker string, person Subject, asks []worklet.OwnAskRow,
 	total worklet.ClaimTotal, now time.Time) string {
 
-	who := firstNonEmpty(person.Label(), person.Handle)
+	who := notify.OneLine(fence, firstNonEmpty(person.Label(), person.Handle))
 	count := fmt.Sprintf("%d open", total.Total)
 	if total.Capped {
 		count = fmt.Sprintf("at least %d open", total.Total)
 	}
 	lines := []string{"To " + who + ", " + count + ":"}
 	for _, a := range asks {
-		lines = append(lines, ownAskLine(a, now))
+		lines = append(lines, ownAskLine(fence, a, now))
 	}
 	if rest := total.Total - len(asks); rest > 0 {
 		lines = append(lines, fmt.Sprintf("- and %d more: list them with %s(asked_by: %q, "+
@@ -170,15 +171,15 @@ func renderOwnAsks(fence provenance.Boundary, asker string, person Subject, asks
 // ownAskLine is one ask: the item, the question, its age, and the call that
 // withdraws it. An ask with no decision is read with get_work_item rather
 // than cut to fit.
-func ownAskLine(a worklet.OwnAskRow, now time.Time) string {
-	question := fmt.Sprintf("a question without a decision; read it with %s(item: %q, "+
-		"comment: %q)", worklet.GetWorkItemTool, a.Address(), a.Comment)
-	if q := strings.TrimSpace(a.Question); q != "" {
-		question = fmt.Sprintf("%q", q)
+func ownAskLine(fence provenance.Boundary, a worklet.OwnAskRow, now time.Time) string {
+	question := provenance.Quoted(fence, a.Question, decision.MaxQuestion)
+	if question == "" {
+		question = fmt.Sprintf("a question without a decision; read it with %s(item: %q, "+
+			"comment: %q)", worklet.GetWorkItemTool, a.Address(), a.Comment)
 	}
-	return fmt.Sprintf("- %s %q: %s, asked %s (%s). Withdraw with %s", worklet.ItemNamed(a.ID, a.Key,
-		a.KeyCollision), a.Title, question, a.AskedAt.UTC().Format(time.DateOnly), ageOf(a.AskedAt, now),
-		a.Withdraw)
+	return fmt.Sprintf("- %s %s: %s, asked %s (%s). Withdraw with %s", worklet.ItemNamed(a.ID, a.Key,
+		a.KeyCollision), provenance.Quoted(fence, a.Title, worklet.MaxTitle), question,
+		a.AskedAt.UTC().Format(time.DateOnly), ageOf(a.AskedAt, now), a.Withdraw)
 }
 
 // ageOf is how long ago at was, in the largest whole unit a reader needs:

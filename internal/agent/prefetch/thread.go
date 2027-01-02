@@ -1,6 +1,7 @@
 package prefetch
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strconv"
@@ -221,7 +222,7 @@ func (f *Fetcher) renderThread(r Request, read notify.Transcript, backend string
 		if i == woke {
 			inTask = r.MessageText
 		}
-		line := f.renderPost(m, backend, inTask)
+		line := f.renderPost(m, backend, inTask, read.Hosted)
 		if i == 0 {
 			if line == "" {
 				// THE ENGINE'S WORDS in the root's slot, so the engine is
@@ -371,7 +372,7 @@ func (f *Fetcher) heardBefore(r Request, read notify.Transcript, backend string)
 		case r.Requester != "" && f.author(r, m, backend).Seat == r.Requester && writtenFor(read, m, r.WorkingFor):
 			asker = append(asker, text)
 		default:
-			others = append(others, f.speaker(m, backend)+": "+text)
+			others = append(others, f.speaker(m, backend, read.Hosted)+": "+text)
 		}
 	}
 	return Heard{Asker: newestOf(asker), Own: newestOf(own), Others: newestOf(others)}
@@ -465,8 +466,9 @@ func splitThread(lines []string) (kept, middle []string) {
 }
 
 // renderPost renders one message as a bullet. inTask is what the turn's task says of it,
-// empty for every message but the one that woke the turn.
-func (f *Fetcher) renderPost(m notify.Message, backend, inTask string) string {
+// empty for every message but the one that woke the turn, and hosted whether it came from
+// the engine's own chat.
+func (f *Fetcher) renderPost(m notify.Message, backend, inTask string, hosted bool) string {
 	text := collapse(m.Text)
 	switch {
 	case text == "":
@@ -477,7 +479,7 @@ func (f *Fetcher) renderPost(m notify.Message, backend, inTask string) string {
 		text = textcut.MiddleBy(text, threadMessageMax, "the message is "+textcut.Size(len(m.Text))+
 			" long, and whole in this thread: read it with your chat tools if you need it", kept.Len)
 	}
-	return "- **" + f.speaker(m, backend) + "**: " + text
+	return "- **" + f.speaker(m, backend, hosted) + "**: " + text
 }
 
 // threadLabel is what a thread's lines are fenced under: who said them, at the
@@ -516,34 +518,31 @@ func (f *Fetcher) author(r Request, m notify.Message, backend string) provenance
 
 // speaker names who said it.
 //
-// THROUGH THE PARTY REGISTRY, the same call [notify.ChatPrompt.Build] makes
-// for the triggering message's own sender, so a colleague reads as "Ana Ruiz
-// (ana)" in both places rather than as a colleague in one and a 26-character
-// opaque id in the other.
+// THROUGH THE PARTY REGISTRY, the same call [notify.ChatPrompt.Build] makes for
+// the triggering message's own sender, so a colleague reads as "Ana Ruiz (ana)"
+// in both places. A MISS IS ORDINARY, most people in a shared channel being no
+// colleagues, and falls through to what the backend volunteered and then to the
+// raw platform id. Never blank: an unattributed line reads as the previous
+// speaker continuing, and an agent answers a question nobody asked it.
 //
-// A MISS IS ORDINARY — most people in a shared channel are not colleagues —
-// and it falls through to whatever the backend volunteered and then to the
-// raw platform id. Never blank: an unattributed line in a thread reads as the
-// previous speaker continuing, which is how an agent comes to answer a
-// question nobody asked it.
-func (f *Fetcher) speaker(m notify.Message, backend string) string {
+// What an app calls somebody is in quotes, as the task has it: anybody there may
+// go by a colleague's name, or by "you". The engine's own chat (hosted) names them.
+func (f *Fetcher) speaker(m notify.Message, backend string, hosted bool) string {
 	if m.Own {
 		return "you"
 	}
+	// The thread's fence is its boundary: a name stays on its line here.
+	label := ""
 	if f.src.Parties != nil && backend != "" && m.SenderID != "" {
 		if party, ok := f.src.Parties.ByExternalID(backend, m.SenderID); ok {
-			if label := party.Label(); label != "" {
-				return label
-			}
+			label = notify.OneLine("", party.Label())
 		}
 	}
-	if name := strings.TrimSpace(m.SenderName); name != "" {
-		return name
+	name := notify.Quoted("", m.SenderName)
+	if hosted {
+		name = notify.OneLine("", m.SenderName)
 	}
-	if id := strings.TrimSpace(m.SenderID); id != "" {
-		return id
-	}
-	return "unknown"
+	return cmp.Or(label, name, notify.OneLine("", m.SenderID), "unknown")
 }
 
 // collapse folds a message's internal newlines so one entry stays one bullet.

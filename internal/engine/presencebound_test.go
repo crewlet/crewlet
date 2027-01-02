@@ -32,10 +32,10 @@ import (
 // placement.MaxLabels labels at the key and value limits in the admitted
 // characters the store's encoder spells longest, the held count, the room, a
 // Gitlet budget and every status count at MaxInt, placement.MaxFailed failed
-// seats, every way a node may stand, the longest postures, the widest timestamp, a build cut
-// to coord.MaxBuildBytes, one alarm mark for each kind that is about the node), held to it
-// rounded up to the next KiB both ways.
-// Mutations red: the bound at 4 KiB, HTML escaping, build uncut, MaxLabels up.
+// seats, placement.MaxLacksBytes of what it lacks, every way a node may stand, the longest
+// postures, the widest timestamp, a build cut to coord.MaxBuildBytes, one alarm mark for each
+// kind that is about the node), held to it rounded up to the next KiB both ways.
+// Mutations red: the bound at 4 KiB, HTML escaping, build uncut, MaxLabels up, MaxLacksBytes up.
 func TestThePresenceLeaseAtItsWorstFitsItsBound(t *testing.T) {
 	t.Parallel()
 	keys := widestDistinct(t, "label key", placement.CheckLabelKey, placement.MaxLabelKeyBytes,
@@ -59,6 +59,15 @@ func TestThePresenceLeaseAtItsWorstFitsItsBound(t *testing.T) {
 	}
 	for i := range placement.MaxFailed {
 		profile.Failed[uuid.UUID{byte(i)}] = math.MaxInt
+	}
+	// Names of 64 bytes each on the row, with their quotes and comma, so that they fill their room whole.
+	var things placement.Needs
+	for i := range placement.MaxLacksBytes/64 + 1 {
+		things.Tools = append(things.Tools, placement.ProgramThing.Named(fmt.Sprintf("%053d", i)))
+	}
+	profile.Lacks = placement.Lacking([]placement.Seat{{Needs: things}}, func(placement.Thing) bool { return false })
+	if len(profile.Lacks) != placement.MaxLacksBytes/64 {
+		t.Fatalf("premise: the row says %d of the things its node lacks, want all it has room for", len(profile.Lacks))
 	}
 	widest := time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
 	status := coord.NodeStatus{

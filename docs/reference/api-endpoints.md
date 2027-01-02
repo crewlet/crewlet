@@ -386,7 +386,7 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `GET` | `/worklet/files/{project}/{path...}` | One file's **bytes**, streamed, with its version as the `ETag`. `503 content_unavailable` where the file is listed and its content could not be read right now (see [below](#project-files)) |
 | `PUT` | `/worklet/files/{project}/{path...}` | Write a file: the request body is its content, `Content-Type` its type, `If-Match` the version it replaces and an `Idempotency-Key` how an `unknown` answer is retried. **Takes `worklet`**; the write is attributed to whoever the request resolved to (see [below](#project-files)) |
 | `DELETE` | `/worklet/files/{project}/{path...}` | Remove a file. `If-Match` and `Idempotency-Key` as the write. **Its project's lead, or `admin`**, either with `worklet`, as removing a work item is |
-| `GET` | `/worklet/activity` | The **activity feed**: one durable row per applied commit, quiet ones included, at any age with no live/archive boundary. Ordered by the COMPOSED LOG POSITION, not any clock: `?since=` and `?cursor=` are positions written `<stream>@<generation>:<sequence>`, so a cursor spans a reanchor with no gap and no repeat. Filters: `?task=` (key, id or a FORMER key), `?container=`, `?kinds=`, `?actor=`, `?assignee=`, `?notified=`, `?from=`/`?to=` (RFC3339, bounding the AUTHORED instants), `?limit=` ≤200. `?q=` is an escaped `LIKE` over the excerpt, REFUSED unless it names a task, or a project **and** a `since` inside 90 days. Each record carries `fields`, what MOVED, as `{"<field>": {"from": …, "to": …}}`, and for a SET (`tags`, `watchers`, `muted`, `collaborators`, each link kind, `blocking`, a catalogue's or tag set's declarations, a person's favorites) the members that joined and left, as `{"<field>": {"from": "", "to": "", "added": […], "removed": […]}}`, each sorted and every member whole. That holds for every kind, not only task kinds: a project reconcile names the name, purpose, unit or epoch that changed, a view save the query parameters, a priorities write the order before and after, a dependency the item it now waits on. A task's own row draws on twenty-nine names: `title`, `status`, `assignee`, `priority`, `project`, `type`, `tags`, `due`, `due_all_day`, `start`, `wait_reason`, `estimate`, `points`, `reporter`, `watchers`, `muted`, `collaborators`, `parent`, `routing_unit`, `archived`, `removed_with`, `waiting_on`, `linked`, `duplicates`, `page`, `blocking`, `checklists`, `fields` and `body`. Values are the STORED form (a status slug, a whole RFC3339 instant, an item's id), not a rendering. Nothing is cut: an ordered list (`priorities`, `pinned_views`, `checklists`) is carried whole, free text past 600 bytes (a project's `purpose`, say) is described as `<N> bytes`, and every field a change moved is on the row; only a notification card stops at 32, saying how many it left off (`fields_omitted`). The two largest are MARKED: `body` is `<N> bytes` on each side (empty where there was none), never the prose, and `checklists` is `<list>: <done> of <total> done` per named list. `fields` names each custom value by its SLUG (resolved by the node applying the change, so a NOTIFICATION carries every other delta and not this one), a choice as its option's slug, a multi-valued field's members joined with `/`, a value past 150 bytes as `<N> bytes`, and a count of any whose field the project no longer declares. The ANSWER also carries `keys`, an id-to-item-key map for the tasks those deltas point at (`waiting_on`, `linked` and `duplicates` but never `page`, which names a knowledge-base page; the `blocking` mirror; a person's `priorities` queue; and the scalars `parent` and `removed_with`), resolved on the answering node; a delta records another task by its ID. An id this node holds no row for is absent, not empty, and a renderer falls back to the id |
+| `GET` | `/worklet/activity` | The **activity feed**: one durable row per applied commit, quiet ones included, at any age with no live/archive boundary. Ordered by the COMPOSED LOG POSITION, not any clock: `?since=` and `?cursor=` are positions written `<stream>@<generation>:<sequence>`, so a cursor spans a reanchor with no gap and no repeat. Filters: `?task=` (key, id or a FORMER key), `?container=`, `?kinds=`, `?actor=`, `?assignee=`, `?notified=`, `?from=`/`?to=` (RFC3339, bounding the AUTHORED instants), `?limit=` ≤200. `?q=` is an escaped `LIKE` over the excerpt, REFUSED unless it names a task, or a project **and** a `since` inside 90 days. Each record carries `fields`, what MOVED, as `{"<field>": {"from": …, "to": …}}`, and for a SET (`tags`, `watchers`, `muted`, `collaborators`, each link kind, `blocking`, a catalogue's or tag set's declarations, a person's favorites) the members that joined and left, as `{"<field>": {"from": "", "to": "", "added": […], "removed": […]}}`, each sorted and every member whole. That holds for every kind, not only task kinds: a project reconcile names the name, purpose, unit or epoch that changed, a view save the query parameters, a priorities write the order before and after, a dependency the item it now waits on. A task's own row draws on twenty-nine names: `title`, `status`, `assignee`, `priority`, `project`, `type`, `tags`, `due`, `due_all_day`, `start`, `wait_reason`, `estimate`, `points`, `reporter`, `watchers`, `muted`, `collaborators`, `parent`, `routing_unit`, `archived`, `removed_with`, `waiting_on`, `linked`, `duplicates`, `page`, `blocking`, `checklists`, `fields` and `body`. Values are the STORED form (a status slug, a whole RFC3339 instant, an item's id), not a rendering. Nothing is cut: an ordered list (`priorities`, `pinned_views`, `checklists`) is carried whole, free text past 600 bytes (a project's `purpose`, say) is described as `<N> bytes`, and every field a change moved is on the row; only a notification card stops at 32, saying how many it left off (`fields_omitted`). The two largest are MARKED: `body` is `<N> bytes` on each side (empty where there was none), never the prose, and `checklists` is `<list>: <done> of <total> done` per named list. `fields` names each custom value by its SLUG (resolved in the project's catalogue, which a create's NOTIFICATION is built without, so that one alone leaves it out), a choice as its option's slug, a multi-valued field's members joined with `/`, a value past 150 bytes as `<N> bytes`, and a count of any whose field the project no longer declares. The ANSWER also carries `keys`, an id-to-item-key map for the tasks those deltas point at (`waiting_on`, `linked` and `duplicates` but never `page`, which names a knowledge-base page; the `blocking` mirror; a person's `priorities` queue; and the scalars `parent` and `removed_with`), resolved on the answering node; a delta records another task by its ID. An id this node holds no row for is absent, not empty, and a renderer falls back to the id |
 | `GET` | `/worklet/my-work` | Everything one person is expected to look at, in eight bounded lists: `priorities` in the stored order, `assigned`, `asked_of_me` (each with the literal call that answers it, whether it is `open`, and the `decision` it carries when it asks somebody to choose, with its `act` where one option approves something exact; see [Asking for a decision](../guides/worklet.md#asking-for-a-decision)), `checklist_items` (which live on other people's tasks and no assignee filter reaches), `collaborating`, `watching_recent`, `unblocked_recent` and `holding_up` (the open work they hold that other open work waits on, assigned to them or held by an open question to them, most waited on first, each row with `blocks`, `holders`, `held_since`, `agent_waiting` and, for an item held by a question, `asked`; beside it `holding_agents`, the held items agent items wait on and the distinct agent items waiting; see [Worklet](../guides/worklet.md)). `?handle=` is whose, **defaulting to the caller's own record** (see [Whose record a personal question answers for](#whose-record-a-personal-question-answers-for)). Naming somebody else's takes whoever leads them, or `admin`, and `worklet` either way |
 | `GET` | `/worklet/inbox` | One person's **inbox**: the notices a change wrote to them, each naming the ONE [reason](../guides/worklet.md) of nineteen it found them under, whether it **asks** something or merely informs, whether it arrived only because nobody better was found, and their own read and snooze marks, plus the comment and turn the change came from, and the `ask` it is about, as it stands now. Same scope rule as `/worklet/my-work`. `?unread=`, `?primary_only=`, `?snoozed=` (`exclude`, the default, since a snooze means *not now*; `include` or `only`; anything else refused naming the three), `?reasons=` (comma-separated, refused naming the nineteen); each narrows the SCAN, so a page is full whenever the scope holds 50 notices and `next_cursor` is never a cursor past an empty page. Also `?limit=` ≤50, `?cursor=`, and `?since=`, a LOG POSITION written `<stream>@<generation>:<sequence>` (what `seen_through` reports back), never a bare sequence: the comparison is on the packed `(generation << 40) | seq`, so a sequence with no generation re-delivers everything after a reanchor |
 | `GET` | `/worklet/people/{handle}` | One human's **own state**: their inbox (unread, read, snoozed, and which snoozes are now **due**), the order they mean to work in and who set it, and their pinned views. Same scope rule as `/worklet/my-work`, the handle always named here as it is the path: your own seat's is yours, anybody else's takes the owner-or-lead rule. A person nobody has written yet answers the EMPTY state with `held: false`, not a 404: the first write creates the record |
@@ -9308,13 +9308,29 @@ is under way or done, until it is had back. One that is done is `out`, and in ne
 | `unless` | The [parameter](#removing-a-node) that has it go past that, `without_roles` or `without_copies`. Absent where nothing but time or a repair does |
 | `behind` | The node whose removal comes first. Absent where it is this one's turn |
 
-Two fields report failures whose only symptom is an absence: `unmanned_roles`
+**`lacks`, on a node's row, is what its machine is without of what agents need**, as
+the node itself reads it every 15 seconds. Each names the `seats` that may run there by
+their `role.placement` and need it: one that can't run without it [goes to a node that has
+it](../guides/fleet.md#what-an-agent-needs-of-its-node). Absent where nothing is missing.
+
+| `kind` | `name` | What is missing |
+|---|---|---|
+| `cell` | `direct`, `container` or `kubernetes` | A run can't start in that [cell](../concepts/code-sandbox.md) there |
+| `program` | The program | The engine doesn't find it: a model's harness, or what a tool server starts with |
+| `box-program` | The program | A run in a `direct` box doesn't find it |
+| `sign-in` | The `providers.llm` entry | Nothing signs it in there |
+
+Two fields report failures whose only symptom is an absence. `unmanned_roles`
 lists the roles the company needs that no live node performs (`gitlet` only
 where it sets `code.backend: gitlet`, and `mail` only where it has email on, by
-the rule each node's `fleet_role_unmanned` warning reads) and `unplaceable`
-lists seats whose `role.placement` matches no live node. A lease table that
-could not be read answers `503` with a `Retry-After` rather than an empty fleet:
-a store blip is not evidence that "no node is live".
+the rule each node's `fleet_role_unmanned` warning reads). `unplaceable` lists
+the agents that no live node takes: `placement` is where each may run, and
+`missing` what keeps it from each live node that this names, absent where it names
+none. `waits_for` is the node that an agent was on and waits for, where no live node
+is signed in for its work. `closed` is the live nodes that could run it where none of
+them takes an agent now, such as one that is still catching up. A lease table that
+could not be read answers `503` with a `Retry-After` rather than an empty fleet: a
+store blip is not evidence that "no node is live".
 
 Each seat row carries `acquired_at`: since when its node has held it, an RFC
 3339 UTC time on the coordination store's clock. It is stamped when the lease's
@@ -9413,6 +9429,8 @@ a cluster that does not answer.
       "admin": "serve",
       "alarms": [{"kind": "backup_age", "since": "2026-09-23T08:10:02Z",
                   "title": "No recent backup", "person": "…"}],
+      "lacks": [{"kind": "cell", "name": "container", "seats": ["qa"]},
+                {"kind": "sign-in", "name": "claude", "seats": ["writer"]}],
       "machine": {
         "at": "2026-09-23T08:13:57.204Z",
         "cpu": {"cores": 8, "limited": false, "used": 3.12, "iowait": 0.012, "steal": 0,
@@ -9475,7 +9493,14 @@ a cluster that does not answer.
      "now": true, "without_roles": false, "without_copies": false, "stays_out": false, "copies": 4, "since": "2026-09-23T07:41:30Z",
      "behind": "core-7"}
   ],
-  "unplaceable": [{"handle": "gpu-eng", "placement": "labels=gpu=true"}],
+  "unplaceable": [
+    {"handle": "gpu-eng", "placement": {"labels": {"gpu": "true"}}},
+    {"handle": "qa", "placement": {},
+     "missing": [{"node": "core-1", "lacks": [{"kind": "cell", "name": "container"}]}]},
+    {"handle": "support", "placement": {}, "closed": ["core-1"]},
+    {"handle": "writer", "placement": {}, "waits_for": "laptop-1",
+     "missing": [{"node": "core-1", "lacks": [{"kind": "sign-in", "name": "claude"}]}]}
+  ],
   "unmanned_roles": [],
   "this_node": "core-1",
   "target_epoch": 7,

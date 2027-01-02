@@ -371,7 +371,7 @@ func TestAFreshRunIsToldWhereTheWorkIs(t *testing.T) {
 	}{
 		"its box was reclaimed, and it pushed a branch": {
 			runner.Asked{Question: "q", Answer: "a", Branch: "wip/t1"},
-			[]string{"FRESH machine", "check out the branch `wip/t1` it pushed"}, nil,
+			[]string{"FRESH machine", `check out the branch "wip/t1" it pushed`}, nil,
 		},
 		"its box was reclaimed, and it named no branch": {
 			runner.Asked{Question: "q", Answer: "a"},
@@ -379,7 +379,7 @@ func TestAFreshRunIsToldWhereTheWorkIs(t *testing.T) {
 		},
 		"its box is kept": {
 			runner.Asked{Question: "q", Answer: "a", Branch: "wip/t1", BoxKept: true},
-			[]string{"`wip/t1`"}, []string{"FRESH machine"},
+			[]string{`check out the branch "wip/t1" it pushed`}, []string{"FRESH machine"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

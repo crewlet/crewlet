@@ -252,14 +252,13 @@ func TestAMuseTakeNamesWhatItCannotKeyAndWhatIsNotTheBoxs(t *testing.T) {
 	})
 }
 
-// NO MEMORY SCOPE LIES IN A CHECKOUT: repositories clone to
-// `workspace/<repository>`, so no scope's directory under the workspace may
-// begin with a name a repository can take (`.agents` is none, and a run
-// refuses a repository so named); and a scope a checkout holds all the same,
-// one cloned there by hand or the workspace itself, is the repository's: a
-// launch neither empties nor restores it, and a take names it and takes nothing
-// of it. One its harness shares with a box's setup may be the seat's in a
-// workspace that is a checkout ([repoScopes.Beside]), no other.
+// NO MEMORY SCOPE LIES IN A CHECKOUT: repositories clone to `workspace/<repository>`, so no
+// scope's directory under the workspace may begin with a name a repository can take (`.agents`
+// is none, and a run refuses a repository so named), where a scope of one file holds no
+// directory ([memoryScope.File]); and a scope a checkout holds all the same, one cloned there by
+// hand or the workspace itself, is the repository's: a launch neither empties nor restores it,
+// and a take names it and takes nothing of it. One its harness shares with a box's setup may be
+// the seat's in a workspace that is a checkout ([repoScopes.Beside]), no other.
 //
 // Mutations, each red: drop the checkout test, and the clear empties the
 // repository's directory and the take hands its files back; have a row say
@@ -279,7 +278,7 @@ func TestNoMemoryScopeLiesInACheckout(t *testing.T) {
 				continue
 			}
 			if rel, ok := strings.CutPrefix(abs, ws+"/"); ok {
-				if first, _, _ := strings.Cut(rel, "/"); gitref.ValidRepoName(first) {
+				if first, _, _ := strings.Cut(rel, "/"); !s.File && gitref.ValidRepoName(first) {
 					t.Errorf("%s's scope %s lies where a repository named %s is checked out", name, abs, first)
 				}
 				if !s.WorkspaceRepo && !s.Shared && !s.placed() { // a placed one is judged where a launch places it

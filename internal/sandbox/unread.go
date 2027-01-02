@@ -11,9 +11,8 @@ import (
 // of them is on: until the store says, the deliveries in hand wait aside under [UnreadKey],
 // spending nothing, and the inbox is held. One wait a seat, which asks for the seat's runs
 // itself, so a silent store is asked once a wait whatever the seat has waiting, and a list
-// with no room left costs one delivery in all while the listing is silent. Deferred instead,
-// each renewal of the seat would spend a delivery of its mail, and a few minutes of silence
-// retire it.
+// with no room left costs no delivery. Deferred instead, each renewal of the seat would spend
+// a delivery of its mail, and a few minutes of silence retire it.
 
 // UnreadKey is the key a delivery waits aside under until its seat's runs can be read
 // ([Coordinator.AwaitRuns]). It is no run's and no conversation's, as [EmailKey] is.
@@ -155,21 +154,19 @@ func (c *Coordinator) askRuns(handle string, u *unreadRuns) {
 	if _, err := c.HandBack(ctx, handle, UnreadKey); err != nil {
 		log.WarnContext(ctx, "sandbox_unread_wait_kept", "agent", handle, "error", err.Error(),
 			"detail", "the mail stays aside and is handed back at the next try")
-		c.waitOn(handle, u)
-		c.reconcileHold(ctx, handle)
+		// A WAIT OF ITS OWN where a delivery decided meanwhile ended this one ([Coordinator.RunsRead]).
+		c.AwaitRuns(ctx, handle, err)
 	}
 }
 
-// waitOn arms u's next look unless the seat was let go, the node stops, or a delivery
-// that asked for itself armed it already.
+// waitOn arms the next look of u, whose mail waits still, unless the seat was let go or the
+// node stops.
 func (c *Coordinator) waitOn(handle string, u *unreadRuns) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.closed || c.unread[handle] != u || u.stop != nil {
-		return
+	if !c.closed && c.unread[handle] == u {
+		c.askRunsLaterLocked(handle, u)
 	}
-	u.waiting = true
-	c.askRunsLaterLocked(handle, u)
 }
 
 // dropUnreadLocked ends handle's wait, its armed look cancelled: the seat's release, or the

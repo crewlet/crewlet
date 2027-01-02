@@ -76,10 +76,9 @@ import (
 //
 // Nil is an ordinary outcome only for a company with no agent seat that can
 // launch one — config refuses an agent seat with an executor and no
-// providers.sandbox — and, until its first entry, for one with no models. What
-// is NOT ordinary is a configured provider that cannot be constructed: that
-// fails the apply, because the alternative publishes a company whose seats
-// cannot run a single turn.
+// providers.sandbox — and, until its first entry, for one with no models. A cell
+// that only this machine cannot have is built, its boxes refused
+// ([sandbox.NoCell]); what no node could build fails the apply.
 //
 // fake is the engine's double ([fakeCell]); owner names this node's boxes
 // ([boxOwners]); uses keeps what kubernetes boxes used.
@@ -269,7 +268,8 @@ func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, pl
 		}
 		api, err := kubeAPI()
 		if err != nil {
-			return nil, fmt.Errorf("providers.sandbox.kubernetes: %w", err)
+			// A MACHINE OUTSIDE THE CLUSTER, which the company is no less for.
+			return sandbox.NoCell(fmt.Errorf("providers.sandbox.kubernetes: %w", err)), nil
 		}
 		opts := kubeOptions(spec.Kubernetes, owner.fleet, spec.HostGrace())
 		opts.API, opts.Uses, opts.Activated, opts.Admit = api, uses, activated, owner.admit
@@ -3578,16 +3578,6 @@ func (e *Engine) startsBeside(handle string) bool {
 	return rt != nil && !rt.coordinator.SeatCount(handle).AtCap()
 }
 
-// holdAside is the dispatcher's [Dispatcher.HoldAside], through the
-// coordinator current when the delivery arrives; with none no run holds the
-// seat, and the deferral alone stands. So it does for the wake of an email: that
-// one waits for the book to hear of it ([Engine.standingEmails]), and a hold would
-// outlast that, until a run leaves or email is on.
-func (e *Engine) holdAside(ctx context.Context, handle, key string, full func() bool) bool {
-	rt := e.sandbox.Load()
-	return rt == nil || key == sandbox.EmailKey || rt.coordinator.HoldForAside(ctx, handle, key, full)
-}
-
 // answerParkedRun offers a delivery to a parked executor, through the
 // runtime current when it arrives; with none, nothing is parked here to take
 // it.
@@ -4552,6 +4542,7 @@ func (e *Engine) releaseSeat(ctx context.Context, seat placement.Seat) {
 	e.Status().ClearFor(ctx, handle)
 	e.waitsTold.forgetSeat(handle)
 	e.intakes.forgetSeat(handle)
+	e.carriedMail.forgetSeat(handle)
 
 	rt := e.sandbox.Load()
 	if rt == nil {

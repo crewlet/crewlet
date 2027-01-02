@@ -13,8 +13,8 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/topics"
 )
 
-// runBacklog covers [queue.EventQueue.Backlog], the read a seat's router makes
-// of its held inbox while the seat's run works (internal/engine): it consumes
+// runBacklog covers [queue.EventQueue.Backlog] and its read on from a place, what a seat's
+// router reads its held inbox by while the seat's run works (internal/engine): it consumes
 // nothing and spends no delivery, reads a laned topic's lane first, and stops
 // at its limit. THE TOPIC IS A SEAT'S INBOX, the one topic the contract lanes.
 func (s *suite) runBacklog(t *testing.T) {
@@ -109,6 +109,47 @@ func (s *suite) runBacklog(t *testing.T) {
 		}
 	})
 
+	t.Run("a_read_on_from_a_place_answers_each_letter_once", func(t *testing.T) {
+		t.Parallel()
+		// What a router passes a long inbox by, a page at a time: what it has read it
+		// reads no more, and what comes since is behind that, in either mailbox.
+		//
+		// Mutations, each red: answer the place as it was handed in; keep one place for
+		// both mailboxes; take the letter at the place again.
+		q := s.start(ctx, t)
+		topic := inbox()
+		for i := range 5 {
+			label := "background-" + strconv.Itoa(i)
+			queueBacklog(ctx, t, q, topic, "g", newConvEvent(label, label))
+		}
+		publish(ctx, t, q, topic, person())
+		var at queue.MailPlace
+		on := func(limit int, want ...string) {
+			t.Helper()
+			evs, next, err := s.caps.Inspect(t, q).BacklogFrom(ctx, topic, "g", at, limit)
+			if err != nil {
+				t.Fatalf("BacklogFrom(%+v, limit %d): %v", at, limit, err)
+			}
+			if got := labelsOf(evs); !equalStrings(got, want) {
+				t.Errorf("BacklogFrom(%+v, limit %d) = %v, want %v", at, limit, got, want)
+			}
+			if len(evs) == 0 && next != at {
+				t.Errorf("a read that answered nothing moved the place from %+v to %+v", at, next)
+			}
+			at = next
+		}
+		on(3, "person", "background-0", "background-1")
+		on(3, "background-2", "background-3", "background-4")
+		on(3)
+		publish(ctx, t, q, topic, newConvEvent("late", "late"))
+		publish(ctx, t, q, topic, person())
+		on(3, "person", "late")
+		on(3)
+		if got := read(t, q, topic, backlogRead); len(got) != 8 {
+			t.Errorf("the reads on left %v, want all eight letters", got)
+		}
+	})
+
 	t.Run("a_limit_below_one_is_refused", func(t *testing.T) {
 		t.Parallel()
 		q := s.start(ctx, t)
@@ -118,6 +159,9 @@ func (s *suite) runBacklog(t *testing.T) {
 			t.Fatalf("Backlog with limit 0 answered %v and no error: a read of nothing is a caller's "+
 				"bug, never an empty mailbox", labelsOf(evs))
 		}
+		if evs, _, err := q.BacklogFrom(ctx, topic, "g", queue.MailPlace{}, 0); err == nil {
+			t.Fatalf("BacklogFrom with limit 0 answered %v and no error", labelsOf(evs))
+		}
 	})
 
 	t.Run("a_subscription_that_does_not_exist_holds_nothing", func(t *testing.T) {
@@ -125,6 +169,10 @@ func (s *suite) runBacklog(t *testing.T) {
 		q := s.start(ctx, t)
 		if got := read(t, q, inbox(), backlogRead); len(got) != 0 {
 			t.Fatalf("a mailbox nobody made holds %v", got)
+		}
+		if evs, at, err := q.BacklogFrom(ctx, inbox(), "g", queue.MailPlace{}, backlogRead); err != nil ||
+			len(evs) != 0 || at != (queue.MailPlace{}) {
+			t.Fatalf("a mailbox nobody made holds %v up to %+v, %v", labelsOf(evs), at, err)
 		}
 	})
 }

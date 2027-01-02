@@ -6,13 +6,13 @@
   ".opencode-copy-0a1b2c3d-4e5f.tmp",
   "agents/.opencode-copy-0a1b2c3d-4e5f.tmp", "skills/mine/.opencode-copy-0a1b2c3d-4e5f.tmp",
   "bin/opencode",
+  "opencode.json.tmp",
+  "opencode.jsonc.tmp",
   "plan/next.md"
  ],
  "settings": [
   "opencode.json",
-  "opencode.json.tmp",
-  "opencode.jsonc",
-  "opencode.jsonc.tmp"
+  "opencode.jsonc"
  ],
  "persons": [
   "AGENTS.md",

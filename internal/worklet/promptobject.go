@@ -43,7 +43,7 @@ func promptPriorities(b *strings.Builder, n notify.Inbound, parties notify.Parti
 	}
 	if key := metaAddress(meta); key != "" {
 		b.WriteString("\n**Top of your list:** " + key)
-		if title := meta[MetaTitle]; title != "" {
+		if title := n.Quoted(meta[MetaTitle]); title != "" {
 			b.WriteString(" — " + title)
 		}
 		promptCollision(b, meta)

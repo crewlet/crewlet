@@ -198,7 +198,7 @@ func (in ReanchorInputs) adoption() error {
 	if len(gives) == 0 {
 		return nil
 	}
-	if whole := slices.DeleteFunc(slices.Clone(gives), func(node string) bool { return in.tailBeside([]string{node}) != nil }); len(whole) > 0 {
+	if whole := slices.DeleteFunc(slices.Clone(gives), func(node string) bool { own, _ := in.tailBeside([]string{node}); return own != nil }); len(whole) > 0 {
 		gives = whole
 	}
 	have, snapshot, _ := reanchoredPast(gives)
@@ -211,13 +211,13 @@ func (in ReanchorInputs) adoption() error {
 		since = fmt.Sprintf("already re-anchored %s past this node's rows", in.Stream)
 	}
 	adopt := fmt.Sprintf("Adopt %s, which holds all of it: this node does so by itself, so there's nothing to re-anchor here", snapshot)
-	if own := in.tailBeside(gives); own != nil && !in.TailGivenUp.Made() {
+	if own, sure := in.tailBeside(gives); own != nil && !in.TailGivenUp.Made() {
 		return refuseReanchor("%s %s. %s. %s Otherwise which rows go on is for you to choose. To keep what this node holds, stop %s "+
 			"and re-run: the answer then says what going on from here gives up. To take the snapshot instead, stop this node. Then "+
 			EvictOrMoveAside+". "+AsksOnce, have, since, in.tailKeepsOut(own, snapshot, gives), f.putsBack(in), words.And(gives))
 	} else if own != nil {
-		adopt = fmt.Sprintf("Adopt %s: this node does so by itself, so there's nothing to re-anchor here. That gives up %s, as was "+
-			"decided %s", snapshot, own, in.TailGivenUp.said())
+		adopt = fmt.Sprintf("Adopt %s: this node does so by itself, so there's nothing to re-anchor here. That %s", snapshot,
+			in.givesTailUp(own, sure))
 	}
 	return refuseReanchor("%s %s. %s. If this node can't adopt %s, or %s %s to go for good, stop %s first and re-run", have, since,
 		adopt, its, words.And(gives), is, it)
@@ -225,13 +225,25 @@ func (in ReanchorInputs) adoption() error {
 
 // tailBeside is this node's own tail where a snapshot of nodes' may lack it, nil where one of them is known to hold it, or the log
 // does. A DONOR IS ASKED FOR THAT VERY RECORD, so the node stays out until one shows it, or an operator gave it up.
-func (in ReanchorInputs) tailBeside(nodes []string) (own *LostRecord) {
+// Sure is that each of them lacks it ([ReanchorInputs.tailLostTo]).
+func (in ReanchorInputs) tailBeside(nodes []string) (own *LostRecord, sure bool) {
+	sure = len(nodes) > 0
 	for _, node := range nodes {
-		if own, _ = in.tailLostTo(node); own == nil {
-			return nil
+		lost, known := in.tailLostTo(node)
+		if lost == nil {
+			return nil, false
 		}
+		own, sure = lost, sure && known
 	}
-	return own
+	return own, sure
+}
+
+// givesTailUp is what a snapshot does to own, this node's tail, which somebody gave up, as it reads after "that".
+func (in ReanchorInputs) givesTailUp(own *LostRecord, sure bool) string {
+	if sure {
+		return fmt.Sprintf("gives up %s, as was decided %s", own, in.TailGivenUp.said())
+	}
+	return fmt.Sprintf("may give up %s for good, as was decided %s: nobody can tell whether the rows that come instead hold that", own, in.TailGivenUp.said())
 }
 
 // tailKeepsOut says what a snapshot of nodes' takes from this node, and that it doesn't take one by itself for it.
@@ -283,7 +295,8 @@ func (in ReanchorInputs) evictingGivesUp(refusal error) error {
 }
 
 // instead is what the log holds of others and this node gives up as it goes on before them, and the way that keeps it: that one
-// gives up what only these rows hold, THEIR OWN TAIL TOO where the log lost it and the other doesn't hold it.
+// gives up what only these rows hold, THEIR OWN TAIL TOO where the other isn't shown to hold it. By [ReanchorInputs.tailWithout], since
+// one that re-anchored can have a row of this generation again, as where its database is new.
 func (in ReanchorInputs) instead(others []string) string {
 	if in.AfterEviction.none() {
 		return ""
@@ -294,15 +307,26 @@ func (in ReanchorInputs) instead(others []string) string {
 		return gives
 	}
 	lacks := slices.DeleteFunc(slices.Clone(in.Kept), func(r LostRecord) bool { return !r.heldBy(in.Node) || r.heldBy(others[at]) })
-	if own := in.OwnTail; own != nil && in.tailLost() && !own.heldBy(others[at]) &&
-		!slices.ContainsFunc(lacks, func(r LostRecord) bool { return r.Held.is(own.Held) }) {
+	own, sure := in.tailWithout(others[at])
+	if own != nil && slices.ContainsFunc(lacks, func(r LostRecord) bool { return r.Held.is(own.Held) }) {
+		own = nil
+	}
+	if own != nil && sure {
 		lacks = append(lacks, *own)
 	}
-	if len(lacks) == 0 {
+	var costs string
+	switch may := own != nil && !sure; {
+	case len(lacks) > 0 && may:
+		costs = fmt.Sprintf("gives up %s. It may give up %s too", lostSaid(lacks), own)
+	case len(lacks) > 0:
+		costs = "gives up " + lostSaid(lacks)
+	case may:
+		costs = "may give up " + own.String()
+	default:
 		return gives
 	}
-	return gives + fmt.Sprintf(" To keep them, stop this node and re-anchor on %s instead, which then gives up %s.",
-		words.And(others[at:at+1]), lostSaid(lacks))
+	return gives + fmt.Sprintf(" To keep them, stop this node and re-anchor on %s instead, which then %s.",
+		words.And(others[at:at+1]), costs)
 }
 
 // evictedRuns is refusal, which may be nil, and what a reanchor makes void of evicted nodes that may still run. WHERE ONE IS GONE

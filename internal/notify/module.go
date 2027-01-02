@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -560,10 +559,12 @@ func (p *moduleParser) workItem(w deliver.WorkItem) types.WorkItem {
 }
 
 // itemWord is s on one line, and nothing where it is past what an item's words take
-// ([types.MaxAppItemBytes]).
+// ([types.MaxAppItemBytes]) or the engine can't write it as it is in a line of its own
+// ([provenance.OneLine]), which names an item without quotes.
 func itemWord(s string) string {
 	s = strings.Join(strings.Fields(s), " ")
-	if written, err := json.Marshal(s); err != nil || len(written)-len(`""`) > types.MaxAppItemBytes {
+	if written, err := json.Marshal(s); err != nil || len(written)-len(`""`) > types.MaxAppItemBytes ||
+		provenance.OneLine("", s, types.MaxAppItemBytes) != s {
 		return ""
 	}
 	return s
@@ -571,7 +572,9 @@ func itemWord(s string) string {
 
 // inbound is one agent's copy of the event.
 func (p *moduleParser) inbound(r deliver.Reading, wake deliver.Wake) Inbound {
-	title := oneLine(r.Title, maxModuleTitle)
+	// EACH NAME THAT THE APP GIVES IS HELD AS ONE LINE, and what a prompt shows of it is that
+	// prompt's to quote.
+	title := provenance.OneLine("", r.Title, maxModuleTitle)
 	item := p.workItem(r.Work)
 	author := r.Writer
 	if r.Event.Whole && author != r.By {
@@ -588,7 +591,7 @@ func (p *moduleParser) inbound(r deliver.Reading, wake deliver.Wake) Inbound {
 		moduleAboutField:   r.About,
 		moduleAnswerField:  p.answer(r.Answer),
 		ActorField:         r.By,
-		ActorNameField:     oneLine(r.ByName, maxModuleName),
+		ActorNameField:     provenance.OneLine("", r.ByName, maxModuleName),
 		BodyAuthorField:    author,
 
 		moduleWorkIDField:      item.ID,
@@ -624,17 +627,16 @@ func (p *moduleParser) inbound(r deliver.Reading, wake deliver.Wake) Inbound {
 		Body:      r.Text,
 		Metadata:  meta,
 	}
-	place := ""
+	var place types.NotificationFact
 	switch at := r.Comment; {
 	case at != nil:
-		// ITS MIDDLE LEFT OUT where it is long, since a file's line stands at its end.
-		on := provenance.Shortened(strings.Join(strings.Fields(at.Part), " "), provenance.MaxPlaceRunes)
+		on := provenance.OneLine("", at.Part, provenance.MaxPlaceRunes)
 		if in.Comment = Commented(meta, r.Text, on); in.Comment != nil {
 			in.Comment.Unplaced = at.Unnamed
 		} else {
 			// TOLD AS AN EVENT, by somebody else's hand or with no words of its own, it
 			// has no comment to hold its place.
-			place = placed(on, at.Unnamed)
+			place = writtenOn(on, at.Unnamed)
 		}
 	case r.Chat != nil && !r.Event.Whole:
 		in.Comment = Commented(meta, r.Text, "")
@@ -648,11 +650,10 @@ func (p *moduleParser) inbound(r deliver.Reading, wake deliver.Wake) Inbound {
 	// WHAT IT IS ABOUT IS STATED WITH THE REST, and first: a run at work is told of an
 	// event by what it states alone, and one that says "An issue was closed" and not which
 	// is no use to it.
-	facts := []types.NotificationFact{{Label: "Title", Value: title}, {Label: linkLabel, Value: oneLine(r.Link, types.MaxFactRunes)},
-		{Label: writtenOnLabel, Value: place}}
-	facts = slices.DeleteFunc(facts, func(f types.NotificationFact) bool { return f.Value == "" })
+	facts := slices.DeleteFunc([]types.NotificationFact{{Label: "Title", Value: title}, {Label: linkLabel, Value: r.Link}, place},
+		types.NotificationFact.Blank)
 	for _, f := range r.Facts {
-		facts = append(facts, types.NotificationFact{Label: f.Name, Value: oneLine(f.Value, types.MaxFactRunes)})
+		facts = append(facts, types.NotificationFact{Label: f.Name, Value: f.Value})
 	}
 	if stated := HappeningAt(r.Commit, r.Event.Did, facts...); in.Comment == nil {
 		in.Happened = stated
@@ -673,7 +674,7 @@ func (p *moduleParser) answer(a *deliver.Answer) string {
 	fmt.Fprintf(&b, "Answer with the `%s` tool of %s", a.With, p.Connection)
 	for i, arg := range a.Args {
 		b.WriteString([]string{", with ", ", "}[min(i, 1)])
-		fmt.Fprintf(&b, "%s = %s", arg.Name, strconv.Quote(oneLine(arg.Value, types.MaxFactRunes)))
+		fmt.Fprintf(&b, "%s = %s", arg.Name, provenance.InQuotes(OneLine("", arg.Value)))
 	}
 	return b.String() + "."
 }
@@ -685,16 +686,6 @@ const maxModuleTitle = 200
 // maxModuleName keeps the name and the account of who acted to a line, as a run at work is
 // shown them (steer.MaxNameRunes).
 const maxModuleName = 128
-
-// oneLine is s as a line of the prompt's own, so that a stranger's title or
-// value can't begin another.
-func oneLine(s string, limit int) string {
-	s = strings.Join(strings.Fields(s), " ")
-	if utf8.RuneCountInString(s) > limit {
-		return string([]rune(s)[:limit-1]) + "…"
-	}
-	return s
-}
 
 // modulePrompt asks an agent what the module's file says to ask.
 type modulePrompt struct{ source string }
@@ -736,21 +727,23 @@ func (p modulePrompt) Build(n Inbound, parties Parties) string {
 	line("Why you", sentence(meta[moduleBecauseField]))
 	line("By", actedBy(n, parties))
 	// What the app's tools name a chat's message by, for one that reacts to it.
-	line("Message ID", oneLine(meta[MessageIDField], types.MaxFactRunes))
+	line("Message ID", n.Quoted(meta[MessageIDField]))
 	stated := n.Happened
 	if stated == nil {
 		stated = n.Beside
 	}
 	if stated != nil {
 		for _, f := range stated.Facts {
-			line(f.Label, f.Value)
+			line(f.Label, f.Said(n.Fence))
 		}
 		if stated.Left > 0 {
 			line("Not shown", strconv.Itoa(stated.Left)+" more, too long to state here")
 		}
 	}
 	if n.Comment != nil {
-		line(writtenOnLabel, placed(provenance.Place(n.Fence, n.Comment.On), n.Comment.Unplaced))
+		if on := writtenOn(n.Comment.On, n.Comment.Unplaced); !on.Blank() {
+			line(on.Label, on.Said(n.Fence))
+		}
 	}
 	if strings.TrimSpace(n.Body) != "" {
 		b.WriteString("\n\n" + n.Body)
@@ -787,23 +780,13 @@ func actedBy(n Inbound, parties Parties) string {
 	return account + ", somebody the company doesn't know"
 }
 
-// writtenOnLabel is what a comment's place stands under, and linkLabel the link to
-// what the event is about.
-const (
-	writtenOnLabel = "Written on"
-	linkLabel      = "Link"
-)
+// linkLabel is what the link to what the event is about stands under.
+const linkLabel = "Link"
 
-// placed is on, the part of its thing that a comment is on, with what its source leaves
-// unsaid of it. Empty for one on the whole.
-func placed(on string, unnamed bool) string {
-	switch {
-	case !unnamed:
-		return on
-	case on == "":
-		return "one part of it, which the event doesn't name. Its thread shows which"
-	}
-	return on + ", on one part of that, which the event doesn't name. Its thread shows which"
+// writtenOn is the part of its thing that a comment is on, as on names it, or may be on
+// without its source naming it. Blank for one on the whole.
+func writtenOn(on string, unnamed bool) types.NotificationFact {
+	return types.NotificationFact{Label: "Written on", Value: on, Unplaced: unnamed}
 }
 
 // sentence is a definition's words with their full stop, which the format

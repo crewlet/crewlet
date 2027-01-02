@@ -95,8 +95,9 @@ func (s *Store) Create(ctx context.Context, actor Actor, in NewPage) (Written, e
 	if err := s.refuseReserved(actor, container, true); err != nil {
 		return Written{}, err
 	}
-	if err := s.checkTitle(in.Title); err != nil {
-		return Written{}, err
+	title, titleErr := s.checkTitle(in.Title)
+	if titleErr != nil {
+		return Written{}, titleErr
 	}
 	if err := s.checkBody(in.Body); err != nil {
 		return Written{}, err
@@ -117,7 +118,6 @@ func (s *Store) Create(ctx context.Context, actor Actor, in NewPage) (Written, e
 	}
 
 	at := s.now()
-	title := strings.Join(strings.Fields(in.Title), " ")
 	opID, opErr := s.operation(actor, "create", container+"/"+NormalizeTitle(title), in)
 	if opErr != nil {
 		return Written{}, opErr
@@ -383,10 +383,10 @@ func (s *Store) Rename(ctx context.Context, actor Actor, pageID string,
 	if err := actor.validate(); err != nil {
 		return Written{}, err
 	}
-	if err := s.checkTitle(title); err != nil {
+	title, err := s.checkTitle(title)
+	if err != nil {
 		return Written{}, err
 	}
-	title = strings.Join(strings.Fields(title), " ")
 
 	at := s.now()
 	var out Page

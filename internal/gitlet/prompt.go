@@ -1,6 +1,7 @@
 package gitlet
 
 import (
+	"cmp"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -100,20 +101,19 @@ func (Prompt) Build(n notify.Inbound, parties notify.Parties) string {
 	reason := Reason(meta[MetaVia])
 	var b strings.Builder
 	b.WriteString(wakeOpener(reason, meta))
-	b.WriteString("\n\n**Change:** " + n.Subject)
+	b.WriteString("\n\n**Change:** " + n.Titled(meta[MetaTitle]))
 	if repo := meta[MetaRepo]; repo != "" {
 		b.WriteString("\n**Repository:** " + repo)
 	}
 	if by := wakeSender(n, parties); by != "" {
 		b.WriteString("\n**By:** " + by)
 	}
-	if key := meta[MetaWorkKey]; key != "" {
-		b.WriteString("\n**Work item:** " + key)
-	} else if id := meta[MetaWorkID]; id != "" {
-		b.WriteString("\n**Work item:** " + id)
+	// ON ONE LINE, since an item of a connected tracker goes by what that app calls it.
+	if item := cmp.Or(meta[MetaWorkKey], meta[MetaWorkID]); item != "" {
+		b.WriteString("\n**Work item:** " + provenance.OneLine(n.Fence, item, types.MaxAppItemBytes))
 	}
 	b.WriteString("\n")
-	if why := meta[MetaNotClosed]; why != "" {
+	if why := provenance.Quoted(n.Fence, meta[MetaNotClosed], MaxCloseDetail); why != "" {
 		b.WriteString("**Why its work item was not closed:** " + why + "\n")
 	}
 	if n.Body != "" {

@@ -106,11 +106,12 @@ the shell's user.
 `-api URL`. The process environment remains the fallback every node resolves
 from, so a platform secret projected as env still works.
 
-**Every `seats` node runs its seats' models, so every one needs their harnesses.**
+**A `seats` node runs its seats' models, so it needs their harnesses.**
 A [`providers.llm` entry](../concepts/llm-backends.md) is a harness the node
 holding the seat starts, and its login lives in a state directory on that
-node's own disk. Install each harness on every `seats` node and sign it in
-there. The sign-ins that reach every node at once travel through the secret
+node's own disk. Install a harness on every `seats` node that should run agents
+on it, and sign it in there: a node without it [takes none of
+them](#what-an-agent-needs-of-its-node). The sign-ins that reach every node at once travel through the secret
 store: a headless token (`crewlet llm login <key>
 -capture-token` writes it into the store every node reads), an
 `auth.mode: api-key` entry's key, or a credential bundle (`crewlet llm export`,
@@ -220,12 +221,40 @@ wherever that is the safe reading.
 
 **The broker is a fixed few members.** Three survive one member lost; five
 survive two, and five is recommended for a fleet whose company runs Worklet at
-scale. No stream keeps more than five copies (`stream.replicas` stops at five,
-JetStream's ceiling), so a sixth member holds no copy anybody asked for and
-only adds a voter every election and create waits on. `crewlet validate` warns
-about a peer list naming more than four other members, and so does every start
-of such a member, as `config_advisory`. **Beyond five, grow by adding leaves,
-not members.**
+scale. **The logs survive what their copies do, not what the members do**: with
+five members and `stream.replicas: 3`, two stopped members can be two of one log's
+three, and that log takes no write until one is back. To survive any two lost,
+keep five copies (`crewlet fleet set stream.replicas=5 -wait`), which costs five
+times each byte in disk. No stream keeps more than five copies (JetStream's
+ceiling), so a sixth member holds no copy anybody asked for and only adds a voter
+every election and create waits on. `crewlet validate` warns about a peer list
+naming more than four other members, and so does every start of such a member, as
+`config_advisory`. **Beyond five, grow by adding leaves, not members.**
+
+**A node can start while a stream has no leader, except for a few.** Beside a log
+without one it starts too, and serves nothing of that log until it has one again.
+Where it has to ask that log's leader something, the start ends (below the table).
+Of the other streams, these matter to a start once nobody leads them any more:
+
+| Without a leader | A node that starts |
+|---|---|
+| `CREWLET_NOTIFICATIONS`, `CREWLET_CUSTODY`, `crewlet_config`, `crewlet_duties`, `crewlet_epochs`, `crewlet_statelog_positions` | ends with an error, within about two minutes. Start it again once the stream has a leader |
+| `crewlet_sandbox_runs` | ends with an error after more than five minutes. `/health` answers `503` until then, so a shorter startup probe ends it sooner |
+| `crewlet_secrets` | waits, and goes on by itself. Meanwhile `/health` answers `200` and `/ready` `503`, and each try logs `secret_store_unreadable` with `no company is built until the secret store answers` |
+| `crewlet_leases` | starts, and takes no seats |
+
+**A log without a leader ends a start that has to ask it what only a leader
+answers.** The error names the log. That is so for any log where no member that
+keeps it runs, as where `stream.replicas` is 1 and that member is down. For every
+log but the usage one it is also so where:
+
+- the node needs a peer's snapshot for any of its logs, as after a trim passed it,
+  and has rows of the log without a leader: it first asks whether that log lost
+  any of them
+- a peer's row in `statelog_positions` can't be read, or stands at a later
+  generation of the log than any rows this node has
+- the trim's row for the log is [damaged](retention.md#an-unreadable-trim-floor)
+- this node's own checkpoint row for the log can't be read
 
 **A member of a fleet persists.** A member that names a cluster, lists peers or
 opens a leaf listener holds the fleet's streams for every node reaching it
@@ -653,12 +682,14 @@ says so on its presence row. No seat falls to it until it recovers: its peers
 take them up, and a seat only it matches is reported unplaceable rather than
 left waiting.
 
-**A seat no live node matches is not served.** The engine will not widen a
-selector, so it logs `seats_unplaceable` with the handles and leaves them.
+**A seat no live node can run is not served**: none matches its selector, or each
+that does is without [something its work needs](#what-an-agent-needs-of-its-node).
+The engine will not widen a selector, so it logs `seats_unplaceable` with the handles
+and what is missing where, and leaves them.
 Expect this after a pinned node dies: the pin is a constraint, and a constraint
-has a cost. A pinned seat can also wait without that warning for a node that is
-live and not ready yet (catching up, `seat_claims_withheld`), which takes it once
-level.
+has a cost. A seat can also wait without that warning for a node that is live and
+takes none yet (catching up, `seat_claims_withheld`). Settings › Nodes names that
+node, which takes the seat once level.
 
 **A seat that stops matching is handed back.** Narrow a selector under a node
 holding the seat, or change that node's labels, and from the next sweep the node
@@ -669,15 +700,51 @@ has to go, then the node releases the seat and an eligible peer picks it up.
 that runs seats too, as they do to any other node. If a seat needs something only
 the core has, pin it to the core.
 
+### What an agent needs of its node
+
+An agent goes only to a node that has what its work runs on. Each node that runs
+seats looks every 15 seconds at what its machine has. What it is without stands on
+its page under **Settings › Nodes**, with the agents that need it and what to do, and
+on its row of [`GET /fleet`](../reference/api-endpoints.md#get-fleet):
+
+| What the agent's work needs | It is there when | A node without it |
+|---|---|---|
+| The [cell](../concepts/code-sandbox.md#choosing-a-cell) its runs start in | The cell [is ready](../concepts/code-sandbox.md#whether-a-cell-is-ready) | never runs the agent |
+| Its model's harness | The program is on the engine's `PATH`; for a `direct` run, on that of the engine user's login shell or the engine's | never runs the agent |
+| A sign-in for its model | The entry's login, token or key is there, or a call on it has been answered | keeps the agent, and is given no other |
+| What its [tool servers](tools-and-mcp.md) start with | The program is on the engine's `PATH` | runs the agent without those tools, where no node that may run it has them |
+
+On an [LLM fleet](../concepts/llm-fleets.md) one member is enough: the agent goes to a
+node that can run it on any, and works there on those.
+
+**Installing it is all there is to do.** Within about half a minute the node takes the
+agents that need it, with nothing restarted. A node that loses something keeps its agents for two
+minutes, since a daemon or a harness may only be restarting. Then it gives each up once the
+turn it is in has ended.
+
+**Where no node has it, the agent waits.** Settings › Nodes lists it under **Not running
+anywhere**, with what each node it may run on is without. Ten minutes without a cell or a
+harness for it raise the alarm [`llm_no_server`](../reference/alarms.md).
+
+**A missing sign-in stops no agent that runs**, since a harness can be signed in by a way
+that the engine doesn't see. An agent that no node is signed in for starts all the same,
+unless the node it was last on is away, or has lost the cell or the harness: then it waits
+for that one, until you sign its model in on another or [remove that node](#removing-a-node).
+
+**What can't be told for certain keeps no agent away**: a program whose name holds a
+`${VAR}`, the programs of a box whose [`sandbox.setup`](../concepts/code-sandbox.md) can
+install its own, what an image has in it, whether a vendor takes the sign-in, and what the
+node reaches over its network. Work that lacks one of these fails on the node, and says
+what it lacked.
+
 ### Placement and sandboxes
 
 Every agent seat's executor runs in a [box](../concepts/code-sandbox.md),
 launched by the node holding the seat, so pinning any agent seat has these to
 get right, which the engine cannot check:
 
-- The node holding the seat **launches** the run, on its own host: `direct`
-  needs the harness installed there, `container` needs the container runtime
-  and an image with the harness in it.
+- The node holding the seat **launches** the run, on its own host: a `container`
+  needs an image with the harness in it.
 - The run's box **dials the tool bridge**; the address depends on its cell. A
   `direct` box dials the launching node's own listener on loopback wherever
   that node binds `api.port` (on a node without `ingress`, served to that host
@@ -702,9 +769,7 @@ get right, which the engine cannot check:
   `OTEL_EXPORTER_OTLP_ENDPOINT` and binds `api.port` hands its own boxes its
   loopback listener, as for the bridge.
 
-Pinning an agent seat to a node that cannot run its executor's cell gives a
-seat that claims fine and fails every run. The engine knows
-only what a node says it is, not what it can talk to.
+The engine knows what a node has, not what it can talk to.
 
 ## Draining and rolling upgrades
 
@@ -1096,8 +1161,12 @@ node had read and a log doesn't hold, until you re-anchor that log on it. To go 
 [stop the node](#stopping-a-node-and-starting-it-again) with `-force`, and then remove it
 `-without-copies`.
 
-An agent whose [placement](#placement) only this node meets stops with it. The check names
-up to twenty: give each another placement first.
+An agent that no other node can run stops with it: only this node meets its
+[placement](#placement), or [has what it needs](#what-an-agent-needs-of-its-node). The check
+names up to twenty: give each another placement first, or another node what it needs. It
+names those too whose model is signed in on no other: they go to one all the same, and every
+turn they take there without this node's sign-in is refused. Sign the model in on another
+first.
 
 Several nodes that run are removed one after another, and one that is down waits for none
 of them. To have another go first, have the one whose turn it is back, and remove it again
@@ -1302,9 +1371,15 @@ nodes.
   `gitlet`, said only where the company sets `code.backend: gitlet`, and for
   `mail` only where it has email on; `fleet_role_unneeded` is the role no longer
   being needed.
-- **`seats_unplaceable`**: a seat nobody may run. Fix the selector, start a node
-  that matches, or clear what made the only matching node withdraw
-  (`seats_shed_unserviceable` on that node).
+- **`seats_unplaceable`**: a seat nobody can run. Fix the selector, start a node
+  that matches, install [what it needs](#what-an-agent-needs-of-its-node) on one
+  (`missing` says what each is without), or clear what made the only matching node
+  withdraw (`seats_shed_unserviceable` on that node).
+- **`seats_wait_for_a_sign_in`**: a seat waits for the node it was last on, since no
+  live node is signed in for its model. Start that node again, sign the model in on
+  another, or [remove the node](#removing-a-node) if it is gone for good.
+- **`node_lacks`**: what the company's agents need that this node is without, each
+  time that changes. Nothing is wrong where another node has it.
 - **`seat_claims_blocked_by_older_protocol`**: an unfinished upgrade.
 - **`objects_missing`**: the object store's collector audited the company's
   files and found some whose bytes the store does not hold, or holds at the
@@ -1481,7 +1556,7 @@ Two read-only tools give an assistant or agent the same view:
 
 | Tool | What it answers |
 |---|---|
-| `fleet_health` | Every live node as its heartbeat states it (roles, broker participation, running turns, draining, config posture, seats held), every alarm firing on it, by kind and since, longest first, and [what its machine is doing](#what-each-machine-is-doing): the processors, memory and disk it has and uses in a listing, every figure with `node`. A listing also says which models, tool servers and nodes an alarm is about, each once, by kind, name and since (`alarms`), which nodes take no work and why, one whose engine can't run with what it failed at (`away`), and what the boxes on Kubernetes use together (`box_pods`). A node with no table it evaluated says `alarms_evaluated: false`, never an empty list. Nodes by id, paged (`limit` 1 to 100, 25 by default; `next` back as `cursor`), a page cut whole-row where it would outgrow one tool answer. `firing`: only nodes with an alarm firing, plus a count of nodes that cannot say (`unevaluated`) instead of their rows. `node`: that one node, with why where it takes no work. |
+| `fleet_health` | Every live node as its heartbeat states it (roles, broker participation, running turns, draining, config posture, seats held), what it `lacks` of [what agents need](#what-an-agent-needs-of-its-node), every alarm firing on it, by kind and since, longest first, and [what its machine is doing](#what-each-machine-is-doing): the processors, memory and disk it has and uses in a listing, every figure with `node`. A listing also says which models, tool servers and nodes an alarm is about, each once, by kind, name and since (`alarms`), which nodes take no work and why, one whose engine can't run with what it failed at (`away`), and what the boxes on Kubernetes use together (`box_pods`). A node with no table it evaluated says `alarms_evaluated: false`, never an empty list. Nodes by id, paged (`limit` 1 to 100, 25 by default; `next` back as `cursor`), a page cut whole-row where it would outgrow one tool answer. `firing`: only nodes with an alarm firing, plus a count of nodes that cannot say (`unevaluated`) instead of their rows. `node`: that one node, with why where it takes no work. |
 | `code_status` | The Gitlet nodes, each as it states itself: cache bytes against budget, repositories held, copies evicted and repaired over the last hour and day, and the fleet's hottest repositories (each node's own count served and its copy there; the hottest twenty of the hour and of the day). `repo`: one repository on every Gitlet node. Paged by node id as `fleet_health` is (`limit` 1 to 100, 25 by default; `next` back as `cursor`); the hot list rides the first page alone; with `node`, the answer is that Gitlet node with its own hot list. A page asks only its own Gitlet nodes (read off the presence leases) and waits only for them; the first page asks every Gitlet node, for the hot list. A node that does not answer holds up only the pages that list it. A page's `coverage` names each of its nodes that did not answer inside the fleet read budget; `complete` says whether every node it lists answered (on the first page, every Gitlet node). A fleet whose presence cannot be read is refused `unavailable`, as `fleet_health` refuses it. Offered where the company hosts code. |
 
 **They set no thresholds.** What is wrong is the [alarm table's](../reference/alarms.md) to say: `fleet_health` reports each node's alarms as the node raised them, beside its heartbeat facts, and judges nothing else (many turns or draining with nothing firing is reported with nothing firing). `code_status` reports what nodes counted; a cache past its budget is two numbers, never a flag.

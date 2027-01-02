@@ -156,7 +156,7 @@ func TestTheReviewNamesThePeopleWhoUsedTheAgentsBrowserOnlyWhenSomebodyDid(t *te
 	at := func(h, m int) time.Time { return time.Date(2026, 12, 5, h, m, 0, 0, time.UTC) }
 	held := ReviewInput{
 		ToolLog: "- browser_navigate(...) → success",
-		BrowserHolds: BrowserHolds([]BrowserHold{
+		BrowserHolds: BrowserHolds("", []BrowserHold{
 			{Seat: "jane", From: at(14, 5), To: at(14, 9), EndedBy: coord.ControlReleased},
 			{Seat: "kim", From: at(14, 20), To: at(14, 26), EndedBy: coord.ControlIdle},
 			{Seat: "mo", From: at(14, 40), To: at(14, 47), EndedBy: coord.ControlLapsed},
@@ -178,7 +178,7 @@ func TestTheReviewNamesThePeopleWhoUsedTheAgentsBrowserOnlyWhenSomebodyDid(t *te
 		"- lee had control from 15:02 UTC until the job ended.",
 		"- (and 2 earlier holds)")
 	order(t, p, "\n## What the agent did\n", "\n## People who used the agent's browser\n")
-	none := BuildReview(engineer(), ReviewInput{BrowserHolds: BrowserHolds(nil, 0)}).Text
+	none := BuildReview(engineer(), ReviewInput{BrowserHolds: BrowserHolds("", nil, 0)}).Text
 	if strings.Contains(none, "browser") {
 		t.Errorf("a round nobody held the browser of rendered a word of it:\n%s", none)
 	}

@@ -405,6 +405,32 @@ func TestOversizedContentIsRefusedNamingTheField(t *testing.T) {
 	}
 }
 
+// A PAGE'S TITLE IS ONE LINE THAT SHOWS ALL IT HOLDS, by every way in: white space
+// folds to one space, and any other control character is refused naming the field, since
+// the title names its page in each list, link and prompt.
+//
+// Mutations: take the character for white space; check a new page alone.
+func TestAPagesTitleHoldsNothingThatALineCannotShow(t *testing.T) {
+	t.Parallel()
+	r := newRoundTrip(t)
+	written, err := r.store.Create(t.Context(), author("jane"), doclet.NewPage{Container: "ENG",
+		Title: " Run\n\tbook\u2028for\u0085on-call ", Body: "x"})
+	if err != nil || written.Page.Title != "Run book for on-call" {
+		t.Fatalf("white space in a title reads %q (%v)", written.Page.Title, err)
+	}
+	r.drain()
+	for _, title := range []string{"Run\x1b[31mbook", "Run\x00book", "Runbook\u0090"} {
+		_, err := r.store.Create(t.Context(), author("jane"), doclet.NewPage{Container: "ENG", Title: title, Body: "x"})
+		if !errors.Is(err, doclet.ErrInvalid) || !strings.Contains(err.Error(), "title: it holds a control character") {
+			t.Errorf("a page titled %+q is answered %v", title, err)
+		}
+		_, err = r.store.Rename(t.Context(), author("jane"), written.Page.ID, title, false)
+		if !errors.Is(err, doclet.ErrInvalid) || !strings.Contains(err.Error(), "title: it holds a control character") {
+			t.Errorf("a page renamed to %+q is answered %v", title, err)
+		}
+	}
+}
+
 // A WRITE NAMES ITS AUTHOR — every kind, an operator included — and names it
 // BARE.
 //

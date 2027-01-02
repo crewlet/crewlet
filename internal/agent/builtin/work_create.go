@@ -50,7 +50,7 @@ func (t *createWorkItem) Parameters() map[string]any {
 	return t.deps.ops.param(scheduleInto(map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"title": map[string]any{"type": "string"},
+			"title": map[string]any{"type": "string", "description": "One line."},
 			"body": map[string]any{
 				"type":        "string",
 				"description": "Markdown: what is wanted, why, and how anyone knows it is done.",
@@ -206,9 +206,9 @@ func (t *createWorkItem) CallForTurn(ctx context.Context, turn *turnctx.Turn, ar
 		BodyAuthor:  actor.Handle,
 		BodyAt:      now,
 	}
-	if task.Title == "" {
-		return toPerson(failed(worklet.CreateWorkItemTool+" needs a `title`: one line "+
-			"saying what the work is."), caveat.TitleMissing()), nil
+	// The writer asks this too, but after the labels are declared.
+	if err = worklet.CheckTexts(&task.Title, &task.Body); err != nil {
+		return writeFailure(ctx, actor, CreateWorkItemTool, err), nil
 	}
 	if raw, held := args["fields"]; held {
 		fields, refusal := fieldMap(raw)

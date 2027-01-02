@@ -294,7 +294,8 @@ func TestCodexIsAskedOfTheStartDirectorysSettingsAsTheRunLoadsThem(t *testing.T)
 				return [2]map[string]string{treeOf(t, filepath.Join(home, folder)), treeOf(t, filepath.Join(home, sandbox.WorkspaceSubdir))}
 			}
 			before := trees()
-			faults, err := codexWorkConfig.Faults(t.Context(), box, paths, "export ASKED_UNDER=switches;", nil, settings)
+			faults, err := codexWorkConfig.Faults(t.Context(), box, layeredAsk{layeredIn: layeredIn{paths: paths},
+				switches: "export ASKED_UNDER=switches;", seats: settings})
 			if err != nil || !slices.Equal(faults, []string{"web_search"}) {
 				t.Fatalf("at fault are %q (%v), want the one Codex can't read", faults, err)
 			}

@@ -77,6 +77,10 @@ func TestWhoMayHoldALostRecord(t *testing.T) {
 		"on the deleted log, at the very record":            {RegisterRow{Held: at(before, 0, 6)}, deleted, anew, keepsIt},
 		"on another log than the one that is there now":     {RegisterRow{Held: at(since, 0, 4)}, deleted, anew, mayKeep},
 		"on a log built again since, its generation's gone": {RegisterRow{Held: at(live, 2, 4)}, deleted, anew, mayKeep},
+		"on the deleted log, below the record":              {RegisterRow{Held: at(before, 0, 5)}, deleted, anew, keepsNot},
+		"damaged, and it last read below the record":        {RegisterRow{Held: at(before, 0, 5), Unplaced: true}, deleted, anew, mayKeep},
+		"damaged, and it last read below the loss":          {RegisterRow{Held: at(live, 0, 4), Unplaced: true}, lost, lines, keepsNot},
+		"damaged, and nothing says what it had read":        {RegisterRow{Unplaced: true}, lost, lines, mayKeep},
 	} {
 		keeps, err := tc.row.keeps(t.Context(), tc.lost, tc.lines, onLog)
 		if err != nil || keeps != tc.keeps {
@@ -250,6 +254,39 @@ func TestOnlyALossThatIsShownIsSure(t *testing.T) {
 		if own, sure := in.tailLostTo("node-b"); (own != nil) != tc.lacks || sure != tc.sure {
 			t.Errorf("where %s: lost %v, for sure %v, want %v and %v", name, own != nil, sure, tc.lacks, tc.sure)
 		}
+		// A snapshot that either of two can give is no surer than the less sure of them. Mutation: be sure by one of them.
+		if own, sure := in.tailBeside([]string{"node-b", "node-without-a-row"}); (own != nil) != tc.lacks || sure {
+			t.Errorf("where %s, and beside a node without a row: lost %v, for sure %v, want %v and not sure", name, own != nil, sure, tc.lacks)
+		}
+		// WHO GOES ON FROM THESE ROWS IS TOLD THE SAME OF THE OTHER WAY. Mutations: say nothing where it isn't sure; say it for sure;
+		// say nothing of one whose row is of this generation.
+		in.AfterEviction = VoidedBy{Uncounted: true}
+		want, lacks, sure := "", tc.lacks, tc.sure
+		if len(tc.peers) > 0 && tc.peers[0].Generation == 1 {
+			lacks, sure = true, true // it re-anchored, and its row is of this generation again, as with a new database: it isn't among the holders
+		}
+		if lacks {
+			want = "which then may give up "
+			if sure {
+				want = "which then gives up "
+			}
+		}
+		if said := in.instead([]string{"node-b"}); strings.Contains(said, "re-anchor on") != (want != "") || !strings.Contains(said, want) {
+			t.Errorf("where %s, the other way is told as %q, want %q", name, said, want)
+		}
+		// Beside another record that it surely lacks, each is told as sure as it is. Mutations: tell both as sure; leave the second out.
+		other := LostRecord{Held: HeldRecord{StreamCreatedAt: held.StreamCreatedAt, Generation: 1, Seq: 5},
+			Holders: []LostHolder{{RegisterRow: RegisterRow{Node: "node-a"}, Proven: true}}}
+		in.Kept, want = []LostRecord{other}, "which then gives up "+other.String()+"."
+		switch {
+		case lacks && sure:
+			want = "which then gives up " + lostSaid([]LostRecord{other, *in.OwnTail}) + "."
+		case lacks:
+			want += " It may give up " + in.OwnTail.String() + " too."
+		}
+		if said := in.instead([]string{"node-b"}); !strings.HasSuffix(said, want) {
+			t.Errorf("where %s, and it lacks another one: told as %q, want %q", name, said, want)
+		}
 	}
 }
 
@@ -287,7 +324,7 @@ func TestAnEvictedNodeIsToldFirstWhoReadmitsIt(t *testing.T) {
 			"The register shows no such node. If there's none, the force flag takes them on all the same"},
 		"nor does the flag": {func(in *ReanchorInputs) {
 			in.FirstSeq, in.Elsewhere = 4, []ReanchoredElsewhere{{Stream: "OTHER", Peer: "node-c"}}
-		}, "The register shows no such node. An empty node can't follow a log without its beginning. Keep a copy of this node's database before anything else"},
+		}, "The register shows no such node. An empty node can't follow a log without its beginning. Keep a copy of this node's database and of the `-wal` file beside it before anything else"},
 		"one that is evicted too can't": {func(in *ReanchorInputs) {
 			in.Peers = []PeerStanding{out(peer("node-b", true, false, true)), out(peer("node-c", true, false, false)), peer("node-d", false, true, false)}
 		}, `start "node-d" and readmit it there FIRST (`},
@@ -296,7 +333,7 @@ func TestAnEvictedNodeIsToldFirstWhoReadmitsIt(t *testing.T) {
 		}, "The register shows no such node. If there's none, start a data node under another id"},
 		"the flag wouldn't go through on this log": {func(in *ReanchorInputs) {
 			in.FirstSeq, in.LastSeq, in.ReadBefore = 4, 20, &HeldRecord{StreamCreatedAt: live, Generation: 1, Seq: 12}
-		}, "The register shows no such node. An empty node can't follow a log without its beginning. Keep a copy of this node's database before anything else"},
+		}, "The register shows no such node. An empty node can't follow a log without its beginning. Keep a copy of this node's database and of the `-wal` file beside it before anything else"},
 		"its readmission takes the flag": {func(in *ReanchorInputs) {
 			in.Peers, in.Readmits = []PeerStanding{peer("node-c", false, true, true)}, map[string]error{"node-a": back}
 		}, "readmit it FIRST on \"node-c\" (`crewlet retention readmit node-a -confirm node-a -force`), and ask here again"},
@@ -305,7 +342,7 @@ func TestAnEvictedNodeIsToldFirstWhoReadmitsIt(t *testing.T) {
 		}, "It can't go on from its rows: " + below.Tell() + ". It takes the snapshot of a node that has one to give by itself"},
 		"so it is, and the flag goes past that": {func(in *ReanchorInputs) {
 			in.FirstSeq, in.Readmits = 4, map[string]error{"node-a": below}
-		}, "Keep a copy of its database before that. " + flagAlone},
+		}, "Keep a copy of its database and of the `-wal` file beside it before that. " + flagAlone},
 		"it isn't evicted":   {func(in *ReanchorInputs) { in.OwnEvicted = false }, ""},
 		"it follows the log": {func(in *ReanchorInputs) { in.LastSeq = 20 }, ""},
 		"another node serves the log": {func(in *ReanchorInputs) {

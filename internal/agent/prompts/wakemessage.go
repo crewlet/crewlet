@@ -170,12 +170,13 @@ func eventMessage(w steer.Wake, b provenance.Boundary, writer string) string {
 	return carried(WakeHeadOpen + writer + WakeHeadClose + "\n" + strings.Join(said, "\n"))
 }
 
-// eventLines is the engine's sentence on what happened, then what it names, a
-// line each and quoted; left says of those it had no room for where they are.
+// eventLines is the engine's sentence on what happened, then what it names, a line
+// each ([types.NotificationFact.Said]); left says of those it had no room for where
+// they are.
 func eventLines(what types.NotificationEvent, b provenance.Boundary, left string) []string {
 	said := []string{what.Did}
 	for _, f := range what.Facts {
-		said = append(said, "- "+f.Label+": "+cmp.Or(provenance.Quoted(b, f.Value, types.MaxFactRunes), "unnamed"))
+		said = append(said, "- "+f.Label+": "+f.Said(b))
 	}
 	if what.Left > 0 {
 		said = append(said, "- and "+strconv.Itoa(what.Left)+" more, "+left)

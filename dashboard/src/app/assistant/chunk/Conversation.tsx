@@ -111,7 +111,7 @@ import {
 } from "~/contract/assistant.ts";
 import { RestError } from "~/protocol/rest.ts";
 import { questionFits } from "~/protocol/assistantWire.ts";
-import { fmtWait } from "~/lib/format.ts";
+import { fmtWait, oneLine } from "~/lib/format.ts";
 import { useNow } from "~/lib/clock.ts";
 import { rereadViewer, useViewer } from "~/lib/viewer.ts";
 import { layersInUse } from "~/lib/instructions.ts";
@@ -1153,7 +1153,7 @@ export function AskDeleteConfirm() {
 
 /** What a title the engine would refuse is told, before Save; undefined for one it takes. */
 export function titleProblem(title: string): string | undefined {
-  const words = title.trim();
+  const words = oneLine(title);
   if (words === "") return "Give it a title.";
   const length = [...words].length;
   if (length > ASSISTANT_TITLE_MAX_RUNES) {
@@ -1187,7 +1187,7 @@ function RenameDialog({
   const wrong = titleProblem(value);
   const save = async () => {
     if (busy || wrong !== undefined) return;
-    if (value.trim() === target.title.trim()) {
+    if (oneLine(value) === target.title.trim()) {
       onClose();
       return;
     }

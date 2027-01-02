@@ -78,7 +78,7 @@ func (t *updateWorkItem) Parameters() map[string]any {
 			},
 			"checklist": checklistSchema(),
 			"priority":  map[string]any{"type": "string", "enum": spelled(worklet.Priorities)},
-			"title":     map[string]any{"type": "string"},
+			"title":     map[string]any{"type": "string", "description": "One line."},
 			"body":      map[string]any{"type": "string", "description": "Replaces the description."},
 			"labels": map[string]any{
 				"type":        "array",
@@ -256,6 +256,10 @@ func (t *updateWorkItem) CallForTurn(ctx context.Context, turn *turnctx.Turn, ar
 		// See [unfence].
 		body := unfence(turn, *patch.Body)
 		patch.Body = &body
+	}
+	// The writer asks this too, but after the labels are declared.
+	if err := worklet.CheckTexts(patch.Title, patch.Body); err != nil {
+		return writeFailure(ctx, actor, UpdateWorkItemTool, err), nil
 	}
 	// One operation per distinct call ([Actor.callKey]). Derived before the patch
 	// is built: a checklist gesture mints its list and item ids from it.

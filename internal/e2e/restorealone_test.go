@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/externaltest"
@@ -26,13 +28,16 @@ import (
 
 // A COMPANY THAT LOST ITS SERVERS GOES ON WITH ONE: a backup of three, which kept each stream in three copies and were told to, comes back onto
 // a server with a broker of its own, a new one or one of the three with all that it holds. It has what was written before the backup and nothing
-// of after, its agent and new work, each stream once, and nobody waits for the lost ones: the trim counts one node.
+// of after, its agent and new work, each stream once, and nobody waits for the lost ones: the trim counts one node, and the agent doesn't wait
+// for the one it was on, though nobody is signed in for it.
 //
 // ONTO A NATS CLUSTER THAT SOMEBODY ELSE RUNS it comes back with its three copies and what it was told, though the node's file says nothing of
-// copies, and the trim counts the others, which may start there again.
+// copies, and the trim counts the others, which may start there again. So may the one that its agent was on, and it goes to this one once it is
+// signed in here.
 //
 // Mutations: restore each stream as the backup has it; as the node's file says; restore the lost servers' records; leave the number of copies that
-// the fleet was told, or take it out everywhere; on one of the three, ask its broker what it holds, or leave what that can't open.
+// the fleet was told, or take it out everywhere; on one of the three, ask its broker what it holds, or leave what that can't open; leave the
+// agent where it was.
 func TestAFleetsBackupComesBackOntoOneServer(t *testing.T) {
 	noParallel(t)
 	c := startCluster(t, fleetSize)
@@ -116,6 +121,9 @@ func TestAFleetsBackupComesBackOntoOneServer(t *testing.T) {
 					report.LeftOut, report.Copies, report.UntoldCopies, report.ToldCopies, onto.leftOut, onto.copies, onto.untold)
 			}
 			n := startNode(t, nodeSpec{doc: func(model *scriptedModel) string { return fleetCompanyDoc(model, false) }, boot: onto.is})
+			if onto.nodes > 1 {
+				signsIn(t, n)
+			}
 			conn := n.engine.Backends().Conn() // Of its own broker alone.
 			if target.Stream.URL != "" {
 				if conn, err = nats.Connect(target.Stream.URL, nats.Token(target.Stream.Token)); err != nil {
@@ -188,6 +196,17 @@ func goesOnWith(t *testing.T, n *node, conn *nats.Conn, copies int, has, title, 
 		}
 	}
 	if err := streams.Err(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// signsIn has n's machine signed in for its agents' runs, as a login there does.
+func signsIn(t *testing.T, n *node) {
+	t.Helper()
+	provider, _ := n.engine.Company().Models.Provider("coder")
+	login := filepath.Join(provider.(*harness.Provider).Workspace().CredentialsDir(), ".credentials.json")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(login), 0o700),
+		os.WriteFile(login, []byte(`{"claudeAiOauth":{"accessToken":"a","refreshToken":"b"}}`), 0o600)); err != nil {
 		t.Fatal(err)
 	}
 }

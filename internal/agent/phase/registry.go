@@ -66,6 +66,9 @@ type Balance struct {
 	Ledger *fleet.Ledger
 	// Signals is what this node knows of one member's sign-in now.
 	Signals func(key string) fleet.Signals
+	// Elsewhere is why this node can't run job's work on a member
+	// ([fleet.Signals.Elsewhere]), "" where it can; nil judges none.
+	Elsewhere func(job fleet.Job, key string) string
 }
 
 // Entry is one configured provider, in the order it was written.
@@ -294,6 +297,9 @@ func (r *Registry) FleetWalk(key string, job fleet.Job) ([]*fleet.Pick, error) {
 		}
 		signals := r.balance.Signals(member)
 		signals.Key, signals.LastServed = member, r.balance.Ledger.LastServed(member)
+		if r.balance.Elsewhere != nil {
+			signals.Elsewhere = r.balance.Elsewhere(job, member)
+		}
 		f.Members = append(f.Members, fleet.Read(signals, now))
 	}
 	picks := r.balance.Ledger.Walk(f, job)

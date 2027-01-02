@@ -188,7 +188,7 @@ func (t *createArtifact) Parameters() map[string]any {
 			},
 			"title": map[string]any{
 				"type": "string",
-				"description": fmt.Sprintf("Two to four words, at most %d bytes.",
+				"description": fmt.Sprintf("One line of two to four words, at most %d bytes.",
 					artifacts.MaxTitleBytes),
 			},
 			"description": map[string]any{
@@ -1110,7 +1110,7 @@ func (t *updateArtifact) Parameters() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"artifact":    artifactParam(),
-			"title":       map[string]any{"type": "string", "description": "Two to four words."},
+			"title":       map[string]any{"type": "string", "description": "One line of two to four words."},
 			"description": map[string]any{"type": "string", "description": "One sentence."},
 			"icon":        map[string]any{"type": "string", "description": "One generic word."},
 			"label": map[string]any{

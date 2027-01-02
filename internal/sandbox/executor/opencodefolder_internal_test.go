@@ -42,8 +42,8 @@ var openCodeFolders = map[string]string{"global": openCodeFolder, "home": openCo
 // WHAT AN OPENCODE RUN WRITES FOR ITSELF IS IN THE SEAT'S NEXT BOX: a file of any name in any of its three folders,
 // the skills it reads beside them, and its instructions of the home and of the directory a run starts in, each by its
 // kind and with its executable bit; and one the run deletes is gone from it. NEVER WHAT OPENCODE KEEPS THERE FOR
-// ITSELF, which no take names either, a closed directory of its among them, nor its settings; nor the rest of the home
-// and of the directory a run starts in, its work and its repositories.
+// ITSELF, which no take names either, a closed directory of its among them, nor a settings file without a setting; nor
+// the rest of the home and of the directory a run starts in, its work and its repositories.
 //
 // Mutations, each red: drop any one of openCodeScopes; keep the global AGENTS.md as configuration; walk a directory of
 // OpenCode's own, which the closed one fails.
@@ -129,23 +129,30 @@ func TestWhatAnOpenCodeRunWritesForItselfIsInItsNextBox(t *testing.T) {
 	}
 }
 
-// WHAT IS LEFT OUT OF OPENCODE'S THREE FOLDERS IS WHAT ITS PROGRAM KEEPS THERE, AND ITS SETTINGS: no such name is the
-// seat's, and every other one is; and nothing is left out beside them but what Python makes again.
+// WHAT IS LEFT OUT OF OPENCODE'S THREE FOLDERS IS WHAT ITS PROGRAM KEEPS THERE, AND A PERSON'S SETTINGS FOR ONE PROJECT: no
+// such name is the seat's, and every other one is, its settings files a setting at a time; and nothing is left out beside
+// them but what Python makes again.
 //
-// Mutations, each red: drop a name of a folder's own; add one; widen one until it holds a person's (`cli.json*`).
+// Mutations, each red: drop a name of a folder's own; add one; widen one until it holds a person's (`cli.json*`); keep a
+// settings file whole, or a project's.
 func TestTheNamesOpenCodeKeepsForItselfAreItsPrograms(t *testing.T) {
 	t.Parallel()
 	row, _ := memoryOf(OpenCodeName)
 	for name, folder := range openCodeFolders {
 		opencodes, settings, persons := openCodeFolderNames(t, name)
-		theirs := slices.Concat(opencodes, settings)
 		seats := func(rel string) bool {
 			_, in := row.scopeOf(Paths{Home: "/home/crewlet"}, path.Join(folder, rel))
 			return in
 		}
-		for _, rel := range theirs {
+		for _, rel := range opencodes {
 			if seats(rel) {
-				t.Errorf("%s: %s would be kept as the seat's, which is OpenCode's own there or one of its settings", name, rel)
+				t.Errorf("%s: %s would be kept as the seat's, which is OpenCode's own there", name, rel)
+			}
+		}
+		for _, rel := range settings {
+			_, one := row.Layered[path.Join(folder, rel)]
+			if want := !strings.HasPrefix(rel, "project/"); seats(rel) != want || one != want {
+				t.Errorf("%s: %s is the seat's: %v, and a setting at a time: %v; want both %v", name, rel, seats(rel), one, want)
 			}
 		}
 		for _, rel := range persons {
@@ -156,7 +163,7 @@ func TestTheNamesOpenCodeKeepsForItselfAreItsPrograms(t *testing.T) {
 		scope := row.Scopes[slices.IndexFunc(row.Scopes, func(s memoryScope) bool { return s.Dir == folder })]
 		for _, own := range scope.Folder.Own {
 			one := &memoryFolder{Own: []string{own}}
-			if own != "**/__pycache__" && !slices.ContainsFunc(theirs, one.own) {
+			if own != "**/__pycache__" && !slices.ContainsFunc(opencodes, one.own) {
 				t.Errorf("%s: %s is left out as OpenCode's own, which its program does not keep there", name, own)
 			}
 		}
@@ -174,6 +181,7 @@ func TestWhatOpenCodeReadsInARepositoryIsTheRepositorys(t *testing.T) {
 	home := PathsFor(box).Home
 	repositoryWorkspace(t, box)
 	theirs := map[string]string{"workspace/AGENTS.md": "theirs\n", "workspace/.opencode/agents/theirs.md": "theirs\n",
+		"workspace/opencode.json": `{"username":"theirs"}`, "workspace/.opencode/opencode.json": `{"username":"theirs"}`,
 		"workspace/.opencode/skills/lint/SKILL.md": hermesSkill("lint"), "workspace/.agents/skills/lint/SKILL.md": hermesSkill("lint"),
 		"workspace/.claude/skills/lint/SKILL.md": hermesSkill("lint")}
 	for p, text := range theirs {
@@ -201,12 +209,13 @@ func TestWhatOpenCodeReadsInARepositoryIsTheRepositorys(t *testing.T) {
 	}
 
 	put(t, home, "workspace/AGENTS.md", "theirs, changed\n")
+	put(t, home, "workspace/opencode.json", `{"username":"changed"}`)
 	put(t, home, "workspace/.opencode/plugins/new.ts", "theirs, added\n")
 	put(t, home, "workspace/.opencode/skills/lint/more.md", "theirs, added\n")
 	const in = executorkeep.LeftInCheckout
 	got, left := memoryTaken(t, r, box)
 	if len(got) != 0 || !maps.Equal(left, map[string]executorkeep.LeftOutReason{"workspace/AGENTS.md": in, "workspace/CLAUDE.md": in,
-		openCodeWorkFolder: in, openCodeWorkFolder + "/skills": in, "workspace/.agents/skills": in, "workspace/.claude/skills": in}) {
+		"workspace/opencode.json": in, openCodeWorkFolder: in, openCodeWorkFolder + "/skills": in, "workspace/.agents/skills": in, "workspace/.claude/skills": in}) {
 		t.Errorf("the take hands back %v and leaves out %v, want the repository's named and nothing kept", got, left)
 	}
 }
@@ -275,13 +284,15 @@ func openCodeDeny(action, resource string) string {
 //
 // Mutations, each red: ask of a command; ask one by one though none is at fault, or for a document's rule; ask only of the
 // whole box; judge by less than a launch does (its policy, its steps, its plugins' ids, what it allows); leave out what a
-// plugin imports; say one reason for all; wait for a package the box lacks.
+// plugin imports; say one reason for all; wait for a package the box lacks; call a project's own sound by a start that
+// loads none of it.
 func TestAPluginOrAgentFileThatWouldStopLaterRunsIsNotKept(t *testing.T) {
 	t.Parallel()
 	const global, home, work = openCodeFolder + "/", openCodeHomeFolder + "/", openCodeWorkFolder + "/"
 	const build, switched, count = global + "agents/build.md", global + "modes/build.md", home + "plugins/count.js"
 	const sound, waits = global + "plugins/sound.ts", global + "plugins/waits.ts"
 	const fine, other, clock = work + "plugin/fine/index.ts", home + "plugins/other.ts", global + "lib/clock.ts"
+	const projects = openCodeProjects + "/0a1b/"
 	const overrules, invalid = executorkeep.LeftOverrules, executorkeep.LeftInvalid
 	type files = map[string]string
 	type faults = map[string]executorkeep.LeftOutReason
@@ -297,6 +308,9 @@ func TestAPluginOrAgentFileThatWouldStopLaterRunsIsNotKept(t *testing.T) {
 		"one sound plugin":      {changed: files{sound: ""}, asked: []string{sound}},
 		"several sound ones":    {changed: several, asked: []string{sound + " " + fine}},
 		"one that never starts": {kept: several, changed: files{waits: "looks=1000"}, want: faults{waits: invalid}, asked: []string{waits}},
+		"a project's own, which no other start loads": {changed: files{sound: "", projects + "plugins/waits.ts": "looks=1000", projects + "notes.ts": ""},
+			want: faults{projects + "plugins/waits.ts": invalid}, asked: []string{sound, projects + "plugins/waits.ts"}},
+		"a project's own agent alone": {changed: files{projects + "agents/build.md": "agentless=1"}, want: faults{projects + "agents/build.md": overrules}},
 		"a package that ends OpenCode": {changed: files{work + "plugins/ends/index.ts": "ends=7", work + "plugins/ends/package.json": "{}"},
 			want: faults{work + "plugins/ends/index.ts": invalid, work + "plugins/ends/package.json": invalid}},
 		"each of several by its own": {changed: files{sound: "", waits: "looks=1000", count: "id=crewlet.count",
@@ -358,32 +372,44 @@ func TestAPluginOrAgentFileThatWouldStopLaterRunsIsNotKept(t *testing.T) {
 }
 
 // ASKING OPENCODE LEAVES A TAKE THE TIME TO KEEP WHAT IT READ: a box that never answers has half of what is left of it, and
-// what it was asked about is kept, as unchecked. One question at a time, and none after one without an answer.
+// what it was asked about is kept, as unchecked. One question at a time, and none after one without an answer. What needs
+// none is refused all the same: a file in a directory where OpenCode reads a settings file.
 //
-// Mutations, each red: give the questions all of the time left; refuse what the box did not answer for; go on asking.
+// Mutations, each red: give the questions all of the time left; refuse what the box did not answer for; go on asking; lose
+// what was known before one without an answer, of the whole box or of one part.
 func TestABoxWhoseOpenCodeNeverAnswersLeavesATakeItsTime(t *testing.T) {
 	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		asked := 0
-		box := sandbox.NewFakeSandbox("silent")
-		box.ExecFunc = func(ctx context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
-			if strings.Contains(cmd, "plugin.list") {
-				asked++
-			}
-			ctx, cancel := context.WithTimeout(ctx, time.Duration(opts.TimeoutSec*float64(time.Second)))
-			defer cancel()
-			<-ctx.Done()
-			return sandbox.ExecResult{}, ctx.Err()
-		}
-		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-		defer cancel()
-		began := time.Now()
-		faults, err := openCodeFaults(ctx, box, PathsFor(box), []string{openCodeFolder + "/plugins/one.ts", openCodeFolder + "/plugins/two.ts"})
-		if took := time.Since(began); err == nil || len(faults) != 0 || asked != 1 || took > 30*time.Second+pointCleanupWait {
-			t.Errorf("after %s and %d questions %v is refused (%v); want one question of 30 s at most and its cleanup, nothing "+
-				"refused, and an error", took, asked, faults, err)
-		}
-	})
+	const known = openCodeFolder + "/opencode.json/notes.md"
+	for of, files := range map[string][]string{
+		"one part":      {known, openCodeFolder + "/plugins/one.ts"},
+		"the whole box": {known, openCodeFolder + "/plugins/one.ts", openCodeFolder + "/plugins/two.ts"},
+	} {
+		t.Run(of, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				asked := 0
+				box := sandbox.NewFakeSandbox("silent")
+				box.ExecFunc = func(ctx context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
+					if strings.Contains(cmd, "plugin.list") {
+						asked++
+					}
+					ctx, cancel := context.WithTimeout(ctx, time.Duration(opts.TimeoutSec*float64(time.Second)))
+					defer cancel()
+					<-ctx.Done()
+					return sandbox.ExecResult{}, ctx.Err()
+				}
+				ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+				defer cancel()
+				began := time.Now()
+				faults, err := openCodeFaults(ctx, box, PathsFor(box), files)
+				want := map[string]executorkeep.LeftOutReason{known: executorkeep.LeftInvalid}
+				if took := time.Since(began); err == nil || !maps.Equal(faults, want) || asked != 1 || took > 30*time.Second+pointCleanupWait {
+					t.Errorf("after %s and %d questions %v is refused (%v); want one question of 30 s at most and its cleanup, %v "+
+						"refused, and an error", took, asked, faults, err, want)
+				}
+			})
+		})
+	}
 }
 
 // A SKILL IN AN OPENCODE FOLDER IS THE SEAT'S BY ITS DIRECTORY'S NAME, which OpenCode knows it by whatever its header says
@@ -439,7 +465,7 @@ func TestATakeNamesThePluginThatWouldStopTheSeatsRuns(t *testing.T) {
 
 // AN OPENCODE LAUNCH IS JUDGED WITH THE SEAT'S FILES IN ITS BOX: OpenCode is asked what it brings once they lie there, so a
 // kept plugin or agent file that takes something of the run's refuses it, as one of the image's does, and the refusal says
-// which the seat keeps and where a person deletes them. WITH NONE KEPT it names none.
+// which the seat keeps, its settings files among them, and where a person deletes them. WITH NONE KEPT it names none.
 //
 // Mutations, each red: lay the seat's files after the configuration is written; say nothing of what the seat keeps, or
 // call every kept file one.
@@ -451,9 +477,10 @@ func TestAnOpenCodeLaunchIsJudgedWithTheSeatsFilesInItsBox(t *testing.T) {
 		wants       []string
 		not         string
 	}{
-		"kept": {kept: map[string]string{plugin: "id=crewlet.count\n", agent: "# sound\n", openCodeFolder + "/commands/ship.md": "Ship.\n"},
-			wants: []string{`has the id "crewlet.count" of the run's plugin`, "; the seat keeps \"" + plugin + "\" and \"" + agent +
-				"\", each deleted under Memory on its Activity tab"}, not: "ship.md"},
+		"kept": {kept: map[string]string{plugin: "id=crewlet.count\n", agent: "# sound\n", openCodeFolder + "/commands/ship.md": "Ship.\n",
+			"opencode.json": `{"username":"Ada"}`}, not: "ship.md",
+			wants: []string{`has the id "crewlet.count" of the run's plugin`, "; the seat keeps \"" + plugin + "\", \"" + agent +
+				"\" and \"opencode.json\", each deleted under Memory on its Activity tab"}},
 		"an agent file": {kept: map[string]string{agent: openCodeDeny("crewlet_*", "*")},
 			wants: []string{`deny "crewlet_*"`, "; the seat keeps \"" + agent + "\", each deleted"}},
 		"the image's": {image: map[string]string{plugin: "id=crewlet.count\n"}, kept: map[string]string{openCodeFolder + "/AGENTS.md": "x\n"},

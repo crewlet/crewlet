@@ -210,7 +210,7 @@ func (r *Runner) keptSession(basis SessionBasis, round roundCalls, current int,
 	}
 	return &keptBrief{basis: basis, after: after, unheld: unheld, omitted: omitted, unheldOmitted: unheldOmitted,
 		told: again.refs, toldUnread: again.unread, readHeld: readHeld,
-		newBox: prompts.BoxReplaced(provenance.Neutralise(b, branch), provenance.Neutralise(b, basis.Home),
+		newBox: prompts.BoxReplaced(provenance.Place(b, branch), provenance.Neutralise(b, basis.Home),
 			r.checkoutName())}
 }
 
@@ -311,7 +311,7 @@ func (r *Runner) inPlaceAfter(carry carried, round roundCalls, current int,
 func cutOffIn(tools []string, b provenance.Boundary) []string {
 	named := make([]words.Said, len(tools))
 	for i, tool := range tools {
-		named[i] = words.Said("`" + provenance.Neutralise(b, tool) + "`")
+		named[i] = words.Said(provenance.Place(b, tool))
 	}
 	if section := prompts.CutOffIn(named); section != "" {
 		return []string{section}
@@ -670,7 +670,7 @@ func (r *Runner) baseSession(basis SessionBasis, fresh string, told sandbox.Brie
 		inPlace := next
 		inPlace.Box = prompts.NextBoxKept
 		for _, path := range kept.Removed {
-			inPlace.Removed = append(inPlace.Removed, provenance.Neutralise(b, path))
+			inPlace.Removed = append(inPlace.Removed, provenance.Place(b, path))
 		}
 		inPlace.RemovedMore = kept.RemovedMore
 		recreated := inPlace
@@ -709,7 +709,7 @@ func (r *Runner) baseSession(basis SessionBasis, fresh string, told sandbox.Brie
 		restored := next
 		restored.Box = prompts.NextBoxRestored
 		for _, path := range sealed.LeftOut {
-			restored.Removed = append(restored.Removed, provenance.Neutralise(b, path))
+			restored.Removed = append(restored.Removed, provenance.Place(b, path))
 		}
 		restored.RemovedMore = sealed.LeftOutMore
 		out.Restored = prompts.BuildNextTurn(restored) + "\n\n" + fresh
@@ -1303,15 +1303,11 @@ func underSubagent(subs []subagentCalls, agent string, call BridgedCall) []subag
 }
 
 // subagentName is a subagent's description ([sandbox.SubagentThread.Description])
-// as a brief names it: the box's words, whitespace runs collapsed, cut to
-// [ledger.ValueLimit] runes as a call's value is, and defused under b so no
-// newline or fence token of the turn's reaches the brief.
+// as a brief names it: the box's words, whitespace runs collapsed, in quotes on one
+// line of at most [ledger.ValueLimit] runes as a call's value is, and defused under b
+// so no newline or fence token of the turn's reaches the brief.
 func subagentName(b provenance.Boundary, description string) string {
-	name := strings.Join(strings.Fields(description), " ")
-	if runes := []rune(name); len(runes) > ledger.ValueLimit {
-		name = string(runes[:ledger.ValueLimit])
-	}
-	return provenance.Neutralise(b, name)
+	return provenance.Quoted(b, strings.Join(strings.Fields(description), " "), ledger.ValueLimit)
 }
 
 // shownNames is names plus the tool of each shown call of group (places at,

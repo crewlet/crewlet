@@ -55,6 +55,7 @@ const (
 	workSkill    = "crossbill-the-workspaces-skill"
 	workHookWord = "hawfinch-from-the-workspaces-hook"
 	workServer   = "bullfinch-the-workspaces-server"
+	settingAgent = "serin-in-its-own-settings" // its name
 	homesWord    = "dotterel-beside-its-folder"
 	homesRule    = "The word a run wrote beside that folder is " + homesWord + "."
 	homesServer  = "bittern-the-homes-server"

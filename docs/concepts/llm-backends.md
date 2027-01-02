@@ -3506,11 +3506,14 @@ asked (not installed on that node, a build that answers otherwise), the step say
 name as text.
 
 **The model alarms** (`llm_credential_expiring` at 30 days, `llm_credential_expires_soon` at 7,
-`llm_sign_in_refused`, `llm_limit`, and `llm_limit_waiting` once a seat has waited 15 minutes) are
+`llm_sign_in_refused`, `llm_limit`, `llm_limit_waiting` once a seat has waited 15 minutes, and
+`llm_no_server` once its agents have waited ten for a node that [has what it runs
+in](../guides/fleet.md#what-an-agent-needs-of-its-node)) are
 judged by every data node from what every live node says, and shown at the top of the page, on
 `/health` and in the alarm reference. A missing sign-in is judged on each node that runs the model:
-where one of its agents may run, and for the Advisor and Ask Crewlet where the API is served.
-Each offers the gesture that fixes it: a credential's opens its sign-in, a limit's is **Retry now**.
+where one of its agents goes, and for the Advisor and Ask Crewlet where the API is served.
+Each offers the gesture that fixes it: a credential's opens its sign-in, a limit's is **Retry now**,
+and a model that no node can run has **Change where it runs**.
 A refused sign-in and a limit that keeps seats waiting also link
 [the Advisor's finding](../guides/advisor.md#what-it-lists) of each model, with its cause once found.
 A limit that holds seats also offers to move them, to a model that answers now (never one on the

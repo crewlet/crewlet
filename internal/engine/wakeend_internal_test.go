@@ -72,7 +72,7 @@ func endDispatcher(r *routerRig, ran *[][]string) *Dispatcher {
 			return inbox.Conditions{Owned: true, TurnEngineReady: true, AdmitsTriggers: true, SandboxAwaitsAnswer: true}
 		},
 		Ledgered: inbox.Ledgered, Completions: r.ledger, Now: time.Now,
-		StaleWakes: r.e.dropStaleWakes, Beside: r.e.beside, SetAside: r.e.setAside, HoldAside: r.e.holdAside,
+		StaleWakes: r.e.dropStaleWakes, Beside: r.e.beside, SetAside: r.e.setAside,
 		Turn: func(_ context.Context, req Request) (turn.Result, error) {
 			*ran = append(*ran, wakeIDsOf(req.Events))
 			return turn.Result{Decision: phase.Done}, nil

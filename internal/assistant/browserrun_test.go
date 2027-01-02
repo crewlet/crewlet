@@ -98,7 +98,7 @@ func TestABrowserStepIsDoneOnlyOnAnEndTheEngineValidated(t *testing.T) {
 	if next := stepOf(plan, "issuer_id"); next.State != wire.PlanNext {
 		t.Errorf("after the key step the plan's next step is %s, want the issuer ID next", next.State)
 	}
-	if answer, _ := lastToolAnswer(f, "a1"); !strings.Contains(answer.Content, "for the plan's step “") {
+	if answer, _ := lastToolAnswer(f, "a1"); !strings.Contains(answer.Content, `for the plan's step "`) {
 		t.Errorf("the model was not told the file is held for the next step:\n%s", answer.Content)
 	}
 
@@ -208,7 +208,7 @@ func TestTheDesktopHintChangesTheWordsAndNeverOffersABrowserTool(t *testing.T) {
 	}
 	desktop := ask("desktop", true)
 	if !strings.Contains(desktop, "The plan is running") || !strings.Contains(desktop,
-		"Now on step “Generate an API key” (Acme Cloud): the dashboard works it in the "+
+		`Now on step "Generate an API key" (Acme Cloud): the dashboard works it in the `+
 			"person's desktop browser by itself, with nothing to press") ||
 		!strings.Contains(desktop, "desktop app") {
 		t.Errorf("the desktop question was not told the plan works the step itself:\n%s", desktop)

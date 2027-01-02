@@ -204,6 +204,9 @@ const EvictOrMoveAside = "evict it, start it, wait until it has taken the snapsh
 // WITH THE FILE: one left beside the new database is another database's and corrupts it.
 const MoveAside = "move its replicated database and the `-wal` file beside it aside"
 
+// copyOfRows is what a node's operator keeps before its rows are replaced. BOTH FILES: what was written last can be in the second alone.
+const copyOfRows = "a copy of its database and of the `-wal` file beside it"
+
 // AsksOnce is what comes after such a start: the node's own database remembers what those rows had read, and where the
 // log lacks some of it, nobody is told but by this ([LostRead]). EVERY TEXT THAT MOVES A DATABASE SAYS IT, or the
 // question reads as a new fault.

@@ -86,7 +86,7 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
-	os.Exit(sandboxtest.WithBoxRoot(m.Run))
+	os.Exit(sandboxtest.WithHost(m.Run))
 }
 
 // silenceProcessLog points the process sink at nothing, which is where this

@@ -295,19 +295,21 @@ type BrowserHold struct {
 // claim, not a boundary (docs/concepts/code-sandbox.md). Each hold's span is
 // its tenure's, from the take, so the reviewer is told when the agent was
 // held off. A hold with no end on the record ended with the job at the latest.
-func BrowserHolds(holds []BrowserHold, earlier int) string {
+// Each name stays on its line, defused under b.
+func BrowserHolds(b provenance.Boundary, holds []BrowserHold, earlier int) string {
 	if len(holds) == 0 && earlier <= 0 {
 		return ""
 	}
 	lines := []string{"A person held the agent's browser at these times. Its browser tools could start " +
 		"nothing then, so neither credit nor blame them for what happened in it, bar a call already running.", ""}
 	for _, h := range holds {
+		who := wakeName(b, h.Seat, "Somebody")
 		if h.EndedBy == "" {
-			lines = append(lines, fmt.Sprintf("- %s had control from %s UTC until the job ended.", h.Seat,
+			lines = append(lines, fmt.Sprintf("- %s had control from %s UTC until the job ended.", who,
 				reviewClock(h.From)))
 			continue
 		}
-		lines = append(lines, fmt.Sprintf("- %s had control from %s to %s UTC%s.", h.Seat, reviewClock(h.From),
+		lines = append(lines, fmt.Sprintf("- %s had control from %s to %s UTC%s.", who, reviewClock(h.From),
 			reviewClock(h.To), heldUntil(h.EndedBy, h.Result)))
 	}
 	if earlier > 0 {

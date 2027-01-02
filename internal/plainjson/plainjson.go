@@ -24,6 +24,9 @@
 //     is re-read by the model every round and shown to a person in the
 //     prompt the dashboard draws for that round, and is neither kind of
 //     document;
+//   - a CALL SHOWN IN A PROMPT, such as the one that answers a question
+//     ([github.com/crewlet/crewlet/internal/worklet]), holds a place to fill in,
+//     `<why>`, which a model copies as it reads it;
 //   - a harness RUN'S TRANSCRIPT ([github.com/crewlet/crewlet/internal/providers/llm/harness])
 //     shows the model its own earlier calls, which it reads as written:
 //     shown a `<` it typed as an escape, it reads a call it never made;

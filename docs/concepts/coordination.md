@@ -505,10 +505,10 @@ needed. So:
   from its copy of the stream. So a node opens a stream that has no leader,
   though nothing can be written there until one of the two is back.
 - **A state log is started from without its leader's word too**, as while it
-  elects one, but only while the node's own reader of that log, a consumer on
-  it, still has a leader. The reader's copies are on the members that keep the
-  log. So where two of those three are down the reader has none either, and the
-  start ends. A member says where the log stands. Its copy may lack the newest
+  elects one. Where two of the three members that keep it are down, the node's
+  own reader of it has no leader either, and the node
+  [starts without that reader](../guides/replication.md#a-node-resumes-from-its-rows-never-from-its-reader).
+  A member says where the log stands. Its copy may lack the newest
   records, or still hold some that were trimmed, which the node finds at its
   first heartbeat with a leader: about a second after one leads, up to seven
   while another log has none, or twelve while a node's row in
@@ -518,13 +518,10 @@ needed. So:
   write `floor_unknown`, and a reanchor of that log says to run it again. So
   does going back to the node's own snapshot while any of its logs waits so. All
   of that clears by itself once each of them has a leader again.
-- **To come up a node still needs a leader** for what it reads and writes as it
-  starts: the `statelog_positions`, `objects`, `sandbox_runs` and `secrets`
-  buckets, its mailbox's consumer, its own reader of each state log, and a state
-  log where a node's row in `statelog_positions` can't be read or stands at a
-  later generation than this node's rows, or where the trim's row is
-  [damaged](../guides/retention.md#an-unreadable-trim-floor). Where one of them
-  has none, the node ends, or for the secrets [waits](secret-store.md).
+- **To come up a node still needs a leader** for some of what it reads and
+  writes as it starts. [The broker: members and leaves](../guides/fleet.md#the-broker-members-and-leaves)
+  says what it does beside each such stream without one, and when a state log is
+  one of them. Mostly the start ends; for the secrets it [waits](secret-store.md).
 - **A changed setting is written back with all the others**, since the broker
   takes no part of them alone. A start changes one where the `duties` bucket
   keeps its records for a shorter time than the node needs, or the file bucket
@@ -660,7 +657,7 @@ writer keeps it within and read in the time that bound takes to cross:
 | an integration's status | 16 KiB, its fault and sentence cut to fit | the read term |
 | an integration's findings | 64 KiB, cut and counted to fit | its arrival: 2.6 s |
 | a node's status rows, each its own key | 16 KiB, every text held to its bound as stored | the read term |
-| a lease's record, a resource's fencing epoch | 16 KiB, its resource, owner and preferred node each at most 256 bytes beside a 10 KiB Meta | the read term |
+| a lease's record, a resource's fencing epoch | 16 KiB, its resource, owner and preferred node each at most 256 bytes beside a 12 KiB Meta | the read term |
 | a minted session's claim, beside the runs | 16 KiB, each part at most 128 bytes | the read term |
 | every record of the other buckets: a completion and a seen-through mark, an apply status, a token counter and a rate window, a delivery, fire or custody claim, a rebase, a meet, a follow, a mailbox record, the object collector's and the trash reaper's reports | 16 KiB, every field bounded where it is written, a report's lists and errors cut to fit | the read term |
 
@@ -983,11 +980,11 @@ Freshness is the heartbeat interval, like every other fleet-view column. A node 
 
 **Beside the status, never in it**, a node with the `gitlet` role carries `git_background_bytes` on every renewal: the memory its [git cache](gitlet.md#the-cache-on-a-gitlet-node) gives its background work (its maintenance budget: the node's memory less what its serving keeps, which every whole-repository step of the cache is admitted against, re-read each maintenance pass, so a container resized in place says its new figure within a pass and a beat). Gitlet nodes weigh each other by it to choose a repository's **maintainer**, the one Gitlet node that does its background work for the whole fleet: the first node of the repository's git order (the order its [home](gitlet.md#the-home-gitlet-node) heads) whose budget holds the work, else the home. On a fleet of alike nodes the maintainer is the home; with one large Gitlet node, the repositories only it can hold are maintained there. Each such question reads one listing of the presence leases (Gitlet nodes and every figure together), so no node is ordered by one listing and weighed by the next, and a node absent from that listing is no candidate, the asking node included: one that has given its presence back to drain is nobody's maintainer from the first listing that omits it. The figure rides outside the status because a status whose hook overran is dropped for that beat, and a placement input dropped with it would leave the node saying nothing about what it can hold. Read from memory, it cannot overrun, so it is written every beat, zero included (a node with nothing to give: Gitlet not built on it yet, or transfers that keep all its memory). A Gitlet node whose row carries no figure (a build that writes none) is not saying, never nothing to give: where it ranks behind the home it is passed over (a runner-up usually holds no copy, so work placed there would start with a cold sync of the whole history only to be refused at its admission), and it keeps the repositories it is home to. A node without the `gitlet` role writes no figure. Not on `GET /query/fleet`.
 
-**So is what [placement](seat-ownership.md#placement) reads of a node**, for the same reason: how many seat leases it holds (`seats_held`), the processors and memory it has for its agents' runs (`seats_room`), that it takes no seat now (`seats_closed`), is starting some (`seats_starting`), has started none since it failed one (`seats_failing`) or has stepped out of placement (`seats_withdrawn`), and the seats it failed to start with how often in a row (`seats_failed`, at most eight; 0 once that no longer counts). The count is on every row; the others only where there is something to say.
+**So is what [placement](seat-ownership.md#placement) reads of a node**, for the same reason: how many seat leases it holds (`seats_held`), the processors and memory it has for its agents' runs (`seats_room`), that it takes no seat now (`seats_closed`), is starting some (`seats_starting`), has started none since it failed one (`seats_failing`) or has stepped out of placement (`seats_withdrawn`), the seats it failed to start with how often in a row (`seats_failed`, at most eight; 0 once that no longer counts), and what its machine is without of what the company's agents [need of a node](../guides/fleet.md#what-an-agent-needs-of-its-node) (`seats_lack`, at most 2 KiB as stored, what keeps an agent away first). The count is on every row; the others only where there is something to say.
 
 ### The presence's bound
 
-A renewal waits on the presence crossing the node's link, so the coordination store refuses a claim whose meta is past **10 KiB**, on every backend and before anything is sent. The figure is derived: the presence at its worst under the declared limits (every role, [16 labels](configuration.md#nodelabels) of a 63-byte key and 64-byte value, counts at the largest integer, the most [failed seats](seat-ownership.md#placement) a row lists, the build cut to 64 bytes, one mark for each [alarm](../reference/alarms.md) kind about the node, each settled) is about 9,310 bytes, rounded up to the next kibibyte. The record envelope (resource, owner, epoch, TTL, hint) adds about 420 bytes, so a presence record is at most about 9.7 KB, about a quarter of a second at the slowest pace the engine allows a link. A test builds that worst case through the node's own assembler, so a new alarm kind or status field moves the bound on purpose.
+A renewal waits on the presence crossing the node's link, so the coordination store refuses a claim whose meta is past **12 KiB**, on every backend and before anything is sent. The figure is derived: the presence at its worst under the declared limits (every role, [16 labels](configuration.md#nodelabels) of a 63-byte key and 64-byte value, counts at the largest integer, the most [failed seats](seat-ownership.md#placement) a row lists, the most it says of what the machine is without, the build cut to 64 bytes, one mark for each [alarm](../reference/alarms.md) kind about the node, each settled) is about 12,140 bytes, rounded up to the next kibibyte. The record envelope (resource, owner, epoch, TTL, hint) adds about 420 bytes, so a presence record is at most about 12.5 KB, about a third of a second at the slowest pace the engine allows a link. A test builds that worst case through the node's own assembler, so a new alarm kind or status field moves the bound on purpose.
 
 No legal configuration reaches it; `node.labels` is held to its limits when the file is read. If a node's status would push its presence past the bound, the node publishes its presence **without the status** for that beat, as when its status hook does not answer (it stays counted and keeps its seats), and logs `node_presence_status_dropped` at `ERROR` with the size and the bound. A presence past the bound even without status, which only labels outside the Tier A limits could cause, is refused by the store, and the node logs `node_presence_refused_too_large` at `ERROR` on every renewal until fixed.
 

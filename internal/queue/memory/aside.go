@@ -26,26 +26,75 @@ type asideEntry struct {
 	arrival uint64
 }
 
-// Why an aside is handed back rather than kept, the words the JetStream
+// asideNoKey is why an aside is handed back rather than kept, the words the JetStream
 // backend's line says.
-const (
-	asideNoKey = "set aside under no key"
-	asidePast  = "set aside past the attachment's bound"
-)
+const asideNoKey = "set aside under no key"
 
-// setAsideLocked keeps evs aside on m under key, or puts them back where a
-// Readmit of key since their handler began, or the bound, says: at the front
-// of the mailbox, readmitted and unspent; or charged as a hand-back, for a
-// partition naming no key, one past [queue.MaxAside], or a consumer detached
-// while it ran. It returns what a hand-back retired, to log once unlocked.
+// asideFullLocked reports whether m holds more aside than it takes new mail beside
+// ([queue.MaxAside]), what it keeps until it runs ([subscription.keptBy]) counted too,
+// in the mailbox or in its drain's hand.
+func (s *subscription) asideFullLocked(m *consumer) bool {
+	n := len(m.aside)
+	for _, by := range s.keptBy {
+		if by == m {
+			n++
+		}
+	}
+	return n > queue.MaxAside
+}
+
+// sayAsideFull says on the log which of sub's consumers stopped taking new mail for a full
+// aside list, and which go on, since a drain last asked.
+func (b *Broker) sayAsideFull(sub *subscription) {
+	b.mu.Lock()
+	var say []func()
+	for _, m := range sub.members {
+		full := sub.asideFullLocked(m)
+		if full == m.saidFull {
+			continue
+		}
+		m.saidFull = full
+		keys := make([]string, len(m.aside))
+		for i, e := range m.aside {
+			keys[i] = e.key
+		}
+		say = append(say, func() {
+			if full {
+				queue.LogAsideFull(log, sub.topic, sub.group, keys)
+				return
+			}
+			queue.LogAsideRoom(log, sub.topic, sub.group, len(keys))
+		})
+	}
+	b.mu.Unlock()
+	for _, line := range say {
+		line()
+	}
+}
+
+// takesLocked reports whether the mailbox holds an event m may be handed: any, or with
+// its aside list full only one it keeps.
+func (s *subscription) takesLocked(m *consumer) bool {
+	return !s.asideFullLocked(m) || slices.ContainsFunc(s.mail, s.keepsFor(m))
+}
+
+// keepsFor is whether m keeps an event.
+func (s *subscription) keepsFor(m *consumer) func(*events.Event) bool {
+	return func(ev *events.Event) bool { return s.keptBy[ev] == m }
+}
+
+// setAsideLocked keeps evs aside on m under key, past [queue.MaxAside] too, which
+// stops what m takes new ([subscription.asideFullLocked]), or puts them back: where a
+// Readmit of key came since their handler began, at the front of the mailbox,
+// readmitted and unspent; charged as a hand-back for a partition naming no key, or a
+// consumer detached while it ran. It returns what a hand-back retired, to log once
+// unlocked.
 func (b *Broker) setAsideLocked(sub *subscription, m *consumer, evs []*events.Event, key string) []deadLetter {
 	switch {
 	case m.detached:
 		return b.handBackLocked(sub, evs, m.client.maxRedeliveries, "detached")
 	case key == "":
 		return b.handBackLocked(sub, evs, m.client.maxRedeliveries, asideNoKey)
-	case len(m.aside)+len(evs) > queue.MaxAside:
-		return b.handBackLocked(sub, evs, m.client.maxRedeliveries, asidePast)
 	}
 	var back []asideEntry
 	for _, ev := range evs {

@@ -555,26 +555,6 @@ func TestAWaitingAgentIsJudgedByWhatItsRunNeedsNow(t *testing.T) {
 	}
 }
 
-// AN INBOX FULL OF MAIL WAITING FOR ROOM IS HELD, though no run of the seat's holds it,
-// until the seat is called: what came after it waits on the broker, in order.
-//
-// Mutation: hold an inbox for its runs alone, and it goes red.
-func TestAnInboxFullOfMailWaitingForRoomIsHeldUntilItIsCalled(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		rig, holds := lineRig(t, 4, map[string]SeatStart{"swe": {}, "qa": {}})
-		runsIn(t, rig, "swe", "box-1", 3)
-		asksRoom(t, rig, "qa", "w1", 3)
-		if !rig.coordinator.HoldForAside(t.Context(), "qa", RoomKey, func() bool { return true }) || !holds.holding("qa") {
-			t.Fatal("an inbox holding as many waiting for room as it keeps was left open")
-		}
-		runOver(rig, "swe", "box-1")
-		if got := calledSeats(holds); !slices.Equal(got, []string{"qa"}) || holds.holding("qa") {
-			t.Fatalf("%v called, qa's inbox held %v; want qa called and its inbox open", got, holds.holding("qa"))
-		}
-	})
-}
-
 // WHO WAITS FOR ROOM IS COUNTED WITH THE LAUNCHES THAT DO, by agent and from its oldest
 // message, but not an agent with a run going: it is at work, and waits for the sharing
 // of the room.

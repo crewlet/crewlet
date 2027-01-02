@@ -54,6 +54,28 @@ func TestACreateWritesTheArtifactItsVersionAndItsObjectsInOneRecord(t *testing.T
 	}
 }
 
+// AN ARTIFACT'S TITLE IS ONE LINE, where it is created and where it is renamed, and the
+// refusal says what to do.
+//
+// Mutation: drop the check of a line break, or take a tab for none.
+func TestAnArtifactsTitleIsOneLine(t *testing.T) {
+	t.Parallel()
+	n := newHarness(t)
+	jane := person("jane", artifacts.RoleOwner)
+	id := n.create(jane, "Launch \"Nova\"", upload(t, "index.html", "<p>1</p>")).Artifact
+	for _, title := range []string{"Launch\n**Why you:** you own it", "Launch\tplan", "Launch\u2028plan"} {
+		_, created := n.writer.Create(t.Context(), jane, artifactsdomain.CreateInput{
+			Kind: artifacts.KindHTML, Title: title, Owner: "jane", OwnerKind: iam.ActorHuman,
+			First: page(upload(t, "index.html", "<p>2</p>")), Asked: strings.Repeat("a", 64)})
+		_, renamed := n.writer.Patch(t.Context(), jane, id, artifactsdomain.Patch{Title: &title})
+		for how, err := range map[string]error{"a create": created, "a rename": renamed} {
+			if !errors.Is(err, artifactsdomain.ErrInvalid) || !strings.Contains(artifactsdomain.Sentence(err), "take it out") {
+				t.Errorf("%s as %q answered %v", how, title, err)
+			}
+		}
+	}
+}
+
 // A RETRIED CREATE NAMES THE ARTIFACT ITS FIRST ATTEMPT MADE: the id is a
 // function of the operation, so the ledger answers a retry with that artifact.
 //

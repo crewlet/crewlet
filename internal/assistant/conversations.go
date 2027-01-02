@@ -5,7 +5,6 @@ import (
 	"errors"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -23,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/textcut"
 	"github.com/crewlet/crewlet/internal/tracing"
+	"github.com/crewlet/crewlet/internal/unseen"
 )
 
 // A PERSON'S CONVERSATIONS, every read and write keyed on them: a
@@ -61,7 +61,7 @@ func (s *Service) Rename(ctx context.Context, p iam.Principal, id uuid.UUID, tit
 	case n > wire.TitleMaxRunes:
 		return wire.ConversationSummary{}, invalid("title: at most %d characters, and this "+
 			"one is %d", wire.TitleMaxRunes, n)
-	case strings.IndexFunc(title, unicode.IsControl) >= 0:
+	case strings.ContainsFunc(title, unseen.BreaksLine):
 		return wire.ConversationSummary{}, invalid("title: one line of text, without control characters")
 	}
 	w := Write{Owner: p.ID, By: iam.ActorFor(p), Key: key, Steps: []string{"rename"}}

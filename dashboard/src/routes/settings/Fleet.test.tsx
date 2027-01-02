@@ -224,14 +224,15 @@ describe("whether a node runs the fleet's revision", () => {
     );
   }
 
-  /** The Behind on config tile's figure. */
-  function behindTile(container: HTMLElement) {
+  /** The figure of the tile called `label`. */
+  function tileOf(container: HTMLElement, label: string) {
     const tile = [...container.querySelectorAll<HTMLElement>(".crewlet-statcard")].find((c) =>
-      c.textContent?.includes("Behind on config"),
+      c.textContent?.includes(label),
     );
     expect(tile, "the tile is drawn").toBeDefined();
     return tile!.querySelector(".crewlet-statcard__number")?.textContent;
   }
+  const behindTile = (container: HTMLElement) => tileOf(container, "Behind on config");
 
   afterEach(() => {
     cleanup();
@@ -290,6 +291,27 @@ describe("whether a node runs the fleet's revision", () => {
     expect(
       within(item("pinned")).getByRole("link", { name: "Open the seat" }).getAttribute("href"),
     ).toBe("#/company/org/seats/pinned");
+  });
+
+  // Mutations, each red: count every one of the list; leave one that waits off the card.
+  test("an agent that waits for a node to take agents again isn't counted as one that none can run", async () => {
+    const view = mount(
+      fleet([node({ id: "only-0", ...runsActive })], activation, [
+        { handle: "pinned", placement: { node: "nowhere-1" } },
+        { handle: "waits", placement: {}, closed: ["only-0"] },
+      ]),
+    );
+    await screen.findByText(/takes no agents right now/);
+    expect(tileOf(view.container, "Unplaceable")).toBe("1");
+    expect(screen.getByText("2 roles with no seat running")).toBeDefined();
+  });
+
+  // Mutation: leave the card off the page.
+  test("what a node's machine is missing is said on its own page", async () => {
+    const lacks = [{ kind: "program", name: "codex", seats: ["dev"] }];
+    mount(fleet([node({ id: "only-0", ...runsActive, lacks })]), "only-0");
+    const card = (await screen.findByText("Missing here")).closest<HTMLElement>(".crewlet-card")!;
+    expect(within(card).getByText("codex")).toBeDefined();
   });
 
   // THE WAY TO BACKUPS WAITS FOR THE PAGE: painted under the loading

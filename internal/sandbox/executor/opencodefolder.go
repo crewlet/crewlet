@@ -21,12 +21,13 @@ import (
 // plugins, AGENTS.md and files of any other name a run writes in `~/.config/opencode` or `~/.opencode`, or
 // in the `.opencode` of the directory it starts in, are in the seat's next one, and OpenCode finds each by
 // where it lies (measured, 2.3.2 and 2.7.0). So are the skills it reads beside them, of `.agents/skills` and
-// `.claude/skills`, and the instructions of the home and of that directory. WHAT IS NOT THE SEAT'S is what
-// OpenCode keeps there for itself, by its program's own names (testdata/opencode/2.7.0/folder/home.json),
-// and no repository's checkout is.
+// `.claude/skills`, the instructions of the home and of that directory, and the settings of them all, a setting at
+// a time ([openCodeSettingsStored]). WHAT IS NOT THE SEAT'S is what OpenCode keeps there for itself, by its
+// program's own names (testdata/opencode/2.7.0/folder/home.json), and no repository's checkout is.
 //
-// ONLY A PLUGIN OR AN AGENT FILE CAN STOP A LATER RUN, or take from it what its launch gives it
-// ([openCodeFaults]): any other file there that OpenCode can't read costs itself alone (measured, both).
+// ONLY A PLUGIN OR AN AGENT FILE CAN STOP A LATER RUN, or take from it what its launch gives it, and a directory in the
+// place of a settings file ([openCodeFaults]): any other file there that OpenCode can't read costs itself alone
+// (measured, both).
 
 // Where the set keeps OpenCode's folders, and where every box has them: the global one, the home's other one,
 // and the one of the directory a run starts in. A box whose login profile sets XDG_CONFIG_HOME has the first
@@ -49,14 +50,14 @@ func openCodeSkills(dir string) memoryScope {
 }
 
 // openCodeFolderScope holds what of the folder at dir no other scope does. Its OWN are the names the program
-// keeps there for itself, own beside those of every one of the three: any that begins with a dot, and its
-// settings, which are not the seat's.
+// keeps there for itself, own beside those of every one of the three: any that begins with a dot, and what it
+// writes a settings file through.
 func openCodeFolderScope(dir string, own []string, instructions ...string) memoryScope {
 	return memoryScope{Dir: dir, Kind: executorkeep.FileConfig, Shared: true, Around: true,
 		WorkspaceRepo: strings.HasPrefix(dir, sandbox.WorkspaceSubdir+"/"),
 		Folder: &memoryFolder{
-			Own: slices.Concat([]string{".*", "opencode.json*", "**/opencode.json", "**/opencode.jsonc",
-				openCodeCopies, "**/__pycache__"}, own),
+			Own: slices.Concat([]string{".*", "opencode.json.tmp", "opencode.jsonc.tmp", openCodeCopies,
+				"**/__pycache__"}, own),
 			Trees:        fetchedTrees,
 			Instructions: instructions,
 		}}
@@ -77,6 +78,9 @@ var openCodeScopes = func() []memoryScope {
 	for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
 		scopes = append(scopes, workspaceFile(name, executorkeep.FileInstructions), homeFile(name, executorkeep.FileInstructions))
 	}
+	for _, name := range openCodeSettingsNames {
+		scopes = append(scopes, workspaceFile(name, executorkeep.FileConfig), homeFile(name, executorkeep.FileConfig))
+	}
 	return append(scopes, homeFile(claudeFolder+"/CLAUDE.md", executorkeep.FileInstructions),
 		// Its server's record, with a password, and what it writes its screen's settings through.
 		openCodeFolderScope(openCodeFolder, []string{"service.json*", "service-*", "cli.json.*"}, "AGENTS.md"),
@@ -96,38 +100,64 @@ func openCodeReserved(name string) bool { return strings.HasPrefix(name, sandbox
 // openCodeCode is how the name of a file ends that a plugin may be made of.
 var openCodeCode = []string{".js", ".ts", ".mjs", ".cjs", ".mts", ".cts", ".jsx", ".tsx"}
 
+// openCodeProjects holds a folder of OpenCode's for each project a person keeps something of their own for, named by
+// the project's id. OpenCode loads it over the `.opencode` of a run that starts in that project's checkout, where an
+// experimental setting of theirs asks for it (read, 2.7.0's core/src/config.ts; 2.3.2 has none).
+const openCodeProjects = openCodeFolder + "/project"
+
+// openCodeFolderOf is the folder OpenCode loads from that the file at p, a path of the set's, is in, and p's path in
+// it; "" for one in none.
+func openCodeFolderOf(p string) (folder, rel string) {
+	if in, its := strings.CutPrefix(p, openCodeProjects+"/"); its {
+		if project, below, deeper := strings.Cut(in, "/"); deeper {
+			return path.Join(openCodeProjects, project), below
+		}
+	}
+	for _, folder = range []string{openCodeFolder, openCodeHomeFolder, openCodeWorkFolder} {
+		if in, its := strings.CutPrefix(p, folder+"/"); its {
+			return folder, in
+		}
+	}
+	return "", ""
+}
+
 // openCodePart is the plugin or the agent file of OpenCode's folders that the file at p, a path of the set's, is
 // or belongs to: a plugin is a directory of any name, or a file whose name ends in `.js` or `.ts`. aside says
 // that p is code beside them, which a plugin may import.
 func openCodePart(p string) (part string, aside bool) {
-	for _, folder := range []string{openCodeFolder, openCodeHomeFolder, openCodeWorkFolder} {
-		rel, in := strings.CutPrefix(p, folder+"/")
-		if !in {
-			continue
-		}
-		switch kind, rest, _ := strings.Cut(rel, "/"); kind {
-		case "plugin", "plugins":
-			name, _, within := strings.Cut(rest, "/")
-			if ext := path.Ext(name); within || ext == ".js" || ext == ".ts" {
-				return path.Join(folder, kind, name), false
-			}
-		case "agent", "agents", "mode", "modes":
-			if path.Ext(rest) == ".md" {
-				return p, false
-			}
-			return "", false
-		case "command", "commands", "skill", "skills", "theme", "themes":
-			return "", false
-		}
-		return "", slices.Contains(openCodeCode, path.Ext(p))
+	folder, rel := openCodeFolderOf(p)
+	if folder == "" {
+		return "", false
 	}
-	return "", false
+	switch kind, rest, _ := strings.Cut(rel, "/"); kind {
+	case "plugin", "plugins":
+		name, _, within := strings.Cut(rest, "/")
+		if ext := path.Ext(name); within || ext == ".js" || ext == ".ts" {
+			return path.Join(folder, kind, name), false
+		}
+	case "agent", "agents", "mode", "modes":
+		if path.Ext(rest) == ".md" {
+			return p, false
+		}
+		return "", false
+	case "command", "commands", "skill", "skills", "theme", "themes":
+		return "", false
+	}
+	return "", slices.Contains(openCodeCode, path.Ext(p))
 }
 
 // openCodeFaultsShare is the share of what is left of a take's time that its questions may have together: one half,
 // three minutes of a whole one's six, since the rest is read and kept in what they leave. A plugin that never finishes
 // its setup holds each question it is in for [openCodeStartedWait], twice where others changed beside it.
 const openCodeFaultsShare = 2
+
+// openCodeInSettings reports whether the file at p, a path of the set's, is in a directory that stands where OpenCode
+// reads a settings file: there it answers no session's request (measured, both).
+func openCodeInSettings(p string) bool {
+	_, rel := openCodeFolderOf(p)
+	name, _, within := strings.Cut(rel, "/")
+	return within && slices.Contains(openCodeSettingsNames, name)
+}
 
 // openCodeFaults is which of files, those of a seat's set that a turn changed, would stop a later run or take from
 // it what its launch gives it ([memoryStore.Faults]): a launch's own question ([openCodeAsked]) and its own
@@ -144,38 +174,41 @@ func openCodeFaults(ctx context.Context, box sandbox.Sandbox, paths Paths,
 func openCodeFaultsAt(ctx context.Context, box sandbox.Sandbox, paths Paths, files []string,
 	times openCodeTimes) (map[string]executorkeep.LeftOutReason, error) {
 
+	faults := map[string]executorkeep.LeftOutReason{}
 	parts, asides := map[string][]string{}, []string(nil) // the changed files of each
 	for _, p := range files {
-		if part, aside := openCodePart(p); part != "" {
+		if part, aside := openCodePart(p); openCodeInSettings(p) {
+			faults[p] = executorkeep.LeftInvalid
+		} else if part != "" {
 			parts[part] = append(parts[part], p)
 		} else if aside {
 			asides = append(asides, p)
 		}
 	}
 	if len(parts)+len(asides) == 0 {
-		return nil, nil
+		return faults, nil
 	}
-	if due, bounded := ctx.Deadline(); bounded {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, time.Until(due)/openCodeFaultsShare)
-		defer cancel()
-	}
+	ctx, cancel := openCodeTakeShare(ctx)
+	defer cancel()
 	ask := slices.Sorted(maps.Keys(parts))
 	if len(ask) > 1 || len(asides) > 0 {
-		left, plugins, err := openCodeWouldStop(ctx, box, paths, "", times)
-		if left == "" {
-			return nil, err
-		}
-		for _, at := range plugins {
-			rel, _ := strings.CutPrefix(at, paths.Home+"/")
-			if part, _ := openCodePart(rel); len(asides) > 0 && part != "" && !slices.Contains(ask, part) {
-				ask = append(ask, part)
+		home, left, err := openCodeWouldStop(ctx, box, paths, openCodeQuestion{times: times})
+		switch {
+		case left != "":
+			for _, at := range openCodeLocal(home, err) {
+				rel, _ := strings.CutPrefix(at, paths.Home+"/")
+				if part, _ := openCodePart(rel); len(asides) > 0 && part != "" && !slices.Contains(ask, part) {
+					ask = append(ask, part)
+				}
 			}
+		case err != nil:
+			return faults, err
+		default: // but for a project's own, which a start elsewhere loads none of
+			ask = slices.DeleteFunc(ask, func(part string) bool { return !strings.HasPrefix(part, openCodeProjects+"/") })
 		}
 	}
-	faults := map[string]executorkeep.LeftOutReason{}
 	for _, part := range ask {
-		left, _, err := openCodeWouldStop(ctx, box, paths, part, times)
+		_, left, err := openCodeWouldStop(ctx, box, paths, openCodeQuestion{times: times, before: openCodeAlone(paths, part)})
 		if left == "" && err != nil {
 			return faults, err
 		}
@@ -194,61 +227,79 @@ func openCodeFaultsAt(ctx context.Context, box sandbox.Sandbox, paths Paths, fil
 	return faults, nil
 }
 
-// openCodeWouldStop asks box's OpenCode what a launch asks it, of all it brings or, where part names one, of that plugin or
-// agent file alone, and answers why a file that brings it is not kept, with what a launch would say: "" where a
-// launch would start, and with an error where the box did not say. plugins are those of the box's folders.
-func openCodeWouldStop(ctx context.Context, box sandbox.Sandbox, paths Paths, part string,
-	times openCodeTimes) (left executorkeep.LeftOutReason, plugins []string, err error) {
-
-	q := openCodeQuestion{times: times}
-	if part != "" {
-		q.before = openCodeAlone(paths, part)
+// openCodeTakeShare is ctx, a take's, with the share of its time that what it asks OpenCode of one thing may have.
+func openCodeTakeShare(ctx context.Context) (context.Context, context.CancelFunc) {
+	if due, bounded := ctx.Deadline(); bounded {
+		return context.WithTimeout(ctx, time.Until(due)/openCodeFaultsShare)
 	}
-	home, err := q.ask(ctx, box, paths)
+	return ctx, func() {}
+}
+
+// openCodeWouldStop asks box's OpenCode q and judges what it brings as a launch does: why what brings that is not kept, with
+// what a launch would say, "" where a launch would start, and with an error where the box did not say.
+func openCodeWouldStop(ctx context.Context, box sandbox.Sandbox, paths Paths,
+	q openCodeQuestion) (home openCodeHome, left executorkeep.LeftOutReason, err error) {
+
+	home, err = q.ask(ctx, box, paths)
 	if stopped, is := errors.AsType[openCodeStopped](err); is {
-		return stopped.left, stopped.plugins, err
+		return home, stopped.left, err
 	}
 	if err != nil {
-		return "", nil, err
-	}
-	for _, p := range home.plugins {
-		if p.Source.Type == "local" {
-			plugins = append(plugins, p.Source.Path)
-		}
+		return home, "", err
 	}
 	if err = openCodePolicy(home, openCodeAnyRun(paths, home)); err == nil && home.steps > 0 {
 		err = fmt.Errorf("executor: the box's OpenCode gives the agent a run is %s at most, which would cut each later run "+
 			"short", words.Count(home.steps, "request", "requests"))
 	}
 	if err != nil {
-		return executorkeep.LeftOverrules, plugins, err
+		return home, executorkeep.LeftOverrules, err
 	}
-	return "", plugins, nil
+	return home, "", nil
 }
 
-// openCodeAlone is the shell that leaves OpenCode nothing of the box's folders but part: a global folder that holds a
-// link to it alone, by its own name there, and no project's, by the name OpenCode reads first of its two for that
-// switch. A plugin's imports resolve from its real place (measured, both).
-func openCodeAlone(paths Paths, part string) string {
-	rel := part
-	for _, folder := range []string{openCodeFolder, openCodeHomeFolder, openCodeWorkFolder} {
-		if in, ok := strings.CutPrefix(part, folder+"/"); ok {
-			rel = in
+// openCodeLocal is the plugins of the box's folders by what it answered a question: home, or err, why none works there.
+func openCodeLocal(home openCodeHome, err error) []string {
+	if stopped, is := errors.AsType[openCodeStopped](err); is {
+		return stopped.plugins
+	}
+	var plugins []string
+	for _, p := range home.plugins {
+		if p.Source.Type == "local" {
+			plugins = append(plugins, p.Source.Path)
 		}
 	}
-	return fmt.Sprintf("part=%s its=%s\n", shellword.Quote(rel), shellword.Quote(paths.Home+"/"+part)) +
-		`mkdir -p "$d/alone/${part%/*}" && ln -s "$its" "$d/alone/$part" || exit 70
-OPENCODE_CONFIG_DIR="$d/alone" OPENCODE_CONFIG_PROJECT_DISABLE=1; export OPENCODE_CONFIG_DIR OPENCODE_CONFIG_PROJECT_DISABLE
-`
+	return plugins
 }
 
+// openCodeAloneThere is the end of the shell that leaves OpenCode nothing of the box's folders but what stands in `alone`, by
+// the name OpenCode reads first of its two for the switch of a project's.
+const openCodeAloneThere = `OPENCODE_CONFIG_DIR="$d/alone" OPENCODE_CONFIG_PROJECT_DISABLE=1
+export OPENCODE_CONFIG_DIR OPENCODE_CONFIG_PROJECT_DISABLE
+`
+
+// openCodeAlone is that shell for part: a link to it alone, by its own name there. A plugin's imports resolve from its
+// real place (measured, both).
+func openCodeAlone(paths Paths, part string) string {
+	_, rel := openCodeFolderOf(part)
+	return fmt.Sprintf("part=%s its=%s\n", shellword.Quote(rel), shellword.Quote(paths.Home+"/"+part)) +
+		`mkdir -p "$d/alone/${part%/*}" && ln -s "$its" "$d/alone/$part" || exit 70
+` + openCodeAloneThere
+}
+
+// openCodeOwnPlugins are the engine's plugins a run may have, by their directories.
+func openCodeOwnPlugins(paths Paths) []string {
+	return []string{paths.OpenCodeToolEnvPlugin(), paths.OpenCodeOverPlugin(), paths.OpenCodeCountPlugin(),
+		paths.OpenCodeSteerPlugin(), paths.OpenCodeSkillsPlugin(), paths.OpenCodeCheckoutsPlugin()}
+}
+
+// openCodeAnySkill is a seat skill by a name no rule spells, which only a pattern over all of them matches.
+const openCodeAnySkill = sandbox.SkillNamespace + ":\x00"
+
 // openCodeAnyRun is what a launch may give a run that no launch is at hand for: each of the engine's plugins, its
-// server with every tool one of home's rules names, and its seat skills alike, a name no rule spells among them, which
-// only a pattern over all of them matches. Its rules leave out those of home's documents, which are no file's fault.
+// server with every tool one of home's rules names, and its seat skills alike. Its rules leave out those of home's
+// documents, which are no file's fault.
 func openCodeAnyRun(paths Paths, home openCodeHome) openCodeGiven {
-	given := openCodeGiven{top: openCodeRulesOver(nil), skills: []string{sandbox.SkillNamespace + ":\x00"},
-		plugins: []string{paths.OpenCodeToolEnvPlugin(), paths.OpenCodeOverPlugin(), paths.OpenCodeCountPlugin(),
-			paths.OpenCodeSteerPlugin(), paths.OpenCodeSkillsPlugin(), paths.OpenCodeCheckoutsPlugin()}}
+	given := openCodeGiven{top: openCodeRulesOver(nil), skills: []string{openCodeAnySkill}, plugins: openCodeOwnPlugins(paths)}
 	server := sandbox.MCPServer{AlwaysLoaded: true}
 	for _, r := range home.rules(given.top) {
 		if tool, its := strings.CutPrefix(r.Action, openCodeToolPrefix(config.ToolServerName)+"_"); its {
@@ -262,13 +313,16 @@ func openCodeAnyRun(paths Paths, home openCodeHome) openCodeGiven {
 	return given
 }
 
-// openCodeKept is the plugins and agent files of memory's, a seat's kept set, by their places there.
-func openCodeKept(memory *sandbox.HarnessMemory) (plugins, agents []string) {
+// openCodeKept is the plugins, the agent files and the settings files of memory's, a seat's kept set, by their places
+// there.
+func openCodeKept(memory *sandbox.HarnessMemory) (plugins, agents, settings []string) {
 	if memory == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	for _, f := range memory.Files {
 		switch part, _ := openCodePart(f.Path); {
+		case slices.Contains(openCodeSettingsStored, f.Path):
+			settings = append(settings, f.Path)
 		case part == "":
 		case part == f.Path && path.Ext(part) == ".md":
 			agents = append(agents, part)
@@ -276,18 +330,18 @@ func openCodeKept(memory *sandbox.HarnessMemory) (plugins, agents []string) {
 			plugins = append(plugins, part)
 		}
 	}
-	return plugins, agents
+	return plugins, agents, settings
 }
 
-// openCodeRefusal is err, why OpenCode starts no run in a box for what it brings there, with the plugins and agent
-// files the seat keeps, where it has some: nobody mends those in a box.
+// openCodeRefusal is err, why OpenCode starts no run in a box for what it brings there, with the plugins, agent files
+// and settings files the seat keeps, where it has some: nobody mends those in a box.
 func openCodeRefusal(req sandbox.RunRequest, err error) error {
-	plugins, agents := openCodeKept(req.Memory)
-	if len(plugins)+len(agents) == 0 {
+	kept := slices.Concat(openCodeKept(req.Memory))
+	if len(kept) == 0 {
 		return err
 	}
 	return fmt.Errorf("%w; the seat keeps %s, each deleted under Memory on its Activity tab", err,
-		words.AndMore(slices.Concat(plugins, agents), openCodeKeptSaid))
+		words.AndMore(kept, openCodeKeptSaid))
 }
 
 // openCodeKeptSaid is how many of those a refusal names.
