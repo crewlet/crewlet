@@ -37,8 +37,8 @@ func TestASourceThatDidNotAnswerJudgesNoAlarm(t *testing.T) {
 		statelog.KindCodeChecksBacklog:     {statelog.SourceCodeChecks, false},
 		statelog.KindClockSkew:             {statelog.SourceFleetClock, false},
 		statelog.KindHarnessMemoryHeldUp:   {statelog.SourceHarness, false},
-		statelog.KindInboundDeadLettered:   {statelog.SourceDeadLetters, false},
-		statelog.KindFeedDeadLettered:      {statelog.SourceDeadLetters, false},
+		statelog.KindInboundDeadLettered:   {statelog.SourceDeadLetters, true},
+		statelog.KindFeedDeadLettered:      {statelog.SourceDeadLetters, true},
 		statelog.KindWALLarge:              {statelog.SourceStoreFile, true},
 		statelog.KindApplyLag:              {statelog.SourceLogStreams, true},
 		statelog.KindExecutorResumeBlocked: {statelog.SourceStatuses, true},
@@ -292,6 +292,8 @@ func TestNoAlarmEndsByTheSourcesThatAnswered(t *testing.T) {
 		}
 		switch silent { // As the engine says of the one that it is about.
 		case statelog.SourceGrants:
+			// Down, or no sign-in could keep an alarm about it up ([TestUnreadSignInsSilenceOnlyTheServersThatUseOne]).
+			r.MCPServers[0].Failed, r.MCPServers[0].DownSince = 1, reportAt.Add(-time.Hour)
 			r.MCPServers[0].SignIn = &statelog.MCPSignInCondition{Unread: true}
 		case statelog.SourceFloors:
 			log.FloorState = statelog.TrimFloorUnreadable

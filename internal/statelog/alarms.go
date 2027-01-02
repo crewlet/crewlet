@@ -1270,8 +1270,10 @@ type MCPSignInCondition struct {
 	Expiry time.Time
 }
 
-// signInUnread reports whether s uses a sign-in and nobody could read how that stands.
-func (s MCPServerCondition) signInUnread() bool { return s.SignIn != nil && s.SignIn.Unread }
+// downUnread reports whether s is down somewhere, and nobody could read whether that is for its sign-in.
+func (s MCPServerCondition) downUnread() bool {
+	return s.Failed > 0 && s.SignIn != nil && s.SignIn.Unread
+}
 
 // needsSignIn reports whether s is a server nobody is signed in to, whose vendor
 // refused to renew its grant, or whose every instance is held back for a
@@ -1917,9 +1919,9 @@ var table = []rule{
 		// able to read it replays it, an operator discards it, or retention lets
 		// it go. Raised from the first entry, per log (each feed has its own
 		// subject); the expiring count is taken every beat.
-		kind:  KindFeedDeadLettered,
-		from:  []Source{SourceDeadLetters},
-		title: "Some agents were never woken",
+		kind:   KindFeedDeadLettered,
+		partly: []Source{SourceDeadLetters}, // One feed's that were read are told whatever the others' are.
+		title:  "Some agents were never woken",
 		person: "Some changes no server could read have not woken their agents, and will expire unread. " +
 			"Upgrade a server or restore the missing encryption key.",
 		perLog: true,
@@ -1954,9 +1956,9 @@ var table = []rule{
 		// for the fleet). A running node of the reading build delivers within a
 		// beat or two; otherwise it waits for one to start, which a roll paused
 		// for good never brings.
-		kind:  KindInboundDeadLettered,
-		from:  []Source{SourceDeadLetters},
-		title: "Messages to agents wait for an upgrade",
+		kind:   KindInboundDeadLettered,
+		partly: []Source{SourceDeadLetters}, // As above.
+		title:  "Messages to agents wait for an upgrade",
 		person: "Some messages from connected apps wait for a server on the newer version, " +
 			"and are lost if none delivers them. " +
 			"Finish the upgrade.",
@@ -3379,7 +3381,7 @@ var table = []rule{
 			return AlarmEntry{Detail: fmt.Sprintf("no instance of %s is serving, and one has been down "+
 				"for %s%s", s.Server, spoken(now.Sub(s.DownSince)), noted(s.Down)),
 				Since: s.DownSince, Seat: s.Down.Seat}, true
-		}).unless(MCPServerCondition.signInUnread),
+		}).unless(MCPServerCondition.downUnread),
 		remedy: mcpRemedy("No agent is offered the server's tools until an instance serves. " +
 			"Fix what the failure names (its address, its command, or the credentials it " +
 			"reads); the engine keeps trying every five minutes, and Try again on the " +
@@ -3404,7 +3406,7 @@ var table = []rule{
 			return AlarmEntry{Detail: fmt.Sprintf("%d of %d instances of %s %s not serving, and one has "+
 				"been down for %s%s", s.Failed, s.Started+s.Failed, s.Server, verb,
 				spoken(now.Sub(s.DownSince)), noted(s.Down)), Since: s.DownSince, Seat: s.Down.Seat}, true
-		}).unless(MCPServerCondition.signInUnread),
+		}).unless(MCPServerCondition.downUnread),
 		remedy: mcpRemedy("The agents and nodes whose instance serves are not affected. Fix " +
 			"what the failure names, usually one node's environment or one agent's " +
 			"credentials; Try again on the alarm (`POST /mcp-servers/<name>/retry`) tries " +

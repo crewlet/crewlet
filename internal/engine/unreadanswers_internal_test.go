@@ -256,6 +256,38 @@ func TestDeadLettersNobodyCountedAreUnread(t *testing.T) {
 	}
 }
 
+// unheardUnder is a dead-letter stream that doesn't answer for one subtree.
+type unheardUnder struct {
+	*letterBox
+	under string
+}
+
+func (b unheardUnder) DeadLetterMarks(ctx context.Context, under string) (queue.Marks, error) {
+	if under == b.under {
+		return queue.Marks{}, errStoreDown
+	}
+	return b.letterBox.DeadLetterMarks(ctx, under)
+}
+
+// A FEED'S DEAD LETTERS THAT WERE READ ARE TOLD though the inbound group's weren't, which stay unjudged beside them.
+//
+// Mutation: hold both back until both are read.
+func TestAFeedsDeadLettersAreToldBesideUnreadInboundOnes(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 11, 8, 12, 0, 0, 0, time.UTC)
+	box := &letterBox{}
+	box.set(nil, queue.Kept{Seq: 1, StoredAt: now.Add(-time.Hour), Expires: now.Add(24 * time.Hour)})
+	w := newDeadLetterWatch(newDeadLetterLedger(unheardUnder{box, inboundLettersUnder}, nil), nil, nil)
+	r := statelog.Reading{At: now}
+	r.FeedDeadLetters = w.read(t.Context(), boxFeeds, now, &r)["tracker"]
+	r.InboundDeadLetters = w.readInbound(t.Context(), now, &r)
+	raised := slices.ContainsFunc(statelog.Evaluate(r), func(a statelog.Alarm) bool { return a.Kind == statelog.KindFeedDeadLettered })
+	unjudged := slices.Contains(statelog.Unjudged(r), statelog.AlarmRef{Kind: statelog.KindInboundDeadLettered})
+	if !raised || !unjudged {
+		t.Errorf("with a feed's letter read and the inbound group silent: the feed's alarm raised %v, the group's unjudged %v, want both", raised, unjudged)
+	}
+}
+
 // pendingFleet is a coordination store whose harness memory answers as it is told to.
 type pendingFleet struct {
 	wrappedFleet

@@ -358,16 +358,17 @@ func TestAnUnreadServerIsUnjudgedNotClear(t *testing.T) {
 }
 
 // A SERVER THAT IS DOWN IS SAID WHATEVER THE SIGN-INS ARE, unless it uses one: whether that one needs a person or a repair
-// isn't known while nobody could read how its sign-in stands.
+// isn't known while nobody could read how its sign-in stands. One that is up is neither.
 //
-// Mutations: silence every server over the grants; judge one with a sign-in by a grant nobody read.
+// Mutations: silence every server over the grants; judge one with a sign-in by a grant nobody read; hold one that serves again.
 func TestUnreadSignInsSilenceOnlyTheServersThatUseOne(t *testing.T) {
 	t.Parallel()
 	down := func(name string, started int, in *statelog.MCPSignInCondition) statelog.MCPServerCondition {
 		return statelog.MCPServerCondition{Server: name, Started: started, Failed: 1, DownSince: mcpAt.Add(-time.Hour), SignIn: in}
 	}
 	r := servers(down("docs", 0, nil), down("desk", 1, nil), down("crm", 0, &statelog.MCPSignInCondition{Unread: true}),
-		down("mail", 1, &statelog.MCPSignInCondition{Unread: true}))
+		down("mail", 1, &statelog.MCPSignInCondition{Unread: true}),
+		statelog.MCPServerCondition{Server: "wiki", Started: 2, SignIn: &statelog.MCPSignInCondition{Unread: true}})
 	r.Misses(statelog.SourceGrants, false)
 	got := mcpKinds(r)
 	if !slices.Equal(got[statelog.KindMCPServerFailing], []string{"docs"}) || !slices.Equal(got[statelog.KindMCPServerPartial], []string{"desk"}) ||
@@ -383,5 +384,10 @@ func TestUnreadSignInsSilenceOnlyTheServersThatUseOne(t *testing.T) {
 	}
 	if slices.Contains(unjudged, statelog.AlarmRef{Kind: statelog.KindMCPServerFailing, Entry: "docs"}) {
 		t.Error("a server without a sign-in waits for the sign-ins to be read")
+	}
+	for _, kind := range []statelog.Kind{statelog.KindMCPServerFailing, statelog.KindMCPServerPartial} {
+		if slices.Contains(unjudged, statelog.AlarmRef{Kind: kind, Entry: "wiki"}) {
+			t.Errorf("a server that is up waits for its sign-in to be read before %s is over", kind)
+		}
 	}
 }
