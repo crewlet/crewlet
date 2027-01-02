@@ -2209,7 +2209,7 @@ func Sentence(text string) string {
 // identifier. A package name plus a colon is a Go error's prefix, an identifier.
 func plainWord(s string) bool {
 	word, _, _ := strings.Cut(s, " ")
-	if name, prefixed := strings.CutSuffix(word, ":"); prefixed && goPackages()[name] {
+	if name, prefixed := strings.CutSuffix(word, ":"); prefixed && slices.Contains(goPackages, name) {
 		return false
 	}
 	word = strings.TrimRight(word, ",:;")

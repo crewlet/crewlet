@@ -14,19 +14,18 @@ import (
 
 // THE ARCHITECTURE PAGE NAMES EVERY ROUTE A NODE SERVES, AND ONLY THOSE.
 //
-// docs/concepts/architecture.md's table of the routes `ingress` terminates is
-// what a reverse proxy is allow-listed from, and its REST row is hand-kept. So
-// it is held to the route table of the App with every surface mounted
-// ([everySurfaceApp]): each mounted route is named by exactly one row, and each
-// named route is mounted. A NAME COVERS WHAT IS BENEATH IT: the REST row names
-// prefixes, the webhook row whole routes; a placeholder (`HANDLE`, `{token}`)
-// stands for one segment, and the bare root names itself alone.
+// docs/concepts/architecture.md's two tables of the routes `ingress` terminates
+// are what a reverse proxy is allow-listed from, and hand-kept. So each route of
+// the App with every surface mounted ([everySurfaceApp]) is named by exactly one
+// row, and each named route is mounted. A NAME COVERS WHAT IS BENEATH IT: a REST
+// row names a prefix, the webhook row whole routes; a placeholder (`HANDLE`,
+// `{token}`) stands for one segment, and the bare root names itself alone.
 //
-// Mutation: drop `/link-hosts` from the REST row, mount a read under a prefix
-// no row names, or name a route nothing mounts, and this names it.
+// Mutation: drop the `/link-hosts` row, mount a read under a prefix no row
+// names, or name a route nothing mounts, and this names it.
 func TestTheArchitecturePageNamesEveryRouteANodeServes(t *testing.T) {
 	t.Parallel()
-	rows := ingressRoutes(t)
+	rows := slices.Concat(routeRows(t, routesLead), routeRows(t, restLead))
 	app := everySurfaceApp(t)
 	mounted := slices.Concat(app.Routes(), slices.Collect(maps.Keys(app.Policies())))
 	slices.Sort(mounted)
@@ -47,11 +46,11 @@ func TestTheArchitecturePageNamesEveryRouteANodeServes(t *testing.T) {
 		}
 		switch len(naming) {
 		case 0:
-			t.Errorf("the App mounts %s, and no row of %s's routes table names it",
+			t.Errorf("the App mounts %s, and no row of %s's routes tables names it",
 				pattern, routesPage)
 		case 1:
 		default:
-			t.Errorf("%s is named by %d rows of %s's routes table (the ones opening %s), "+
+			t.Errorf("%s is named by %d rows of %s's routes tables (the ones opening %s), "+
 				"and a route is one row's", pattern, len(naming), routesPage,
 				strings.Join(naming, ", "))
 		}
@@ -59,41 +58,61 @@ func TestTheArchitecturePageNamesEveryRouteANodeServes(t *testing.T) {
 	for _, row := range rows {
 		for _, name := range row {
 			if !served[name] {
-				t.Errorf("%s's routes table names %s, which the App does not mount",
+				t.Errorf("%s's routes tables name %s, which the App does not mount",
 					routesPage, name)
 			}
 		}
 	}
 }
 
-// routesPage is the page whose routes table is held to the App, and
-// routesLead the paragraph the table follows.
+// A PATH OF THE REST PLANE IS A ROW OF ITS OWN, AND THE ROWS ARE IN BYTE ORDER,
+// so two branches that each add a path change different lines. Mutation: swap
+// two rows, or name two paths in one.
+func TestTheRESTPathsStandInOrderOneARow(t *testing.T) {
+	t.Parallel()
+	var paths []string
+	for _, row := range routeRows(t, restLead) {
+		if len(row) > 1 {
+			t.Errorf("%s: the row of %s names %s too: give each path of the REST plane a row of its own",
+				routesPage, row[0], strings.Join(row[1:], ", "))
+		}
+		paths = append(paths, row...)
+	}
+	for _, wrong := range sourcetree.Misplaced(paths) {
+		t.Errorf("%s, the REST plane's paths: %s", routesPage, wrong)
+	}
+}
+
+// routesPage is the page whose routes tables are held to the App, and
+// routesLead and restLead what the paragraph above each opens with.
 const (
 	routesPage = "docs/concepts/architecture.md"
 	routesLead = "**The routes `ingress` terminates.**"
+	restLead   = "**The REST plane's paths**"
 )
 
 // backticked is one backticked span of a table cell.
 var backticked = regexp.MustCompile("`([^`]+)`")
 
-// ingressRoutes reads the routes table: each row as the routes its first cell
-// names, in backticks.
+// routeRows reads the table below the paragraph that opens with lead: each row
+// as the routes its first cell names, in backticks.
 //
 // A ROW THAT NAMES NO ROUTE FAILS rather than being skipped: skipped, its
 // routes would read as named by nobody, and the failure would point at the
 // App's routes rather than at the row this could not read.
-func ingressRoutes(t *testing.T) [][]string {
+func routeRows(t *testing.T, lead string) [][]string {
 	t.Helper()
 	body, err := os.ReadFile(filepath.Join(sourcetree.Root(t), filepath.FromSlash(routesPage)))
 	if err != nil {
 		t.Fatalf("read %s: %v", routesPage, err)
 	}
-	_, after, found := strings.Cut(string(body), "\n"+routesLead+"\n")
-	lines := strings.Split(strings.TrimLeft(after, "\n"), "\n")
+	_, after, found := strings.Cut(string(body), "\n"+lead)
+	_, table, _ := strings.Cut(after, "\n\n")
+	lines := strings.Split(table, "\n")
 	if !found || len(lines) < 3 || !strings.HasPrefix(lines[0], "|") ||
 		!strings.HasPrefix(lines[1], "|-") {
 		t.Fatalf("%s has no table after %q, so this guard would read nothing",
-			routesPage, routesLead)
+			routesPage, lead)
 	}
 	var rows [][]string
 	for _, line := range lines[2:] {
@@ -104,19 +123,19 @@ func ingressRoutes(t *testing.T) [][]string {
 		var names []string
 		for _, span := range backticked.FindAllStringSubmatch(cell, -1) {
 			if !strings.HasPrefix(span[1], "/") {
-				t.Fatalf("%s's routes table names %q, which is not a path: %s",
-					routesPage, span[1], line)
+				t.Fatalf("%s's table after %q names %q, which is not a path: %s",
+					routesPage, lead, span[1], line)
 			}
 			names = append(names, span[1])
 		}
 		if len(names) == 0 {
-			t.Fatalf("a row of %s's routes table names no route in backticks: %s",
-				routesPage, line)
+			t.Fatalf("a row of %s's table after %q names no route in backticks: %s",
+				routesPage, lead, line)
 		}
 		rows = append(rows, names)
 	}
 	if len(rows) == 0 {
-		t.Fatalf("%s's routes table has no rows", routesPage)
+		t.Fatalf("%s's table after %q has no rows", routesPage, lead)
 	}
 	return rows
 }
