@@ -239,6 +239,28 @@ func TestAMachineAsksUntilItIsLetIn(t *testing.T) {
 	}
 }
 
+// HOW TO START THE SERVER IS SAID TO WHOEVER HAS TO, which the line of the dashboard's does itself.
+//
+// Mutation: say it to both, or to neither.
+func TestHowToStartAServerIsSaidToWhoeverHasTo(t *testing.T) {
+	t.Parallel()
+	for _, installed := range []bool{false, true} {
+		dir := t.TempDir()
+		synctest.Test(t, func(t *testing.T) {
+			c := companyAt(t)
+			c.replies = []joinReply{gives(t, c.code.ID(), "agents-1", nodejoin.Settings{File: joinedFile(dir)})}
+			j, said := joinsCompany(t, c, dir)
+			j.installed = installed
+			if err := j.join(t.Context()); err != nil {
+				t.Fatalf("join: %v\n%s", err, said)
+			}
+			if got := strings.Contains(said.String(), "Start it with: "); got == installed || !strings.Contains(said.String(), "has joined, as agents-1") {
+				t.Errorf("with the line that starts it (%t) it said:\n%s", installed, said)
+			}
+		})
+	}
+}
+
 // THE SAME LINE GOES ON WHERE IT WAS STOPPED: whoever let the machine in let its key in.
 //
 // Mutation: keep the key nowhere.
