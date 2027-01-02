@@ -396,9 +396,8 @@ own — no longer holds for the embedded broker: since
 it admits only a route, a leaf link or an operator presenting a key derived from
 the same keyring, and a node's own clients in process. The decision stands
 unchanged, and its opening paragraph is kept as the reason it was written. The
-admission is per connection, and only as private as the network a route's
-password crosses in clear once per connection; an external cluster admits whom
-its operator chooses. So a record, an instruction or a presence frame is still
+admission is per connection, and says nothing of who wrote a message; an
+external cluster admits whom its operator chooses. So a record, an instruction or a presence frame is still
 believed on its own signature or seal, never on the connection it arrived by.
 
 ## Amendment: a code search of several repositories is a fourth instruction channel
@@ -491,8 +490,8 @@ So the watch is an instruction channel, signed in key domains of its own
 of the browser's state is asked on it too, and takes no lease. What the holder
 broadcasts while watched, the newest frame and state, is shown to people as the
 box's browser, so it is sealed one way, in a domain of its own
-(`browser.frame`), and not encrypted: the pages a watched browser shows cross
-the fleet network in clear, in the broadcast and in a watch's reply. Both
+(`browser.frame`), and not encrypted: whatever the broker admits can read the
+pages a watched browser shows, in the broadcast and in a watch's reply. Both
 channels state an allowance for two clocks (`screen.ClockAllowance`, two
 hours), the one-way channel through `signedask.NewOneWay` as a request channel
 states one through `signedask.New`.
