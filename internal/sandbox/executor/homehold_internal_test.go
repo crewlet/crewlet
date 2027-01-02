@@ -2488,3 +2488,43 @@ func TestAPutBackWritesThroughAHomeFileKeptAsALink(t *testing.T) {
 		})
 	}
 }
+
+// NO REMOVAL STARTS A PROGRAM FOR NOTHING: whatever a hold, a launch and the two ends have `rm` remove
+// stands as it starts. Most of what they clear away is there only where a killed one left it, and a
+// program for each was a third of all that they started.
+//
+// Mutations, each red: have [homeDel] start rm whatever stands; have [removeAny].
+func TestNoRemovalStartsAProgramForNothing(t *testing.T) {
+	t.Parallel()
+	underEveryShell(t, func(t *testing.T, argv []string) {
+		for _, layout := range []string{"a file", "a link", "no file"} {
+			t.Run(layout, func(t *testing.T) {
+				t.Parallel()
+				h, launch, back := launchedHome(t, argv, layout)
+				removals, idle := t.TempDir(), t.TempDir()
+				told := numberedPrograms(t, []string{"rm"}, removals, ":", `for a; do case $a in -*) continue;; esac; `+
+					`if [ -e "$a" ] || [ -L "$a" ]; then stands=1; fi; done; [ -n "${stands-}" ] || printf '%s' "$*" > `+idle+`/$n`)
+				for _, c := range []struct{ name, script string }{
+					{"the launch", launch},
+					{"the put-back", back},
+					{"the next hold", holdHomeShell(h.live, h.held, "box", "")},
+					{"its launch", launch},
+					{"its clear", "che=1 chl=1; " + back},
+				} {
+					if code, said := h.runs(told + c.script); code != 0 {
+						t.Fatalf("%s exited %d saying %q", c.name, code, said)
+					}
+					names, err := filepath.Glob(idle + "/*")
+					h.do(err)
+					for _, at := range names {
+						t.Errorf("%s had rm remove what was not there: %q", c.name, readAt(at))
+						h.do(os.Remove(at))
+					}
+				}
+				if all, err := os.ReadDir(removals); err != nil || len(all) == 0 {
+					t.Errorf("the premise: the scripts removed something, and rm was stood in for (%v)", err)
+				}
+			})
+		}
+	})
+}
