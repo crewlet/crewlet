@@ -103,8 +103,10 @@
 // task who also wrote in the thread a reply lands in is told "a task you
 // reported", and is still woken, because the reply is to something they
 // wrote. So a later offer of a handle the builder already holds still adds
-// its wake to that candidate, though never its reason. A fallback's or an
-// inbox-only offer's does not: neither is an ordinary reason to hear.
+// its wake to that candidate, though never its reason: [Candidate.WakesAs] says
+// which role the turn is for. A fallback's or an inbox-only offer's does not:
+// neither is an ordinary reason to hear. The exception is a notice that says what
+// a handle is NOT any more ([Builder.Notice]).
 //
 // AND WHO IS WOKEN IS DECIDED AFTER THE FALLBACK. A candidate told and not
 // woken still heard about the change, so it keeps the fallback quiet as any
@@ -173,7 +175,9 @@ type Candidate[R ~string] struct {
 	FallbackOnly bool
 	FallbackRank int
 
-	// InboxOnly marks a candidate written to the inbox and never woken.
+	// InboxOnly marks a candidate written to the inbox and never woken, but where
+	// it is FallbackOnly too ([Builder.Notice]): then only the fallback wakes it,
+	// and [Route] answers it without this mark.
 	InboxOnly bool
 
 	// Wakes marks a candidate whose notice starts a turn, as its domain's
@@ -185,6 +189,11 @@ type Candidate[R ~string] struct {
 	// builder said so: every [Builder] sets it, true for every reason of a
 	// domain that names no rule.
 	Wakes bool
+
+	// WakesAs is the reason whose turn the notice starts where a later offer of the
+	// handle brought it, so a prompt can ask for what that role asks: Reason is what
+	// the handle is told. Empty where Reason starts the turn itself.
+	WakesAs R
 }
 
 // Hears reports whether c is told of a change actor made.
@@ -216,6 +225,9 @@ type Builder[R ~string] struct {
 	// named is where each handle's one candidate sits in out, so a later
 	// ordinary offer of the same handle can still add its wake.
 	named map[string]int
+	// open are the handles whose notice leaves them every other role
+	// ([Builder.Notice]).
+	open map[string]bool
 
 	// ranks is how many places [Builder.Fallback] has handed out.
 	ranks int
@@ -237,8 +249,12 @@ func (b *Builder[R]) Add(handle string, reason R, addressed bool) {
 // a thread participant that still owes an answer in the thread (ADR-0113).
 func (b *Builder[R]) AddWaking(handle string, reason R, addressed, wakes bool) {
 	if i, ok := b.named[handle]; ok {
-		if held := &b.out[i]; !held.FallbackOnly && !held.InboxOnly {
-			held.Wakes = held.Wakes || wakes
+		held := &b.out[i]
+		if b.open[handle] && wakes && !held.FallbackOnly {
+			held.InboxOnly = false
+		}
+		if wakes && !held.Wakes && !held.FallbackOnly && !held.InboxOnly {
+			held.Wakes, held.WakesAs = true, reason
 		}
 		return
 	}
@@ -264,6 +280,23 @@ func (b *Builder[R]) InboxOnly(handle string, reason R) {
 	b.claim(Candidate[R]{Handle: handle, Reason: reason, InboxOnly: true})
 }
 
+// Notice offers handle as [Builder.InboxOnly] does and leaves it every other role it
+// has: the notice that something is no longer its own, which must not cost it the turn
+// of what it still is. A later offer that starts a turn makes it an ordinary candidate,
+// and a place in the fallback's chain stays its place ([Builder.Fallback]), for [Route]
+// to fall back to. An offer that starts none changes nothing: who is told of a loss
+// is not thereby somebody who heard the change.
+func (b *Builder[R]) Notice(handle string, reason R) {
+	if _, ok := b.named[handle]; handle == "" || ok {
+		return
+	}
+	b.InboxOnly(handle, reason)
+	if b.open == nil {
+		b.open = map[string]bool{}
+	}
+	b.open[handle] = true
+}
+
 // Fallback offers chain as the ordered fallback, under reason.
 //
 // A HANDLE'S RANK IS ITS PLACE IN THE CHAIN — counted across every Fallback
@@ -275,6 +308,12 @@ func (b *Builder[R]) Fallback(reason R, chain ...string) {
 	for _, handle := range chain {
 		rank := b.ranks
 		b.ranks++
+		if i, ok := b.named[handle]; ok && b.open[handle] && b.out[i].InboxOnly && !b.out[i].FallbackOnly {
+			held := &b.out[i]
+			held.FallbackOnly, held.FallbackRank = true, rank
+			held.Wakes, held.WakesAs = b.wakes(reason), reason
+			continue
+		}
 		b.claim(Candidate[R]{
 			Handle: handle, Reason: reason, FallbackOnly: true, FallbackRank: rank,
 			Wakes: b.wakes(reason),
@@ -305,7 +344,8 @@ func (b *Builder[R]) wakes(reason R) bool {
 }
 
 // Route is the post-filter: which of a record's candidates are woken. Steps,
-// in order: (1) drop inbox-only candidates; (2) drop the actor unless
+// in order: (1) drop inbox-only candidates, but for one the fallback may wake
+// ([Builder.Notice]); (2) drop the actor unless
 // wakesActor says it is news to them ([Candidate.Hears]); (3) drop handles
 // registry says are no longer employed (nil admits all), which keep their
 // notice row; (4) if no ordinary candidate survived, keep only the
@@ -330,7 +370,7 @@ func Heard[R ~string](candidates []Candidate[R], registry func(string) bool,
 	employed := func(handle string) bool { return registry == nil || registry(handle) }
 	var ordinary, fallback []Candidate[R]
 	for _, c := range candidates {
-		if c.InboxOnly || !c.Hears(actor, wakesActor) {
+		if c.InboxOnly && !c.FallbackOnly || !c.Hears(actor, wakesActor) {
 			continue
 		}
 		if c.FallbackOnly {
@@ -353,6 +393,7 @@ func Heard[R ~string](candidates []Candidate[R], registry func(string) bool,
 	})
 	for _, c := range fallback {
 		if employed(c.Handle) {
+			c.InboxOnly = false
 			return []Candidate[R]{c}
 		}
 	}

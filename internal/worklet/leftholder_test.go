@@ -2,22 +2,32 @@ package worklet_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
+const (
+	// findsAnOwner is the lead's own block of a prompt, and staysOut the line for a
+	// seat nobody waits on, which a seat woken to act must not read.
+	findsAnOwner = "- **Delegate:** assign it to the right teammate"
+	staysOut     = "stay silent unless"
+)
+
 // WHOEVER HELD A TASK LEFT WITH NOBODY IS WOKEN AS IF THEY HAD NEVER HELD IT. The
 // notice that they lost it names them first, so it has to carry the turn that their
 // other role on the task starts: its reporter's, a collaborator's, or the lead's, who
-// is to find it an owner. Written through the writer; the notice rows, the parser and
-// [worklet.Route] must agree.
+// is to find it an owner, whoever else on it has left the company since. And the turn
+// is asked for what that role does, not told to stay out. Written through the writer;
+// the notice rows, the parser and [worklet.Route] must agree.
 //
-// Mutation: never set [worklet.Snapshot.PrevAssigneeWoken], and the first three wake
-// nobody or the wrong seat; set it for everybody, and the seats that are only told are
-// woken and the lead is not; compute it without [worklet.Snapshot.ByOwner], and a lead
-// is woken for work its collaborator keeps.
+// Mutation: never set [worklet.Snapshot.PrevAssigneeKeepsRoles], and the first three
+// wake nobody or the wrong seat; set it for everybody, and older nodes wait at every
+// such record; work it out without [worklet.Snapshot.ByOwner], and a lead is woken for
+// work its collaborator keeps; let the notice cost the lead its place in the fallback's
+// chain, and a lead whose reporter has left is not woken.
 func TestWhoeverHeldATaskLeftWithNobodyIsWokenForWhatElseTheyAre(t *testing.T) {
 	t.Parallel()
 	r := newRoundTrip(t)
@@ -33,20 +43,30 @@ func TestWhoeverHeldATaskLeftWithNobodyIsWokenForWhatElseTheyAre(t *testing.T) {
 		by   *worklet.Writer
 		task worklet.Task
 		left []string
-		// woken is whom the change wakes; holder whether the previous assignee is
-		// recorded as one of them, and told whether it is told without a turn.
-		woken        []string
-		holder, told bool
+		// woken is whom the change wakes; keeps whether the record leaves the
+		// previous assignee its other roles, and told whether its notice row says it
+		// was told without a turn, as the applier, which holds no roster, reads it.
+		woken       []string
+		keeps, told bool
+		// says is what the previous assignee's prompt says, and never what it must not.
+		says, never string
 	}{
 		{name: "its reporter held it", by: r.writer,
 			task:  worklet.Task{ID: "t-reporter", Assignee: "dev", Reporter: "dev", Watchers: []string{"dev"}},
-			woken: []string{"dev"}, holder: true},
+			woken: []string{"dev"}, keeps: true, says: "nobody holds it now. You filed it.", never: staysOut},
 		{name: "a collaborator held it", by: r.writer,
 			task:  worklet.Task{ID: "t-collaborator", Assignee: "dev", Reporter: "ana", Collaborators: []string{"dev"}},
-			woken: []string{"dev"}, holder: true},
+			woken: []string{"dev"}, keeps: true, says: "You are still a collaborator on it."},
 		{name: "the lead held it", by: r.writer,
 			task:  worklet.Task{ID: "t-lead", Assignee: "pm", Reporter: "ana"},
-			woken: []string{"pm"}, holder: true},
+			woken: []string{"pm"}, keeps: true, says: findsAnOwner, never: staysOut},
+		{name: "the lead held it and its reporter has left the company", by: r.writer,
+			task: worklet.Task{ID: "t-lead-gone", Assignee: "pm", Reporter: "gone"}, left: []string{"gone"},
+			woken: []string{"pm"}, keeps: true, told: true, says: findsAnOwner, never: staysOut},
+		{name: "the lead held it and its collaborator has left the company", by: r.writer,
+			task: worklet.Task{ID: "t-lead-alone", Assignee: "pm", Reporter: "ana",
+				Collaborators: []string{"gone"}}, left: []string{"gone"},
+			woken: []string{"pm"}, keeps: true, told: true, says: findsAnOwner, never: staysOut},
 		{name: "a seat that is nothing else on it held it", by: r.writer,
 			task:  worklet.Task{ID: "t-nothing", Assignee: "dev", Reporter: "ana"},
 			woken: []string{"pm"}, told: true},
@@ -61,7 +81,7 @@ func TestWhoeverHeldATaskLeftWithNobodyIsWokenForWhatElseTheyAre(t *testing.T) {
 			told: true},
 		{name: "its reporter held it and has left the company", by: r.writer,
 			task: worklet.Task{ID: "t-gone", Assignee: "gone", Reporter: "gone"}, left: []string{"gone"},
-			woken: []string{"pm"}, holder: true},
+			woken: []string{"pm"}, keeps: true},
 	} {
 		before := newTask(tc.task.ID)
 		before.Key, before.Assignee, before.Reporter = "", tc.task.Assignee, tc.task.Reporter
@@ -84,13 +104,20 @@ func TestWhoeverHeldATaskLeftWithNobodyIsWokenForWhatElseTheyAre(t *testing.T) {
 		rec := r.noticed(from)
 
 		r.hears(tc.name, rec, staff, tc.left, tc.woken...)
-		if got := rec.Notify.Snapshot.PrevAssigneeWoken; got != tc.holder ||
-			slices.Contains(rec.Needs, "Snapshot.PrevAssigneeWoken") != tc.holder {
-			t.Errorf("%s: recorded prev_assignee_woken=%v needing %q, want %v and the field named "+
-				"with it, or an older node writes other notice rows", tc.name, got, rec.Needs, tc.holder)
+		if got := rec.Notify.Snapshot.PrevAssigneeKeepsRoles; got != tc.keeps ||
+			slices.Contains(rec.Needs, "Snapshot.PrevAssigneeKeepsRoles") != tc.keeps {
+			t.Errorf("%s: recorded prev_assignee_keeps_roles=%v needing %q, want %v and the field named "+
+				"with it, or an older node writes other notice rows", tc.name, got, rec.Needs, tc.keeps)
 		}
 		if got := r.toldWithoutWaking(rec, before.Assignee); got != tc.told {
 			t.Errorf("%s: %s told without a turn is %v, want %v", tc.name, before.Assignee, got, tc.told)
+		}
+		if tc.says != "" {
+			prompt := r.wakePrompt(rec, staff, before.Assignee)
+			if !strings.Contains(prompt, tc.says) || tc.never != "" && strings.Contains(prompt, tc.never) {
+				t.Errorf("%s: %s is asked\n%s\nwant %q in it and never %q", tc.name, before.Assignee, prompt,
+					tc.says, tc.never)
+			}
 		}
 		for _, c := range worklet.Candidates(rec.Notify) {
 			if c.Handle == before.Assignee && c.Reason != worklet.ReasonUnassigned {
@@ -99,4 +126,21 @@ func TestWhoeverHeldATaskLeftWithNobodyIsWokenForWhatElseTheyAre(t *testing.T) {
 			}
 		}
 	}
+}
+
+// wakePrompt is the prompt the wake of rec gives handle, among a company of staff.
+func (r *roundTrip) wakePrompt(rec worklet.MutationRecord, staff []string, handle string) string {
+	r.t.Helper()
+	parsed, err := worklet.NewParser(worklet.ParserOptions{}).Parse(r.t.Context(),
+		delivery(r.t, rec), registry(r.t, staff...))
+	if err != nil {
+		r.t.Fatalf("parse %s: %v", rec.OpID, err)
+	}
+	for _, p := range parsed {
+		if p.To.Handle == handle && !p.Held && !toldItWasTaken(p) {
+			return worklet.Prompt{}.Build(p.Inbound, nil)
+		}
+	}
+	r.t.Errorf("%s is not woken by %s", handle, rec.OpID)
+	return ""
 }

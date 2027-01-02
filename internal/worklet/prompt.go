@@ -44,7 +44,13 @@ func (Prompt) SubjectIsLabel(notify.Inbound) bool { return false }
 // the task landing somewhere; a seat obliged to answer either would comment on
 // every field change in its unit's projects.
 func (Prompt) Addressed(n notify.Inbound) bool {
-	return Reason(n.Metadata[MetaVia]).Addressed()
+	return roleOf(n.Metadata).Addressed()
+}
+
+// roleOf is the reason whose seat a wake is for: the one it is told under, or, where
+// that says only what the seat lost, the role that started the turn ([MetaWakesAs]).
+func roleOf(meta map[string]string) Reason {
+	return Reason(cmp.Or(meta[MetaWakesAs], meta[MetaVia]))
 }
 
 var _ notify.LaneRule = Prompt{}
@@ -180,10 +186,11 @@ func (Prompt) Build(n notify.Inbound, parties notify.Parties) string {
 
 	promptChanged(&b, n)
 	promptContext(&b, meta)
-	if isFallback(reason) {
+	role := roleOf(meta)
+	if isFallback(role) {
 		promptWhyYou(&b, meta[MetaProject])
 	}
-	promptHandling(&b, meta, reason)
+	promptHandling(&b, meta, role)
 	return b.String()
 }
 
@@ -205,6 +212,18 @@ func flowOpener(meta map[string]string) string {
 		return whose + " is held: " + heldWords(FlowCause(meta[MetaFlowCause]), "its assignee") + "."
 	}
 	return whose + " is in progress and nobody is moving it."
+}
+
+// stillOnIt is what a seat that lost a task still is on it, where that started the
+// turn. A lead is told at length ([promptWhyYou]).
+func stillOnIt(meta map[string]string) string {
+	switch Reason(meta[MetaWakesAs]) {
+	case ReasonReporter:
+		return " You filed it."
+	case ReasonCollaborator:
+		return " You are still a collaborator on it."
+	}
+	return ""
 }
 
 // isFallback reports a reason that reached this seat because nobody else was
@@ -254,9 +273,9 @@ func happened(kind ChangeKind, meta map[string]string, reason Reason) (did strin
 		}
 	case ReasonUnassigned:
 		if meta[MetaAssignee] == "" {
-			return "A task you were assigned to was taken off you, and nobody holds it now.", false
+			return "A task you were assigned to was taken off you, and nobody holds it now." + stillOnIt(meta), false
 		}
-		return "A task you were assigned to went to somebody else.", false
+		return "A task you were assigned to went to somebody else." + stillOnIt(meta), false
 	case ReasonReporter:
 		return "A task you filed changed.", false
 	case ReasonUnblocked:

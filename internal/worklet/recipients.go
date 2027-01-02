@@ -218,8 +218,8 @@ func candidatesBut(n *Notify, left func(Reason) bool) []routing.Candidate[Reason
 	}
 	switch {
 	case !handedOff:
-	case n.Snapshot.PrevAssigneeWoken:
-		b.AddWaking(n.Snapshot.PrevAssignee, ReasonUnassigned, false, true)
+	case n.Snapshot.PrevAssigneeKeepsRoles:
+		b.Notice(n.Snapshot.PrevAssignee, ReasonUnassigned)
 	case n.Snapshot.LeftUnassigned:
 		// Not the work's owner any more, so no audience for the fallback.
 		b.InboxOnly(n.Snapshot.PrevAssignee, ReasonUnassigned)
@@ -523,10 +523,9 @@ func (n *Notify) fallsBack() bool {
 
 // ownership is n with who owns the task once a change actor made is done.
 // [Snapshot.LeftUnassigned]: the change took the assignee away and named none.
-// [Snapshot.PrevAssigneeWoken]: whoever it took the task from would be woken by it
-// had they never held it, as its reporter, a collaborator or the lead it falls back
-// to; the notice that they lost it takes their handle first, and would leave them
-// without that turn. [Snapshot.ByOwner]: [Notify.keptByOwner].
+// [Snapshot.PrevAssigneeKeepsRoles]: whoever it took the task from is something else
+// on it that the change asks, and hears under that role as well: as its reporter, a
+// collaborator or the lead it falls back to. [Snapshot.ByOwner]: [Notify.keptByOwner].
 func (n *Notify) ownership(actor string) *Notify {
 	if n == nil {
 		return nil
@@ -534,15 +533,16 @@ func (n *Notify) ownership(actor string) *Notify {
 	out := *n
 	s := &out.Snapshot
 	s.LeftUnassigned = s.Assignee == "" && n.moved("assignee")
-	s.PrevAssigneeWoken, s.ByOwner = false, false
-	if s.LeftUnassigned && s.PrevAssignee != "" {
-		never := out
-		never.Snapshot.PrevAssignee = ""
-		never.Snapshot.ByOwner = never.keptByOwner(actor)
-		s.PrevAssigneeWoken = slices.ContainsFunc(Route(Candidates(&never), nil, actor),
-			func(c routing.Candidate[Reason]) bool { return c.Handle == s.PrevAssignee })
-	}
+	s.ByOwner, s.PrevAssigneeKeepsRoles = false, s.LeftUnassigned && s.PrevAssignee != "" && s.PrevAssignee != actor
 	s.ByOwner = out.keptByOwner(actor)
+	if s.PrevAssigneeKeepsRoles {
+		// SAID ONLY WHERE IT CHANGES WHO MAY BE WOKEN, or every task taken off a
+		// seat would hold up a node of an older build.
+		if c, _ := CandidateFor(&out, s.PrevAssignee); !c.Wakes {
+			s.PrevAssigneeKeepsRoles, s.ByOwner = false, false
+			s.ByOwner = out.keptByOwner(actor)
+		}
+	}
 	return &out
 }
 
@@ -594,7 +594,7 @@ func noticeWakes(candidates []routing.Candidate[Reason], actor string) map[strin
 // the live registry and wakes the lead when a seat is gone.
 func mayWakeAnAgent(n *Notify, actor string) bool {
 	for _, c := range Candidates(n) {
-		if !c.InboxOnly && c.Hears(actor, Reason.WakesActor) && c.Wakes {
+		if (!c.InboxOnly || c.FallbackOnly) && c.Hears(actor, Reason.WakesActor) && c.Wakes {
 			return true
 		}
 	}
