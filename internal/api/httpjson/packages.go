@@ -282,6 +282,7 @@ var goPackages = []string{
 	"nodejoin",
 	"nodelog",
 	"nodememory",
+	"nodeprogram",
 	"nodeshape",
 	"nodestart",
 	"nodetls",
