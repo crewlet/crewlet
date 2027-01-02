@@ -124,6 +124,9 @@ func (s *Standings) Evicted(ctx context.Context, node string) (evicted, found bo
 // read, which the reanchor of r names ([CarriedEviction.Unread]), and one built again holds nothing older. WRONG WHERE A LONGER COPY WAS RESTORED
 // AFTER A SHORTER ONE: an eviction from before the loss then stands past what was read on the shorter. FALSE WHERE THE LOG DOESN'T
 // SHOW THAT, as of one it lost too, which a generation record brought along.
+//
+// NOT WHAT [Standings.stoodPast] ASKS, which is whether the node held its own newest record by then: one evicted while the log still had r
+// gave its rows up with it there, and nobody decided to do without r. So its own rows may go without a question where r is still asked about.
 func (s *Standings) evictedAfter(ctx context.Context, node string, r ReanchoredRows) (bool, error) {
 	if s.gated && s.gates.evicting(node) {
 		return true, nil
