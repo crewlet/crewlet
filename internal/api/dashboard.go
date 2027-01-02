@@ -186,6 +186,11 @@ const shellName = "dashboard/index.html"
 // its address and takes a changed one at the same address.
 const workerName = "dashboard/sw.js"
 
+// recognizerName is the path in the tree of the worker that turns speech into
+// text. UNHASHED, because the page's Trusted Types policy names its address, and
+// the one file with a policy of its own ([pagepolicy.Recognizer]).
+const recognizerName = "dashboard/recognizer.js"
+
 // unbuiltShell is the shell an engine built without its dashboard serves:
 // package static holds only what the dashboard build wrote, and `go build`
 // cannot run it. A page saying how to get one, rather than a 404, since the
@@ -232,6 +237,9 @@ func (a *assets) serve(w http.ResponseWriter, r *http.Request, name string) {
 		// THE PAGE'S ADDRESS, which the worker's own is not above: a browser
 		// lets a worker hold no more than its folder unless its answer says so.
 		h.Set("Service-Worker-Allowed", auth.PathDashboard)
+	}
+	if name == recognizerName {
+		pagepolicy.Set(h, pagepolicy.Recognizer)
 	}
 
 	body, etag := file.body, file.etag

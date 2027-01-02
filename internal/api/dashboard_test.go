@@ -45,6 +45,7 @@ func tree() fstest.MapFS {
 		"dashboard/NOTICES.txt":    {Data: []byte("notices")},
 		"dashboard/favicon.ico":    {Data: []byte("icon-bytes")},
 		"dashboard/sw.js":          {Data: []byte("self.skipWaiting()")},
+		"dashboard/recognizer.js":  {Data: []byte("self.onmessage = null")},
 		"dashboard/js/app.js":      {Data: []byte("export const app = 1")},
 		"dashboard/styles/app.css": {Data: []byte(":root{}")},
 		"dashboard/data.bin":       {Data: []byte{0x00, 0x01}},
@@ -334,6 +335,7 @@ func TestTheShellAndEveryUnhashedFileRevalidate(t *testing.T) {
 		"/static/dashboard/fonts/face.woff2",
 		"/static/dashboard/NOTICES.txt",
 		"/static/dashboard/sw.js",
+		"/static/dashboard/recognizer.js",
 		"/static/dashboard/manifest.webmanifest",
 		"/static/dashboard/assets-previous/index-Cndv8LWe.js",
 	} {

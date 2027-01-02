@@ -66,6 +66,7 @@ func TestTheBuiltDashboardCanBeInstalledAndTold(t *testing.T) {
 	c := builtDashboard(t).crawl
 	for name, how := range map[string]route{
 		"sw.js":                      fromLiteral,
+		"recognizer.js":              fromLiteral,
 		"manifest.webmanifest":       fromShell,
 		"icons/app-180.png":          fromShell,
 		"icons/app-192.png":          fromManifest,

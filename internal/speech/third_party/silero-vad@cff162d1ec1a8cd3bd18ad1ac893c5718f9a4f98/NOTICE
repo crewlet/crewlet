@@ -1,0 +1,4 @@
+silero-vad: the voice activity detector of https://github.com/snakers4/silero-vad,
+released under the MIT License, in the copy that TinyASR publishes with its
+models at the commit this directory is named after. A node hands it to a browser
+unmodified; nothing of it is linked into the binary.

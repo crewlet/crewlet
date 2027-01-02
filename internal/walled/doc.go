@@ -5,8 +5,7 @@
 // right for it and a machine no program beside the engine's.
 //
 // There are two kinds. One COMPUTES and does nothing else, as what runs the programs of
-// modules (internal/module/host) and what hears dictation (internal/speech) do. Each puts its
-// walls up from [StartAgain], [RefuseStarts] and [GiveUp]. One also TALKS, over connections
+// modules (internal/module/host) does. It puts its walls up from [StartAgain], [RefuseStarts] and [GiveUp]. One also TALKS, over connections
 // that its engine took or made and hands it. That kind is for email, which anybody can send,
 // and this package has all of it: [Start] is the engine's side, and [Run] the process's.
 //

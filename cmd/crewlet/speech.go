@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -18,21 +17,20 @@ import (
 	"github.com/crewlet/crewlet/internal/speech"
 )
 
-// runSpeech serves `crewlet speech prepare`: the dictation recognizer (a
-// platform's library and the model) downloaded and verified into a directory,
-// for the container image to bake in and for a host with no route to the
-// releases to be handed.
+// runSpeech serves `crewlet speech prepare`: dictation's files downloaded and
+// verified into a directory, for the container image to bring and for a host
+// with no route to where they are published.
 func runSpeech(args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 || args[0] != "prepare" {
-		fmt.Fprintln(stderr, "usage: crewlet speech prepare -dir DIR [-platform GOOS/GOARCH]")
+		fmt.Fprintln(stderr, "usage: crewlet speech prepare -dir DIR [-languages CODE,...]")
 		return errors.New("speech: expected `prepare`")
 	}
 	fs := flag.NewFlagSet("speech prepare", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	dir := fs.String("dir", "", "directory to write the recognizer into (required); name it in "+
+	dir := fs.String("dir", "", "directory to write the files into (required); name it in "+
 		"dictation.recognizer_dir, or bake it beside the binary under "+speech.BesideBinary)
-	platform := fs.String("platform", runtime.GOOS+"/"+runtime.GOARCH,
-		"the platform whose library to fetch: "+strings.Join(speech.Platforms(), ", "))
+	languages := fs.String("languages", "en-US", "the languages to fetch, separated by commas, or `all` (about 1.4 GB); "+
+		"a language brings those it shares a file with: "+strings.Join(speech.Pinned.Codes(), ", "))
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -40,29 +38,36 @@ func runSpeech(args []string, stdout, stderr io.Writer) error {
 		fs.Usage()
 		return errors.New("speech prepare: -dir is required and takes no arguments")
 	}
+	codes := strings.FieldsFunc(*languages, func(r rune) bool { return r == ',' || r == ' ' })
+	if len(codes) == 0 {
+		return errors.New("speech prepare: -languages names no language")
+	}
+	if len(codes) == 1 && codes[0] == "all" {
+		codes = speech.Pinned.Codes()
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	began := time.Now()
-	fmt.Fprintf(stderr, "preparing the %s recognizer in %s\n", *platform, *dir)
+	fmt.Fprintf(stderr, "preparing dictation in %s\n", *dir)
 	last := -1
 	var read int64
-	err := speech.Prepare(ctx, *dir, *platform, func(done, total int64) {
+	err := speech.Prepare(ctx, *dir, codes, func(done, total int64) {
 		read = done
 		if pct := int(done * 100 / max(total, 1)); pct/10 != last/10 {
 			last = pct
-			fmt.Fprintf(stderr, "  %d%% of %d MB\n", pct, total>>20)
+			fmt.Fprintf(stderr, "  %d%% of %d MB\n", pct, total/1e6)
 		}
 	})
 	if err != nil {
 		return fmt.Errorf("speech prepare: %w", err)
 	}
-	fmt.Fprintf(stdout, "prepared the %s recognizer in %s (%d MB read in %s)\n",
-		*platform, *dir, read>>20, time.Since(began).Round(time.Second))
+	fmt.Fprintf(stdout, "prepared dictation in %s (%d MB read in %s)\n",
+		*dir, read/1e6, time.Since(began).Round(time.Second))
 	return nil
 }
 
-// speechDataDir is where a node keeps a model it fetched: beside its
-// database, on the data volume; a node with no database file keeps it in
+// speechDataDir is where a node keeps the files it fetched: beside its
+// database, on the data volume; a node with no database file keeps them in
 // the native-library cache.
 func speechDataDir(storePath string) string {
 	if storePath == "" || strings.HasPrefix(storePath, ":memory:") {
@@ -71,15 +76,14 @@ func speechDataDir(storePath string) string {
 	return filepath.Dir(storePath)
 }
 
-// dictationRecognizer is the recognizer /ws/dictation serves on this node, or
-// nil where `dictation.enabled` is false.
-func dictationRecognizer(boot *config.Bootstrap) speech.Streamer {
+// dictationFiles are the recognizer's files this node hands out, or nil where
+// `dictation.enabled` is false.
+func dictationFiles(boot *config.Bootstrap) *speech.Files {
 	if !boot.Dictation.On() {
 		return nil
 	}
-	return speech.NewLocal(speech.LocalConfig{
-		Dir:      boot.Dictation.RecognizerDirFor(boot.Store),
-		DataDir:  speechDataDir(boot.Store.Path),
-		Capacity: boot.Dictation.MaxConcurrent,
+	return speech.New(speech.Config{
+		Dir:     boot.Dictation.RecognizerDirFor(boot.Store),
+		DataDir: speechDataDir(boot.Store.Path),
 	})
 }

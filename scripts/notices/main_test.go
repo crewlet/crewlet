@@ -214,8 +214,8 @@ func TestTargetsMustBeGOOSSlashGOARCH(t *testing.T) {
 }
 
 // A LINKED PACKAGE'S VENDORED NOTICES ARE COMPONENTS OF THEIR OWN, named and
-// versioned by their directory: the native library and models dictation
-// ships are in no module the walk above reads. A directory not named
+// versioned by their directory: the recognizer and the packs dictation
+// fetches are in no module the walk above reads. A directory not named
 // <name>@<version> is refused rather than skipped.
 func TestVendoredNoticesBesideALinkedPackageAreCarried(t *testing.T) {
 	t.Parallel()

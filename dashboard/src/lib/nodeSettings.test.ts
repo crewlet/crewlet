@@ -141,7 +141,7 @@ describe("a value in words", () => {
   test("says what a number counts where that isn't typed with it", () => {
     for (const [path, counts] of [
       ["node.boxes.max_memory_mib", "MiB"],
-      ["dictation.idle_seconds", "seconds"],
+      ["store.busy_timeout_seconds", "seconds"],
       ["stream.event_retention_hours", "hours"],
       ["stream.store_max_bytes", ""],
       ["api.port", ""],

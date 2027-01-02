@@ -104,8 +104,8 @@ type App struct {
 	// stopDuties ends the loop of each duty this node serves ([App.serve]).
 	stopDuties []func()
 
-	// dictation is the recognizer /ws/dictation serves.
-	dictation speech.Streamer
+	// dictation is the recognizer's files, nil where dictation is switched off.
+	dictation *speech.Files
 
 	// chatLive is the process's chat hub, which the socket carries chat
 	// through. The App's to mount and never to start or stop.
@@ -431,10 +431,9 @@ type Options struct {
 	// config.ResolveNodeID answered.
 	Bootstrap *config.Bootstrap
 
-	// Dictation is the recognizer /ws/dictation serves, under
-	// Bootstrap.Dictation's limits; nil is dictation switched off. The app
-	// closes it on Stop when it can be closed.
-	Dictation speech.Streamer
+	// Dictation is the files of the recognizer a browser runs; nil is dictation
+	// switched off. The app closes it on Stop.
+	Dictation *speech.Files
 
 	// Runtime is the engine this process runs beside.
 	Runtime NodeRuntime
@@ -1176,7 +1175,7 @@ func New(opts Options) (*App, error) {
 	if opts.Bootstrap != nil && opts.Bootstrap.API.Artifacts.ExternalBase() != "" {
 		sources.ArtifactPages = true
 	}
-	// WHETHER DICTATION IS OFFERED, from the recognizer the socket serves.
+	// WHETHER DICTATION IS OFFERED, from the files the routes hand out.
 	if sources.Dictation == nil && opts.Dictation != nil {
 		sources.Dictation = opts.Dictation.Availability
 	}
@@ -1273,17 +1272,9 @@ func New(opts Options) (*App, error) {
 		return nil, fmt.Errorf("api: mount the repair of Gitlet's damaged copies: %w", err)
 	}
 	mux.Handle(auth.SocketPath, stream.Handler(a.guard, a.csrf, a.stream, a.answer, a.chatLive))
-	// DICTATION, admitted and kept decided by the live socket's own rules.
+	// DICTATION'S FILES, behind the guard: a file this node lacks is one the request makes it fetch.
 	a.dictation = opts.Dictation
-	if a.dictation == nil {
-		a.dictation = speech.Disabled{}
-	}
-	var dictationLimits config.Dictation
-	if opts.Bootstrap != nil {
-		dictationLimits = opts.Bootstrap.Dictation
-	}
-	mux.Handle(dictation.Path, dictation.New(a.guard, a.csrf, a.stream, a.dictation,
-		dictation.Limits{Session: dictationLimits.Session(), Idle: dictationLimits.Idle()}))
+	dictation.Mount(mux, a.dictation)
 	// The OPERATOR surface: the same tracker and knowledge tools a seat
 	// holds, offered to a person's own assistant over MCP and to the person
 	// themself over the act route. Under its own
@@ -1944,8 +1935,8 @@ func (a *App) Stop(ctx context.Context) {
 		stop()
 	}
 	a.stream.Stop()
-	if closer, ok := a.dictation.(interface{ Close() }); ok {
-		closer.Close()
+	if a.dictation != nil {
+		a.dictation.Close()
 	}
 	ctx, cancel := context.WithTimeout(ctx, fleetTellBudget)
 	defer cancel()

@@ -56,6 +56,7 @@ import { Skeleton } from "@crewlethq/ui";
 import { InsetToastProvider } from "./toastInset.tsx";
 import { Shell } from "./Shell.tsx";
 import { StepUpHost } from "./StepUp.tsx";
+import { LanguageChooserHost } from "./LanguageChooserHost.tsx";
 import { AppAnnouncer } from "./announcer.tsx";
 import { buildHash, parseHash, useNavigator, useRoute } from "./router.tsx";
 import {
@@ -587,6 +588,7 @@ export function App() {
           waits on a chunk. */}
       <FollowSessionNeed />
       <StepUpHost />
+      <LanguageChooserHost />
       {/* THE ONE LIVE REGION the design system's controls speak into,
           beside the frame so a sign-in does not tear it down. See
           `announcer.tsx`. */}

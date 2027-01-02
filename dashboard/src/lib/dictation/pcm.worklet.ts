@@ -1,9 +1,9 @@
 /**
- * The audio worklet that turns the microphone into the socket's PCM frames.
+ * The audio worklet that turns the microphone into the recognizer's frames.
  * Loaded by `addModule` from its own same-origin file (`?worker&url`): the
- * policy refuses a `blob:` or `data:` module, and Trusted Types any `Worker`.
+ * policy refuses a `blob:` or `data:` module, and Trusted Types a worker at any address but two.
  */
-import { PCM_PROCESSOR, Pcm16Framer } from "./pcm.ts";
+import { PCM_PROCESSOR, PcmFramer } from "./pcm.ts";
 
 // The worklet scope's globals, which the DOM library does not declare.
 declare const sampleRate: number;
@@ -12,8 +12,8 @@ declare class AudioWorkletProcessor {
 }
 declare function registerProcessor(name: string, processor: typeof AudioWorkletProcessor): void;
 
-class Pcm16Processor extends AudioWorkletProcessor {
-  private readonly framer = new Pcm16Framer(sampleRate);
+class PcmProcessor extends AudioWorkletProcessor {
+  private readonly framer = new PcmFramer(sampleRate);
 
   process(inputs: Float32Array[][]): boolean {
     for (const frame of this.framer.push(inputs[0] ?? [])) this.port.postMessage(frame, [frame]);
@@ -21,4 +21,4 @@ class Pcm16Processor extends AudioWorkletProcessor {
   }
 }
 
-registerProcessor(PCM_PROCESSOR, Pcm16Processor);
+registerProcessor(PCM_PROCESSOR, PcmProcessor);

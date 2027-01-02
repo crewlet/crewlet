@@ -1,0 +1,10 @@
+tinyasr: the speech recognizer of https://github.com/dkaraush/tinyasr, as
+WebAssembly, and its language packs, released under the Apache License 2.0.
+A node fetches them unmodified or finds them in the container image, and hands
+them to a browser; nothing of them is linked into the binary.
+
+The language packs were trained primarily on YODAS v3
+(https://huggingface.co/datasets/espnet/yodas3), a corpus of Creative
+Commons-licensed audio published by ESPnet under CC BY 3.0
+(https://creativecommons.org/licenses/by/3.0/). Its dataset card names the
+sources.

@@ -458,8 +458,13 @@ var contract = []Entry{
 	{"CLOSE_FORBIDDEN", ReadScalar, "internal/api/stream.TestTheDashboardClosesOnTheEnginesCloseCodes"},
 
 	// dictation.ts
-	{"DictationReason", ReadUnion, "internal/api/dictation.TestTheDashboardReadsTheDictationSocket"},
-	{"DictationDoneReason", ReadUnion, "internal/api/dictation.TestTheDashboardReadsTheDictationSocket"},
+	{"DictationReason", ReadUnion, "internal/api/dictation.TestTheDashboardReadsDictationInTheEnginesWords"},
+	{"DictationLanguage", ReadUnion, "internal/api/dictation.TestTheDashboardReadsDictationInTheEnginesWords"},
+	{"DictationFile", ReadInterface, "internal/api/dictation.TestTheDashboardReadsDictationInTheEnginesWords"},
+	{"DictationPack", ReadInterface, "internal/api/dictation.TestTheDashboardReadsDictationInTheEnginesWords"},
+	{"DictationOffer", ReadInterface, "internal/api/dictation.TestTheDashboardReadsDictationInTheEnginesWords"},
+	{"DICTATION_LANGUAGES_PATH", ReadScalar, "internal/api/dictation.TestTheDashboardReadsDictationInTheEnginesWords"},
+	{"RECOGNIZER_URL", ReadScalar, "internal/api.TestOnlyTheRecognizersWorkerMayCompileWebAssembly"},
 
 	// retention.ts
 	{"RetentionTrimFloorState", ReadUnion, "internal/statelog.TestTheDashboardKnowsEveryRetentionReportState"},

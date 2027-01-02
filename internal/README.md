@@ -182,7 +182,7 @@ Read these first, in this order: `org`, `config`, `events`, `queue`, `coord`, `s
 | `shellword/shellwordtest` | TEST-ONLY: the login profiles that print, under which every read of a box's login shell is tested. |
 | `skillname` | The one rewrite of a skill's name as a harness lists it (Grok Build's), for the engine and the note helper alike. |
 | `sockcount` | What a TCP socket's kernel holds unacknowledged and has had acknowledged, read from the connection's own descriptor (Linux and darwin). |
-| `speech` | Dictation's speech-to-text: a local streaming recognizer (sherpa-onnx, fetched per platform, in a walled process of its own) behind the `Streamer` interface, its pinned model table and the `Fake`. |
+| `speech` | Dictation's recognizer as files: each pinned by commit, size and SHA-256, and the node's copy of them. The recognizer runs in the browser. |
 | `spendguard` | Holds an ad product's spend to the company's per-account caps at the ask and again at the apply, under one lease per account; micros only, and `spendguardtest` is the one contract every capacity runs. |
 | `tools` | The tool registry and the per-phase surfaces built from it: four kinds of tool under one contract, with where each came from recorded at registration. |
 | `tools/argval` | How a first-party tool reads one argument a model sent: one reader per declared type that both decides whether a value is one and returns it, shared by the surface check and the builtin tools (ADR-0059). A leaf over the standard library |
@@ -207,7 +207,7 @@ Read these first, in this order: `org`, `config`, `events`, `queue`, `coord`, `s
 | `api/browserapi` | A person's REST surface onto a seat's browser: the frames stream, and taking, handing back and acting in it, each decided on the run's seat; the stream held to its credential and served inert; each watch and take audited. Decisions are in the package doc. |
 | `api/configapi` | `/config`: the versioned company document, its revision history and diffs, entity routes over seats, units and charter, and the one write path onto it (`/setup`, the charter and the engine's own writers use it too). |
 | `api/datasetsapi` | A dashboard artifact's datasets, answered as their viewer, plus the engine source catalogue |
-| `api/dictation` | The `/ws/dictation` socket: a person's audio to the recognizer and its partials and finals back, admitted and kept decided as `/ws/stream` is, with its session limits. |
+| `api/dictation` | The signed-in routes that hand a browser the recognizer's languages and files. |
 | `api/emailapi` | What an administrator does about agents' email: stops it everywhere and lifts that stop, and erases emails; and one email's original as a download |
 | `api/httpjson` | How every JSON surface answers: the refusal envelope, 503/429 with `Retry-After`, immutable answers, strict body reading, the engine header. |
 | `api/iamapi` | `/iam`: the company's identity directory over HTTP: people, service accounts, seats, invitations, tokens and password links, always guarded. |
