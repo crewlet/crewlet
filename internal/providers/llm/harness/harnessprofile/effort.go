@@ -109,11 +109,11 @@ func (p *Profile) validateEffort(add func(string, ...any)) {
 	if e.ModelSuffix != "" && !p.TakesModel() {
 		add("effort.model_suffix is added to the model, and model_args carry no {model}")
 	}
-	for name, value := range e.Env {
+	for name := range e.Env {
 		switch {
 		case p.IsCredentialOrIsolation(name):
 			add("effort.env names %s, which the engine sets itself", name)
-		case CarriesCredential(name, value):
+		case CarriesCredential(e.Env, name):
 			add("effort.env sets %s, %s, and overrides is stored and shown unredacted", name, saidToCarry(name))
 		}
 	}

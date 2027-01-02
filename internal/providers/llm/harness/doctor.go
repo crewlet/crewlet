@@ -1499,6 +1499,22 @@ func SandboxEnvOf(profile harnessprofile.Profile, entrys map[string]string, auth
 	return out
 }
 
+// EnvReferences is what the references in the entry's own env resolved to, each where
+// its variable holds it in env: what the operator kept out of the document, a secret
+// whatever the variable is named. One whose variable env has from elsewhere, a seat's
+// say, or not at all, brought it nothing of the entry's.
+func (p *Provider) EnvReferences(env map[string]string) []string {
+	var out []string
+	for _, name := range slices.Sorted(maps.Keys(p.envReferences)) {
+		for _, value := range p.envReferences[name] {
+			if strings.Contains(env[name], value) {
+				out = append(out, value)
+			}
+		}
+	}
+	return out
+}
+
 // MintsHeadlessToken reports whether this harness can produce a headless
 // token, for the messages that offer `crewlet llm login
 // -capture-token`: it has a minting command, and a token variable a token can

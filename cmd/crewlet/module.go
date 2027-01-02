@@ -58,7 +58,8 @@ Usage:
                                            with -check, only say whether it could be
   crewlet module store DIR                 Check every version that a store's folder lists
   crewlet module store DIR -unsigned       Write its list, unsigned, to the standard output
-  crewlet module store DIR ADDRESS         Sign the list and publish it
+  crewlet module store DIR ADDRESS -list FILE
+                                           Sign that list and publish it
 
 Flags of list, add and remove:
   -config PATH   Tier A config of the node to ask (default ./crewlet.yaml)
@@ -68,7 +69,7 @@ Flags of list, add and remove:
 
 Flags of store:
   -since ADDRESS   -unsigned: take over from the list published there, and read what is new
-  -list FILE       ADDRESS: sign the list in FILE, which -unsigned wrote, and open no package
+  -list FILE       ADDRESS: the list to sign, which -unsigned wrote; no package is opened
   -all-of NAME     refuse a list without every version of this publisher's
 
 add prints what the module asks for, and asks before it changes the company's
@@ -766,13 +767,13 @@ type storeOptions struct {
 func (o storeOptions) check() error {
 	switch {
 	case o.dir == "":
-		return errors.New("name the folder with one file for each module, and the address to publish the list at")
+		return errors.New("name the folder with one file for each module")
 	case o.unsigned && o.address != "":
 		return errors.New("-unsigned writes the list and publishes nothing: leave the address out, or give it as -since")
 	case o.since != "" && !o.unsigned:
 		return errors.New("-since goes with -unsigned")
-	case o.list != "" && o.address == "":
-		return errors.New("-list goes with the address to publish the list at")
+	case (o.list != "") != (o.address != ""):
+		return errors.New("an address and -list go together: the list to sign, which -unsigned wrote, and where to publish it")
 	case o.allOf != "" && !o.unsigned && o.list == "":
 		return errors.New("-all-of goes with -unsigned or -list: without them a version that is gone is refused, whoever's it is")
 	}
@@ -791,9 +792,9 @@ func moduleStore(environ config.Source, args []string, stdout, stderr io.Writer)
 	return runStore(environ, args, stdout, stderr, registry.New())
 }
 
-// runStore makes the signed list of modules a store's folder names, in one go or in two
-// halves that need not run on one machine: -unsigned opens the packages and has no key,
-// -list has the key and opens none. With neither and no address it only checks the folder.
+// runStore makes the signed list of modules a store's folder names, in two halves that need
+// not run on one machine: -unsigned opens the packages and has no key, -list has the key and
+// opens none. With neither it only checks the folder.
 func runStore(environ config.Source, args []string, stdout, stderr io.Writer, client storeRegistry) error {
 	var o storeOptions
 	o.dir, args = splitSubject(args)
@@ -810,8 +811,8 @@ func runStore(environ config.Source, args []string, stdout, stderr io.Writer, cl
 	if fs.NArg() > 0 {
 		return fmt.Errorf("%q is one too many: name one folder, then one address, and the flags after them", fs.Arg(0))
 	}
-	// A VARIABLE THAT NOBODY SET is no flag left out: without -list, whoever holds the key
-	// would open every package.
+	// A VARIABLE THAT NOBODY SET is no flag left out: without -all-of, a list that lacks its
+	// publisher's own versions would be signed.
 	var empty string
 	fs.Visit(func(f *flag.Flag) {
 		if f.Value.String() == "" {

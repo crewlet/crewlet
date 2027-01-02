@@ -1752,21 +1752,26 @@ func NamesGitSetting(name string) bool {
 	return counted && n != "" && strings.Trim(n, "0123456789") == ""
 }
 
-// CarriesCredential reports whether a variable set to value carries a secret: by
-// its name ([IsCredentialName]), or, where it holds the name of a git setting
+// CarriesCredential reports whether env's variable name carries a secret: by its
+// name ([IsCredentialName]); where it holds a git setting's value, by what that
+// setting holds ([GitValueSecrets]); or, where it holds the setting's name
 // ([NamesGitSetting]), by a login in that, as in
 // url.https://user:password@git.example.com/.insteadOf. BOTH ARE ASKED of it: an
 // address's own reading finds a user name alone, which may be a token, and the
 // text's finds the login in one that does not parse.
-func CarriesCredential(name, value string) bool {
-	return IsCredentialName(name) ||
-		NamesGitSetting(name) && (len(redact.URLSecrets(value)) > 0 || redact.Contains(value))
+func CarriesCredential(env map[string]string, name string) bool {
+	return IsCredentialName(name) || len(GitValueSecrets(env, name)) > 0 ||
+		NamesGitSetting(name) && (len(redact.URLSecrets(env[name])) > 0 || redact.Contains(env[name]))
 }
 
-// saidToCarry is why [CarriesCredential] says so of name, as a refusal puts it.
+// saidToCarry is why a refusal says so of name, one that [CarriesCredential] or that is
+// the profile's own token_env or api_key_env, whose name may tell nothing.
 func saidToCarry(name string) string {
 	if NamesGitSetting(name) {
 		return "which names a git setting with a login in it"
+	}
+	if _, isValue := gitValue(name); isValue {
+		return "which gives a git setting a credential"
 	}
 	return "which is a credential variable"
 }
@@ -3248,7 +3253,7 @@ func (p *Profile) ValidateCredentials(name string) error {
 	}
 	for _, env := range slices.Sorted(maps.Keys(p.IsolationEnv)) {
 		// Forwarded on every command whatever auth.mode says: no place for a secret.
-		if env != "" && (env == p.TokenEnv || env == p.APIKeyEnv || CarriesCredential(env, p.IsolationEnv[env])) {
+		if env != "" && (env == p.TokenEnv || env == p.APIKeyEnv || CarriesCredential(p.IsolationEnv, env)) {
 			add("isolation_env names %q, %s — a switch the "+
 				"engine sets on every command is forwarded whatever auth.mode says and is "+
 				"stored unredacted; give the credential through the entry's auth or its "+
@@ -3262,7 +3267,7 @@ func (p *Profile) ValidateCredentials(name string) error {
 		// switch, which carries no secret (Antigravity CLI's AGY_ADC_AUTH).
 		_, notSwitch := strconv.ParseBool(p.SubscriptionEnv[env])
 		if env != "" && (env == p.TokenEnv || env == p.APIKeyEnv ||
-			CarriesCredential(env, p.SubscriptionEnv[env]) && notSwitch != nil) {
+			CarriesCredential(p.SubscriptionEnv, env) && notSwitch != nil) {
 			add("subscription_env names %q, %s — it selects "+
 				"the login a subscription call signs in with and carries no secret; give "+
 				"a credential through the entry's auth", env, saidToCarry(env))
@@ -3278,7 +3283,7 @@ func (p *Profile) ValidateCredentials(name string) error {
 			}
 			// Set on every run with tools whatever auth.mode says, stored
 			// unredacted like the rest of overrides.
-			if env != "" && (env == p.TokenEnv || env == p.APIKeyEnv || CarriesCredential(env, p.MCP.Env[env])) {
+			if env != "" && (env == p.TokenEnv || env == p.APIKeyEnv || CarriesCredential(p.MCP.Env, env)) {
 				add("mcp.env names %q, %s — the tool route's "+
 					"environment is set whatever auth.mode says and is stored unredacted; give "+
 					"the credential through the entry's auth or its own env", env, saidToCarry(env))
@@ -3305,7 +3310,7 @@ func (p *Profile) ValidateCredentials(name string) error {
 				"is forwarded whatever auth.mode says, and overrides is stored "+
 				"and shown unredacted; put it in the entry's own env, which is "+
 				"${VAR}-resolved and redacted, or give it through its auth", env)
-		case CarriesCredential(env, p.Env[env]):
+		case CarriesCredential(p.Env, env):
 			add("env sets %q, %s — overrides is stored and shown unredacted; put it in "+
 				"the entry's own env, which is ${VAR}-resolved and redacted", env, saidToCarry(env))
 		}
