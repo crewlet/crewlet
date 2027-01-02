@@ -12,6 +12,8 @@
 //   {"op":"held","kinds":[...]}         the events session.getEvents answers from now on
 //   {"op":"hold-sends"}                 sends wait, once reported, for…
 //   {"op":"release-sends","fail":F}     …this, failing where F is true
+//   {"op":"hold-logs"}                  logs wait, once reported, for…
+//   {"op":"release-logs"}               …this
 //   {"op":"tasks","tasks":[...]}        the background work rpc.tasks.list answers from now on
 //   {"op":"extensions","extensions":[...]}  the extensions rpc.extensions.list answers from now on
 //
@@ -26,6 +28,7 @@ const report = (fields) => process.stdout.write(JSON.stringify(fields) + "\n")
 const handlers = []
 let hooks = {}
 let held = null
+let logs = null // what the answers of session.log wait for
 let kinds = null // null: a Copilot that does not answer what it holds
 let work = []
 let extensions = null // null: a Copilot that does not say which it runs
@@ -50,6 +53,7 @@ const session = {
   },
   async log(message, options) {
     report({ op: "log", message, level: options?.level ?? "info" })
+    await logs?.promise
   },
   rpc: {
     mcp: {
@@ -127,6 +131,8 @@ function listen() {
           held = null
           h?.open(command.fail !== true)
         }
+        if (command.op === "hold-logs") logs = Promise.withResolvers()
+        if (command.op === "release-logs") logs.resolve()
         // NOT AWAITED HERE, so a hook waiting on a held send leaves the
         // probe reading the command that releases it.
         if (command.op === "hook") hook(command.name, command.input)
