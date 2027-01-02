@@ -40,6 +40,7 @@ import (
 	"github.com/crewlet/crewlet/internal/observe"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -103,7 +104,7 @@ func newEmailTrail(t *testing.T, chart leadOf) *emailTrail {
 		{conversation: "chat:other", word: chatsWord},
 	}}
 	out.Sources = queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, company), Chart: chart, State: out.state,
-		Events: eventfan.Solo("node-a", db.Events(), fleettime.New(nil, nil)), Sandbox: trailRuns{out}, ExecutorTail: trailTails{out},
+		Events: eventfan.Solo("node-a", db.Events(), fleettime.New(nil, nil)), Audience: sandboxtest.Audiences{}, Sandbox: trailRuns{out}, ExecutorTail: trailTails{out},
 		ExecutorSessions: trailSessions{out}, SessionObjects: trailObjects{out}, FollowUps: trailFollowUps{out},
 		HeldCalls: sandbox.NewCallSeal(cipher), Coord: coordmemory.New(), NodeStatuses: coordmemory.NewFleet()}
 	for n, turn := range out.turns {
@@ -131,7 +132,11 @@ func newEmailTrail(t *testing.T, chart leadOf) *emailTrail {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out.state.ReconcileExecutors(observe.SandboxRecords(runs, nil), time.Now().UTC().Add(time.Second))
+	records, err := observe.SandboxRecords(runs, sandboxtest.Audiences{}.AudienceOf, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out.state.ReconcileExecutors(records, time.Now().UTC().Add(time.Second))
 	return out
 }
 
@@ -180,7 +185,7 @@ func (e trailRuns) ListActive(context.Context) ([]sandbox.PendingRun, error) {
 		}
 		out = append(out, sandbox.PendingRun{TurnID: turn.id, LaunchID: turn.launch, AgentHandle: "cto", AgentID: e.agent.String(), Role: "CTO",
 			Harness: executor.ClaudeCodeName, Status: sandbox.StatusAwaiting, TaskDescription: turn.word, Question: turn.word,
-			QuestionContext: turn.word, AudienceHandles: []string{assistSeat}, HeldCall: &call, ConversationKey: turn.conversation,
+			QuestionContext: turn.word, Audience: assistSeat, HeldCall: &call, ConversationKey: turn.conversation,
 			Emails: turn.read, CreatedAt: time.Now().UTC()})
 	}
 	return out, nil

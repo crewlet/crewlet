@@ -217,6 +217,8 @@ func (s *LiveState) applySandbox(env Envelope, payload map[string]any) runEnd {
 		held.entry.Decision = decisionOf(payload)
 		held.entry.Questions = questionsOf(payload)
 		held.entry.Audience = str(payload, "audience")
+		held.entry.AudienceHandles = handlesOf(payload, "audience_handles")
+		held.entry.AudienceAdministrators = flag(payload, "audience_administrators")
 		// THE QUESTION'S JOB AND ITS HELD CALL, so the answer offered is
 		// the one the engine takes; an older publisher's names neither.
 		if launch := str(payload, "launch_id"); launch != "" {
@@ -240,6 +242,7 @@ func (e *ExecutorEntry) keepQuestion(before ExecutorEntry) {
 	e.Emails = e.Emails.With(before.Emails)
 	e.Question, e.QuestionContext, e.Decision = before.Question, before.QuestionContext, before.Decision
 	e.Questions, e.Audience, e.AudienceHandles = before.Questions, before.Audience, before.AudienceHandles
+	e.AudienceAdministrators = before.AudienceAdministrators
 	e.QuestionWaits, e.AskedIn = before.QuestionWaits, before.AskedIn
 }
 
@@ -386,6 +389,18 @@ func decisionOf(payload map[string]any) *decision.Decision {
 		return nil
 	}
 	return &d
+}
+
+// handlesOf reads the seat handles an announcement lists under key.
+func handlesOf(payload map[string]any, key string) []string {
+	listed, _ := payload[key].([]any)
+	var handles []string
+	for _, v := range listed {
+		if handle, ok := v.(string); ok && handle != "" {
+			handles = append(handles, handle)
+		}
+	}
+	return handles
 }
 
 // questionsOf reads the several questions a run asked at once off its announcement,

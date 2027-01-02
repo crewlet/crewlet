@@ -175,9 +175,8 @@ roles:
 	// seat's lead chain as a name nobody has.
 	t.Run("an_executors_question_by_that_id_is_put_to_them", func(t *testing.T) {
 		t.Parallel()
-		got := audienceResolver{engine: e}.ResolveAudience(
-			sandbox.PendingRun{TurnID: "t1", AgentHandle: "ceo"}, "U0HANDED")
-		if got.Fallback || !slices.Equal(got.Handles, []string{"founder"}) {
+		got, err := e.Audience().AudienceOf(sandbox.PendingRun{TurnID: "t1", AgentHandle: "ceo", Audience: "U0HANDED"})
+		if err != nil || got.Fallback || !slices.Equal(got.Handles, []string{"founder"}) {
 			t.Errorf("a question for U0HANDED is put to %+v, want the founder by name", got)
 		}
 	})

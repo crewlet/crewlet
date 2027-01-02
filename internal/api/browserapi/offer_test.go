@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 )
 
 // resolved is p as the guard hands them to a route: a person by their session
@@ -51,7 +52,7 @@ func (s *surface) offered(t *testing.T, p iam.Principal, turn, launch uuid.UUID)
 	t.Helper()
 	r := queries.NewRegistry()
 	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), ExecutorBrowser: s.svc.Offering(s.views),
-		Sandbox: s.runs, Chart: s.chart})
+		Audience: sandboxtest.Audiences{}, Sandbox: s.runs, Chart: s.chart})
 	answer, err := r.Answer(iam.WithPrincipal(t.Context(), s.resolved(t, p)), "executor_browser",
 		map[string]any{"turn_id": turn.String(), "launch_id": launch.String()})
 	if err != nil {

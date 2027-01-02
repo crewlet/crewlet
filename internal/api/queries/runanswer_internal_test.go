@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/runanswer"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 )
 
 // standingCompany is a founder who leads the unit the product manager and the
@@ -57,7 +58,7 @@ func standingSources(t *testing.T, now time.Time) Sources {
 		t.Fatalf("organization: %v", err)
 	}
 	return Sources{FleetTime: fleettime.New(nil, nil), Company: func() (*config.Company, *org.Organization) { return company, o },
-		Chart: orgchart.Of(o), Now: func() time.Time { return now }}
+		Audience: sandboxtest.Audiences{}, Chart: orgchart.Of(o), Now: func() time.Time { return now }}
 }
 
 // asPerson is a signed-in person on seat (none for ""), with grants.
@@ -91,7 +92,7 @@ func TestAParkedRunSaysWhomItIsPutToAndWhoMayAnswerIt(t *testing.T) {
 		Delegation: &sandbox.HeldDelegation{Rule: 1, Delegates: []string{"release-manager"}}}
 	run := sandbox.PendingRun{TurnID: "t-merge", LaunchID: "launch-a", AgentHandle: "pm",
 		AgentID: uuid.NewSHA1(uuid.Nil, []byte("pm")).String(), Status: sandbox.StatusAwaiting,
-		HeldCall: &held, AudienceHandles: []string{"ana", "founder"}}
+		HeldCall: &held, Audience: "ana,founder"}
 	escalated := held
 	delegation := *held.Delegation
 	delegation.Escalated = &sandbox.HeldEscalation{Overruled: []string{delegated.OverruledDeadline}, At: now}
@@ -158,7 +159,7 @@ func TestAQuestionIsTheSeatsLeadsToAnswer(t *testing.T) {
 	s := standingSources(t, now)
 	run := sandbox.PendingRun{TurnID: "t-ask", LaunchID: "launch-q", AgentHandle: "pm",
 		AgentID: uuid.NewSHA1(uuid.Nil, []byte("pm")).String(), Status: sandbox.StatusAwaiting,
-		Question: "Ship it?", AudienceHandles: []string{"ana"}}
+		Question: "Ship it?", Audience: "ana"}
 	for _, c := range []struct {
 		who            string
 		ctx            context.Context
@@ -193,7 +194,7 @@ func TestARunWaitingOnNobodyIsAnsweredByNobody(t *testing.T) {
 	admin := asPerson(t, "admin@example.com", "", iam.KindPerson, iam.GrantAdmin)
 	for _, status := range []string{sandbox.StatusRunning, sandbox.StatusAnswered} {
 		run := sandbox.PendingRun{TurnID: "t-" + status, AgentHandle: "pm",
-			AgentID: uuid.NewSHA1(uuid.Nil, []byte("pm")).String(), Status: status, AudienceHandles: []string{"ana"}}
+			AgentID: uuid.NewSHA1(uuid.Nil, []byte("pm")).String(), Status: status, Audience: "ana"}
 		got, err := s.waiting(admin, run, "admin@example.com")
 		if err != nil {
 			t.Fatal(err)

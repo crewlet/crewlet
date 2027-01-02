@@ -136,11 +136,11 @@ func TestAReplyAnswersOnlyARunWorkingForWhomItWasWrittenFor(t *testing.T) {
 	for _, tc := range cases {
 		run := PendingRun{TurnID: "t1", AgentHandle: "swe", Status: StatusAwaiting,
 			ConversationKey: answerOnTheDM.Identity, PartitionKey: answerOnTheDM.Partition,
-			AskedAt: asked, AudienceHandles: []string{"cto"}}
+			AskedAt: asked, Audience: "cto"}
 		tc.run(&run)
 		reply := Reply{Conv: answerOnTheDM, Events: []*events.Event{replyAt("use main", asked.Add(time.Second))},
 			Writer: "cto", Says: true, WorkingFor: tc.carries}
-		if _, got := reply.Best([]PendingRun{run}); got != tc.answers {
+		if _, got, err := reply.Best(t.Context(), []PendingRun{run}, &labelled{}); err != nil || got != tc.answers {
 			t.Errorf("%s: answers = %v, want %v", tc.name, got, tc.answers)
 		}
 	}

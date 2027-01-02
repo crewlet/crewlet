@@ -48,7 +48,7 @@ func (r *routerRig) putIn(t *testing.T, turn, state, on string) {
 	case runInReview:
 		r.runs.store = runsUnder{PendingStore: r.runs.store, status: sandbox.StatusResumed, turn: turn}
 	case runAsksPerson:
-		r.park(t, turn, sandboxtest.Question("staging or production?", sandbox.AskToRequester), "ceo")
+		r.park(t, turn, sandboxtest.Question("staging or production?", "ceo"))
 	case runAwaitsRun:
 		r.park(t, turn, forRun)
 	case runWaitsInMeet:

@@ -159,7 +159,7 @@ func (r personReader) runs(ctx context.Context) ([]personpush.Item, bool, error)
 	for _, w := range waiting {
 		if w.waits() {
 			items = append(items, personpush.Parked(r.names, personpush.Run{PendingRun: w.run,
-				Since: cameToPeople(w.run), Asks: readsQuestion(w.run, w.reach), Names: w.reach.Tracker}))
+				Since: cameToPeople(w.run), Asks: readsQuestion(w.run, w.waiting.Audience, w.reach), Names: w.reach.Tracker}))
 		}
 	}
 	return items, true, nil

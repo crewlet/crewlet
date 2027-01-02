@@ -1,7 +1,6 @@
 package sandboxtest
 
 import (
-	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -39,8 +38,7 @@ func testAHeldQuestionIsPutOnceByWhicheverEngineHearsItsBox(t *testing.T, s sand
 		t.Fatalf("RecordAsk = %q, %v", got, err)
 	}
 	asked := time.Now().UTC()
-	answerers := sandbox.Audience{Handles: []string{"cto"}, Fallback: true}
-	if ok, err := s.MarkPut(ctx, "t1", launch, answerers, asked); err != nil || ok {
+	if ok, err := s.MarkPut(ctx, "t1", launch, asked); err != nil || ok {
 		t.Fatalf("a question nobody claimed was marked put = %v, %v", ok, err)
 	}
 	if got := claim("job-other"); got != sandbox.HeldPutNone {
@@ -63,17 +61,16 @@ func testAHeldQuestionIsPutOnceByWhicheverEngineHearsItsBox(t *testing.T, s sand
 		t.Errorf("a claim after one never put found %q, stamped %v; want it the claimer's, stamped %v",
 			got, mustGet(t, s, "t1").JobHold().PutAt, first)
 	}
-	if ok, err := s.MarkPut(ctx, "t1", launch, answerers, asked); err != nil || !ok {
+	if ok, err := s.MarkPut(ctx, "t1", launch, asked); err != nil || !ok {
 		t.Fatalf("MarkPut = %v, %v", ok, err)
 	}
 	row := mustGet(t, s, "t1")
-	if !row.JobHold().Put || !row.AskedAt.Equal(asked) || !slices.Equal(row.AudienceHandles, answerers.Handles) ||
-		!row.AudienceFallback || row.Status == sandbox.StatusAwaiting || !row.AwaitsHeldAnswer(launch) {
-		t.Fatalf("the put left the row %q, put %v, asked at %v, to %v (fallback %v); want it running with "+
-			"its question put to its audience", row.Status, row.JobHold().Put, row.AskedAt, row.AudienceHandles,
-			row.AudienceFallback)
+	if !row.JobHold().Put || !row.AskedAt.Equal(asked) || row.Audience != branchAsk().To ||
+		row.Status == sandbox.StatusAwaiting || !row.AwaitsHeldAnswer(launch) {
+		t.Fatalf("the put left the row %q, put %v, asked at %v, for %q; want it running with its question put to "+
+			"whom it named", row.Status, row.JobHold().Put, row.AskedAt, row.Audience)
 	}
-	if ok, err := s.MarkPut(ctx, "t1", launch, answerers, asked); err != nil || ok {
+	if ok, err := s.MarkPut(ctx, "t1", launch, asked); err != nil || ok {
 		t.Errorf("a question put was marked again = %v, %v", ok, err)
 	}
 	if got := claim(launch); got != sandbox.HeldPutDone {
@@ -102,7 +99,7 @@ func testAHeldJobsAnswerIsItsOwnAndTheRunGoesOn(t *testing.T, s sandbox.PendingS
 	if got, err := s.ClaimPut(ctx, "t1", launch); err != nil || got != sandbox.HeldPutClaimed {
 		t.Fatalf("ClaimPut = %q, %v", got, err)
 	}
-	if ok, err := s.MarkPut(ctx, "t1", launch, sandbox.Audience{Handles: []string{"cto"}}, base); err != nil || !ok {
+	if ok, err := s.MarkPut(ctx, "t1", launch, base); err != nil || !ok {
 		t.Fatalf("MarkPut = %v, %v", ok, err)
 	}
 	running := mustGet(t, s, "t1").Status
@@ -150,7 +147,7 @@ func testAHeldAnswerGivenIsTakenUnderItsCollectionsClaim(t *testing.T, s sandbox
 	if got, err := s.ClaimPut(ctx, "t1", launch); err != nil || got != sandbox.HeldPutClaimed {
 		t.Fatalf("ClaimPut = %q, %v", got, err)
 	}
-	if ok, err := s.MarkPut(ctx, "t1", launch, sandbox.Audience{Handles: []string{"cto"}}, base); err != nil || !ok {
+	if ok, err := s.MarkPut(ctx, "t1", launch, base); err != nil || !ok {
 		t.Fatalf("MarkPut = %v, %v", ok, err)
 	}
 	if _, ok, err := s.RecordAnswer(ctx, "t1", launch, answerOf("r1", "use main"), sandbox.Fence{}); err != nil || !ok {
@@ -225,7 +222,7 @@ func testAQuestionInAHeldAnswersTurnIsPutAndAnsweredAfresh(t *testing.T, s sandb
 		if got, err := s.ClaimPut(ctx, "t1", launch); err != nil || got != sandbox.HeldPutClaimed {
 			t.Fatalf("ClaimPut for %q = %q, %v", question, got, err)
 		}
-		if ok, err := s.MarkPut(ctx, "t1", launch, sandbox.Audience{Handles: []string{"cto"}}, base); err != nil || !ok {
+		if ok, err := s.MarkPut(ctx, "t1", launch, base); err != nil || !ok {
 			t.Fatalf("MarkPut for %q = %v, %v", question, ok, err)
 		}
 		if _, ok, err := s.RecordAnswer(ctx, "t1", launch, answerOf(reply, reply), sandbox.Fence{}); err != nil || !ok {
@@ -292,7 +289,7 @@ func testAWithdrawnQuestionIsClearedUnderItsCollectionsClaim(t *testing.T, s san
 	if got, err := s.ClaimPut(ctx, "t1", launch); err != nil || got != sandbox.HeldPutClaimed {
 		t.Fatalf("ClaimPut = %q, %v", got, err)
 	}
-	if ok, err := s.MarkPut(ctx, "t1", launch, sandbox.Audience{Handles: []string{"cto"}}, base); err != nil || !ok {
+	if ok, err := s.MarkPut(ctx, "t1", launch, base); err != nil || !ok {
 		t.Fatalf("MarkPut = %v, %v", ok, err)
 	}
 	withdraw := func(job string) bool {

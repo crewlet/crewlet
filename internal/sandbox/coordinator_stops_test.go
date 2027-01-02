@@ -1773,13 +1773,13 @@ func (s *refusingStore) ClaimPut(ctx context.Context, turnID, launch string) (He
 	return s.inner.ClaimPut(ctx, turnID, launch)
 }
 
-func (s *refusingStore) MarkPut(ctx context.Context, turnID, launch string, answerers Audience,
+func (s *refusingStore) MarkPut(ctx context.Context, turnID, launch string,
 	askedAt time.Time,
 ) (bool, error) {
 	if s.called("MarkPut") {
 		return false, errRefusedCall
 	}
-	return s.inner.MarkPut(ctx, turnID, launch, answerers, askedAt)
+	return s.inner.MarkPut(ctx, turnID, launch, askedAt)
 }
 
 func (s *refusingStore) ListActive(ctx context.Context) ([]PendingRun, error) {

@@ -51,6 +51,10 @@ type Reach struct {
 	// the person it is put to whatever their reach to the seat that asked.
 	Record string
 
+	// Administrator is whether the reader administers the company, whom a
+	// question may be put to beside the people it names.
+	Administrator bool
+
 	// OwnEmails is whether the words of an email are the reader's where a question puts them to Record: `email.read`
 	// on what is their own, which a person is let through for and nothing that reads in a person's place is.
 	OwnEmails bool
@@ -60,10 +64,12 @@ type Reach struct {
 // body is theirs, and where the turn holds any, those emails are too.
 func (r Reach) Reads(held executorkeep.EmailHeld) bool { return r.Body && r.emails(held) }
 
-// IsAsked reports whether the reader is shown a question put to audience whatever their reach to the seat that asks,
-// where its run holds held of its agent's emails: whoever is asked could not answer what they were not shown.
-func (r Reach) IsAsked(audience []string, held executorkeep.EmailHeld) bool {
-	return r.Record != "" && slices.Contains(audience, r.Record) && (r.OwnEmails || held == executorkeep.EmailNone)
+// IsAsked reports whether the reader is shown a question put to handles, and to every administrator where
+// administrators says so, whatever their reach to the seat that asks, where its run holds held of its agent's
+// emails: whoever is asked could not answer what they were not shown.
+func (r Reach) IsAsked(handles []string, administrators bool, held executorkeep.EmailHeld) bool {
+	asked := slices.Contains(handles, r.Record) || administrators && r.Administrator
+	return r.Record != "" && asked && (r.OwnEmails || held == executorkeep.EmailNone)
 }
 
 // emails reports whether the reader may read held, which nobody has to where a turn holds none.
@@ -353,7 +359,7 @@ func (e ExecutorEntry) For(r Reach) ExecutorEntry {
 	}
 	out.Task = ""
 	out.BodyWithheld = true
-	if !r.IsAsked(e.AudienceHandles, e.Emails) {
+	if !r.IsAsked(e.AudienceHandles, e.AudienceAdministrators, e.Emails) {
 		out.Question, out.QuestionContext, out.Decision, out.Questions, out.HeldCall = "", "", nil, nil, nil
 	}
 	return out

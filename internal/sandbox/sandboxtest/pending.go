@@ -69,7 +69,7 @@ func Run(t *testing.T, newRuns func(t *testing.T) (node func() coord.SandboxRuns
 		fn   func(*testing.T, sandbox.PendingStore)
 	}{
 		{"WorkItemSurvivesParkAndResume", testWorkItemSurvivesParkAndResume},
-		{"AParkedRunRecordsWhoItsAudienceIs", testAParkedRunRecordsWhoItsAudienceIs},
+		{"AParkedRunKeepsWhomItNamed", testAParkedRunKeepsWhomItNamed},
 		{"ARequesterSurvivesTheLaunchThatRecordsIt", testARequesterSurvivesTheLaunchThatRecordsIt},
 		{"ASecondLaunchKeepsTheBoxItWillReattachTo", testASecondLaunchKeepsTheBoxItWillReattachTo},
 		{"ARelaunchsBoxMovesTheRowToItsCell", testARelaunchsBoxMovesTheRowToItsCell},
@@ -384,8 +384,7 @@ func findAwaiting(ctx context.Context, s sandbox.PendingStore, handle string,
 	}
 	reply := events.New(types.ExternalNotification{Body: "use main"}, events.TraceContext{})
 	reply.Timestamp = time.Now().UTC()
-	got, ok := sandbox.Reply{Conv: conv, Events: []*events.Event{reply}, Writer: requester, Says: true}.Best(runs)
-	return got, ok, nil
+	return sandbox.Reply{Conv: conv, Events: []*events.Event{reply}, Writer: requester, Says: true}.Best(ctx, runs, Audiences{})
 }
 
 // requester is the seat whose wake started every run this suite parks

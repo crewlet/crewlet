@@ -129,15 +129,15 @@ func TestACommentOnARunThatTakesNothingNowIsKeptForIt(t *testing.T) {
 	}
 }
 
-// park parks turn on ask, put to asked where a person answers it.
-func (r *routerRig) park(t *testing.T, turn string, ask sandbox.Ask, asked ...string) {
+// park parks turn on ask.
+func (r *routerRig) park(t *testing.T, turn string, ask sandbox.Ask) {
 	t.Helper()
 	ctx := t.Context()
 	job := mustRow(t, r.store, turn).LaunchID
 	if got, err := r.store.RecordAsk(ctx, turn, job, ask); err != nil || got != sandbox.AskRecorded {
 		t.Fatalf("RecordAsk = %q, %v", got, err)
 	}
-	if err := r.store.MarkAwaiting(ctx, turn, sandbox.Clarification{Answerers: sandbox.Audience{Handles: asked},
+	if err := r.store.MarkAwaiting(ctx, turn, sandbox.Clarification{
 		AskedAt: time.Now().UTC().Add(-time.Minute)}); err != nil {
 		t.Fatalf("MarkAwaiting: %v", err)
 	}
@@ -167,7 +167,7 @@ func TestACommentIsForTheRunWhoseConversationItIsIn(t *testing.T) {
 				r.wroteIn(t, own.other, own.conversation)
 				switch state {
 				case "asking":
-					r.park(t, own.run, sandboxtest.Question("staging or production?", sandbox.AskToRequester), "lead")
+					r.park(t, own.run, sandboxtest.Question("staging or production?", sandbox.AskToRequester))
 				case sandbox.StatusResumed:
 					r.runs.store = runsUnder{PendingStore: r.store, status: state, turn: own.run}
 				case "working beside a busy other":
@@ -286,7 +286,7 @@ func TestAMessageStartsBesideARunThatNoLongerHoldsItsWork(t *testing.T) {
 		"its record, finishing":  {say: about, leaves: runFinishes, turns: 1},
 		"a lead's word, working": {say: leads},
 		"a lead's word, it waiting": {say: leads, turns: 1, leaves: func(t *testing.T, r *routerRig, _ *sandbox.Coordinator) {
-			r.park(t, "run-1", sandboxtest.Question("staging or production?", sandbox.AskToRequester), "lead")
+			r.park(t, "run-1", sandboxtest.Question("staging or production?", sandbox.AskToRequester))
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -328,30 +328,30 @@ func TestWhatAParkedRunWaitsForIsHandedToNoOther(t *testing.T) {
 	}{
 		"the answer, the asking run newer": {func(t *testing.T, r *routerRig) {
 			r.startRun(t, "run-2", "chat:C1")
-			r.park(t, "run-2", question, "lead")
+			r.park(t, "run-2", question)
 		}, "lead", "", []string{"run-1", "run-2"}},
 		"the answer, the asking run older": {func(t *testing.T, r *routerRig) {
 			r.startRun(t, "run-2", "chat:C1")
-			r.park(t, "run-1", question, "lead")
+			r.park(t, "run-1", question)
 		}, "lead", "", []string{"run-1", "run-2"}},
 		"the answer to the second of two that ask": {func(t *testing.T, r *routerRig) {
 			r.startRun(t, "run-2", "chat:C2")
 			r.startRun(t, "run-3", "chat:C1")
-			r.park(t, "run-2", question, "lead")
-			r.park(t, "run-3", question, "lead")
+			r.park(t, "run-2", question)
+			r.park(t, "run-3", question)
 		}, "lead", "", []string{"run-1", "run-2", "run-3"}},
 		"a colleague's word, the asking run newer": {func(t *testing.T, r *routerRig) {
 			r.startRun(t, "run-2", "chat:C1")
-			r.park(t, "run-2", question, "lead")
+			r.park(t, "run-2", question)
 		}, "ceo", "run-1", []string{"run-2"}},
 		"a colleague's word, the asking run older": {func(t *testing.T, r *routerRig) {
 			r.startRun(t, "run-2", "chat:C1")
-			r.park(t, "run-1", question, "lead")
+			r.park(t, "run-1", question)
 		}, "ceo", "run-2", []string{"run-1"}},
 		"a colleague's word where the asking run only wrote": {func(t *testing.T, r *routerRig) {
 			r.startRun(t, "run-2", "chat:C2")
 			r.wroteIn(t, "run-2", "chat:C1")
-			r.park(t, "run-2", question, "lead")
+			r.park(t, "run-2", question)
 		}, "ceo", "run-1", []string{"run-2"}},
 		"mail for a run waiting on another": {func(t *testing.T, r *routerRig) {
 			r.startRun(t, "run-2", "chat:C1")

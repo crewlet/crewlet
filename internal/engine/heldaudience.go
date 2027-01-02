@@ -21,19 +21,18 @@ import (
 // escalate_to, the seat's leads and the administrators (release.approve); any
 // other's are the seat's leads and the administrators (tools.approve).
 
-// heldAudienceRead bounds the directory read that names the administrators, and
-// heldAudienceOwn is what of it is kept for this node's own rows: local pages of
+// adminSeatsRead bounds the directory read that names the administrators, and
+// adminSeatsOwn is what of it is kept for this node's own rows: local pages of
 // [iamdomain.MaxPageSize] people, each milliseconds. The six seconds before them are
-// [peerCheckBudget]'s, so other nodes gone silent never leave a call put to nobody.
+// [peerCheckBudget]'s, so other nodes gone silent never leave a run told of none.
 const (
-	heldAudienceRead = 10 * time.Second
-	heldAudienceOwn  = heldAudienceRead - peerCheckBudget
+	adminSeatsRead = 10 * time.Second
+	adminSeatsOwn  = adminSeatsRead - peerCheckBudget
 )
 
 // heldAudience is who run's held call is put to: the people its approver
-// policy names, then every administrator holding a seat, each once, people
-// alone, in that order.
-func heldAudience(company *Company, run sandbox.PendingRun, admins []string) sandbox.Audience {
+// policy names, each once, and every administrator.
+func heldAudience(company *Company, run sandbox.PendingRun) sandbox.Audience {
 	o := company.Org
 	var out []string
 	add := func(handle string) {
@@ -80,10 +79,7 @@ func heldAudience(company *Company, run sandbox.PendingRun, admins []string) san
 			add(handle)
 		}
 	}
-	for _, handle := range admins {
-		add(handle)
-	}
-	return sandbox.Audience{Handles: out}
+	return sandbox.Audience{Handles: out, Administrators: true}
 }
 
 // SSH is the company's SSH integration block, nil where it has none.
@@ -97,12 +93,13 @@ func (c *Company) SSH() *config.SSH {
 // peoplePages reads one page of the directory.
 type peoplePages func(ctx context.Context, q iamdomain.PeopleQuery) (iamdomain.PeoplePage, error)
 
-// adminSeats is the seat of every administrator who may act, as the people pages
+// adminSeats is the seat of every administrator who may act, whose words let a run
+// take a step its harness holds back ([mayAllow]), as the people pages
 // read them ([PeopleRows]), or by this node's own rows where those can't be read. A
 // node without `data` has none, and reads another's ([Engine.peopleElsewhere]): held to
 // what it was last shown, then to nothing.
 func (e *Engine) adminSeats() []string {
-	ctx, cancel := context.WithTimeout(context.Background(), heldAudienceRead)
+	ctx, cancel := context.WithTimeout(context.Background(), adminSeatsRead)
 	defer cancel()
 	reader := e.IAM()
 	switch {
@@ -110,7 +107,7 @@ func (e *Engine) adminSeats() []string {
 		return adminSeatsOn(ctx, e.PeopleRows().People, reader.People)
 	case e.router == nil:
 		log.WarnContext(ctx, "admin_seats_unread", "error", "no data node to ask",
-			"detail", "no administrator is told of a held call, nor named as one who may allow a run's step")
+			"detail", "no administrator is named as one who may allow a run's step")
 		return nil
 	}
 	return adminSeatsOn(ctx, e.peopleElsewhere(e.peopleShown.through()), e.peopleElsewhere(iamdomain.Through{}))
@@ -134,24 +131,23 @@ func (e *Engine) peopleElsewhere(from iamdomain.Through) peoplePages {
 
 // adminSeatsOn reads them by shown and, where that fails, by old as well.
 //
-// UNLIKE A PEOPLE PAGE IT FALLS BACK TO ROWS THAT MAY BE OLD: a held call nobody
-// hears of is worse than one a former administrator is told of, who may not answer
-// it, since who may is decided on the answer ([runanswer.HeldCall]). Whoever was
-// read before a failed page is told too.
+// UNLIKE A PEOPLE PAGE IT FALLS BACK TO ROWS THAT MAY BE OLD: a run told of no
+// administrator has every step refused that only one allowed, for as long as it runs.
+// Whoever was read before a failed page is named too.
 func adminSeatsOn(ctx context.Context, shown, old peoplePages) []string {
-	asked, cancel := context.WithTimeout(ctx, heldAudienceRead-heldAudienceOwn)
+	asked, cancel := context.WithTimeout(ctx, adminSeatsRead-adminSeatsOwn)
 	defer cancel()
 	out, err := administrators(asked, shown)
 	if err == nil {
 		return out
 	}
 	log.WarnContext(ctx, "admin_seats_on_old_rows", "error", err.Error(),
-		"detail", "the administrators a held call is put to, and who may allow a run's step, are read off "+
-			"rows that may be old, so one made an administrator since may be left out")
+		"detail", "the administrators who may allow a run's step are read off rows that may be old, so one "+
+			"made an administrator since may be left out")
 	more, err := administrators(ctx, old)
 	if err != nil {
 		log.WarnContext(ctx, "admin_seats_unread", "error", err.Error(),
-			"detail", "of the administrators, only those read so far are told of a held call or may allow a run's step")
+			"detail", "of the administrators, only those read so far may allow a run's step")
 	}
 	return append(out, more...)
 }

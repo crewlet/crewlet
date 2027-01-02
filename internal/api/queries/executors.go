@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -273,7 +274,7 @@ func (s Sources) WatchDecision(ctx context.Context, handle string) authz.Decisio
 }
 
 // executorRows answers the board, or — with `audience=<name>` — the runs whose
-// question is put to that one person and still waits for them ([putTo]).
+// question is put to that one person and still waits for them ([Sources.putTo]).
 //
 // THE NAME IS A RECORD'S ([iam.OwnerOf]): the caller's own with no name, a
 // person's LOGIN resolved to their seat through the identity directory (never
@@ -289,18 +290,26 @@ func (s Sources) executorRows(ctx context.Context, p Params) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	who, filtered := "", false
+	who, filtered := askee{}, false
 	if asked := strings.TrimSpace(p.String("audience")); asked != "" {
-		if who, err = s.audienceOf(ctx, asked); err != nil {
+		record, err := s.audienceOf(ctx, asked)
+		if err != nil {
 			return nil, err
 		}
+		who = s.askeeOf(ctx, record)
 		filtered = true
 	}
 	reach, words := s.runReach(ctx), s.emailWords()
 	out := make([]any, 0, len(runs))
 	for _, run := range runs {
-		if filtered && !putTo(run, who, s.delegating) {
-			continue
+		if filtered {
+			put, err := s.putTo(run, who)
+			if err != nil {
+				return nil, err
+			}
+			if !put {
+				continue
+			}
 		}
 		r := reach(run)
 		calls, err := s.runCalls(ctx, run, r)
@@ -354,8 +363,64 @@ func (s Sources) runReach(ctx context.Context) func(sandbox.PendingRun) livestat
 	}
 }
 
-// putTo reports whether a run's question is put to this record and is still
-// waiting for it.
+// askee is one person, as a run's question may be put to them: the record they
+// are asked by, and whether they administer the company, looked up only where a
+// question is put to the administrators ([sandbox.Audience.Administrators]).
+type askee struct {
+	record      string
+	administers func() (bool, error)
+}
+
+// askeeOf is the person whose record is record, for the reader in ctx.
+//
+// WHO ADMINISTERS THE COMPANY IS TOLD TO NOBODY HERE: a question put to the
+// administrators is somebody else's only for a reader who may read that person
+// ([authz.ActionPersonRead]), or anybody could name colleagues one by one and
+// read off which of them such a question lists.
+func (s Sources) askeeOf(ctx context.Context, record string) askee {
+	return askee{record: record, administers: sync.OnceValues(func() (bool, error) {
+		principal, how := iam.From(ctx)
+		switch {
+		case how == iam.Unknown:
+			return false, unresolved(ctx, "executors")
+		case how == iam.Resolved && iam.RecordOwner(principal) == record:
+			return principal.Can(iam.GrantAdmin), nil
+		}
+		if err := s.mayRead(ctx, principal, authz.ActionPersonRead, record); err != nil {
+			if _, refused := errors.AsType[*Refusal](err); refused {
+				return false, nil
+			}
+			return false, err
+		}
+		administers, err := s.Audience.Administers(ctx, record)
+		if err != nil {
+			return false, fmt.Errorf("%w: this node cannot say yet whether %s is an administrator: %w",
+				ErrUnavailable, record, err)
+		}
+		return administers, nil
+	})}
+}
+
+// audience is whom run's question is for, as the chart has it now: the zero
+// value for a run that has put none ([sandbox.PendingRun.QuestionPut]).
+func (s Sources) audience(run sandbox.PendingRun) (sandbox.Audience, error) {
+	if !run.QuestionPut() {
+		return sandbox.Audience{}, nil
+	}
+	if s.Audience == nil {
+		return sandbox.Audience{}, fmt.Errorf("%w: this node cannot say whom %s's question is for", ErrUnavailable,
+			run.AgentHandle)
+	}
+	audience, err := s.Audience.AudienceOf(run)
+	if err != nil {
+		return sandbox.Audience{}, fmt.Errorf("%w: this node cannot say yet whom %s's question is for: %w",
+			ErrUnavailable, run.AgentHandle, err)
+	}
+	return audience, nil
+}
+
+// putTo reports whether a run's question is put to who and is still waiting
+// for them.
 //
 // STILL WAITING ([sandbox.PendingRun.QuestionWaits]), because "what is waiting
 // on me" is the question: an answered ([sandbox.StatusAnswered]) or resuming
@@ -366,13 +431,19 @@ func (s Sources) runReach(ctx context.Context) func(sandbox.PendingRun) livestat
 // ONE RECORD, never a set of identities: audiences are seat handles, and a
 // caller's name is resolved to one record first ([Sources.audienceOf],
 // [iam.OwnerOf]). An empty record is put nothing.
-func putTo(run sandbox.PendingRun, record string, delegating func(sandbox.PendingRun) bool) bool {
-	return record != "" && run.QuestionWaits() &&
-		slices.Contains(run.AudienceHandles, record) && !delegating(run)
+func (s Sources) putTo(run sandbox.PendingRun, who askee) (bool, error) {
+	if who.record == "" || !run.QuestionWaits() || s.delegating(run) {
+		return false, nil
+	}
+	audience, err := s.audience(run)
+	if err != nil || audience.Includes(who.record, false) || !audience.Administrators {
+		return err == nil && audience.Includes(who.record, false), err
+	}
+	return who.administers()
 }
 
 // waiting is where run stands for the reader in ctx, whose record is record
-// ([runanswer.Waiting]): who it waits on now, whether [putTo] puts it to them,
+// ([runanswer.Waiting]): who it waits on now, whether it is put to them,
 // and whether they may answer it, decided by [runanswer.May] — the verb and
 // object the answer's own route decides on, at the read's proof. A run that
 // waits on nobody (running, answered, ending) is put to nobody and answered
@@ -382,17 +453,23 @@ func putTo(run sandbox.PendingRun, record string, delegating func(sandbox.Pendin
 // say whether a lead may answer, and drawing their run as one they may not
 // would hide exactly what they came to unblock.
 func (s Sources) waiting(ctx context.Context, run sandbox.PendingRun, record string) (runanswer.Waiting, error) {
+	audience, err := s.audience(run)
+	if err != nil {
+		return runanswer.Waiting{}, err
+	}
 	if !run.QuestionWaits() {
-		return runanswer.Waiting{}, nil
+		return runanswer.Waiting{Audience: audience}, nil
 	}
 	now := s.clock()
 	_, escalated, overdue := runanswer.Delegation(run, s.currentDelegation().Limits().Deadline, s.Incarnation, now)
-	w := runanswer.Waiting{PutTo: slices.Clone(run.AudienceHandles), PutToYou: putTo(run, record, s.delegating),
+	principal, how := iam.From(ctx)
+	w := runanswer.Waiting{Audience: audience, PutTo: audience.Handles, PutToAdministrators: audience.Administrators,
+		PutToYou:  audience.Includes(record, how == iam.Resolved && principal.Can(iam.GrantAdmin)),
 		Escalated: escalated}
 	if s.delegating(run) {
-		w.PutTo, w.Overdue = slices.Clone(run.HeldCall.Delegation.Delegates), overdue
+		w.PutTo, w.PutToAdministrators = slices.Clone(run.HeldCall.Delegation.Delegates), false
+		w.PutToYou, w.Overdue = false, overdue
 	}
-	principal, how := iam.From(ctx)
 	if how != iam.Resolved {
 		return w, nil
 	}
@@ -542,7 +619,6 @@ var runKeys = map[string]runShown{
 	"held_call":           runQuestion, // the tool and server a held call names, never its arguments
 	"held_arguments":      runConsent,  // what the held call would send: the seat's trail, and its approvers'
 	"audience":            runStatus,
-	"audience_handles":    runStatus,
 	"audience_fallback":   runStatus,
 	"branch":              runStatus,
 	"trace_id":            runStatus,
@@ -573,12 +649,16 @@ var runKeys = map[string]runShown{
 	"delegation_chain":    runStatus,
 	"body_withheld":       runStatus,
 	"emails":              runStatus, // which emails it holds, by a word or a conversation's id, never one of theirs
-	"put_to":              runStatus, // who it waits on now, by handle: [runanswer.Waiting]
-	"put_to_you":          runStatus, // whether [putTo] puts it to the reader
-	"may_answer":          runStatus, // whether the reader may answer it: [runanswer.May]
-	"needs_you":           runStatus, // whether it waits on the reader: [runanswer.Waiting.NeedsYou]
-	"question_waits":      runStatus, // whether its question waits on a person: [sandbox.PendingRun.QuestionWaits]
-	"waiting_since":       runStatus,
+	"audience_handles":    runStatus,
+	// That it is put to the administrators, never who they are ([sandbox.Audience]).
+	"audience_administrators": runStatus,
+	"put_to":                  runStatus, // who it waits on now, by handle: [runanswer.Waiting]
+	"put_to_administrators":   runStatus,
+	"put_to_you":              runStatus, // whether [Sources.putTo] puts it to the reader
+	"may_answer":              runStatus, // whether the reader may answer it: [runanswer.May]
+	"needs_you":               runStatus, // whether it waits on the reader: [runanswer.Waiting.NeedsYou]
+	"question_waits":          runStatus, // whether its question waits on a person: [sandbox.PendingRun.QuestionWaits]
+	"waiting_since":           runStatus,
 }
 
 // serialiseRun is one executor's row as reader r receives it: [runRow], with
@@ -605,7 +685,7 @@ func serialiseRun(run sandbox.PendingRun, calls sandbox.BridgeLog, r livestate.R
 				delete(row, key)
 			}
 		case runQuestion:
-			if !readsQuestion(run, r) {
+			if !readsQuestion(run, waiting.Audience, r) {
 				delete(row, key)
 			}
 		case runConsent:
@@ -631,17 +711,22 @@ func serialiseRun(run sandbox.PendingRun, calls sandbox.BridgeLog, r livestate.R
 		row["bridge_calls"], row["bridge_elided_calls"] = calledTools(calls)
 	}
 	row["body_withheld"] = !body
+	row["audience_handles"] = nonNil(waiting.Audience.Handles)
+	row["audience_administrators"] = waiting.Audience.Administrators
+	row["audience_fallback"] = waiting.Audience.Fallback
 	row["put_to"] = nonNil(waiting.PutTo)
+	row["put_to_administrators"] = waiting.PutToAdministrators
 	row["put_to_you"] = waiting.PutToYou
 	row["may_answer"] = waiting.MayAnswer
 	row["needs_you"] = waiting.NeedsYou()
 	return row
 }
 
-// readsQuestion reports whether reader r is shown what run asks: whoever reads
-// its body, and whoever it is put to, whatever their reach to its seat.
-func readsQuestion(run sandbox.PendingRun, r livestate.Reach) bool {
-	return r.Reads(run.EmailsHeld()) || r.IsAsked(run.AudienceHandles, run.EmailsHeld())
+// readsQuestion reports whether reader r is shown what run asks of audience:
+// whoever reads its body, and whoever it is put to, whatever their reach to its
+// seat.
+func readsQuestion(run sandbox.PendingRun, audience sandbox.Audience, r livestate.Reach) bool {
+	return r.Reads(run.EmailsHeld()) || r.IsAsked(audience.Handles, audience.Administrators, run.EmailsHeld())
 }
 
 // runHold is a held run's hold as its row carries it: the part of
@@ -772,13 +857,6 @@ func runRow(run sandbox.PendingRun, calls sandbox.BridgeLog, opened runOpened) m
 		"question":         run.Question,
 		"question_context": run.QuestionContext,
 		"audience":         run.Audience,
-		// WHO THE QUESTION IS PUT TO, resolved against the chart when the
-		// run parked, and whether that is a fallback — the seat's lead
-		// chain — because the audience above named nobody the chart has.
-		// Always an array, empty on a run whose question waits on
-		// nobody.
-		"audience_handles":  nonNil(run.AudienceHandles),
-		"audience_fallback": run.AudienceFallback,
 		// WHETHER A PERSON IS WAITED ON, which the status alone no longer says:
 		// a held run's question is put while it still works (ADR-0213).
 		"question_waits": run.QuestionWaits(),
@@ -889,7 +967,8 @@ func runRow(run sandbox.PendingRun, calls sandbox.BridgeLog, opened runOpened) m
 		"emails": run.EmailsHeld(),
 		// WHERE IT STANDS FOR THE READER ([runanswer.Waiting]), set by
 		// [serialiseRun] for the reader it serialises the row for.
-		"put_to":     []string{},
+		"audience_handles": []string{}, "audience_administrators": false, "audience_fallback": false,
+		"put_to": []string{}, "put_to_administrators": false,
 		"put_to_you": false,
 		"may_answer": false,
 		"needs_you":  false,

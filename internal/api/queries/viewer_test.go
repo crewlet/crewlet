@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/inbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/speech"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -52,6 +53,8 @@ func viewerSources(t *testing.T, work *stubWork) queries.Sources {
 	return queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 		Work:    work,
+		// A run's question is for whomever its label lists.
+		Audience: sandboxtest.Audiences{},
 		// THE CHART ANSWERS NO RELATION, which is what makes the
 		// cross-person cases about authority rather than about a lead
 		// this fixture happens to declare. A case that needs the lead

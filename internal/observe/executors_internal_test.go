@@ -2,6 +2,7 @@ package observe
 
 import (
 	"context"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,7 +16,8 @@ import (
 func TestTheReconcileRunsEveryIntervalUntilStopped(t *testing.T) {
 	t.Parallel()
 	sink := &countingSink{}
-	r := NewSandboxReconciler(emptyRuns{}, func(context.Context) (map[string]bool, error) { return nil, nil }, sink)
+	r := NewSandboxReconciler(emptyRuns{}, func(sandbox.PendingRun) (sandbox.Audience, error) { return sandbox.Audience{}, nil },
+		func(context.Context) (map[string]bool, error) { return nil, nil }, sink)
 	r.loop.interval = 5 * time.Millisecond
 	r.Start(t.Context())
 	deadline := time.Now().Add(5 * time.Second)
@@ -39,6 +41,56 @@ func TestTheReconcileRunsEveryIntervalUntilStopped(t *testing.T) {
 	// read off a field the stop has cleared.
 	r.Start(t.Context())
 	r.Stop()
+}
+
+// A PUBLISHED CHART IS FOLLOWED AT ONCE: whom a waiting question is for is worked
+// out at every read, and [SandboxReconciler.Soon] has the next one begin now, so
+// the former lead's panel lets go of it without waiting out the interval.
+//
+// Mutations, each red: have Soon ask for nothing; keep the first read's audience.
+func TestTheNextReadComesSoonWhereAskedFor(t *testing.T) {
+	t.Parallel()
+	var lead atomic.Pointer[string]
+	led := func(by string) { lead.Store(&by) }
+	led("dana")
+	landed := make(chan []string, 1)
+	r := NewSandboxReconciler(oneAsking{}, func(sandbox.PendingRun) (sandbox.Audience, error) {
+		return sandbox.Audience{Handles: []string{*lead.Load()}}, nil
+	}, func(context.Context) (map[string]bool, error) { return nil, nil }, handlesSink(landed))
+	r.loop.interval = time.Hour
+	if err := r.Reconcile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-landed; !slices.Equal(got, []string{"dana"}) {
+		t.Fatalf("the question is for %v, want dana", got)
+	}
+	r.Start(t.Context())
+	defer r.Stop()
+	led("ana")
+	r.Soon()
+	select {
+	case got := <-landed:
+		if !slices.Equal(got, []string{"ana"}) {
+			t.Errorf("after the chart named ana, the question is for %v", got)
+		}
+	case <-time.After(time.Minute): //fixedwait:liveness
+		t.Fatal("the read asked for never came")
+	}
+}
+
+// oneAsking lists one run whose question waits for a person.
+type oneAsking struct{}
+
+func (oneAsking) ListActive(context.Context) ([]sandbox.PendingRun, error) {
+	return []sandbox.PendingRun{{TurnID: "t1", AgentHandle: "swe", LaunchID: "l-1", Status: sandbox.StatusAwaiting,
+		Question: "which branch?", Audience: sandbox.AskToManager}}, nil
+}
+
+// handlesSink hands on whom the one run's question is for.
+type handlesSink chan []string
+
+func (s handlesSink) ReconcileExecutors(records []livestate.ExecutorRecord, _ time.Time) {
+	s <- records[0].Entry.AudienceHandles
 }
 
 type emptyRuns struct{}

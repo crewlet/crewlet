@@ -27,6 +27,21 @@ export interface RunStanding {
 export const YOU_CAN_ANSWER = "you can answer";
 
 /**
+ * The people a question is put to, by name, with the administrators last where
+ * every one of them is asked: the engine says that they are and never who they
+ * are, so no screen can name one.
+ */
+export function askedPeople(
+  handles: readonly string[],
+  administrators: boolean,
+  nameOf: (handle: string) => string,
+): string[] {
+  const names = handles.map(nameOf);
+  if (!administrators) return names;
+  return names.length > 0 ? [...names, "the admins"] : ["an admin"];
+}
+
+/**
  * The run's standing for the reader. A row the engine has not read yet (a
  * live entry before its durable row) carries none of the facts, and is drawn
  * as waiting on whoever its audience names, with no answer offered.
@@ -35,7 +50,12 @@ export function runStanding(run: ExecutorRow, nameOf: (handle: string) => string
   const needs = run.needs_you === true;
   const answers = run.may_answer === true;
   if (needs) return { needs, answers, word: "Needs you" };
-  const who = (run.put_to?.length ? run.put_to : (run.audience_handles ?? [])).map(nameOf);
+  const standing = Boolean(run.put_to?.length || run.put_to_administrators);
+  const who = askedPeople(
+    (standing ? run.put_to : run.audience_handles) ?? [],
+    (standing ? run.put_to_administrators : run.audience_administrators) === true,
+    nameOf,
+  );
   return {
     needs,
     answers,

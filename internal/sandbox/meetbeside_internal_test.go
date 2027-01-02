@@ -141,10 +141,10 @@ func waitsAsBefore(t *testing.T, rig *coordRig, first PendingRun) PendingRun {
 	t.Helper()
 	got := rig.get("t1")
 	if !slices.Contains(Awaiting, got.Status) || got.Question != first.Question || !got.AskedAt.Equal(first.AskedAt) ||
-		!slices.Equal(got.AudienceHandles, first.AudienceHandles) || !got.NamesQuestion(first.LaunchID) {
+		!(got.Audience == first.Audience) || !got.NamesQuestion(first.LaunchID) {
 		t.Errorf("the run is %q asking %q since %v of %v as job %q; want it waiting for its person as it "+
-			"was: %q since %v of %v as job %q", got.Status, got.Question, got.AskedAt, got.AudienceHandles,
-			got.QuestionJob(), first.Question, first.AskedAt, first.AudienceHandles, first.LaunchID)
+			"was: %q since %v of %v as job %q", got.Status, got.Question, got.AskedAt, got.Audience,
+			got.QuestionJob(), first.Question, first.AskedAt, first.Audience, first.LaunchID)
 	}
 	if asked, gone := len(rig.questions()), len(rig.withdrawals()); asked != 1 || gone != 0 {
 		t.Errorf("the question was announced %d times and withdrawn %d, want it asked once and standing",

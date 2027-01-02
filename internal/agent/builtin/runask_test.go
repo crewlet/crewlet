@@ -451,7 +451,7 @@ func TestAJobThatAskedCannotSubmit(t *testing.T) {
 	if got, err := store.ClaimPut(t.Context(), "run-1", run.LaunchID); err != nil || got != sandbox.HeldPutClaimed {
 		t.Fatalf("ClaimPut = %q, %v", got, err)
 	}
-	if ok, err := store.MarkPut(t.Context(), "run-1", run.LaunchID, sandbox.Audience{}, time.Now()); err != nil || !ok {
+	if ok, err := store.MarkPut(t.Context(), "run-1", run.LaunchID, time.Now()); err != nil || !ok {
 		t.Fatalf("MarkPut = %v, %v", ok, err)
 	}
 	if held := call(job, turn); !held.Failed || !strings.Contains(held.Output, "still waits for their answer") ||

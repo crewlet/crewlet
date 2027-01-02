@@ -147,9 +147,14 @@ func May(ctx context.Context, p iam.Principal, run sandbox.PendingRun, company *
 // Waiting is where a parked run stands for one reader: whom it is put to, and
 // whether the reader may answer it.
 type Waiting struct {
+	// Audience is whom its question is for, as the chart has it now
+	// ([sandbox.AudienceResolver]).
+	Audience sandbox.Audience
 	// PutTo is who it waits on now: its delegates while a delegated call
-	// waits on them, else the people its question is put to.
-	PutTo []string
+	// waits on them, else the people its question is put to, every
+	// administrator among them where PutToAdministrators says so.
+	PutTo               []string
+	PutToAdministrators bool
 	// PutToYou is whether it is put to the reader's own record.
 	PutToYou bool
 	// MayAnswer is whether the reader may answer it ([May]).

@@ -34,6 +34,7 @@ import (
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/tokens"
 )
 
@@ -604,7 +605,7 @@ func (s *surface) options(controlled bool, read browserapi.Views) browserapi.Opt
 		read = s.views
 	}
 	b := surfaceBootstrap()
-	sources := queries.Sources{FleetTime: fleettime.New(nil, nil), Sandbox: s.runs, Chart: s.chart}
+	sources := queries.Sources{FleetTime: fleettime.New(nil, nil), Audience: sandboxtest.Audiences{}, Sandbox: s.runs, Chart: s.chart}
 	o := browserapi.Options{Clock: fleettime.New(nil, nil), Watches: s.watches, Decide: sources.MayWatchBrowser,
 		Recheck: sources.WatchDecision, Holds: s.held, Credentials: s.guard, Chart: s.chart,
 		CrossSite: auth.NewCSRF(&b), Audit: s.audit}

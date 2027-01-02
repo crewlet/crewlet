@@ -1436,7 +1436,8 @@ func (e *Engine) carryParked(ctx context.Context, handle string, listed []sandbo
 	}
 	worked := e.workedOf(ctx, handle, mail)
 	mail = slices.DeleteFunc(slices.Clone(mail), func(ev *events.Event) bool {
-		return ev == nil || workedOn(ev, worked) || startedOne(listed, ev) || e.forParked(handle, listed, ev) ||
+		return ev == nil || workedOn(ev, worked) || startedOne(listed, ev) ||
+			e.forParked(ctx, handle, listed, ev) ||
 			slices.ContainsFunc(listed, func(run sandbox.PendingRun) bool {
 				return !waitsInMeet(run) && memo.keeps(run, ev.ID.String())
 			})
@@ -1533,7 +1534,13 @@ func (e *Engine) answeredHeld(ctx context.Context, handle string, runs []sandbox
 		return false, false
 	}
 	reply := replyOf(e.notifyPrompts(), e.liveParties(), handle, conv, evs)
-	run, ok := reply.Best(held)
+	run, ok, err := reply.Best(ctx, held, e.Audience())
+	if err != nil {
+		log.WarnContext(ctx, "seat_held_answer_undecided", "seat", handle, "turn_id", run.TurnID,
+			"error", err.Error(), "detail", "whom the question a held run asked is for could not be told, so "+
+				"neither could whether this delivery answers it; the next read of the seat's inbox offers it again")
+		return true, true
+	}
 	if !ok {
 		return false, false
 	}
@@ -1563,7 +1570,8 @@ func (e *Engine) answeredHeld(ctx context.Context, handle string, runs []sandbox
 // forParked reports whether ev is the answer to the question one of runs is parked
 // on, by the rule that matches one ([sandbox.Reply.Best]): no other run is handed
 // it, however it relates to it, and the parked run gets it once the seat is free.
-func (e *Engine) forParked(handle string, runs []sandbox.PendingRun, ev *events.Event) bool {
+// One it can't tell of is left like an answer, to be decided then.
+func (e *Engine) forParked(ctx context.Context, handle string, runs []sandbox.PendingRun, ev *events.Event) bool {
 	parked := slices.DeleteFunc(slices.Clone(runs), func(run sandbox.PendingRun) bool {
 		return !run.WaitsOn(run.LaunchID)
 	})
@@ -1572,8 +1580,8 @@ func (e *Engine) forParked(handle string, runs []sandbox.PendingRun, ev *events.
 	if len(parked) == 0 || !notify.Derived(conv.Identity) {
 		return false
 	}
-	_, answers := replyOf(e.notifyPrompts(), e.liveParties(), handle, conv, evs).Best(parked)
-	return answers
+	_, answers, err := replyOf(e.notifyPrompts(), e.liveParties(), handle, conv, evs).Best(ctx, parked, e.Audience())
+	return answers || err != nil
 }
 
 // routeWake files ev on the first of the runs it is for ([routeOf]) whose record
@@ -1638,7 +1646,7 @@ func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.Pe
 	if !handed && slices.ContainsFunc(runs, func(run sandbox.PendingRun) bool { return memo.keeps(run, id) }) {
 		return true, false, false
 	}
-	if e.forParked(handle, runs, ev) {
+	if e.forParked(ctx, handle, runs, ev) {
 		return true, true, false
 	}
 	if to[0].rule == ruleConversation && slices.ContainsFunc(to, func(at routed) bool { return !takesNow(at.run) }) {

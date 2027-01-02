@@ -41,9 +41,6 @@ var besideTimedCases = []timedCase{
 		testARunWaitingForAPersonGoesOnInItsMeetItsQuestionStanding},
 }
 
-// besideAnswerers is whom the cases' question is put to.
-var besideAnswerers = sandbox.Audience{Handles: []string{"cto"}, Fallback: true}
-
 // waitsInMeets parks turnID, in meets, on ask put to a person at [base], and answers its
 // job.
 func waitsInMeets(t *testing.T, s sandbox.PendingStore, turnID string, ask sandbox.Ask, meets ...uuid.UUID) string {
@@ -60,7 +57,7 @@ func waitsInMeets(t *testing.T, s sandbox.PendingStore, turnID string, ask sandb
 func parkOn(t *testing.T, s sandbox.PendingStore, turnID string) {
 	t.Helper()
 	if err := s.MarkAwaiting(t.Context(), turnID,
-		sandbox.Clarification{AskedAt: base, Answerers: besideAnswerers}); err != nil {
+		sandbox.Clarification{AskedAt: base}); err != nil {
 		t.Fatalf("MarkAwaiting: %v", err)
 	}
 }
@@ -93,10 +90,10 @@ func stillAsks(t *testing.T, s sandbox.PendingStore, turnID string, ask sandbox.
 	row := mustGet(t, s, turnID)
 	if row.Status != sandbox.StatusAwaiting || !row.WaitsOnPerson() || row.EngineCarriesOn() ||
 		!reflect.DeepEqual(questionOf(row), ask) || !row.AskedAt.Equal(base) ||
-		!slices.Equal(row.AudienceHandles, besideAnswerers.Handles) || !slices.Equal(row.Meets, meets) {
+		!slices.Equal(row.Meets, meets) {
 		t.Errorf("run %s is %s in meets %v, carried on by %+v, asking %+v of %v at %v; want it waiting for its "+
 			"person on the question it put at %v, in %v", turnID, row.Status, row.Meets, row.MeetBeside,
-			questionOf(row), row.AudienceHandles, row.AskedAt, base, meets)
+			questionOf(row), row.Audience, row.AskedAt, base, meets)
 	}
 }
 
@@ -161,10 +158,10 @@ func testARunWaitingForAPersonGoesOnInItsMeetItsQuestionStanding(t *testing.T, b
 	second := mustLaunched(t, s, next)
 	row = mustGet(t, s, "t1")
 	h := row.JobHold()
-	if !reflect.DeepEqual(questionOf(row), branchAsk()) || !row.AskedAt.Equal(base) || !row.AudienceFallback ||
-		!slices.Equal(row.AudienceHandles, besideAnswerers.Handles) || row.MeetBeside != nil || row.WaitOver != nil {
+	if !reflect.DeepEqual(questionOf(row), branchAsk()) || !row.AskedAt.Equal(base) ||
+		row.MeetBeside != nil || row.WaitOver != nil {
 		t.Fatalf("the job the message opened holds %+v, asked at %v of %v, beside %+v; want the question as it was "+
-			"put and nothing heard", questionOf(row), row.AskedAt, row.AudienceHandles, row.MeetBeside)
+			"put and nothing heard", questionOf(row), row.AskedAt, row.Audience, row.MeetBeside)
 	}
 	if h.AskedIn != first || !h.Put || h.AskedAt != put.AskedAt || h.PutAt != put.AskedAt || h.Answered {
 		t.Fatalf("its hold is %+v; want the question put, asked by %s at %v", h, first, put.AskedAt)
@@ -417,7 +414,7 @@ func testAMeetThatCannotCarryARunOnLeavesItWaitingForItsPerson(t *testing.T, s s
 	waitsInMeets(t, s, "failed", branchAsk(), meet, other)
 	goesOnBeside(t, s, "failed", meet, "m-4")
 	mustClaim(t, s, "failed")
-	if err := s.MarkAwaiting(ctx, "failed", sandbox.Clarification{AskedAt: base, Answerers: besideAnswerers,
+	if err := s.MarkAwaiting(ctx, "failed", sandbox.Clarification{AskedAt: base,
 		LeftMeets: []uuid.UUID{meet, other}}); err != nil {
 		t.Fatalf("MarkAwaiting: %v", err)
 	}

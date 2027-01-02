@@ -43,7 +43,7 @@ func TestAWaitsAnswerIsTakenOnlyForTheRunItWaitsOn(t *testing.T) {
 }
 
 // A REPLY NEVER ANSWERS A RUN WAITING ON ANOTHER RUN. Its requester's message
-// in its conversation is put to the run when it parked on a question, and is
+// in its conversation is put to the run when it waits on a question, and is
 // the answer; parked on a run, it is put to nobody, and the message waits aside
 // behind it (ADR-0176).
 //
@@ -53,12 +53,12 @@ func TestAReplyNeverAnswersARunWaitingOnAnotherRun(t *testing.T) {
 	t.Parallel()
 	asked := PendingRun{TurnID: "t1", AgentHandle: "swe", Requester: "ana"}
 	reply := Reply{Writer: "ana"}
-	if !reply.putTo(asked) {
+	if put, err := reply.putTo(t.Context(), asked, &labelled{}); err != nil || !put {
 		t.Fatal("the premise: a question is put to the run's requester")
 	}
 	waiting := asked
 	waiting.WaitsFor = &RunWait{Turn: "t2", Seat: "swe", Reason: "its branch first"}
-	if reply.putTo(waiting) {
+	if put, err := reply.putTo(t.Context(), waiting, &labelled{}); err != nil || put {
 		t.Error("the requester's reply was taken as the answer to a wait on another run")
 	}
 }

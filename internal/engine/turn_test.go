@@ -2360,9 +2360,12 @@ func (r unreachedResumer) Resume(context.Context, sandbox.ResumeRequest) error {
 // the answer route, not whom a question is put to (audience_internal_test.go).
 type noAudience struct{}
 
-func (noAudience) ResolveAudience(sandbox.PendingRun, string) sandbox.Audience {
-	return sandbox.Audience{}
+func (noAudience) AudienceOf(sandbox.PendingRun) (sandbox.Audience, error) {
+	return sandbox.Audience{}, nil
 }
+
+// Administers says nobody is one: nothing here is put to the administrators.
+func (noAudience) Administers(context.Context, string) (bool, error) { return false, nil }
 
 // MayAnswer lets every seat's holder answer: these coordinators are about the
 // answer route, not whether its writer may act.

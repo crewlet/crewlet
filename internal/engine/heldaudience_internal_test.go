@@ -20,14 +20,13 @@ import (
 
 // A HELD CALL IS PUT TO WHO MAY APPROVE IT, NEVER AN AGENT. An SSH operate
 // command waits on the approvers integrations.ssh.approvers names and every
-// administrator holding a seat, not on the asking seat's manager, an agent
-// here, whatever label the run named; any other held call waits on the
-// people among the seat's leads and the administrators. An agent is never in
-// either, even one an administrator's list would name. A module's call that asks an
+// administrator, not on the asking seat's manager, an agent here, whatever label
+// the run named; any other held call waits on the people among the seat's leads
+// and the administrators. An agent is never named. A module's call that asks an
 // administrator is put first to the people its own connection names.
 //
-// Mutation: resolve a held call's label as any other question's, and the
-// manager agent is its whole audience.
+// Mutations, each red: resolve a held call's label as any other question's, and
+// the manager agent is its whole audience; leave the administrators out.
 func TestAHeldCallIsPutToWhoMayApproveIt(t *testing.T) {
 	t.Parallel()
 	company := &Company{Org: audienceChart(t), Config: &config.Company{
@@ -42,19 +41,18 @@ func TestAHeldCallIsPutToWhoMayApproveIt(t *testing.T) {
 			ID: "h3", Server: desk, Raw: "refund", Tool: desk + "_refund", Fixed: true, Approvers: sandbox.HeldApproversAdmin}}
 	}
 	for _, c := range []struct {
-		name   string
-		run    sandbox.PendingRun
-		admins []string
-		want   []string
+		name string
+		run  sandbox.PendingRun
+		want []string
 	}{
-		{"an operate command", operate, []string{"founder", "cto"}, []string{"ada", "founder"}},
-		{"an MCP tool's call", mcp, []string{"ada"}, []string{"founder", "ada"}},
-		{"a module's call that names who hears first", refund("desk_eu"), []string{"founder", "ada"}, []string{"ada", "founder"}},
-		{"one that names nobody", refund("desk_us"), []string{"founder", "ada"}, []string{"founder", "ada"}},
+		{"an operate command", operate, []string{"ada"}},
+		{"an MCP tool's call", mcp, []string{"founder"}},
+		{"a module's call that names who hears first", refund("desk_eu"), []string{"ada"}},
+		{"one that names nobody", refund("desk_us"), nil},
 	} {
-		got := heldAudience(company, c.run, c.admins)
-		if got.Fallback || !slices.Equal(got.Handles, c.want) {
-			t.Errorf("%s is put to %+v, want %v", c.name, got, c.want)
+		got := heldAudience(company, c.run)
+		if got.Fallback || !got.Administrators || !slices.Equal(got.Handles, c.want) {
+			t.Errorf("%s is put to %+v, want %v and the administrators", c.name, got, c.want)
 		}
 		for _, handle := range got.Handles {
 			if !company.Org.Role(handle).IsHuman() {
@@ -64,9 +62,9 @@ func TestAHeldCallIsPutToWhoMayApproveIt(t *testing.T) {
 	}
 	e := &Engine{}
 	e.epoch.current.Store(company)
-	if got := (audienceResolver{engine: e}).ResolveAudience(operate, sandbox.AskToManager); got.Fallback ||
+	if got, err := e.Audience().AudienceOf(operate); err != nil || got.Fallback || !got.Administrators ||
 		!slices.Equal(got.Handles, []string{"ada"}) {
-		t.Errorf("the park puts an operate command to %+v, want its named approver", got)
+		t.Errorf("an operate command is put to %+v, %v, want its named approver and the administrators", got, err)
 	}
 }
 
@@ -100,14 +98,14 @@ func seatPages(then error, seats ...string) peoplePages {
 
 var errPagesSilent = errors.New("nobody answers")
 
-// A HELD CALL IS PUT TO THE ADMINISTRATORS THE PEOPLE PAGES SHOW, and to those on
-// this node's own rows where they can't be read, whoever was read before included:
-// one nobody hears of would wait for ever. Nodes that stay silent leave the own rows
-// their time.
+// THE ADMINISTRATORS ARE THOSE THE PEOPLE PAGES SHOW, and those on this node's own
+// rows where the pages can't be read, whoever was read before included: a run told
+// of none has every step refused that only one allowed. Nodes that stay silent leave
+// the own rows their time.
 //
 // Mutations: fall back to nothing; forget who was read before the failure; ask the
 // own rows whatever was read; give the other nodes the whole time.
-func TestAHeldCallsAdministratorsAreReadWhereSomebodyAnswers(t *testing.T) {
+func TestTheAdministratorsAreReadWhereSomebodyAnswers(t *testing.T) {
 	t.Parallel()
 	refused := errors.New("no data node took it")
 	for name, tc := range map[string]struct {
@@ -124,7 +122,7 @@ func TestAHeldCallsAdministratorsAreReadWhereSomebodyAnswers(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				ctx, cancel := context.WithTimeout(t.Context(), heldAudienceRead)
+				ctx, cancel := context.WithTimeout(t.Context(), adminSeatsRead)
 				defer cancel()
 				begun := time.Now()
 				left := time.Duration(0)
@@ -135,7 +133,7 @@ func TestAHeldCallsAdministratorsAreReadWhereSomebodyAnswers(t *testing.T) {
 					return tc.own(ctx, q)
 				}
 				if got := adminSeatsOn(ctx, tc.shown, own); !slices.Equal(got, tc.want) {
-					t.Errorf("a held call is put to %v, want %v", got, tc.want)
+					t.Errorf("the administrators are %v, want %v", got, tc.want)
 				}
 				if waited := time.Since(begun); waited != tc.waited {
 					t.Errorf("read for %s, want %s", waited, tc.waited)
@@ -161,7 +159,7 @@ func (administering) People(context.Context, iamdomain.PeopleQuery) (iamdomain.P
 // where that one is behind too. A page of its own says which record its rows hold.
 //
 // Mutations: read this node's own rows alone; leave [Engine.identityWritten] unknown.
-func TestAHeldCallsAdministratorsAreThePeoplePages(t *testing.T) {
+func TestTheAdministratorsAreThePeoplePages(t *testing.T) {
 	t.Parallel()
 	node := bootDirectoryNode(t, nil)
 	_, err := node.IAMWriter().Create(t.Context(), iamdomain.Creation{PersonID: uuid.Must(uuid.NewV7()).String(),
@@ -205,14 +203,13 @@ func (d inPages) People(ctx context.Context, q iamdomain.PeopleQuery) (iamdomain
 	return d.pages(ctx, q)
 }
 
-// A NODE WITHOUT `data` PUTS A HELD CALL TO THE ADMINISTRATORS A DATA NODE NAMES, and
-// goes on doing so where that node's rows are older than those it was shown, or on a
-// log made since. A list's pages never go back, and with no node answering the call
-// has its approvers.
+// A NODE WITHOUT `data` HAS THE ADMINISTRATORS A DATA NODE NAMES, and goes on having
+// them where that node's rows are older than those it was shown, or on a log made
+// since. A list's pages never go back, and with no node answering there are none.
 //
 // Mutations: name nobody on a node with no directory; hold the second reading to the
 // first one's rows; leave a page to any rows whatever the one before it held.
-func TestANodeWithoutDataPutsAHeldCallToTheAdministrators(t *testing.T) {
+func TestANodeWithoutDataHasTheAdministratorsAnotherNames(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		served := &directoryCopy{}
@@ -231,7 +228,7 @@ func TestANodeWithoutDataPutsAHeldCallToTheAdministrators(t *testing.T) {
 		}{{"the first it asks", peopleThrough(50)}, {"older rows", peopleThrough(40)}, {"another log", remade}} {
 			served.listBy(at(tc.through))
 			if got := e.adminSeats(); !slices.Equal(got, []string{"ada", "grace"}) {
-				t.Errorf("%s: a held call is put to %v, want both administrators", tc.name, got)
+				t.Errorf("%s: the administrators are %v, want both", tc.name, got)
 			}
 		}
 
@@ -252,10 +249,10 @@ func TestANodeWithoutDataPutsAHeldCallToTheAdministrators(t *testing.T) {
 
 		served.listBy(nil)
 		if got := e.adminSeats(); len(got) != 0 {
-			t.Errorf("with no node answering a held call is put to %v", got)
+			t.Errorf("with no node answering the administrators are %v", got)
 		}
 		if got := (&Engine{}).adminSeats(); len(got) != 0 {
-			t.Errorf("with no node to ask a held call is put to %v", got)
+			t.Errorf("with no node to ask the administrators are %v", got)
 		}
 	})
 }

@@ -37,6 +37,7 @@ import (
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/personpush"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -164,6 +165,7 @@ func everyWait(t *testing.T) adasCompany {
 		Advisor:   emptyAdvisor{},
 		Coord:     fleetWith(t, coord.NodeStatus{AlarmsEvaluated: true, Alarms: alarmed}),
 		AlarmRuns: func() *coord.AlarmRuns { return &coord.AlarmRuns{} },
+		Audience:  sandboxtest.Audiences{},
 	}
 	w.Artifacts.Reads = w.page
 	// THE SECOND IS PUT TO BO, and Ada's to answer as its agent's lead: listed
@@ -183,7 +185,7 @@ func (w adasCompany) agent(handle string) string {
 // parked is a run of the engineer's, turn, waiting on an answer put to handle.
 func (w adasCompany) parked(turn, handle string) sandbox.PendingRun {
 	run := parkedRun()
-	run.TurnID, run.AgentID, run.AudienceHandles = turn, w.agent("swe"), []string{handle}
+	run.TurnID, run.AgentID, run.Audience = turn, w.agent("swe"), handle
 	return run
 }
 

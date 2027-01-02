@@ -68,13 +68,13 @@ func TestDecisionsCountsAsksAndRunsForThePerson(t *testing.T) {
 	sources := viewerSources(t, work)
 	sources.Sandbox = fixedRuns{
 		{TurnID: "mine", AgentHandle: "swe", Status: sandbox.StatusAwaiting,
-			AudienceHandles: []string{"ana"}, UpdatedAt: parkedAt},
+			Audience: "ana", UpdatedAt: parkedAt},
 		{TurnID: "reseeded", AgentHandle: "swe", Status: sandbox.StatusReseed,
-			AudienceHandles: []string{"ana"}, UpdatedAt: parkedAt.Add(-time.Minute)},
+			Audience: "ana", UpdatedAt: parkedAt.Add(-time.Minute)},
 		{TurnID: "running", AgentHandle: "swe", Status: sandbox.StatusRunning,
-			AudienceHandles: []string{"ana"}, UpdatedAt: askedAt},
+			Audience: "ana", UpdatedAt: askedAt},
 		{TurnID: "theirs", AgentHandle: "swe", Status: sandbox.StatusAwaiting,
-			AudienceHandles: []string{"bo"}, UpdatedAt: askedAt},
+			Audience: "bo", UpdatedAt: askedAt},
 	}
 	got, err := askAsSeat(t, sources, "ana", "decisions", nil)
 	if err != nil {

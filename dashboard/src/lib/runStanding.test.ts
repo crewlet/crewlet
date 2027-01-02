@@ -72,6 +72,22 @@ test("a run the reader may not answer says whom it waits on and offers nothing",
   ).toEqual({ needs: false, answers: false, word: "Waiting on Ana and Bo" });
 });
 
+test("a run put to the administrators says so after the names, and names none of them", () => {
+  const put = (over: Partial<ExecutorRow>) =>
+    runStanding(run({ put_to_you: false, may_answer: false, needs_you: false, ...over }), nameOf)
+      .word;
+  expect(put({ put_to: [], put_to_administrators: true })).toBe("Waiting on an admin");
+  expect(put({ put_to: ["bo"], put_to_administrators: true })).toBe("Waiting on Bo and the admins");
+  // WITH ITS DELEGATES, it is not with the administrators yet, whoever its audience is.
+  expect(
+    put({
+      put_to: ["release-manager"],
+      put_to_administrators: false,
+      audience_administrators: true,
+    }),
+  ).toBe("Waiting on Release Manager");
+});
+
 test("a live entry the engine has not stated is nobody's to answer, named by its audience", () => {
   expect(runStanding(run({}), nameOf)).toEqual({
     needs: false,

@@ -2817,8 +2817,7 @@ func sandboxTurnRef(ctx context.Context, t *turnctx.Turn, role string) sandbox.T
 		// AND THE ITEM, for the same reason: the resumed turn is charged
 		// to what this one was on, and has no trigger to resolve it from.
 		WorkItem: t.WorkItem, Answered: slices.Clone(t.Answered),
-		// AND WHO ASKED, which the park resolves a question addressed to
-		// "the requester" against — see [sandbox.PendingRun.Requester].
+		// AND WHO ASKED, whom a question addressed to "the requester" is for — see [sandbox.PendingRun.Requester].
 		Requester: t.Requester, WorkingFor: t.WorkingFor,
 		// OR THE CREDENTIAL that did, which a resumed segment's every call
 		// is still bounded by — see [sandbox.PendingRun.RequesterLogin].
@@ -3229,7 +3228,7 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		Account:            e.sandboxAccountant(),
 		// Who a parked question is put to, resolved against the live
 		// chart at the park — see audience.go.
-		Audience: audienceResolver{engine: e},
+		Audience: e.Audience(),
 		// A person's answer is sealed onto the run it answers and opened
 		// before a resume reads it — see [Engine.answers].
 		Answers: e.answers,

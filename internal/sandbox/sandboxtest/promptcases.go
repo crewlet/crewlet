@@ -328,7 +328,7 @@ func testSeveralQuestionsLeaveTheRowAsOneDoes(t *testing.T, s sandbox.PendingSto
 		if got, err := s.ClaimPut(ctx, "t1", launch); err != nil || got != sandbox.HeldPutClaimed {
 			t.Fatalf("ClaimPut = %q, %v", got, err)
 		}
-		if ok, err := s.MarkPut(ctx, "t1", launch, sandbox.Audience{Handles: []string{"cto"}}, base); err != nil || !ok {
+		if ok, err := s.MarkPut(ctx, "t1", launch, base); err != nil || !ok {
 			t.Fatalf("MarkPut = %v, %v", ok, err)
 		}
 		if _, ok, err := s.RecordAnswer(ctx, "t1", launch, answerOf(id, "Postgres"), sandbox.Fence{}); err != nil || !ok {

@@ -24,6 +24,7 @@ import (
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 )
 
 // AN APP WITH NO FOLLOWERS MOUNTS NO FRAMES ROUTE: a person's stream of a
@@ -83,7 +84,7 @@ func TestAControlIsMountedOnlyWhereTheStoreOffersOne(t *testing.T) {
 		{"a store offering none", nil, false},
 	} {
 		app := newApp(t, api.Options{Runtime: &fakeRuntime{state: api.RuntimeState{Posture: "serve"},
-			controls: c.controls}, Sources: queries.Sources{Sandbox: noExecutors{}}})
+			controls: c.controls}, Sources: queries.Sources{Audience: sandboxtest.Audiences{}, Sandbox: noExecutors{}}})
 		for route, effect := range routes {
 			policy, guarded := app.Policies()[route]
 			mounted := slices.Contains(app.Routes(), route)

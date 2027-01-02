@@ -185,18 +185,42 @@ type audienceSpy struct {
 	// answers while it is set.
 	barred, agents map[string]bool
 	unreadable     error
+	// admins are the seats an administrator holds, untold the error every
+	// AudienceOf answers while it is set, and unlisted the one every Administers
+	// does.
+	admins   map[string]bool
+	untold   error
+	unlisted error
 }
 
-func (a *audienceSpy) ResolveAudience(run PendingRun, label string) Audience {
+func (a *audienceSpy) AudienceOf(run PendingRun) (Audience, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.asked = append(a.asked, run.TurnID+"/"+label)
-	if len(a.answer.Handles) == 0 && !a.answer.Fallback {
+	a.asked = append(a.asked, run.TurnID+"/"+run.Audience)
+	if a.untold != nil {
+		return Audience{}, a.untold
+	}
+	if len(a.answer.Handles) == 0 && !a.answer.Fallback && !a.answer.Administrators {
 		// PUT TO [askedSeat], who writes every [chatReply], for a case
 		// whose subject is not who may answer.
-		return Audience{Handles: []string{askedSeat}}
+		return Audience{Handles: []string{askedSeat}}, nil
 	}
-	return Audience{Handles: append([]string(nil), a.answer.Handles...), Fallback: a.answer.Fallback}
+	return Audience{Handles: append([]string(nil), a.answer.Handles...), Administrators: a.answer.Administrators,
+		Fallback: a.answer.Fallback}, nil
+}
+
+func (a *audienceSpy) Administers(_ context.Context, seat string) (bool, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.unlisted == nil && a.admins[seat], a.unlisted
+}
+
+// labelled puts a run's question to the seats its label lists, split at commas,
+// for a case over runs made by hand.
+type labelled struct{ audienceSpy }
+
+func (*labelled) AudienceOf(run PendingRun) (Audience, error) {
+	return Audience{Handles: strings.FieldsFunc(run.Audience, func(r rune) bool { return r == ',' })}, nil
 }
 
 func (a *audienceSpy) MayAnswer(_ context.Context, run PendingRun, seat string) (bool, error) {

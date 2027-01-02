@@ -380,12 +380,13 @@ func TestAQuestionStaysShownWhileItsRunGoesOnInAMeet(t *testing.T) {
 	s := sandboxState(t)
 	s.Apply(env("executor_launched", job("job-1", "")))
 	s.Apply(env("executor_asked", map[string]any{"turn_id": "tn-1", "question": "which branch?",
-		"question_context": "main moved", "audience": "author", "launch_id": "job-1"}))
+		"question_context": "main moved", "audience": "author", "audience_handles": []any{"ana"},
+		"audience_administrators": true, "launch_id": "job-1"}))
 	s.Apply(env("executor_launched", job("job-2", "job-1")))
 	got := s.ActiveExecutors()[0]
 	if got.Status != livestate.ExecutorRunning || got.LaunchID != "job-2" || got.AskedIn != "job-1" ||
 		!got.QuestionWaits || got.Question != "which branch?" || got.QuestionContext != "main moved" ||
-		got.Audience != "author" {
+		got.Audience != "author" || !slices.Equal(got.AudienceHandles, []string{"ana"}) || !got.AudienceAdministrators {
 		t.Errorf("carried on in a meet it reads %+v, want job-2 running beside job-1's question", got)
 	}
 	s.Apply(env("executor_answered", map[string]any{"turn_id": "tn-1", "launch_id": "job-1", "outcome": "resumed"}))
@@ -941,11 +942,11 @@ func TestAFailureIsStampedOnTheFrameAndOnTheFeedRow(t *testing.T) {
 	}
 }
 
-// WHO A PARKED QUESTION IS PUT TO ARRIVES WITH THE RECORD, AND STAYS THE
-// PROJECTION'S.
+// WHO A PARKED QUESTION IS PUT TO IS WORKED OUT AT EVERY READ OF THE RECORD, AND
+// STAYS THE PROJECTION'S.
 //
-// The audience is kept on the durable run record only, and shows a parked
-// question to the people it is put to whatever their reach to the seat: a
+// The chart can name another lead while the question waits, and the audience
+// shows it to the people it is put to whatever their reach to the seat: a
 // reconcile whose only news is the audience pushes the run set, or the person
 // asked would go on seeing the body withheld. An empty audience is the same as
 // none, so a record read twice does not push twice. The set handed out is a
@@ -991,5 +992,11 @@ func TestAReconcileCarriesWhoAParkedQuestionIsPutTo(t *testing.T) {
 	}); again[j].AudienceHandles[0] != "dana" {
 		t.Errorf("editing the set handed out changed who the projection puts the "+
 			"question to: %v", again[j].AudienceHandles)
+	}
+	asksAdmins := parked("tn-2", nil)
+	asksAdmins.Entry.AudienceAdministrators = true
+	if !s.ReconcileExecutors([]livestate.ExecutorRecord{parked("tn-1", []string{"dana"}), asksAdmins},
+		fixtureNow.Add(3*time.Second)).Executors {
+		t.Error("a question now put to the administrators did not push the run set")
 	}
 }

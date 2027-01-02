@@ -1155,9 +1155,11 @@ export interface ExecutorRow {
   /** What reached the waiting party, where something did — body. */
   reply?: string;
   audience: string;
-  /** Who the question is put to, resolved against the org chart when the run
-   *  parked. Empty on a run that is not parked. */
+  /** Who the question is put to, as the org chart has it now. Empty on a run
+   *  that has put none. */
   audience_handles?: string[];
+  /** True when every administrator is asked as well. It names none of them. */
+  audience_administrators?: boolean;
   /** True when `audience` named nobody the chart has and the question was put
    *  to the seat's lead chain instead. */
   audience_fallback?: boolean;
@@ -1240,13 +1242,15 @@ export interface ExecutorRow {
    * WHERE THE RUN STANDS FOR THIS READER, as the engine decides it for every
    * screen that draws a parked run (`runanswer.Waiting`): who it waits on now
    * by handle (its delegates while a delegated call waits on them, else the
-   * people its question is put to), whether it is put to the reader, whether
+   * people its question is put to) and whether the administrators are asked
+   * as well, whether it is put to the reader, whether
    * the reader may answer it (the answer route's own authority), and whether
    * it waits on them: put to them, or theirs to answer and escalated by its
    * delegates or past their deadline. Empty and false on a run that waits on
    * nobody; absent on a live entry whose durable row is not read yet.
    */
   put_to?: string[];
+  put_to_administrators?: boolean;
   put_to_you?: boolean;
   may_answer?: boolean;
   needs_you?: boolean;

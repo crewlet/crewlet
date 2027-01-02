@@ -48,7 +48,7 @@ func newBesideRig(t *testing.T) *unreadRig {
 // asksPerson parks run-1 on a question a person answers in words.
 func (r *unreadRig) asksPerson(t *testing.T) {
 	t.Helper()
-	r.park(t, "run-1", sandboxtest.Question(besideAsked, sandbox.AskToRequester), "lead")
+	r.park(t, "run-1", sandboxtest.Question(besideAsked, sandbox.AskToRequester))
 	r.recount(t, "run-1")
 }
 

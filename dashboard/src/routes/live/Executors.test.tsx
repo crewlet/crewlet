@@ -751,6 +751,46 @@ async function settle() {
   await afterMicrotasks();
 }
 
+// A QUESTION FOR THE ADMINISTRATORS SAYS SO AND NAMES NONE OF THEM, and one that fell
+// back says why it is with whom it is with: the lead chain, or nobody to lead the agent.
+//
+// Mutations, each red: leave the administrators out of the banner, which then reads
+// "Anyone can answer."; say "lead chain" of a question no lead has.
+test.each([
+  [{ audience_handles: [], audience_administrators: true }, /Put to an admin\./],
+  [
+    { audience_handles: ["jane"], audience_administrators: true },
+    /Put to Jane Founder and the admins\./,
+  ],
+  [
+    { audience_handles: [], audience_administrators: true, audience_fallback: true },
+    /Put to an admin, since nobody leads .+\./,
+  ],
+  [
+    { audience_handles: ["jane"], audience_fallback: true },
+    /Put to Jane Founder, .+ lead chain: “requester” isn’t in the chart\./,
+  ],
+])("a parked run's banner says whom it is put to: %j", async (asked, words) => {
+  mountPage({
+    executors: {
+      runs: [
+        run({
+          status: "awaiting_clarification",
+          question_waits: true,
+          launch_id: "job-1",
+          question: "Which retry ceiling?",
+          audience: "requester",
+          ...asked,
+        }),
+      ],
+    },
+    turn: { turn_id: "turn-1", events: [] },
+  });
+  await settle();
+  const banner = screen.getByText("Which retry ceiling?").closest(".run-awaiting") as HTMLElement;
+  expect(within(banner).getByText(words)).toBeTruthy();
+});
+
 // A PARKED RUN IS ANSWERED ON ITS PAGE, BY ITS TURN.
 //
 // The banner said how a run could be answered and offered nothing to press —

@@ -363,26 +363,6 @@ type Accountant interface {
 	Day(agentID string) string
 }
 
-// AudienceResolver resolves the audience a harness named for its question
-// — "requester", "manager", "team", or a name it typed — to the seats it means,
-// for the run that asked.
-//
-// Implemented by the engine, which holds the chart; this package knows the label
-// and the run, not who leads whom. A PURE ANSWER with no error: a walk over a
-// chart in memory, and a label resolving to nobody is part of the answer
-// ([Audience.Fallback]), never a failure of the park.
-type AudienceResolver interface {
-	ResolveAudience(run PendingRun, label string) Audience
-
-	// MayAnswer reports whether whoever holds seat may answer run's question NOW,
-	// read when the reply arrives and never at the park: a human seat whose person
-	// may act, or an agent seat the chart holds, except of a question that asks for
-	// an approval ([PendingRun.AsksApproval]), which no agent gives. Nobody else
-	// answers, and the reply runs as an ordinary message. An error is UNKNOWN, which
-	// keeps the reply's place.
-	MayAnswer(ctx context.Context, run PendingRun, seat string) (bool, error)
-}
-
 // CoordinatorOptions configures a [Coordinator].
 type CoordinatorOptions struct {
 	Queue   Publisher
@@ -433,10 +413,8 @@ type CoordinatorOptions struct {
 	// Account post-charges collected tokens. Nil skips accounting.
 	Account Accountant
 
-	// Audience resolves who a parked question may be answered by, at the park.
-	// Required, like Resume: only the engine holds the chart, and without it
-	// every question would be recorded as waiting on nobody
-	// ([PendingRun.AudienceHandles]).
+	// Audience says whom a question is for. Required, like Resume: only the
+	// engine holds the chart.
 	Audience AudienceResolver
 
 	// Answers seals a person's answer onto the run and opens it before a resume
@@ -3602,13 +3580,24 @@ func (c *Coordinator) park(ctx context.Context, run PendingRun, result Result) e
 	if h.Put && !run.AskedAt.IsZero() {
 		asked = run.AskedAt
 	}
-	announcement := askedAnnouncement(run)
+	var audience Audience
+	if !announced {
+		var err error
+		if audience, err = c.audience.AudienceOf(run); err != nil {
+			if unclaimErr := c.unclaim(ctx, run, parkUnannouncedDetail); unclaimErr != nil {
+				//nolint:nilerr // Deliberate, as at the announcement below.
+				return nil
+			}
+			return fmt.Errorf("sandbox: whom the question %s asked is for: %w", run.TurnID, err)
+		}
+	}
+	announcement := askedAnnouncement(run, audience)
 	ev := run.event(announcement)
 	if !announced && h.putClaimed() {
 		// A PUT CLAIMED AND NEVER MARKED, its announcement perhaps out: finished
 		// here under the put's own id, which collapses with any copy, and
 		// anchored at its claim ([Coordinator.PutHeld]).
-		announcement, ev = heldPutEvent(run)
+		announcement, ev = heldPutEvent(run, audience)
 		asked = h.PutAt.Shown()
 	}
 	if err := c.announceUnlessAnnounced(ctx, announced, announcement, ev); err != nil {
@@ -3632,11 +3621,7 @@ func (c *Coordinator) park(ctx context.Context, run PendingRun, result Result) e
 	err := c.pending.MarkAwaiting(ctx, run.TurnID, Clarification{
 		InputTokens: result.InputTokens, OutputTokens: result.OutputTokens,
 		CacheReadTokens: result.CacheReadTokens, CacheWriteTokens: result.CacheWriteTokens,
-		SpendGap: result.SpendGap,
-		// WHO IT IS PUT TO, resolved now and written with the question: the label
-		// is the harness's words, and "what is waiting on me" was unanswerable
-		// from the row ([PendingRun.AudienceHandles]).
-		Answerers: c.audience.ResolveAudience(run, run.Audience),
+		SpendGap:  result.SpendGap,
 		AskedAt:   asked,
 		Steps:     run.RoundSteps,
 		LeftMeets: left,
@@ -3786,7 +3771,13 @@ func (c *Coordinator) TryResumeFromAnswer(ctx context.Context, handle string, re
 			}
 			return AnswerConsumed, nil
 		}
-		run, found := reply.Best(runs)
+		run, found, err := reply.Best(ctx, runs, c.audience)
+		if err != nil {
+			// WHOM A QUESTION IS FOR IS NOT KNOWN, so neither is whether this
+			// answers it: the reply keeps its place, as for a holder unread below.
+			return c.deferAnswer(ctx, run, trigger,
+				fmt.Errorf("sandbox: whether %s's question is put to %s: %w", run.TurnID, reply.Writer, err))
+		}
 		if !found {
 			// NOTHING MATCHED: an ordinary message.
 			return AnswerNotMine, nil
@@ -4278,6 +4269,11 @@ func (c *Coordinator) announceAnsweredAs(ctx context.Context, run PendingRun,
 func (c *Coordinator) publishAnswered(ctx context.Context, run PendingRun,
 	via types.AnswerVia, outcome types.AnswerOutcome, by answerer, as recordIdentity,
 ) error {
+	// WHOM IT WAS FOR AS IT WAS ANSWERED, which nothing could say later.
+	audience, err := c.audience.AudienceOf(run)
+	if err != nil {
+		return fmt.Errorf("sandbox: whom the question run %s was answered on is for: %w", run.TurnID, err)
+	}
 	payload := types.ExecutorAnswered{
 		Agent: run.AgentID, AgentHandle: run.AgentHandle, RoleName: run.Role,
 		TurnID: run.TurnID, WorkKey: run.WorkKey, WorkItem: run.WorkItem,
@@ -4288,7 +4284,8 @@ func (c *Coordinator) publishAnswered(ctx context.Context, run PendingRun,
 		// on: the one account outliving the run, read from the event log for a
 		// person's answered decisions (ADR-0068).
 		LaunchID: run.QuestionJob(), Question: run.Question, QuestionContext: run.QuestionContext,
-		Decision: run.Decision, Questions: run.Questions, AudienceHandles: slices.Clone(run.AudienceHandles),
+		Decision: run.Decision, Questions: run.Questions, AudienceHandles: audience.Announced(),
+		AudienceAdministrators: audience.Administrators, AudienceFallback: audience.Fallback,
 		Choice: by.choice, Answers: by.answers, Answer: by.said,
 	}
 	if by.answerBytes > 0 {
@@ -5263,13 +5260,14 @@ func (c *Coordinator) announceUnlessAnnounced(ctx context.Context, announced boo
 }
 
 // askedAnnouncement is the announcement of the question run's job asked, as
-// a park and a held run's put make it.
-func askedAnnouncement(run PendingRun) types.ExecutorAsked {
+// a park and a held run's put make it, with audience, whom it is for as it is put.
+func askedAnnouncement(run PendingRun, audience Audience) types.ExecutorAsked {
 	return types.ExecutorAsked{
 		Agent: run.AgentID, AgentHandle: run.AgentHandle, RoleName: run.Role,
 		TurnID: run.TurnID, WorkKey: run.WorkKey, SandboxID: run.SandboxID,
 		Question: run.Question, QuestionContext: run.QuestionContext, Decision: run.Decision,
-		Questions: run.Questions, Audience: run.Audience,
+		Questions: run.Questions, Audience: run.Audience, AudienceHandles: audience.Announced(),
+		AudienceAdministrators: audience.Administrators, AudienceFallback: audience.Fallback,
 		// THE IDENTITY, like the launch announcement: this event is display and
 		// the durable thread is what a feed reader means by the conversation.
 		ConversationKey: run.ConversationKey,

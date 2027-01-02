@@ -242,7 +242,7 @@ func TestAQuestionOutOfAnEmailIsReadByWhoIsAsked(t *testing.T) {
 	var runs fixedRuns
 	for turn, held := range map[string]executorkeep.EmailHeld{"t-email": thread, "t-chat": executorkeep.EmailNone} {
 		runs = append(runs, sandbox.PendingRun{TurnID: turn, LaunchID: "l-" + turn, AgentHandle: "swe", Status: sandbox.StatusAwaiting,
-			Question: zebra + " of " + turn, TaskDescription: "the task of " + turn, AudienceHandles: []string{"ana"}, Emails: held})
+			Question: zebra + " of " + turn, TaskDescription: "the task of " + turn, Audience: "ana", Emails: held})
 		raw, err := json.Marshal(types.ExecutorAnswered{AgentHandle: "swe", TurnID: turn, LaunchID: "l-" + turn, Question: zebra + " of " + turn,
 			Questions: []decision.Question{}, Answer: "yes", Outcome: types.AnswerResumed, AudienceHandles: []string{"ana"}, AnsweredBy: "ana",
 			AnsweredByKind: "human", AskedAt: time.Now().UTC().Add(-2 * time.Hour)})
