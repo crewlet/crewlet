@@ -2713,8 +2713,9 @@ eviction takes effect: **the node stays counted for about a minute**, so a live
 one has read its own tombstone before the trim passes it.
 The node you ran it on writes every log itself (every data node holds the
 whole estate).
-Under a log that doesn't hold a record the node had read, a line names that
-record: it is [given up with the eviction](../guides/retention.md#after-a-nodes-rows-were-moved-aside).
+Under a log that doesn't hold a record the node had read, or that lost records
+that no node that stays is shown to hold, a line names them: they are, or may be,
+[given up with the eviction](../guides/retention.md#after-a-nodes-rows-were-moved-aside).
 The line below the operation says as of when it is known what the node had read, or that it isn't.
 
 The gesture is **judged once, before any log is written**. A node that still
