@@ -9039,9 +9039,24 @@ a.decision-key:hover,
   bottom: var(--spacing-4);
 }
 /* A SERVER THAT JOINS: its words take the row, so what is pressed stands at the
-   end of each on a wide screen, and under the words on a phone. */
+   end of each on a wide page and under the words of each on a narrow one. The
+   page's width decides, since a wrap would go by how long each row's words are. */
 .node-join .crewlet-list__content {
   flex: 1 1 auto;
+}
+.node-join-line {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+.node-join-line > :first-child {
+  flex: 1 1 auto;
+}
+@container page (width < 640px) {
+  .node-join-line {
+    flex-direction: column;
+    align-items: stretch;
+  }
 }
 .ceiling-status:empty {
   display: none;

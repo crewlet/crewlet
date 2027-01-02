@@ -865,7 +865,7 @@ test("a server that joins is a row about the node that it becomes", async () => 
   mount();
   const rowOf = async (said: string) =>
     (await screen.findByText(said)).closest(".crewlet-data-grid__row") as HTMLElement;
-  const letIn = await rowOf("Let build-box join as node-d.");
+  const letIn = await rowOf("Let a server join as node-d.");
   expect(within(letIn).getByRole("link", { name: "node-d" }).getAttribute("href")).toBe(
     "#/settings/nodes/node-d",
   );

@@ -303,8 +303,8 @@ function Joining({ join, now, onTold }: { join: NodeJoin; now: number; onTold: (
   const who = authorLabel(join.by, join.operator_id, calledAuthor(join.by));
   return (
     <List.Item className="node-join">
-      <span className="row gap-2 wrap">
-        <span className="col" style={{ gap: 4, flex: "1 1 280px", minInlineSize: 0 }}>
+      <span className="node-join-line">
+        <span className="col" style={{ gap: 4 }}>
           <span>{joinName(join)}</span>
           {join.machine && <span className="t-caption">{machineWords(join.machine)}</span>}
           <span className="t-caption">{joinSentence(join, now)}</span>

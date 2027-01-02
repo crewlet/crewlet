@@ -111,8 +111,9 @@ async function mount(width: number) {
 /** What spans more than its box by design: the host of the kit's dialogs, and a row's own press. */
 const SPANS = ["div.crewlet-layer-host", "a.crewlet-data-grid__row-link"];
 
-// Mutations: keep a machine's name on one line; give a row's words no more room than they take.
-test.each([1158, 390, 360])(
+// Mutations: keep a machine's name on one line; give a row's words no more room than they take; let a
+// row wrap where its own words don't fit.
+test.each([1158, 620, 430, 390, 360])(
   "nothing runs out of the list or out of reach at %ipx",
   async (width) => {
     await mount(width);
@@ -130,12 +131,13 @@ test.each([1158, 390, 360])(
       }
     }
     // One under the other: at the rows' end, or where the words begin on a phone.
+    const wide = width > 640;
     const edge = (name: string) => {
       const { left, right } = screen.getByRole("button", { name }).getBoundingClientRect();
-      return Math.round(width > 600 ? right : left);
+      return Math.round(wide ? right : left);
     };
     expect(new Set([edge("Withdraw"), edge("Forget")]).size).toBe(1);
-    expect(edge(width > 600 ? "Turn away" : "Let it in")).toBe(edge("Forget"));
+    expect(edge(wide ? "Turn away" : "Let it in")).toBe(edge("Forget"));
   },
 );
 
