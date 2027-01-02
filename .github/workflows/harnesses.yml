@@ -47,8 +47,7 @@ concurrency:
 jobs:
   build:
     name: the check
-    # A fixed LTS image, never `ubuntu-latest`: ci.yml's `build` job says why.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
@@ -78,7 +77,7 @@ jobs:
   check:
     name: ${{ matrix.harness }}
     needs: build
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 50
     env:
       # sed's script for what the vendor's code printed: the runner takes a
@@ -178,7 +177,7 @@ jobs:
     name: one issue per harness that fails
     needs: check
     if: always() && needs.check.result != 'cancelled' && needs.check.result != 'skipped' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read

@@ -89,8 +89,7 @@ jobs:
       github.event.workflow_run.head_repository.full_name == github.repository &&
       (github.event.workflow_run.name == 'main image' ||
       github.event.workflow_run.conclusion == 'success')))
-    # A fixed LTS image, never `ubuntu-latest`: ci.yml's `build` job says why.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 10 # a history without blobs, one image pull and three runs of it
     permissions:
       contents: read
@@ -123,8 +122,7 @@ jobs:
   notify:
     needs: compare
     if: needs.compare.outputs.rebuild == 'yes'
-    # A fixed LTS image, never `ubuntu-latest`: ci.yml's `build` job says why.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 5 # slowest green 0.2 (ci.yml's THE TIMEOUTS)
     # Where DOCS_REPO and DOCS_TOKEN live. Its deployment-branch rule must allow
     # main and nothing else: a workflow_run run, which runs on the default

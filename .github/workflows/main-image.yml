@@ -53,8 +53,7 @@ jobs:
     # A fork's own push to its main would run with the fork's token and
     # identity, so it could only fail here.
     if: github.repository == 'crewlet/crewlet'
-    # A fixed LTS image, never `ubuntu-latest`: ci.yml's `build` job says why.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     # goreleaser's four builds and one two-platform image whose arm64 leg
     # runs its package install under QEMU: release-check.yml's snapshot, which
     # also archives, takes 15-29 minutes, and this job measured 23.7 at most.
@@ -136,7 +135,7 @@ jobs:
   scan:
     name: scan main's image (${{ matrix.platform }})
     needs: build
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 5 # slowest green 0.4 (ci.yml's THE TIMEOUTS)
     permissions:
       contents: read
@@ -159,7 +158,7 @@ jobs:
   publish:
     name: sign main's image and move main to it
     needs: [build, scan]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 5 # slowest green 1.1 (ci.yml's THE TIMEOUTS)
     permissions:
       contents: read
