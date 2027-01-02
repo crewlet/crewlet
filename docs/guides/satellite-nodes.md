@@ -135,8 +135,8 @@ none of it. What that proxy has to let through is under
 
 **Where the satellite reaches the members themselves**, over a private network,
 it can join at a listener of their broker's instead. That way leads through no
-proxy, but it is
-[not encrypted](deployment.md#the-fleets-broker-admits-only-its-own-nodes).
+proxy, and is
+[encrypted as well](deployment.md#the-fleets-broker-admits-only-its-own-nodes).
 `stream.leaf.port` opens the listener on a member, and the satellite's list names
 it:
 
@@ -387,7 +387,7 @@ them to a data node that fell behind. No key narrows it.
 question its seats ask about the estate, the identity directory's included, is
 a request to a data node. What an email says it seals and opens itself, in the
 object store, so it is in no such request; who wrote to whom and the subject
-are, signed and [not encrypted](deployment.md#the-fleets-broker-admits-only-its-own-nodes).
+are, signed, and readable to the fleet's other nodes.
 Whose account at a connected app counts as a colleague depends on who holds
 each human seat and whether they are suspended, so it asks a data node that,
 floored on the identity log, and rereads every thirty seconds. Until it has
