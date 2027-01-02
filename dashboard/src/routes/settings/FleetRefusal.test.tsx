@@ -99,6 +99,7 @@ test("a failed poll over a kept reading says the reading is old", () => {
     unmanned_roles: [],
     away: [],
     removals: [],
+    joins: [],
     target_epoch: 3,
     this_node: "n1",
   };

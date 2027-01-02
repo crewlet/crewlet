@@ -109,6 +109,54 @@ func TestARuntimeAuditRecordIsItsAuthors(t *testing.T) {
 		actor:   "jane-founder",
 		summary: "jane-founder had node-b back in the fleet: refused (node_not_removed)",
 	}, {
+		name: "a code for a server to join with",
+		payload: NewNodeJoinActed(NodeJoinActed{ActorName: "jane-founder", ActorKind: "human", OperatorID: "session:0f3c",
+			Action: NodeJoinMake, Join: "000g40r4", Outcome: AuditApplied}),
+		actor:   "jane-founder",
+		summary: "jane-founder made a code for a server to join with",
+	}, {
+		name: "a server let in",
+		payload: NewNodeJoinActed(NodeJoinActed{ActorName: "jane-founder", ActorKind: "human", OperatorID: "session:0f3c",
+			Action: NodeJoinApprove, Join: "000g40r4", Machine: "build-box", Node: "node-d", Outcome: AuditApplied}),
+		actor:   "jane-founder",
+		summary: "jane-founder let a server join as node-d",
+	}, {
+		name: "one let in under an id that another has",
+		payload: NewNodeJoinActed(NodeJoinActed{ActorName: "jane-founder", ActorKind: "human", OperatorID: "session:0f3c",
+			Action: NodeJoinApprove, Join: "000g40r4", Node: "node-b", Outcome: AuditRefused, Refusal: "join_node_taken"}),
+		actor:   "jane-founder",
+		summary: "jane-founder let a server join as node-b: refused (join_node_taken)",
+	}, {
+		name: "one given its settings",
+		payload: NewNodeJoinActed(NodeJoinActed{ActorName: "Crewlet", ActorKind: "system",
+			Action: NodeJoinGive, Join: "000g40r4", Machine: "build-box", Node: "node-d", Outcome: AuditApplied}),
+		actor:   "Crewlet",
+		summary: "Crewlet gave node-d its settings, with the company's keys",
+	}, {
+		name: "a code that no server had asked with, taken back",
+		payload: NewNodeJoinActed(NodeJoinActed{ActorName: "jane-founder", ActorKind: "human", OperatorID: "session:0f3c",
+			Action: NodeJoinEnd, Join: "000g40r4", Was: "open", Outcome: AuditApplied}),
+		actor:   "jane-founder",
+		summary: "jane-founder took back a code for a server to join with",
+	}, {
+		name: "a server turned away",
+		payload: NewNodeJoinActed(NodeJoinActed{ActorName: "jane-founder", ActorKind: "human", OperatorID: "session:0f3c",
+			Action: NodeJoinEnd, Join: "000g40r4", Was: "asked", Machine: "build-box", Outcome: AuditApplied}),
+		actor:   "jane-founder",
+		summary: "jane-founder turned a server away that asked to join",
+	}, {
+		name: "one turned away that was let in and hadn't come",
+		payload: NewNodeJoinActed(NodeJoinActed{ActorName: "jane-founder", ActorKind: "human", OperatorID: "session:0f3c",
+			Action: NodeJoinEnd, Join: "000g40r4", Was: "approved", Machine: "build-box", Node: "node-d", Outcome: AuditApplied}),
+		actor:   "jane-founder",
+		summary: "jane-founder turned a server away that was let in as node-d",
+	}, {
+		name: "one that never started",
+		payload: NewNodeJoinActed(NodeJoinActed{ActorName: "jane-founder", ActorKind: "human", OperatorID: "session:0f3c",
+			Action: NodeJoinEnd, Join: "000g40r4", Was: "given", Machine: "build-box", Node: "node-d", Outcome: AuditApplied}),
+		actor:   "jane-founder",
+		summary: "jane-founder gave up on node-d, which has its settings",
+	}, {
 		name: "what the whole fleet has one value of, changed",
 		payload: NewFleetSettingsChanged(FleetSettingsChanged{ActorName: "jane-founder", ActorKind: "human",
 			OperatorID: "session:0f3c", Outcome: AuditApplied, Settings: []FleetSettingMove{
@@ -347,6 +395,9 @@ func TestOnlyARefusedOrFailedCallIsMarkedFailed(t *testing.T) {
 		}
 		if got := NewNodeOrdered(NodeOrdered{Outcome: o}).Failed; got != want {
 			t.Errorf("an order to a node that was %s is failed=%v, want %v", o, got, want)
+		}
+		if got := NewNodeJoinActed(NodeJoinActed{Outcome: o}).Failed; got != want {
+			t.Errorf("a server's join that was %s is failed=%v, want %v", o, got, want)
 		}
 		if got := NewFleetSettingsChanged(FleetSettingsChanged{Outcome: o}).Failed; got != want {
 			t.Errorf("a change of the fleet's settings that was %s is failed=%v, want %v", o, got, want)

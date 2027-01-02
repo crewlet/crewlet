@@ -1317,3 +1317,21 @@ test("a notice no finding or alarm stands behind is a row in the engine's own wo
   expect(row?.title).toBe("Something new needs you");
   expect(row?.path).toBeUndefined();
 });
+
+// ITS NAME IS ITS JOIN'S ID, which no page of a node is at: it opens the list that it is let in from.
+test("a server that asks to join opens the page that it is let in on", () => {
+  const asks: Notice = {
+    class: "node_join_waiting",
+    subject: { kind: "node", name: "7k3m9qxv" },
+    since: "2026-12-24T12:00:00Z",
+    title: "A server asks to join: build-box",
+    person: "Its own screen shows K7QF-2M9D.",
+    finding: null,
+  };
+  const row = conditionsToDecide(attentionQueue(input({ notices: [asks] }))).find(
+    (a) => a.id === "notice-node_join_waiting-7k3m9qxv",
+  );
+  expect(row?.title).toBe("A server asks to join: build-box");
+  expect(row?.detail).toBe("Its own screen shows K7QF-2M9D.");
+  expect(row?.path).toEqual(["settings", "nodes"]);
+});

@@ -95,12 +95,19 @@ func TestUnwrapLeavesTheKeyringInTodaysShape(t *testing.T) {
 	b := serving()
 	b.Secrets = vaultKeyring(t, v, "key-2", map[string][]byte{"key-1": one, "key-2": two})
 	vaultSource := new(*b.Secrets.Vault)
+	if !b.Secrets.FromVault() {
+		t.Error("keys that are still in Vault aren't said to be kept there")
+	}
 
 	if err := b.Secrets.OpenFromVault(t.Context()); err != nil {
 		t.Fatalf("unwrap: %v", err)
 	}
 	if b.Secrets.Vault != nil {
 		t.Error("the Vault source is still set once its keys are held")
+	}
+	// Once they are opened too: no file may hold them.
+	if written := new(serving()).Secrets; !b.Secrets.FromVault() || written.FromVault() {
+		t.Errorf("kept in Vault: %v once they are opened, and %v of a file's own", b.Secrets.FromVault(), written.FromVault())
 	}
 	ring, err := b.Secrets.Keyring()
 	if err != nil {

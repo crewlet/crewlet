@@ -26,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/issuereport"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
+	"github.com/crewlet/crewlet/internal/nodejoin"
 	"github.com/crewlet/crewlet/internal/notice"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/period"
@@ -186,7 +187,7 @@ func TestTheAdvisorNoticesTheFleetsAlarms(t *testing.T) {
 	if known {
 		t.Error("node-c has not evaluated its alarms, and the fleet's read as known")
 	}
-	got := notice.Read(nil, fleet, nil, nil, nil, nil, since.Add(notice.AlarmAfter))
+	got := notice.Read(nil, fleet, nil, nil, nil, nil, nil, since.Add(notice.AlarmAfter))
 	title, person, _ := statelog.PersonWords(statelog.KindApplyLag)
 	want := []notice.Notice{{Class: string(advisor.ClassEngineAlarm), Alarm: "apply_lag",
 		Subject: advisor.Subject{Kind: advisor.SubjectAlarm, Name: "apply_lag"},
@@ -939,6 +940,44 @@ func TestTheAdvisorNoticesNameTheClientsAMovedAddressLeftBehind(t *testing.T) {
 	if m := moved(got); len(m) != 0 || !slices.Contains(got.Unread, UnreadOAuthGrants) {
 		t.Errorf("with the grants unread the notices are %+v (unread %v), want none and %q named",
 			m, got.Unread, UnreadOAuthGrants)
+	}
+}
+
+// askedToJoin is the servers that wait for somebody to let them in, or the failure to read them.
+type askedToJoin struct {
+	JoinLister
+	waiting []engine.NodeJoinView
+	err     error
+}
+
+func (a askedToJoin) Waiting(context.Context) ([]engine.NodeJoinView, error) { return a.waiting, a.err }
+
+// A SERVER THAT WAITS TO BE LET IN TELLS THE ADMINISTRATORS, by its name and with what its own screen shows. Joins that cannot be read are
+// named `node_joins`, and then the answer isn't whole, so no phone takes the notice for over.
+//
+// Mutations: leave the joins out of the notices; swallow the error; call an answer without them whole.
+func TestAServerThatAsksToJoinTellsTheAdmins(t *testing.T) {
+	t.Parallel()
+	answer := func(a askedToJoin) (waiting []notice.Notice, unread, whole bool) {
+		t.Helper()
+		got, whole := Sources{FleetTime: fleettime.New(nil, nil), Advisor: noticeLog{}, Coord: StillLeases(),
+			AlarmRuns: func() *coord.AlarmRuns { return &coord.AlarmRuns{} }, NodeJoins: a}.platformNotices(t.Context())
+		return slices.DeleteFunc(got.Notices, func(n notice.Notice) bool { return n.Class != notice.ClassNodeJoinWaiting }),
+			slices.Contains(got.Unread, UnreadNodeJoins), whole
+	}
+	asked := time.Date(2027, 1, 2, 1, 0, 0, 0, time.UTC)
+	waiting, unread, whole := answer(askedToJoin{waiting: []engine.NodeJoinView{{ID: "7k3m9qxv", Step: nodejoin.Asked,
+		Machine: &nodejoin.Machine{Name: "build-box"}, AskedAt: &asked, Characters: "K7QF-2M9D"}}})
+	if len(waiting) != 1 || unread || !whole {
+		t.Fatalf("the notices are %+v (the joins unread: %t, the answer whole: %t), want the one of build-box", waiting, unread, whole)
+	}
+	if n := waiting[0]; n.Title != "A server asks to join: build-box" || !strings.Contains(n.Person, "K7QF-2M9D") || n.Subject.Name != "7k3m9qxv" ||
+		!n.Since.Equal(asked) {
+		t.Errorf("it is said as %+v, want its name, its characters, its join and when it asked", n)
+	}
+	if waiting, unread, whole := answer(askedToJoin{err: errors.New("the store blinked")}); len(waiting) != 0 || !unread || whole {
+		t.Errorf("with the joins unread the notices are %+v (%q named: %t, the answer whole: %t), want none, named and not whole", waiting,
+			UnreadNodeJoins, unread, whole)
 	}
 }
 
