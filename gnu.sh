@@ -12,9 +12,9 @@ run() { # name, then env
   echo "RUN $n: $( { time env "$@" timeout 200 "$T/ex.test" -test.count=1 -test.parallel 4 -test.run 'TestALinkBelowAMemoryDirectoryDeletesNothingBehindIt/claude' > "$T/$n" 2>&1; } 2>&1 ) $(tail -1 "$T/$n")"
 }
 starts() { echo "STARTS $1: $( { time env "${@:2}" bash -c 'for i in {1..1000}; do /usr/bin/cat /dev/null; done'; } 2>&1 )"; }
-which; starts image A=1; run image1 A=1
-echo "SWITCH $( { time sudo apt-get install -y --allow-remove-essential coreutils-from-gnu > "$T/apt" 2>&1; } 2>&1 )"; tail -12 "$T/apt"
+which; starts image A=1; run warm A=1; run image1 A=1
+echo "SWITCH $( { time sudo apt-get install -y --allow-remove-essential coreutils-from-gnu coreutils-from-uutils- > "$T/apt" 2>&1; } 2>&1 )"; tail -12 "$T/apt"
 which; starts gnu A=1; starts plain LANG=C LC_CTYPE=C.UTF-8
 run gnu1 A=1; run plain1 LANG=C LC_CTYPE=C.UTF-8; run gnu2 A=1; run plain2 LANG=C LC_CTYPE=C.UTF-8
-echo "BACK $( { time sudo apt-get install -y --allow-remove-essential coreutils-from-uutils > "$T/apt" 2>&1; } 2>&1 )"
+echo "BACK $( { time sudo apt-get install -y --allow-remove-essential coreutils-from-uutils coreutils-from-gnu- > "$T/apt" 2>&1; } 2>&1 )"
 which; run image2 A=1
