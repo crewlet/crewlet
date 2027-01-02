@@ -264,6 +264,9 @@ func (w *officeText) oldShape(e *officeTag, l *officeLook) {
 	}
 	art := l.within() // how the words look that it shows itself, which stand on what is behind it
 	l.behind = look.ground(art.under)
+	if look.area >= someArea && look.fill(art.under).isPaint() {
+		l.boxInk = nil // for the program picks one by this, as in a box of today
+	}
 	if look.isForm {
 		if id := e.attr("id"); id != "" {
 			if w.forms == nil {

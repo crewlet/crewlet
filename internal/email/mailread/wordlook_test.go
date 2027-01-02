@@ -112,6 +112,10 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 	among := func(around, look string) string {
 		return in("", run(around, boxed("inline", "", `<a:noFill/>`, look)))
 	}
+	// oldAmong is a drawing of before 2010 among letters on black, and with a word in it.
+	oldAmong := func(name, about, look string) string {
+		return in("", run(shaded("000000"), strings.Replace(old(name, about), secret, in("", word(look)), 1)))
+	}
 	// inked is a paragraph with a white box, whose style has this ink for the words in it, or none.
 	inked := func(ink, inside string) string {
 		if ink != "" {
@@ -262,6 +266,9 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 		"one in a box with a fill on that":     {of(canvas(navy, plain, marked("black")), ""), of(canvas(navy, plain, marked("yellow")), ""), same},
 		"one in a box as dark as that":         {of(canvas(navy, navy, marked("white")), ""), of(canvas(navy, navy, marked("black")), ""), same},
 		"one on a marker in a box on a line":   {of(among(shaded("FFFFFF"), marked("black")), ""), of(among(shaded("000000"), marked("white")), ""), same},
+		"one there in an old box with a fill":  {of(oldAmong("rect", `fillcolor="white"`, marked("black")), ""), of(oldAmong("rect", `filled="f"`, marked("white")), ""), same},
+		"one there in an old box that is dark": {of(oldAmong("rect", `fillcolor="black"`, marked("white")), ""), of(oldAmong("line", `fillcolor="black"`, marked("white")), ""), same},
+		"one there in an arc as dark as that":  {of(oldAmong("arc", `fillcolor="black"`, marked("white")), ""), of(oldAmong("shape", `fillcolor="black" o:spt="136"`, marked("white")), ""), same},
 		"one there in a marker":                {of(among(marked("white"), marked("black")), ""), of(among(marked("black"), marked("yellow")), ""), same},
 
 		// Where nobody says an ink, that of the style of a box counts for the words in it.
