@@ -148,6 +148,10 @@ func TestTheEngineSweepsEveryShortHorizonTable(t *testing.T) {
 		// kept.
 		"module_files",
 		"module_packages",
+		// The servers' joins that are over, in the ageless positions register:
+		// unswept, each code that somebody made stays for the life of the
+		// deployment.
+		"node_joins",
 		"pages_consumed",
 		// Every registered domain's `<domain>_ops` ledger, a row per applied
 		// record. Per node, because the rows record what THIS applier
