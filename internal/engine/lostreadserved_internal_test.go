@@ -164,7 +164,7 @@ func servesEveryLog(t *testing.T, who string, e *Engine) {
 	var last map[string]statelog.ReadRefusal
 	defer func() {
 		if t.Failed() {
-			t.Logf("%s refuses %v", who, last)
+			t.Logf("%s refuses %q", who, refusals(e, last))
 		}
 	}()
 	waitUntil(t, 30*time.Second, who+" to serve every log", func() bool {
