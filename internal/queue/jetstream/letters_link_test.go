@@ -29,7 +29,7 @@ func TestAReadingAcrossALinkThatDropsIsMadeAgain(t *testing.T) {
 	t.Parallel()
 	const topic, group, kept, each = "seat.across", "grp", 48, 64 << 10
 	link := linktest.SharedEachWay(t, "", 1<<20)
-	cfg := testTimings(Config{FleetAuth: testFleetAuth()})
+	cfg := testTimings(Config{FleetAuth: testFleetAuth(), LinksInClear: true})
 	memberCfg := cfg
 	memberCfg.ServerName = "member"
 	memberCfg.LeafHost, memberCfg.LeafPort, memberCfg.LeafAdvertise = "127.0.0.1", AnyPort, link.Addr()

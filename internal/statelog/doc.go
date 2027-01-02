@@ -93,9 +93,8 @@
 //
 // # Every record is SIGNED, and no domain is handed an unverified byte
 //
-// This is ADR-0031. The broker's admission vouches for a connection, never a record (an
-// embedded fleet's route credential crosses its network in clear, ADR-0094), so the
-// framework signs on the way to the appender and verifies before any domain decodes, under
+// This is ADR-0031. The broker's admission vouches for a connection, never a record
+// (ADR-0094), so the framework signs on the way to the appender and verifies before any domain decodes, under
 // Tier A's keyring (ADR-0011). The rule is for READERS, since the change feed reads the
 // same bytes ([recordseal.Verifier.Open], argued in [internal/recordseal]): no record
 // reaches a domain unopened ([VerifiedLog]).

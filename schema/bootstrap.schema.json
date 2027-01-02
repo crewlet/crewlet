@@ -2531,7 +2531,7 @@
           ]
         },
         "host": {
-          "description": "Interface the route listener binds. Empty binds every interface. The listener admits only members presenting a key derived from secrets.keys; a route's credential and every byte after it cross the network in clear, so bind it to the private network the peers are on.",
+          "description": "Interface the route listener binds. Empty binds every interface. The listener admits only members presenting a key derived from secrets.keys, and its links are encrypted, but whoever reaches it can knock: bind it to the private network the peers are on.",
           "type": [
             "string",
             "number",
@@ -2599,7 +2599,7 @@
           ]
         },
         "host": {
-          "description": "Interface the leaf listener binds. Empty binds every interface. A leaf's link is authenticated, not encrypted, so bind it to the private network the leaves are on.",
+          "description": "Interface the leaf listener binds. Empty binds every interface. The listener admits only leaves presenting a key derived from secrets.keys, and their links are encrypted, but whoever reaches it can knock: bind it to the network the leaves are on.",
           "type": [
             "string",
             "number",

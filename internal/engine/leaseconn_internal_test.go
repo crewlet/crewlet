@@ -255,7 +255,8 @@ func openLeaseNode(t *testing.T, of *bootstrapOf) (*Backends, *kv.Store) {
 	t.Helper()
 	of.b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
 	SeedStore(t, of.b)
-	back, err := OpenBackends(t.Context(), of.b, nil)
+	// The link that a case puts between the two tells their connections apart by what crosses them.
+	back, err := openBackends(t.Context(), of.b, nil, func(cfg *jetstream.Config) { cfg.LinksInClear = true })
 	if err != nil {
 		of.err = err
 		return nil, nil

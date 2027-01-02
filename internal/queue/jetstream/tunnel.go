@@ -166,13 +166,13 @@ func startTunnel(ctx context.Context, cfg Config, death *Death) (*tunnel, error)
 	// util.go natsDialTimeout): the leaf's pings find a member that vanished.
 	dialer.connect = (&net.Dialer{KeepAlive: -1}).DialContext
 	t := newTunnel(context.WithoutCancel(ctx), ln, dialer, newLinkMeter(), death)
-	t.api = fleetlink.Dialer{Client: fleetlink.Client(), Identity: cfg.Identity}
+	t.api = fleetlink.Dialer{Client: fleetlink.Client(), Identity: cfg.FleetAuth.Identity()}
 	for _, m := range members {
 		if m.api != "" {
 			t.apis[m.dial.Host] = m.api
 		}
 	}
-	if len(t.apis) > 0 && cfg.Identity == nil {
+	if len(t.apis) > 0 && cfg.FleetAuth.IsZero() {
 		t.close()
 		return nil, ErrNoFleetKeys
 	}

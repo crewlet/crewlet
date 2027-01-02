@@ -78,6 +78,11 @@ func (s *Server) Take(w http.ResponseWriter, r *http.Request, client string) {
 				"broker took no connection; the server dials again")
 		return
 	}
+	if _, err = l.Write(hasIt); err != nil {
+		_ = broker.Close()
+		refused(err)
+		return
+	}
 	node := l.ConnectionState().PeerCertificates[0].Subject.CommonName
 	s.log.InfoContext(ctx, "fleet_link_opened", "node", node, from)
 	join(l, broker)

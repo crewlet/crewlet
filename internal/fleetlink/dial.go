@@ -139,20 +139,19 @@ func Refusal(answer *http.Response, said []byte, path, opens string) error {
 type link struct {
 	*tls.Conn
 	raw net.Conn
-	// first is what the far end's broker said before this end had asked for anything.
-	first []byte
 }
 
-// taken proves both ends to each other. THE BROKER SPEAKS FIRST, and its first words are waited for: nothing
-// before them says that the far end took this one's certificate, in TLS 1.3, nor that its broker took the link.
+// hasIt is what a node says once its broker has the link, before anything of the broker's.
+var hasIt = []byte{1}
+
+// taken proves both ends to each other, and waits until the node there has said that its broker has the link
+// ([hasIt]): nothing before that says that it took this end's certificate, in TLS 1.3. The broker itself can't be
+// waited for, since it says nothing before this end's broker has spoken to it.
 func (l *link) taken(ctx context.Context) error {
 	defer context.AfterFunc(ctx, func() { _ = l.raw.Close() })()
 	err := l.HandshakeContext(ctx)
 	if err == nil {
-		first := make([]byte, 4<<10)
-		var n int
-		n, err = l.Conn.Read(first)
-		l.first = first[:n]
+		_, err = io.ReadFull(l, make([]byte, len(hasIt)))
 	}
 	switch {
 	case err == nil:
@@ -160,20 +159,10 @@ func (l *link) taken(ctx context.Context) error {
 	case ctx.Err() != nil:
 		return fmt.Errorf("the node there has not taken the link within %v: %w", DialTerm, ctx.Err())
 	case errors.As(err, new(x509.UnknownAuthorityError)):
-		// Either its active key is none of this node's, or it has none of theirs and took the pass all the same.
+		// A node of another company, which took the pass all the same.
 		return fmt.Errorf("%w (%w)", ErrOtherKeys, err)
 	}
-	return fmt.Errorf("the node there closed the link before its broker said anything: %w", err)
-}
-
-// Read reads the broker's first words before whatever follows them.
-func (l *link) Read(p []byte) (int, error) {
-	if len(l.first) > 0 {
-		n := copy(p, l.first)
-		l.first = l.first[n:]
-		return n, nil
-	}
-	return l.Conn.Read(p)
+	return fmt.Errorf("the node there closed the link before its broker had it: %w", err)
 }
 
 // Close ends the link at once. NO GOODBYE OF ITS OWN, which waits for a far end that may read nothing any more:

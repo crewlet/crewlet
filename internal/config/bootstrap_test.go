@@ -358,7 +358,7 @@ func TestAPeerTheServerCannotDialIsRefused(t *testing.T) {
 
 // A FLEET URL CARRIES NO CREDENTIAL. Broker credentials derive from
 // secrets.keys (ADR-0094) and a leaf link presents an nkey, beside which
-// userinfo would go in clear. So userinfo in a peer or leaf URL (`user:pass@`
+// userinfo would go too. So userinfo in a peer or leaf URL (`user:pass@`
 // or bare `token@`, scheme or not) is refused there, and no sentence the
 // document produces quotes it.
 //

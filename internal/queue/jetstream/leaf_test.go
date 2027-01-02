@@ -66,6 +66,7 @@ func openLeafAcross(t *testing.T, cfg Config, link *linktest.Link, opts ...queue
 	if cfg.FleetAuth.IsZero() {
 		cfg.FleetAuth = testFleetAuth()
 	}
+	cfg.LinksInClear = link != nil
 
 	memberCfg := cfg
 	memberCfg.ServerName = "member"
@@ -158,7 +159,7 @@ func TestALeafRefusesEveryMemberSetting(t *testing.T) {
 		for _, u := range link.URLs {
 			if u.User != nil {
 				t.Errorf("a leaf's link URL %s carries a userinfo, which is sent beside "+
-					"the nkey in clear", u.Host)
+					"the nkey", u.Host)
 			}
 		}
 	}
@@ -378,9 +379,8 @@ func TestAMemberIsLinkedWhileItRuns(t *testing.T) {
 // presented, since from the leaf a member that refused it looks exactly like a
 // member that is not there; the member counts the refusal as `leaf/unknown`.
 //
-// Mutations: accept any leaf nkey → the k9 leaf links, red; verify a leaf
-// against the active key only → the k1 leaf never links, red; count nothing →
-// the member's count, red.
+// Mutations, each red: answer every leaf as the active key's node → the k1 leaf
+// never links; count nobody who names a key it doesn't hold → the member's count.
 func TestALeafLinksOnlyWithAKeyItsMemberHolds(t *testing.T) {
 	t.Parallel()
 	k1 := runtoken.KeyMaterial{ID: "k1", Material: "the leaf cases' first placeholder material"}

@@ -38,7 +38,7 @@ func anotherNode(t *testing.T, app http.Handler) (net.Conn, error) {
 	return link, err
 }
 
-// greeting is what a broker says first.
+// greeting is what these cases' broker says first.
 const greeting = "INFO {}\r\n"
 
 // greets stands in for a node's broker: it speaks first, and then says what it hears.
