@@ -292,6 +292,37 @@ func TestAReaderDeletedBesideTooFewKeepersIsMadeByTheLoop(t *testing.T) {
 	})
 }
 
+// A REFUSAL IS THE REASON A READER ISN'T MADE ALSO WHERE THE LAST REQUEST WENT UNANSWERED, as on a slow broker whose answer
+// to it comes after the attempt's time: "deadline exceeded" says nothing of what to change. That nobody answered the last one is said beside it.
+//
+// Mutation: hand on how the last request ended, alone.
+func TestARefusalOutlivesALastRequestNobodyAnswered(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		var logged bytes.Buffer
+		const stream = "CREWLET_PAGES_LOG"
+		began := time.Now()
+		js := &electingJS{since: func() time.Duration { return time.Since(began) },
+			lookup: func(time.Duration) error { return jetstream.ErrConsumerNotFound },
+			create: func(since time.Duration) error {
+				if since < resumeBound/2 {
+					return tooFewKeepersAnswer
+				}
+				time.Sleep(resumeBound) // its answer comes after the attempt's time
+				return context.DeadlineExceeded
+			}}
+		cons, err := fakedQueue(js, &logged).UnplacedDomainConsumer(stream, "node-a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		words := jsprovision.ConsumerRefusal(stream, tooFewKeepersAnswer)
+		err = cons.ResumeAt(t.Context(), 3)
+		if !errors.Is(err, tooFewKeepersAnswer) || !errors.Is(err, context.DeadlineExceeded) || words == "" || !strings.Contains(err.Error(), words) {
+			t.Errorf("the loop's attempt answers %v, want the refusal, that the last request went unanswered, and: %s", err, words)
+		}
+	})
+}
+
 // A READER LEFT TO THE LOOP AND KEPT WHERE IT STANDS, since the broker wouldn't have it deleted, is no placed one: its loop
 // is told so, and puts it at the checkpoint the next time, before it fetches.
 //

@@ -5,11 +5,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/nats-io/nats.go/jetstream"
 )
 
 // A FAILURE RETRIED PAST ITS BUDGET IS SAID AS THE ALARM SAYS A STOP, with the error and
@@ -366,4 +370,61 @@ func jsonRecords(t *testing.T, buf *bytes.Buffer) []map[string]any {
 		out = append(out, record)
 	}
 	return out
+}
+
+// A RUN THAT BEGAN WITH NO ANSWER SAYS THE FIRST REASON IT GETS, at once and not only past the budget: a broker that was
+// silent, or whose reader had no leader, may then refuse for what somebody has to change. Once, however the reasons and the
+// silence take turns after that, and a run that began with a reason says none again.
+//
+// Mutations: write the first failure alone; write each change; take a refusal beside a last silence for silence.
+func TestARunThatBeganUnansweredSaysItsFirstReason(t *testing.T) {
+	t.Parallel()
+	silence := fmt.Errorf("ask for it: %w", context.DeadlineExceeded)
+	unled := &jetstream.APIError{Code: 503, ErrorCode: 10008, Description: "JetStream system temporarily unavailable"}
+	refusal := &jetstream.APIError{Code: 503, ErrorCode: 10023, Description: "insufficient resources"}
+	late := fmt.Errorf("%w (the next wasn't answered: %w)", refusal, context.DeadlineExceeded)
+	full := errors.New("the disk is full")
+	for name, tc := range map[string]struct{ fails, said []error }{
+		"silence, then refusals":               {fails: []error{silence, silence, refusal, refusal}, said: []error{silence, refusal}},
+		"no leader, then a refusal and a late": {fails: []error{unled, silence, late, refusal}, said: []error{unled, late}},
+		"they take turns":                      {fails: []error{silence, refusal, silence, full, unled, refusal}, said: []error{silence, refusal}},
+		"a reason from the start":              {fails: []error{refusal, silence, full}, said: []error{refusal}},
+		"nothing but silence":                  {fails: []error{unled, silence, unled}, said: []error{unled}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var buf bytes.Buffer
+			runner, err := NewRunner(RunnerDeps{
+				Domain: loggerProbe{}, Spec: loggerProbeSpec(), Verifier: loggerProbeVerifier(t),
+				Applier: struct{ Applier }{},
+				Fetch:   struct{ Fetcher }{}, Log: struct{ CheckpointLog }{},
+				Node: nodeProbe{}, DB: struct{ Estate }{},
+				Logger: slog.New(slog.NewJSONHandler(&buf, nil)),
+			})
+			if err != nil {
+				t.Fatalf("NewRunner: %v", err)
+			}
+			for range 2 { // a second run is told as the first
+				buf.Reset()
+				for _, err := range tc.fails {
+					if stopped := runner.faulted(t.Context(), sideFetch, err); stopped != nil {
+						t.Fatalf("a failure that is retried ended the loop: %v", stopped)
+					}
+				}
+				var said, want []string
+				for _, record := range jsonRecords(t, &buf) {
+					if record["msg"] == "statelog_apply_retrying" {
+						said = append(said, fmt.Sprint(record["error"]))
+					}
+				}
+				for _, err := range tc.said {
+					want = append(want, err.Error())
+				}
+				if !slices.Equal(said, want) {
+					t.Errorf("the run is told as %q, want %q", said, want)
+				}
+				runner.recovered(t.Context())
+			}
+		})
+	}
 }

@@ -875,6 +875,73 @@ func TestRowsWithoutAPlaceKeepTheirDivergence(t *testing.T) {
 	}
 }
 
+// A FAILURE BY WHICH NOBODY COMPARED THE ROWS SAYS SO, and one after they were compared doesn't: a caller that serves rows
+// beside an answer it can't use would otherwise serve them on nobody's word. A verdict that is held stays one that was
+// reached, however often the database refuses to record it: taken for none, its node would name a broker it can't reach in
+// place of the log, and refuse the reanchor that ends it.
+//
+// Mutations: say it of neither failure; say it of a verdict that is held.
+func TestAVerificationSaysWhetherTheRowsWereCompared(t *testing.T) {
+	t.Parallel()
+	var fails atomic.Bool // the node's database, from the moment the verdict is recorded
+	var h *applyHarness
+	drop := func() {
+		if err := h.db.Tx(t.Context(), func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(t.Context(), `DROP TABLE statelog_diverged`)
+			return err
+		}); err != nil {
+			t.Errorf("drop the table: %v", err)
+		}
+	}
+	h = newApplyHarnessWith(t, probeDomain{}, func(d *statelog.RunnerDeps) {
+		d.Now = func() time.Time { // asked as the verdict is recorded
+			if fails.CompareAndSwap(true, false) {
+				drop()
+			}
+			return time.Now()
+		}
+	})
+	for seq := uint64(1); seq <= 3; seq++ {
+		h.fetch.offer(seq, env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), nil))
+	}
+	if err := h.run(3); err != nil {
+		t.Fatalf("run through 3: %v", err)
+	}
+	h.fetch.rewrite(3, otherHistory)
+
+	fails.Store(true)
+	established, err := h.runner.VerifyCheckpoint(t.Context())
+	if !errors.Is(established, statelog.ErrLogDiverged) || err == nil || errors.Is(err, statelog.ErrUncompared) {
+		t.Errorf("a verdict that couldn't be recorded is answered (%v, %v), want it, and the failure as one after the comparison", established, err)
+	}
+	if _, err := h.runner.VerifyCheckpoint(t.Context()); err == nil || errors.Is(err, statelog.ErrUncompared) {
+		t.Errorf("the next verification, which can't record it either, ends with %v, want that failure and the verdict to stand", err)
+	}
+	h.rebuild(probeDomain{}, time.Time{}) // as after a restart: what was found is asked of the database
+	if established, err := h.runner.VerifyCheckpoint(t.Context()); established != nil || !errors.Is(err, statelog.ErrUncompared) {
+		t.Errorf("with a database that can't say what was found it is answered (%v, %v), want that the rows weren't compared", established, err)
+	}
+}
+
+// A TRIM'S ROW THAT CAN'T BE READ LEAVES THE ROWS UNCOMPARED: they end right where the trim did, and that row alone says which
+// record it removed there.
+//
+// Mutation: hand its failure on as the log's.
+func TestRowsAtTheTrimsEdgeAreUncomparedWithoutItsRow(t *testing.T) {
+	t.Parallel()
+	created := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
+	log := &timedLog{first: 6, last: 6, stored: map[uint64]time.Time{6: created.Add(6 * time.Minute)}}
+	silent := errors.New("the floor's bucket didn't answer")
+	_, diverged, err := statelog.CheckpointDiverged(t.Context(), log, statelog.Checkpoint{
+		At: statelog.Position{Stream: "S", Generation: 1, Seq: 5}, KeyedTo: created, StoredAt: created.Add(5 * time.Minute),
+	}, statelog.TrimWord{Exact: true, Of: func(context.Context, time.Time, uint64) (statelog.Removed, error) {
+		return statelog.Removed{}, silent
+	}})
+	if diverged || !errors.Is(err, silent) || !errors.Is(err, statelog.ErrUncompared) {
+		t.Errorf("rows at the trim's edge are compared with (%v, %v), want %v over %v", diverged, err, statelog.ErrUncompared, silent)
+	}
+}
+
 // A CHECKPOINT MOVED BY A REANCHOR OR AN ADOPTION ENDS A RECORDED DIVERGENCE.
 //
 // Those two replace the rows it was found against (a reanchor moves the

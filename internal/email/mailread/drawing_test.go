@@ -44,6 +44,9 @@ func TestATextBehindSomethingIsMarked(t *testing.T) {
 	shades := func(alpha string) string {
 		return `<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="FFFFFF"/></a:gs><a:gs pos="100000"><a:srgbClr val="FFFFFF">` + alpha + `</a:srgbClr></a:gs></a:gsLst><a:lin ang="0"/></a:gradFill>`
 	}
+	lines := func(alpha string) string {
+		return `<a:pattFill prst="ltHorz"><a:fgClr><a:srgbClr val="FF0000"/></a:fgClr><a:bgClr><a:srgbClr val="FFFFFF">` + alpha + `</a:srgbClr></a:bgClr></a:pattFill>`
+	}
 	// group moves what stands in a place of a million by a million.
 	group := func(x, y, wide, high int, inside string) string {
 		return `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="8" name="z"/></p:nvGrpSpPr><p:grpSpPr>` +
@@ -75,17 +78,25 @@ func TestATextBehindSomethingIsMarked(t *testing.T) {
 	}{
 		"below a picture":                         {"a.pptx", slides(secret, picture("")), slides(picture(""), secret), over},
 		"below a picture in colors":               {"a.pptx", with(colored, secret+picture("")), with(seal, secret+picture("")), over},
+		"below a picture in grays":                {"a.pptx", with(strings.Replace(colored, "\x08\x02", "\x08\x00", 1), secret+picture("")), with(strings.Replace(colored, "\x08\x02", "\x08\x04", 1), secret+picture("")), over},
+		"below a picture in another form":         {"a.pptx", slides(secret, picture("")), with("GIF89a"+strings.Repeat("\x00", 90), secret+picture("")), over},
+		"below one that stands elsewhere":         {"a.pptx", slides(secret, picture("")), slidesOf(t, slide(secret+picture("")), map[string]string{"ppt/slides/_rels/slide1.xml.rels": usedBy("rId5", "image", "!https://example.com/a.jpg")}), over},
+		"below the frame of one that names none":  {"a.pptx", slides(secret, strings.Replace(cover(rectangle+all), "p:sp>", "p:pic>", 2)), slides(secret, strings.Replace(cover(rectangle), "p:sp>", "p:pic>", 2)), over},
 		"below a picture that is not in the file": {"a.pptx", slides(secret, picture("")), slidesOf(t, slide(secret+picture("")), nil), over},
 		"below a picture that is so in percent":   {"a.pptx", slides(secret, picture(`<a:alphaModFix amt="99%"/>`)), slides(secret, picture(`<a:alphaModFix amt="20%"/>`)), over},
+		"below a clear picture on a fill":         {"a.pptx", with(seal, secret+strings.Replace(picture(""), `<a:noFill/>`, all, 1)), with(seal, secret+picture("")), over},
+		"below the frame of one that is not":      {"a.pptx", slidesOf(t, slide(secret+strings.Replace(picture(""), `<a:noFill/>`, all, 1)), nil), slidesOf(t, slide(secret+picture("")), nil), over},
 		"below a faint picture":                   {"a.pptx", slides(secret, picture(`<a:alphaModFix amt="99000"/>`)), slides(secret, picture(`<a:alphaModFix amt="20000"/>`)), over},
 		"below a box":                             {"a.pptx", slides(secret, cover(rectangle+all)), slides(secret, cover(rectangle+`<a:noFill/>`)), over},
 		"below a box of glass":                    {"a.pptx", slides(secret, cover(rectangle+filled(`<a:alpha val="95000"/>`))), slides(secret, cover(rectangle+filled(`<a:alpha val="50000"/>`))), over},
 		"below a box of many colors":              {"a.pptx", slides(secret, cover(rectangle+shades(""))), slides(secret, cover(rectangle+shades(`<a:alpha val="0"/>`))), over},
-		"below a box with lines":                  {"a.pptx", slides(secret, cover(rectangle+`<a:pattFill/>`)), slides(secret, cover(rectangle)), over},
+		"below a box with lines":                  {"a.pptx", slides(secret, cover(rectangle+lines(""))), slides(secret, cover(rectangle+lines(`<a:alpha val="0"/>`))), over},
+		"below one that says none":                {"a.pptx", slides(secret, cover(rectangle+lines(""))), slides(secret, cover(rectangle+`<a:pattFill/>`)), over},
 		"below a box with a picture":              {"a.pptx", slides(secret, cover(rectangle+`<a:blipFill><a:blip r:embed="rId5"/></a:blipFill>`)), slides(secret, cover(rectangle+`<a:blipFill><a:blip r:embed="rId9"/></a:blipFill>`)), over},
 		"below a box filled by its style":         {"a.pptx", slides(secret, styled("1")), slides(secret, styled("0")), over},
 		"below a box and in a frame":              {"a.pptx", slides(secret, cover(`<a:prstGeom prst="rect"/>`+all)), slides(secret, cover(`<a:prstGeom prst="frame"/>`+all)), over},
 		"below a box and a form of its own":       {"a.pptx", slides(secret, cover(rectangle+all)), slides(secret, cover(`<a:custGeom/>`+all)), over},
+		"below a box that is drawn":               {"a.pptx", slides(secret, cover(drawnThrough("0,0 1000,0 1000,1000 0,1000")+all)), slides(secret, cover(drawnThrough("0,0 1000,0 0,1000")+all)), over},
 		"below a box that nobody sees":            {"a.pptx", slides(secret, cover(rectangle+all)), slides(secret, strings.Replace(cover(rectangle+all), `name="x"`, `name="x" hidden="1"`, 1)), over},
 		"below a box that comes later":            {"a.pptx", slides(secret, cover(rectangle+all)), slidesOf(t, moving, nil), over},
 		"below a box that is too small":           {"a.pptx", slides(secret, cover(rectangle+all)), slides(shape(place(900_000, 900_000, 5_000_000, 500_000), "", "SECRET"), cover(rectangle+all)), over},

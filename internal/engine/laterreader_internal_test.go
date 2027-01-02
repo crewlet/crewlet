@@ -267,6 +267,13 @@ func TestAReaderWithTooFewServersIsSaidInTheLog(t *testing.T) { //nolint:paralle
 	if words == "" {
 		t.Fatal("premise: too few servers say nothing of what to change")
 	}
+	defer func() {
+		for _, line := range logs.records(t) {
+			if said, _ := line["msg"].(string); t.Failed() && line["domain"] == tracker.Name() && strings.HasPrefix(said, "statelog_apply_") {
+				t.Logf("the log says %s (%v): %v", said, line["level"], line["error"])
+			}
+		}
+	}()
 	waitUntil(t, 60*time.Second, "the log to say why the reader isn't made, and what to change", func() bool {
 		return slices.ContainsFunc(logs.records(t), func(line map[string]any) bool {
 			said, _ := line["error"].(string)
