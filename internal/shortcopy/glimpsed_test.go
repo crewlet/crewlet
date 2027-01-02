@@ -173,19 +173,23 @@ func TestADoubtIsLookedAtAtOnce(t *testing.T) {
 }
 
 // ONE ASKING BY WHICH NOTHING IS MISSING ENDS A LOOK AT A DOUBTED COPY, and no other: one that was found short, or whose member came back from a
-// crash, is looked at until the time is up or the two meet.
+// crash, is looked at until the time is up or the two meet. Nor does one beside a copy that may lack as much itself.
 //
-// Mutations: end the look at a find too; or at a copy after a crash.
+// Mutations: end the look at a find too; at a copy after a crash; or whoever it is held against.
 func TestOneAskingEndsOnlyALookAtADoubt(t *testing.T) {
 	t.Parallel()
 	of := versus{pair{"S", idOf("c")}, idOf("a")}
-	for name, tc := range map[string]struct{ glimpsed, crashed, want bool }{
+	for name, tc := range map[string]struct{ glimpsed, crashed, short, want bool }{
 		"only doubted":        {glimpsed: true, want: true},
 		"found short":         {},
 		"doubted after crash": {glimpsed: true, crashed: true},
+		"beside a short one":  {glimpsed: true, short: true},
 	} {
 		r, lacks := metTwice(), lack{Missing: 3, Messages: 990, Last: 1000, Beside: idOf("a")}
 		r.runs[of.member] = run{crashed: tc.crashed}
+		if tc.short {
+			r.differs[pair{"S", idOf("b")}] = difference{since: noon.Add(-2 * lookEvery), last: noon, missing: 3}
+		}
 		if r.weighed(of.pair, copyLacking, lacks); tc.glimpsed {
 			r.glimpses(of.pair, lacks, noon)
 		}
