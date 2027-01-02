@@ -95,15 +95,17 @@ func (e *Engine) fleetSight(ctx context.Context) (*fleetSight, error) {
 }
 
 // countedByLogs has fleet hold whom the state logs count, and whom they evicted, as this node's own copies of them say, or a log itself
-// where the copy falls short of it ([statelog.RowsFallShort]).
+// where the copy falls short of it ([statelog.RowsFallShort]). EVICTED GOES BY THE LOGS ALONE: a node without a row is no less evicted.
 func (e *Engine) countedByLogs(ctx context.Context, fleet *fleetSight) (err error) {
 	logs := e.readEvictions(ctx)
 	if fleet.counted, _, err = logs.waitingFor(fleet.rows); err != nil {
 		return err
 	}
 	fleet.evicted = map[string]int{}
-	for _, row := range fleet.rows {
-		fleet.evicted[row.NodeID] = logs.on(row.NodeID) + logs.untold(row.NodeID)
+	for _, log := range logs {
+		for _, node := range slices.Concat(slices.Collect(maps.Keys(log.evicted)), slices.Collect(maps.Keys(log.hides))) {
+			fleet.evicted[node] = logs.on(node) + logs.untold(node)
+		}
 	}
 	return nil
 }

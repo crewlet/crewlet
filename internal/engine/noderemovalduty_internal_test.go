@@ -874,7 +874,7 @@ func TestOneThatWasOutGoesOnceMoreWhereItCameBack(t *testing.T) {
 // WHOM THE LOGS COUNT IS READ OF THE LOGS THEMSELVES by whoever sees to the removals. Nobody else needs it, and a node without the company's data
 // couldn't tell.
 //
-// Mutations: see to them without it; ask it of every node that looks at the fleet.
+// Mutations: see to them without it; ask it of every node that looks at the fleet; go by the nodes that have a row.
 func TestWhoSeesToTheRemovalsReadsWhomTheLogsCount(t *testing.T) {
 	t.Parallel()
 	e, records := askedFleet(t)
@@ -888,6 +888,10 @@ func TestWhoSeesToTheRemovalsReadsWhomTheLogsCount(t *testing.T) {
 	seen, err := (removalByEngine{e}).fleetSight(t.Context())
 	if err != nil || seen.evicted["node-b"] != 1 || seen.evicted["node-c"] != 0 || seen.counted["node-b"] != 0 || seen.counted["node-c"] != 1 {
 		t.Errorf("the logs are read to count %v, and to have evicted %v (%v)", seen.counted, seen.evicted, err)
+	}
+	e.backends.Store = evictedOnExecutorLog(t, "node-x", false)
+	if seen, err := (removalByEngine{e}).fleetSight(t.Context()); err != nil || seen.evicted["node-x"] != 1 {
+		t.Errorf("of a node without a row the logs are read to have evicted %v (%v), want it evicted on one", seen, err)
 	}
 	e.backends.Store = nil
 	if _, err := e.fleetSight(t.Context()); err != nil {
