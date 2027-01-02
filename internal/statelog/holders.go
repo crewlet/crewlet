@@ -98,6 +98,8 @@ type LostHolder struct {
 func (h LostHolder) consents() bool { return h.Evicted && !h.Before }
 
 // staysOut is whether it consents and goes on doing so once evicted are, whoever re-anchors the log then.
+// NOT ASKED OF ONE OF evicted, whose eviction is only being asked about and is written nowhere yet, so that OutFor can't say where it
+// is in force: [ReanchorInputs.goWith] has each of them as one that goes.
 func (h LostHolder) staysOut(evicted []string) bool {
 	return h.consents() && slices.ContainsFunc(h.OutFor, func(node string) bool { return !slices.Contains(evicted, node) })
 }

@@ -9,7 +9,8 @@ import (
 )
 
 // GoesToo is a record that the log lost and that goes with the nodes evicted for a reanchor, since their rows hold it or may.
-// May is why nobody can tell whether it's gone then, as it reads after "which the log lost and", "" where it is: NO NODE THAT STAYS holds it.
+// May is why nobody can tell whether it's gone then, as it reads after "which the log lost and", "" where it is, BY THE REGISTER: a node
+// without a row there can hold it all the same, and one that only ever read the log is shown by nothing else. So the sentence says it goes by that.
 type GoesToo struct {
 	LostRecord
 	May string
@@ -22,7 +23,7 @@ func (l GoesToo) String() string {
 		which, it = ", and ", " it"
 	}
 	if why == "" {
-		why = "no node that stays holds"
+		why = "by the positions register no node that stays holds"
 	}
 	return l.LostRecord.String() + which + why + it
 }
