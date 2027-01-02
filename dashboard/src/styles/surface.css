@@ -121,8 +121,7 @@
   outline: 2px solid var(--color-focus);
   outline-offset: var(--size-focus-ring-inset-offset);
 }
-.surface-end,
-.surface-card :is(a, button):not(.surface-link) {
+:is(.surface-end, .surface-card) :is(a, button):not(.surface-link) {
   position: relative;
   z-index: 1;
 }

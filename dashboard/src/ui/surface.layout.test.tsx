@@ -49,7 +49,7 @@ async function mount(width: number) {
                 href="#/first"
                 end={<button type="button">Answer</button>}
               />
-              <Row name={ONE_WORD} quiet={ONE_WORD} mark href="#/second" />
+              <Row name={ONE_WORD} quiet={ONE_WORD} mark end="Reads the logs" href="#/second" />
             </RowList>
           </Part>
           <CardGrid as="ul">
@@ -78,7 +78,8 @@ async function mount(width: number) {
 const at = (x: number, y: number) => document.elementFromPoint(x, y)?.closest("a, button");
 const boxes = (selector: string) => [...host.querySelectorAll<HTMLElement>(selector)];
 
-// Mutation: take `position: relative` off the row, or `z-index` off its end.
+// Mutations: take `position: relative` off the row or `z-index` off the button at its end, or lift
+// the whole end, words too.
 test.each([1168, 390])("a press anywhere on a subject opens it at %ipx", async (width) => {
   await mount(width);
   for (const box of boxes(".surface-row, .surface-card")) {
@@ -90,6 +91,8 @@ test.each([1168, 390])("a press anywhere on a subject opens it at %ipx", async (
     ] as const) {
       expect(at(x, y), box.textContent ?? "").toBe(link);
     }
+    const end = box.querySelector(".surface-end:not(:has(button))")?.getBoundingClientRect();
+    if (end) expect(at(end.left + end.width / 2, end.top + end.height / 2)).toBe(link);
     for (const button of box.querySelectorAll("button")) {
       const b = button.getBoundingClientRect();
       expect(at(b.left + b.width / 2, b.top + b.height / 2)).toBe(button);
