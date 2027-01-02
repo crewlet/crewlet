@@ -74,10 +74,10 @@ type SeatMemory struct {
 	// harness that would not otherwise find it ([MemoryNoteTokens]).
 	Note string
 
-	// Elsewhere is, for each harness of the chain whose own memory its vendor
-	// keeps outside the company, where it lives and who can see and delete
-	// it, in their own words ([MemoryNoteTokens]). Told whether or not the
-	// chain has keepers: a run on that harness writes there either way.
+	// Elsewhere is, for each harness of the chain whose vendor keeps a memory
+	// for it outside the company, where it lives and who can see and delete
+	// it, in their own words ([MemoryNoteTokens]). Such a harness is one of the
+	// Keepers too, by the files it keeps in the box.
 	Elsewhere string
 }
 
@@ -117,26 +117,17 @@ const spanPeople = "span everyone this seat has worked for: judge what of one pe
 // whoever it works for that there was no such turn.
 const spanEmails = " Of turns that held an email, your sessions show only those whose email this turn may see."
 
-// memoryNoneOwn opens the section where no harness of the chain keeps the
-// seat's memory but one's vendor keeps its own (GitHub Copilot CLI's), whose
-// note follows: what is saved there outlasts the run, outside the company.
-const memoryNoneOwn = "Only what the note below names outlasts this run, and it is kept outside the company. "
-
-// memorySection is the section for m: what keeps the seat's memory, then
-// [memoryKept], then the keepers' note, where the chain has keepers; then the
-// note on a memory a vendor keeps, where the chain has one. [memorySave] is
-// said wherever a run can save, a vendor's memory included, and [spanEmails]
-// where offered has the email tools.
+// memorySection is the section for m: [memoryNone] for a chain without keepers,
+// and else what keeps the seat's memory, then [memoryKept], then the keepers'
+// note and the one on a memory a vendor keeps, where the chain has one; with
+// [spanEmails] where offered has the email tools.
 func memorySection(m SeatMemory, offered []string) []string {
 	emails := ""
 	if emailSection(offered) != nil {
 		emails = spanEmails
 	}
-	switch {
-	case len(m.Keepers) == 0 && m.Elsewhere == "":
+	if len(m.Keepers) == 0 {
 		return []string{yourMemoryHeading, memoryNone + emails}
-	case len(m.Keepers) == 0:
-		return []string{yourMemoryHeading, memoryNoneOwn + memorySave + memorySpans + emails, m.Elsewhere}
 	}
 	kept := "Only your harness's own memory outlasts this run"
 	if m.Unkept || m.UnkeptCell {
@@ -149,13 +140,7 @@ func memorySection(m SeatMemory, offered []string) []string {
 			kept += ", not in every cell"
 		}
 	}
-	kept += ". "
-	// A VENDOR'S MEMORY IS WRITTEN BY THE RUN THAT IS NOT A KEEPER'S, so that
-	// run saves where its note says rather than nowhere.
-	if m.Elsewhere != "" {
-		kept += "What another saves lasts only as the last note below says. "
-	}
-	section := []string{yourMemoryHeading, kept + memoryKept + emails}
+	section := []string{yourMemoryHeading, kept + ". " + memoryKept + emails}
 	if m.Note != "" {
 		section = append(section, m.Note)
 	}
@@ -181,12 +166,13 @@ func harnesses(names []string) string {
 // TestTheExecutorPromptStaysUnderBudget charges its reference with, so a
 // longer note fails internal/sandbox/executor's sum of them rather than
 // slipping past the budget: Claude Code's (how a note names its project, and
-// what else of a run the seat keeps), Codex's, OpenCode's, Qwen Code's and
-// Antigravity CLI's (what of a run it keeps) and GitHub Copilot CLI's (the
-// scopes it may be offered and where, who reads it and wrote its recall). A
-// whole number of budgetStep, set by its rule (budget_test.go).
+// what else of a run the seat keeps), Codex's, GitHub Copilot CLI's, OpenCode's,
+// Qwen Code's and Antigravity CLI's (what of a run it keeps) and the one on
+// GitHub Copilot CLI's vendor's memory (the scopes it may be offered and where,
+// who reads it and wrote its recall). A whole number of budgetStep, set by its
+// rule (budget_test.go).
 // Only that test's room reads it: nothing caps or reserves a note at run time.
-const MemoryNoteTokens = 1100
+const MemoryNoteTokens = 1200
 
 // MemoryNoteFits reports whether note is within [MemoryNoteTokens]. Exported
 // for internal/sandbox/executor's test, which holds every runner's note to it.
@@ -197,8 +183,8 @@ func MemoryNoteFits(note string) bool { return approxTokens(note) <= MemoryNoteT
 // TestTheExecutorPromptStaysUnderBudget's reference fills, so a runner turned
 // on fails internal/sandbox/executor's roll of them rather than passing the
 // budget unmeasured. Counted in runes, not tokens, so a short name fails too.
-// The eight keepers' names fill it.
-const MemoryKeepersRunes = 96
+// The nine keepers' names fill it.
+const MemoryKeepersRunes = 116
 
 // MemoryKeepersFit reports whether keepers, listed, are within
 // [MemoryKeepersRunes]. Exported for internal/sandbox/executor's test, which

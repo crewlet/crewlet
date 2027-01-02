@@ -615,8 +615,8 @@ func (e *Engine) codeReading(ctx context.Context, now time.Time, out *statelog.R
 		if err != nil {
 			log.WarnContext(ctx, "code_checks_backlog_unread", "error", err.Error(),
 				"detail", "an alarm code_checks_backlog stands or doesn't as it did; the next evaluation reads the rows again")
+			out.Misses(statelog.SourceCodeChecks, false)
 		}
-		out.CodeChecksUnread = err != nil
 		out.CodeChecksBacklog = backlog.Behind
 		out.CodeChecksBacklogMore = backlog.More
 		out.CodeChecksBacklogOldest = backlog.Oldest

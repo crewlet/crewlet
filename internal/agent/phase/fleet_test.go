@@ -155,7 +155,7 @@ func TestAFleetPassesOverAMemberItsNodeCannotRun(t *testing.T) {
 	t.Parallel()
 	signals := map[string]fleet.Signals{"a": planAt(0.40), "b": planAt(0.20)}
 	models, ledger := fleetModels(), fleet.NewLedger(func() time.Time { return fleetNow })
-	lacking := "No container starts on node-a"
+	lacking := "No run starts in a container on node-a"
 	r, err := phase.NewFleetRegistry([]phase.Entry{{Key: "a", Provider: stub{model: "a"}}, {Key: "b", Provider: stub{model: "b"}}},
 		models.Fleets, phase.Balance{Ledger: ledger, Signals: func(key string) fleet.Signals { return signals[key] },
 			Elsewhere: func(job fleet.Job, key string) string {

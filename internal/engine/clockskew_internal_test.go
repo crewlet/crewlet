@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -98,7 +99,7 @@ func (f *aheadRegister) shifted(rows []coord.NodePositions) []coord.NodePosition
 // data node, so the member is named. 50m is silent, leaving room for the beat's
 // own work (statelog.TestAClockOffTheFleetsRaisesClockSkew has the boundary).
 // Kept in beats, the alarm stands, its since unmoved, through slow listings and
-// one blind beat; two blind beats drop it, and a clock back in time clears it.
+// one blind beat; it stands unread through two, and a clock back in time clears it.
 //
 // Mutation: drop the clock's reading from retention.reading or measure a stamp against
 // its previous one (never fires); drop a measure by age, at the first miss, or
@@ -215,15 +216,17 @@ func TestTheClockSkewAlarmFiresOnARunningNode(t *testing.T) {
 	slow.finish()
 	stands("once the second slow listing returned", began.Add(4*statelog.PositionHeartbeat+time.Second))
 
-	// TWO BEATS IN A ROW THAT CANNOT READ THE REGISTER drop the measure:
-	// every listing fails, the node's own beats' included, so the misses only
-	// add up.
+	// TWO BEATS IN A ROW THAT CANNOT READ THE REGISTER drop the measure, and
+	// end nothing: every listing fails, the node's own beats' included, so the
+	// misses only add up, and a clock nobody measures was not put right.
 	register.blind.Store(true)
 	r.state.publishPositions(ctx)
 	r.state.publishPositions(ctx)
-	if alarmed(evaluated(time.Now().UTC()), statelog.KindClockSkew) {
-		t.Error("two beats in a row that could not read the register left the measure " +
-			"standing, so a heartbeat that cannot read still raises clock_skew")
+	stands("after two beats in a row that could not read the register", time.Now().UTC())
+	if report := evaluated(time.Now().UTC()); !slices.ContainsFunc(report.Unread, func(u statelog.UnreadReport) bool {
+		return u.Source == statelog.SourceFleetClock
+	}) {
+		t.Errorf("a clock nobody measures is not among the unread %+v", report.Unread)
 	}
 
 	// AND A CLOCK BACK IN TIME WITH THE FLEET'S CLEARS IT.
@@ -529,9 +532,10 @@ func TestAHeartbeatThatStoppedHoldsNoClockMeasure(t *testing.T) {
 
 // A MEASURE STANDS UNTIL TWO BEATS IN A ROW CANNOT RENEW IT: one beat that
 // measured nothing keeps the last measure, any measure renews it, and the
-// second miss in a row drops it.
+// second miss in a row drops it. Without one the clock is unread, which ends no
+// alarm.
 //
-// Mutation: drop the measure at the first miss, keep it past the second, or
+// Mutation: call a clock without a measure right; drop the measure at the first miss, keep it past the second, or
 // leave the misses counted across a measure, and a step below fails.
 func TestAClockMeasureStandsUntilTwoBeatsInARowCannotRenewIt(t *testing.T) {
 	t.Parallel()
@@ -539,6 +543,9 @@ func TestAClockMeasureStandsUntilTwoBeatsInARowCannotRenewIt(t *testing.T) {
 	held := func() time.Duration {
 		var r statelog.Reading
 		clock.skewReading(&r)
+		if _, unread := r.Unread[statelog.SourceFleetClock]; unread != (r.ClockSkew == 0) {
+			t.Errorf("with a measure of %v the clock is unread: %v", r.ClockSkew, unread)
+		}
 		return r.ClockSkew
 	}
 	for i, step := range []struct {

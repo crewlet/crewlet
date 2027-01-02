@@ -63,8 +63,8 @@ const skewRowFresh = 4 * statelog.PositionHeartbeat
 // skewMissesDropped is how many beats in a row may fail to measure before the
 // last measure is dropped: the first is kept as one blink of the coordination
 // store (dropping it would clear a standing alarm and raise it a beat later);
-// the second is a heartbeat that cannot read the register, which reports
-// nothing ([statelog.Reading]'s rule) while `floor_unknown` names the store.
+// the second is a heartbeat that cannot read the register, and a clock nobody
+// measures moves no alarm ([statelog.SourceFleetClock]).
 //
 // Counted in beats by the heartbeat, never as an age the reading judges: a
 // beat's measure lands when its listing returns, seconds after the beat began

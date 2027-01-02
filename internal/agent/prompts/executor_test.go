@@ -337,10 +337,9 @@ func TestAHarnessMemoryNoteSitsInsideYourMemoryAfterItsRule(t *testing.T) {
 }
 
 // NO NOTE, NO CHANGE: a chain whose keepers need no note (Claude Code finds its
-// own memory), or that holds no harness whose vendor keeps its memory, gets
+// own memory), or that holds no harness whose vendor keeps a memory, gets
 // the prompt it would with one, less that note's line, byte for byte, so its
-// prompt cache is untouched; a vendor's note also changes only what the
-// reference's mixed sentence says that run saves.
+// prompt cache is untouched.
 //
 // Mutation, each red: render an empty Note or Elsewhere as a blank line.
 func TestNoMemoryNoteLeavesThePromptAsItWas(t *testing.T) {
@@ -361,10 +360,8 @@ func TestNoMemoryNoteLeavesThePromptAsItWas(t *testing.T) {
 	in.Memory.Elsewhere = elsewhere
 	with = BuildExecutor(lead(), in).Text
 	in.Memory.Elsewhere = ""
-	saves := strings.NewReplacer("\n"+elsewhere, "",
-		"What another saves lasts only as the last note below says. ", "")
-	if bare := BuildExecutor(lead(), in).Text; saves.Replace(with) != bare {
-		t.Error("the vendor's note changed the prompt beyond its own line and what that run saves")
+	if bare := BuildExecutor(lead(), in).Text; strings.Replace(with, "\n"+elsewhere, "", 1) != bare {
+		t.Error("the vendor's note changed the prompt beyond its own line")
 	}
 }
 
@@ -372,12 +369,11 @@ func TestNoMemoryNoteLeavesThePromptAsItWas(t *testing.T) {
 // keepers is told its harness's memory outlasts the run; a chain with a member
 // that keeps none, or a keeper's cell where it keeps none, is told which
 // harnesses keep it with the seat; a chain keeping none is told nothing it saves
-// outlasts the run, and nothing of who reads it; a member whose vendor keeps its
-// memory is told where, what may be saved there, and never that nothing outlasts
-// the run. Mutations, each red: tell a mixed chain the all-keepers sentence;
-// leave a keeper out; leave a cell unsaid; tell a keeperless chain what memory is
-// for; drop the vendor's note or the save rule, or any of what that rule says;
-// tell its keeperless chain memoryNone.
+// outlasts the run, and nothing of who reads it; a keeper whose vendor keeps a
+// memory for it too is told where that is, last. Mutations, each red: tell a
+// mixed chain the all-keepers sentence; leave a keeper out; leave a cell unsaid;
+// tell a keeperless chain what memory is for; drop the vendor's note or the save
+// rule, or any of what that rule says.
 func TestYourMemoryIsTrueOfEveryRunTheChainCanLaunch(t *testing.T) {
 	t.Parallel()
 	const kept, cells = "with this seat", "not in every cell"
@@ -402,14 +398,10 @@ func TestYourMemoryIsTrueOfEveryRunTheChainCanLaunch(t *testing.T) {
 			[]string{"only Grok Build and Claude Code keep it with this seat, not in every cell. " + memoryKept}, nil},
 		{"none keeps it", SeatMemory{Unkept: true, Note: "unreachable"},
 			[]string{memoryNone}, []string{memoryKept, "unreachable", kept}},
-		{"none keeps it, a vendor keeps its own", SeatMemory{Unkept: true, Elsewhere: "VENDOR-MARK"},
-			[]string{memoryNoneOwn + memorySave + memorySpans + "\nVENDOR-MARK"},
-			[]string{memoryNone, memoryRead, kept}},
-		{"one keeps it, a vendor keeps its own",
-			SeatMemory{Keepers: []string{"Claude Code"}, Unkept: true, Note: "NOTE-MARK", Elsewhere: "VENDOR-MARK"},
-			[]string{"only Claude Code keeps it with this seat. ", "What another saves lasts only as the last note " +
-				"below says. " + memoryKept, "NOTE-MARK\nVENDOR-MARK"},
-			[]string{memoryNone, memoryNoneOwn}},
+		{"one keeps it, its vendor a memory beside it",
+			SeatMemory{Keepers: []string{"GitHub Copilot CLI"}, Unkept: true, Note: "NOTE-MARK", Elsewhere: "VENDOR-MARK"},
+			[]string{"only GitHub Copilot CLI keeps it with this seat. " + memoryKept + "\nNOTE-MARK\nVENDOR-MARK"},
+			[]string{memoryNone}},
 		{"the zero answer", SeatMemory{}, []string{memoryNone}, []string{memoryKept}},
 	} {
 		section, ok := slice(BuildExecutor(lead(), ExecutorInput{Memory: tc.memory}), KeyYourMemory)
@@ -449,7 +441,7 @@ func TestASeatIsToldItsPastSpansEveryoneItWorkedFor(t *testing.T) {
 	}{
 		"a chain that keeps memory": {SeatMemory{Keepers: []string{"Hermes Agent"}}, "Your sessions and memory " + spanPeople},
 		"a chain that keeps none":   {SeatMemory{}, "Your sessions " + spanPeople},
-		"a vendor that keeps its own": {SeatMemory{Unkept: true, Elsewhere: "VENDOR-MARK"},
+		"a vendor that keeps one too": {SeatMemory{Keepers: []string{"GitHub Copilot CLI"}, Elsewhere: "VENDOR-MARK"},
 			"Your sessions and memory " + spanPeople},
 	} {
 		for _, offered := range [][]string{nil, {toolname.SendEmail, toolname.CloseEmail}} {

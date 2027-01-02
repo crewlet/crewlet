@@ -327,7 +327,7 @@ const EMPTY: Record<string, unknown> = {
   work_saved_views: { complete: true, views: [] },
   work_projects: { projects: [] },
   work_my_work: emptyDay("ada"),
-  fleet: { nodes: [], seats: [], duties: [], away: [], removals: [], target_epoch: 0 },
+  fleet: { nodes: [], seats: [], duties: [], away: [], removals: [], joins: [], target_epoch: 0 },
   retention: {
     domains: [],
     nodes: [],
@@ -1269,6 +1269,7 @@ describe("the page header", () => {
       unmanned_roles: [],
       away: [],
       removals: [],
+      joins: [],
       this_node: "n1",
       target_epoch: 3,
       activation: { epoch: 3, revision_id: "r3", at: "", summary: "" },

@@ -5056,10 +5056,10 @@ stopped wears a neutral tag, being as it was meant.
 
 **Not running anywhere** lists the agents that no live node takes: a row for each reason,
 not for each agent, since one thing put on one node has them all run. It says what is
-missing where (*Because no container starts on core-1 and core-2.*, each node a link), or
-whom the agents wait for: the node they were last on, where no live one is signed in for
-them, or those that could run them and take none right now. The count of agents that no node
-can run leaves the last out.
+missing where (*Because no run starts in a container on core-1 and core-2.*, each node a
+link), or whom the agents wait for: the node they were last on, where no live one is
+signed in for them, or those that could run them and take none right now. The count of
+agents that no node can run leaves the last out.
 **Missing here**, on a node's page and in its peek, is the same
 from the node's side: each thing its machine is without that agents need, who needs it and
 what to do, which for a [cell](../concepts/code-sandbox.md#whether-a-cell-is-ready) is the
@@ -5985,5 +5985,6 @@ Structure shows the draft as an Org chart and a Table, both reading one module (
     for any trace; and the BUNDLE, where `TestTheDashboardRendersNoPrice` scans
     every module the engine serves, lazy chunks included, and admits exactly
     the sheet model's currency format and the signs it strips from typed
-    input, and `Money`'s formatter and its ISO 4217 table, each written as the
-    whole construct, because the built bundle is what a browser runs.
+    input, `Money`'s formatter and its ISO 4217 table, each written as the
+    whole construct, and the hash in a built file's name, which may spell a
+    currency's code, because the built bundle is what a browser runs.

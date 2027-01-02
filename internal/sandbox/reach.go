@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -25,6 +24,8 @@ const (
 	// Unanswered is no connection in the time there was, as where a firewall drops it, or where
 	// no way leads there.
 	Unanswered Reach = "unanswered"
+	// Unresolved is a name that the box finds no address for.
+	Unresolved Reach = "unresolved"
 )
 
 // ErrNoGit is that nothing can be tried from a box for good, since its image has no git, which
@@ -53,8 +54,9 @@ var tryEnv = []string{"GIT_TRACE_PACKET=1", "LC_ALL=C", "GIT_CONFIG_NOSYSTEM=1",
 	"GIT_CONFIG_COUNT=0", "GIT_CONFIG_PARAMETERS=", "GIT_PROXY_COMMAND="}
 
 // TryAddress is whether what an agent runs on this machine gets a connection to an address,
-// in a box of its own that is gone when this returns. The box has an agent's image, network
-// and run_args, which is all that decides it, and none of an agent's files.
+// "host:port", in a box of its own that is gone when this returns. The box has an agent's image,
+// network and run_args, which is all that decides it, a name's address too, and none of an
+// agent's files.
 //
 // BY GIT, since a box has it surely and hardly anything else: it says "unable to connect", or
 // it has a connection and says its request on it. Whoever is at the other end hears that one
@@ -62,7 +64,7 @@ var tryEnv = []string{"GIT_TRACE_PACKET=1", "LC_ALL=C", "GIT_CONFIG_NOSYSTEM=1",
 //
 // An error is that nothing was tried: [ErrImageAbsent], where the image isn't fetched here,
 // [ErrNoGit], or another.
-func (l *Local) TryAddress(ctx context.Context, to netip.AddrPort, within time.Duration) (Reach, error) {
+func (l *Local) TryAddress(ctx context.Context, to string, within time.Duration) (Reach, error) {
 	if l.opts.Placement != Container {
 		return "", localErrorf("an address is tried from a container, and these boxes are %q", l.opts.Placement)
 	}
@@ -94,7 +96,7 @@ func (l *Local) TryAddress(ctx context.Context, to netip.AddrPort, within time.D
 
 // tryArgv is the runtime's command line for the box of a try, which is an agent's
 // ([Local.runArgv]) in all that has to do with its network.
-func (l *Local) tryArgv(ctx context.Context, name string, to netip.AddrPort, within time.Duration) []string {
+func (l *Local) tryArgv(ctx context.Context, name, to string, within time.Duration) []string {
 	argv := []string{"create", "--name", name, "--init", "--pull", "never"}
 	argv = append(argv, containerUserArgs(ctx, l.cli)...)
 	argv = append(argv, l.cli.hostAliasArgs()...)
@@ -111,7 +113,7 @@ func (l *Local) tryArgv(ctx context.Context, name string, to netip.AddrPort, wit
 	for _, v := range tryEnv {
 		argv = append(argv, "-e", v)
 	}
-	return append(argv, "--entrypoint", "sh", l.opts.Image, "-c", tryScript, "try", "git://"+to.String()+"/x",
+	return append(argv, "--entrypoint", "sh", l.opts.Image, "-c", tryScript, "try", "git://"+to+"/x",
 		strconv.Itoa(max(1, int(within/time.Second))))
 }
 
@@ -119,8 +121,10 @@ const (
 	// killedByTry is what a shell says of a command that ended at SIGTERM, as [tryScript] ends git.
 	killedByTry = 128 + 15
 
-	// notConnected is how git says it. A runtime has words like these for its own daemon.
+	// notConnected is how git says it, and noAddress that it found none for a name. A runtime has
+	// words like these for its own daemon.
 	notConnected = "fatal: unable to connect to "
+	noAddress    = "fatal: unable to look up "
 
 	// notFound is what a shell says of a command that isn't there (POSIX, "Exit Status for Commands").
 	notFound = 127
@@ -136,6 +140,8 @@ func reachOf(res ExecResult) (Reach, error) {
 		return TurnedAway, nil
 	case strings.Contains(said, notConnected), res.ExitCode == killedByTry:
 		return Unanswered, nil
+	case strings.Contains(said, noAddress):
+		return Unresolved, nil
 	case res.ExitCode == notFound:
 		return "", ErrNoGit
 	}

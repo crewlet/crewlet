@@ -404,7 +404,7 @@ func TestEveryFileARowNamesApartHoldsTextOrIsDeclaredState(t *testing.T) {
 	t.Parallel()
 	// Each path a row names that may hold a note's text.
 	text := []string{"MEMORY.md", "USER.md", ".archive", "observations", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md",
-		"AGENTS.override.md", "QWEN.md", "archived-skills"}
+		"AGENTS.override.md", "QWEN.md", "GEMINI.md", "copilot-instructions.md", "archived-skills"}
 	named := 0
 	for harness, row := range harnessMemory {
 		paths := Paths{Home: "/home/user"}

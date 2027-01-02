@@ -258,8 +258,8 @@
 //
 // # One address for the fleet
 //
-// WHAT THE TOKEN DOES NOT CARRY IS AN ADDRESS. The box dials [BaseURLVar], the FLEET's:
-// any node that serves the route, a load balancer in front of several included. The node
+// WHAT THE TOKEN DOES NOT CARRY IS AN ADDRESS. The box dials the FLEET's ([BaseURLVar],
+// else [Options.FleetURL]): any node that serves the route, or a load balancer. The node
 // a call lands on finds the run's holder by the seat's lease and the holder answers,
 // relayed over the broker where it is another node ([Bridge.Join], internal/httprelay).
 // ADR-0056 records why. A box sharing its launching node's loopback (the `direct`
@@ -433,8 +433,8 @@ type Session struct {
 
 	// OnHost is whether the run's box shares this node's loopback — the
 	// `direct` cell — and so dials the bridge at this node's own listener
-	// ([Options.HostURL]) where the node serves one, rather than at
-	// [BaseURLVar]'s address. It moves only the address the token is
+	// ([Options.HostURL]) where the node serves one, rather than at the
+	// fleet's address. It moves only the address the token is
 	// minted under, never who may call: a seat's call that lands here is
 	// still relayed to the seat's holder as any other is.
 	OnHost bool
@@ -726,6 +726,10 @@ type Bridge struct {
 	// host is the URL a box that shares this node's loopback dials — see
 	// [Options.HostURL].
 	host string
+	// own is the fleet's own address ([Options.FleetURL]), and asked what asking for
+	// its bridge there last gave, nil before the first time ([Bridge.TryFleet]).
+	own   string
+	asked atomic.Pointer[fleetAsked]
 
 	mu sync.RWMutex
 	// sessions is every live opening by id, which a token names.
@@ -771,8 +775,8 @@ type Options struct {
 	Clock fleettime.Clock
 
 	// BaseURL is where a box reaches the fleet's bridge, e.g.
-	// "https://engine.example.com" ([BaseURLVar]). Empty mints no endpoint for a
-	// box that does not share this node's loopback, reported as an absent bridge.
+	// "https://engine.example.com", as [BaseURLVar] names it. Empty leaves a box
+	// that does not share this node's loopback the fleet's own address.
 	BaseURL string
 
 	// HostURL is where a box sharing THIS NODE'S LOOPBACK (the `direct` cell)
@@ -781,6 +785,11 @@ type Options struct {
 	// to BaseURL because loopback never leaves the host. Empty where the node
 	// binds none, whose direct boxes dial BaseURL.
 	HostURL string
+
+	// FleetURL is the address that the fleet publishes for the routes a box dials, for
+	// a box that neither of the above reaches: dialled once this fleet's bridge has
+	// answered there ([Bridge.TryFleet]). Empty where none is known.
+	FleetURL string
 }
 
 // New builds a bridge, or refuses a keyring that cannot sign for the fleet
@@ -797,6 +806,7 @@ func New(opts Options) (*Bridge, error) {
 		signer:   signer,
 		base:     strings.TrimSuffix(opts.BaseURL, "/"),
 		host:     strings.TrimSuffix(opts.HostURL, "/"),
+		own:      strings.TrimSuffix(opts.FleetURL, "/"),
 		sessions: map[string]*binding{},
 		runs:     map[string]*binding{},
 		ready:    map[uuid.UUID]bool{},
@@ -952,17 +962,20 @@ func TokenOf(endpoint string) string {
 	return ""
 }
 
-// Reaches is the base URL a box dials this bridge at — this node's own
-// listener for a box on its host where it has one ([Options.HostURL]), and
-// [BaseURLVar]'s address otherwise — or "" where it has none to dial.
+// Reaches is the base URL a box dials this bridge at: this node's own listener
+// for a box on its host where it has one ([Options.HostURL]), else
+// [BaseURLVar]'s address, else the fleet's own once it has answered
+// ([Bridge.Fleet]), or "" where it has none to dial.
 func (b *Bridge) Reaches(onHost bool) string {
-	if b == nil {
+	switch {
+	case b == nil:
 		return ""
-	}
-	if onHost && b.host != "" {
+	case onHost && b.host != "":
 		return b.host
+	case b.base != "":
+		return b.base
 	}
-	return b.base
+	return b.Fleet()
 }
 
 // subjectSep joins a token's subject: job, route ([route]), run id.

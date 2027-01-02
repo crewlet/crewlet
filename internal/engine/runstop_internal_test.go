@@ -255,6 +255,37 @@ func endedAfterItsPark(t *testing.T, got stopRecords) {
 	}
 }
 
+// A RESUMED SEGMENT THAT BREAKS HANDS ITS PARK ON: its completion says that the turn is
+// parked still, so the run's record takes that completion's instant as the claim is given
+// back, and whatever ends the turn next is dated after it.
+//
+// Mutation: tell the coordinator nothing of it, and the record keeps the first park's.
+func TestAResumedSegmentThatBreaksHandsItsParkOn(t *testing.T) {
+	t.Parallel()
+	e, q, mint := parksAhead(t, 0)
+	rig := rigRuns(t, e, halfwayPlay)
+	parkOnRun(t, e)
+	first := rig.row(t, "run-1").ParkDated
+	model := &signedOut{}
+	model.out.Store(true)
+	withModels(t, e, model)
+	mint.lead.Store(int64(time.Hour))
+	if err := rig.collect(t, "run-1"); err != nil {
+		t.Logf("the broken resume's delivery answered %v", err)
+	}
+
+	got := recordsOf(q, "run-1")
+	park := newestOf(append(got.ends, got.completions...)).Timestamp
+	if done, ok := newestOf(got.ends).Data.(*types.TurnCompleted); len(got.ends) != 2 || !ok || !done.Suspended {
+		t.Fatalf("the premise: the turn has %d turn_completed, the newest %+v; want the broken segment's, parked",
+			len(got.ends), done)
+	}
+	if row := rig.row(t, "run-1"); !row.ParkDated.Equal(park) {
+		t.Errorf("the run's record dates the park %s, want the broken segment's %s (the first was %s)",
+			row.ParkDated, park, first)
+	}
+}
+
 // parkRefused is a run store no parked state fits, telling when it is asked.
 type parkRefused struct {
 	sandbox.PendingStore

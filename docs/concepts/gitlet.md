@@ -1786,18 +1786,15 @@ engine left goes at its node's first walk after the home has swept its attempt
 (above). A walk judges at most four boxes, each at most once every fifteen
 seconds.
 
-**A node without `CREWLET_BOX_GIT_URL` runs no check**: a check's box clones
-its commit from Gitlet at that address, and reads it without a clone at its
-`/box/gitlet` sibling, so the address is the public listener with `/box/git`
-on the end; a loopback one reaches the container under its runtime's name for
-the engine host ([Local sandboxes](code-sandbox.md#local-sandboxes)). A pod
-dials it as written, so where checks run in the `kubernetes` cell it names an
-address the pods route to: a node whose address names its loopback, or whose
-catalogue lacks the checks' cell, claims no check and says so once, as
-`code_checks_cell_unconfigured`. Such a
-node says so once, as `code_checks_not_run`, and leaves the fleet's checks to
-its other Gitlet nodes; a fleet where none runs them raises
-`code_checks_backlog`.
+**A node whose boxes don't reach Gitlet runs no check**: a check's box clones
+its commit at the address that a run's box does, `CREWLET_BOX_GIT_URL` or [the
+fleet's own](code-sandbox.md#local-sandboxes), and reads it without a clone at
+that one's `/box/gitlet` sibling. A pod dials it as written, so where checks run
+in the `kubernetes` cell it is one the pods route to, never a loopback one. A
+node that knows no such address, or whose catalogue lacks the checks' cell,
+claims no check, says so once (`code_checks_cell_unconfigured`, with why) and
+leaves the fleet's checks to its other Gitlet nodes; a fleet where none runs them
+raises `code_checks_backlog`.
 
 ### What a check costs
 
@@ -2002,7 +1999,7 @@ Each push deletes up to 1 000 branches, fewer where long names fill a push's rec
 
 A pass's `code_retention_pass` line counts `refs_expired`, `refs_kept` (proposed and found no longer idle by the committer) and `refs_held` (kept for a live turn's hold), and names `expiry_failed` and `expiry_unread`; each push that deleted something logs `code_refs_expired`.
 
-**Before the bound refuses a create, an alarm says so.** The lifecycle makes room only from branches nobody set for 14 days, so a repository setting refs faster than they go idle, or holding persons' branches and tags (which never expire), can reach the [limit](#limits) of 100 000 live refs, after which every push creating a ref there is refused `repo_refs`. A repository whose live refs plus the refs it set in the last 14 days reach 100 000 reaches the bound within 14 days at that rate (or holds it already), and none of those recent refs is the lifecycle's to delete. So every data node raises [`code_refs_near_limit`](../reference/alarms.md) while one is: it names how many repositories have reached that point and the one with the most, with its live refs and how many it set in the window. Archived repositories (which take no push) and deleted refs are never counted. It is measured from the node's own rows on the trim's quarter-hour tick: a walk of the active repositories in name order, counting the refs set in the window only for those holding at least 50 000 live refs. A node that cannot read them logs `code_refs_near_limit_unread` and raises nothing until the next tick reads them. Delete the branches and tags the repository no longer needs; one that needs more than 100 000 live refs is past what Gitlet serves, and is split.
+**Before the bound refuses a create, an alarm says so.** The lifecycle makes room only from branches nobody set for 14 days, so a repository setting refs faster than they go idle, or holding persons' branches and tags (which never expire), can reach the [limit](#limits) of 100 000 live refs, after which every push creating a ref there is refused `repo_refs`. A repository whose live refs plus the refs it set in the last 14 days reach 100 000 reaches the bound within 14 days at that rate (or holds it already), and none of those recent refs is the lifecycle's to delete. So every data node raises [`code_refs_near_limit`](../reference/alarms.md) while one is: it names how many repositories have reached that point and the one with the most, with its live refs and how many it set in the window. Archived repositories (which take no push) and deleted refs are never counted. It is measured from the node's own rows on the trim's quarter-hour tick: a walk of the active repositories in name order, counting the refs set in the window only for those holding at least 50 000 live refs. A node that cannot read them logs `code_refs_near_limit_unread`, and the alarm stands or doesn't as it did until the next tick reads them. Delete the branches and tags the repository no longer needs; one that needs more than 100 000 live refs is past what Gitlet serves, and is split.
 
 ---
 
@@ -2663,17 +2660,17 @@ a token another minted, since each of them has
 
 **A run checks its repositories out, and the engine gives the box the rest.**
 Every launch on a node serving Gitlet hands the run, in its environment alone,
-the token and Gitlet's address: the node's `CREWLET_BOX_GIT_URL`, a Gitlet
-node's public `/box/git` or a balancer over the Gitlet nodes, as the box dials
-it (a loopback one under a container's [name for the engine
-host](code-sandbox.md#local-sandboxes)). The box's git presents the token for
+the token and Gitlet's address as the box dials it: `/box/git` at [the fleet's
+own address](code-sandbox.md#local-sandboxes), or what the node's
+`CREWLET_BOX_GIT_URL` names, a Gitlet node's public `/box/git` or a balancer over
+the Gitlet nodes. The box's git presents the token for
 that address only, and the token reaches nothing yet: the run's row grants no
 repository. Each `code_checkout` the agent calls through its
 tool bridge resolves one repository into a grant at the seat's level (and its
 requester's, in a turn somebody woke), writes it on the run's row before the
 call answers, and answers the commands that clone it ([Code Sandbox →
-Repositories on Gitlet](code-sandbox.md#repositories-on-gitlet)). A node without
-`CREWLET_BOX_GIT_URL` refuses every checkout.
+Repositories on Gitlet](code-sandbox.md#repositories-on-gitlet)). A node that knows no
+address its boxes reach Gitlet at refuses every checkout.
 
 **The token is a backstop, the run's row the authority.** A token is valid
 seven days (`host.RunTokenTTL`), since an executor has no wall-clock limit of its
@@ -4903,7 +4900,7 @@ revised is one click from the terminal that pushed it.
 | `code_retention_pass` | `INFO` | A pass swept retired packs or an idle repository's checks, purged, failed a repository, held a purged name, released a renamed repository's old name, expired or kept (a live turn holds it) a scratch repository, expired, kept or held a seat's idle branch or failed to, could not read the live turns' holds, or stopped at its budget (`sweeps`, `swept_rows`, `checks_sweeps`, `checks_swept_rows`, `purged`, `steps`, `remain`, `failed`, `unhanded`, `released`, `expired`, `scratch_held`, `scratch_expiry_unread`, `refs_expired`, `refs_kept`, `refs_held`, `expiry_failed`, `expiry_unread`); `DEBUG` when nothing was due. |
 | `code_refs_expired` | `INFO` | One push of [the ref lifecycle](#the-ref-lifecycle) applied (`repo`, `push_id`, `position`): idle seat branches deleted (`expired`) and kept by the committer (`kept`). |
 | `code_ref_expiry_skipped` | `WARN` | The live turns' holds on a page of idle seat branches were unreadable (`error` names which; `repo`; `first`, the page's first branch), so none were deleted; the next pass asks again ([The ref lifecycle](#the-ref-lifecycle)). |
-| `code_refs_near_limit_unread` | `WARN` | The trim's quarter-hour tick could not read which repositories are near the live-ref maximum (`error`), so no [`code_refs_near_limit`](#the-ref-lifecycle) until the next tick; a create past the bound is still refused `repo_refs`. |
+| `code_refs_near_limit_unread` | `WARN` | The trim's quarter-hour tick could not read which repositories are near the live-ref maximum (`error`), so [`code_refs_near_limit`](#the-ref-lifecycle) stands or doesn't as it did until the next tick; a create past the bound is still refused `repo_refs`. |
 | `code_retention_pass_failed` | `WARN` | A pass ended on an error; the next lists what is due again. |
 | `code_scratch_expired` | `INFO` | A scratch repository idle past `code.scratch.idle_days` (`idle_since`) and held by no live turn was deleted, restorable for `code.deleted_retention_days`. |
 | `code_scratch_expiry_skipped` | `WARN` | The live turns' holds on a page of idle scratch repositories were unreadable (run store, seat leases, or a seat holder silent for 2 seconds; `error` names which), so none expired; the next pass asks again ([A scratch repository's idle expiry](#a-scratch-repositorys-idle-expiry)). |

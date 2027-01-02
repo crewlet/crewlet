@@ -124,27 +124,20 @@ holds data with `-api URL` (stored values are read through it, a captured token
 is stored there), with one of Tier A's tokens in `CREWLET_API_TOKEN`. See
 [LLM Backends § Authentication](../concepts/llm-backends.md#authentication).
 
-**One `CREWLET_MCP_BRIDGE_URL` on every node.** Every agent seat's executor is
-its harness run in a box, and the box reaches the seat's tools over the
-[tool bridge](../concepts/code-sandbox.md#the-tool-bridge--a-seats-own-tools-from-inside-a-box):
-it dials the fleet's bridge address, whichever node a call lands on relays it
-over the broker to the node holding the seat. So give every node, `ingress`
-nodes included, the same `CREWLET_MCP_BRIDGE_URL`: an `ingress` node's address,
-or a load balancer in front of several, as a box reaches it. A node builds its
-bridge, and serves `/mcp/{token}`, only from that variable, or, for its own
-`direct` boxes, from its own listener where it runs seats **and** binds
-`api.port` (on a node without `ingress`, beside its probes and on its host's
-loopback alone). So an `ingress` node that runs no seats and has no variable
-serves no bridge route: every box call landing on it finds nothing, and nothing
-warns, since only a node that runs seats reports a cell its boxes cannot reach
-(`executor_bridge_unreachable`). The one fleet needing no variable has all
-seats' executors `direct` on nodes that bind `api.port`: each box dials its own
-node's loopback listener, which relays a call whose seat has moved. A
-`container` box always dials the variable; a loopback value reaches a
-`container` box under the runtime's name for the engine host where its runtime
-delivers that name on the host's loopback, and under Docker Engine or Podman on
-Linux the variable names the address the boxes' network reaches the host at
-([Local sandboxes](../concepts/code-sandbox.md#local-sandboxes)).
+**One address that every node's boxes reach.** Every agent seat's executor is its
+harness run in a box, which calls the seat's tools back over the [tool
+bridge](../concepts/code-sandbox.md#the-tool-bridge--a-seats-own-tools-from-inside-a-box):
+whichever node a call lands on relays it over the broker to the node holding the
+seat. A `direct` box dials its own node's listener on loopback wherever that node
+binds `api.port`. Every other box dials the fleet's own address,
+`api.public.external_url` where the ingress nodes have a public listener, else
+`api.external_url`. So give every node the same one, an `ingress` node's or that of a
+load balancer in front of several. Each node asks there first, and has one of its
+containers try it. Where its boxes don't get there it starts no run in them, says so
+(`executor_bridge_unreachable`, and on **Settings › Nodes**), and leaves those agents
+to the nodes that can run them. If boxes need another address on some node's network,
+name it in that node's `CREWLET_MCP_BRIDGE_URL` ([Local
+sandboxes](../concepts/code-sandbox.md#local-sandboxes)).
 
 **One keyring on every node.** Every node holds the same `secrets.keys`: it
 opens [the fleet's own keys](../concepts/secret-store.md#the-files-keys-and-the-fleets-own),
@@ -446,7 +439,7 @@ node:
 |---|---|
 | `data` | Keeps the company's durable state on this node's disk: a full copy of the replicated estate (the tracker, the knowledge base, chat, the identity directory, the usage days, the artifacts, their datastores, Ask Crewlet's conversations, the seats' executor sessions and access history, Gitlet's repositories, the atlas, the Advisor's findings and the agents' emails) and the event log. The company's files are not under it: they are in the [object store](../concepts/object-store.md), which on the default `nats` backend is a stream the broker's members keep. The one role that is a promise about the **disk** rather than about work — see [Nodes that hold no data](#nodes-that-hold-no-data). It says nothing about the broker, which is the node's [broker kind](#the-broker-members-and-leaves) |
 | `gitlet` | Serves the company's git repositories, where the company sets [`code.backend: gitlet`](../concepts/gitlet.md): a disposable [cache](../concepts/gitlet.md#the-cache-on-a-gitlet-node) of them on this node's disk, sized by its Tier A [`gitlet` block](../concepts/configuration.md#gitlet), and git itself run for their clones, fetches and pushes. Needs `ingress`, whose listener its routes are served on — and so, in this release, `data` too. Does nothing for a company that hosts no code |
-| `ingress` | Serves the HTTP API: webhooks from every integration, the dashboard, the REST endpoints, and the tool bridge (`/mcp/{token}`) every seat's executor reaches its tools through from its box, which relays each call to the node holding the run's seat — served where the node is given `CREWLET_MCP_BRIDGE_URL`, or, for its own `direct` boxes alone, where it runs `seats` too (see [What a fleet needs](#what-a-fleet-needs)). A node without it serves the network only its [probes](../reference/api-endpoints.md#probes-on-a-node-without-ingress) on `api.port` |
+| `ingress` | Serves the HTTP API: webhooks from every integration, the dashboard, the REST endpoints, and the tool bridge (`/mcp/{token}`) every seat's executor reaches its tools through from its box, which relays each call to the node holding the run's seat (see [What a fleet needs](#what-a-fleet-needs)). A node without it serves the network only its [probes](../reference/api-endpoints.md#probes-on-a-node-without-ingress) on `api.port` |
 | `mail` | Makes the node a [mail server](deployment.md#a-mail-server): it takes the [agents' email](../concepts/email.md) from other mail servers, on a port of its own, and sends what agents write. Needs `data`, since it says that it has taken an email only once its own copy holds it. Does nothing for a company without email |
 | `seats` | Claims seat leases, spawns the agents, consumes their inboxes, runs turns. Answers its own seats' executor runs' tool calls — relayed to it over the broker by whichever `ingress` node a box's call reached, or, for a `direct` box, taken on its own listener on loopback, which a node without `ingress` serves on `api.port` to its own host alone — because a bridged session lives in the process holding the seat |
 | `workers` | The company-wide [singleton duties](../concepts/seat-ownership.md#singleton-duties): the scheduler tick, the maintenance sweep (retention, removed-seat mailbox retirement, and forgetting the chat read state and Home board of a human seat the company no longer has), the state-log trim, the object store's collector, the storage count, the fleet settings duty, the node removal duty, the files' move, the key renewal, the identity sweep, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the machine history, the delegated decisions sweep, the launch-node watch, the integration reconcile loop, the atlas collect duty, and the atlas wake duty on one lease |
@@ -608,11 +601,9 @@ node: {id: "${CREWLET_NODE_ID}"}          # all roles, on each
 # Ingress split out: two ingress nodes behind a load balancer, three
 # running the seats and the duties. Every node runs the engine, so the
 # ingress nodes hold the stream and a store of their own like the rest.
-# Every node, the ingress ones included, also gets the same
-# CREWLET_MCP_BRIDGE_URL (the load balancer's address, as a box reaches
-# it): a container box dials it, and the ingress nodes run no
-# seats, so they serve the bridge only with the variable set. A seats
-# node's own direct boxes dial its api.port on loopback instead.
+# api.external_url is the load balancer's address on every one, and a
+# container box dials it for its seat's tools and its git. A seats node's
+# own direct boxes dial its api.port on loopback instead.
 # The ingress nodes serve git too, where the company hosts code.
 node: {id: "${CREWLET_NODE_ID}", roles: [data, gitlet, ingress]}
 node: {id: "${CREWLET_NODE_ID}", roles: [data, seats, workers]}
@@ -629,7 +620,8 @@ node: {id: sat-eu-1, roles: [seats], labels: {zone: eu}}
 The last is the shape for a *single* agent that must be somewhere specific (a
 host that sees an internal API, a licensed binary, a GPU) while the rest of the
 company stays put. **[Running One Agent Somewhere Else](satellite-nodes.md)**
-walks it end to end.
+walks it end to end. It is also the quickest way to more room for agents:
+**[Adding a Server](adding-a-server.md)** takes one line, and writes that file.
 
 ## Placement
 
@@ -748,11 +740,9 @@ get right, which the engine cannot check:
 - The run's box **dials the tool bridge**; the address depends on its cell. A
   `direct` box dials the launching node's own listener on loopback wherever
   that node binds `api.port` (on a node without `ingress`, served to that host
-  alone), and `CREWLET_MCP_BRIDGE_URL` on a node with `api.port: 0`. A
-  `container` box is not on the node's loopback, so it always dials
-  `CREWLET_MCP_BRIDGE_URL`, the fleet's address as that box reaches it,
-  whatever the node's roles. A launch with no address to dial is refused,
-  naming what to set (see
+  alone). Every other box, and a `direct` one on a node with `api.port: 0`, dials
+  [the fleet's address](#what-a-fleet-needs), whatever the node's roles. A launch
+  whose box would reach no tools is refused, naming what to set (see
   [Code Sandbox](../concepts/code-sandbox.md#the-tool-bridge--a-seats-own-tools-from-inside-a-box)).
 - A box is polled, collected and reclaimed on the host of the node that
   launched it, whoever holds the seat afterwards. A node that leaves for good

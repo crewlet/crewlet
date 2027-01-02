@@ -12,7 +12,7 @@ import { Router } from "~/app/router.tsx";
 import type { Seat } from "~/lib/seats.ts";
 import { HarnessMemory } from "./HarnessMemory.tsx";
 
-const KEPT = "GitHub Copilot CLI keeps its memory on GitHub, not here.";
+const KEPT = "What GitHub Copilot CLI saves with its memory tool is on GitHub, not here.";
 const answer = vi.hoisted(() => ({
   kept: [] as string[],
   waiting: { runs: 0, since: null, unread: 0 } as {

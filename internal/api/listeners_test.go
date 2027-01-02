@@ -53,8 +53,8 @@ var publicRoutes = []struct{ method, path string }{
 }
 
 // adminRoutes are the routes that stay on api.port: the probes, the dashboard
-// shell and its assets, the REST and query reads, a write, and another node's
-// link. Each is mounted on [listenerApp] as well.
+// shell and its assets, the REST and query reads, a write, another node's link,
+// and a server that joins. Each is mounted on [listenerApp] as well.
 var adminRoutes = []struct{ method, path string }{
 	{http.MethodGet, "/health"},
 	{http.MethodGet, "/ready"},
@@ -65,6 +65,7 @@ var adminRoutes = []struct{ method, path string }{
 	{http.MethodGet, "/query/viewer"},
 	{http.MethodPost, "/backup"},
 	{http.MethodGet, "/fleet/link"},
+	{http.MethodPost, "/fleet/join/000g40r4"},
 }
 
 // listenerApp is a configured, authenticated node with every optional surface
@@ -164,6 +165,7 @@ var publishedRoutes = []string{
 	mcpbridge.BrowserPattern,
 	mcpbridge.HoldPattern,
 	mcpbridge.MemoryPattern,
+	mcpbridge.ReachPattern,
 	host.PatternBoxInfoRefs,
 	host.PatternBoxUploadPack,
 	host.PatternBoxReceivePack,

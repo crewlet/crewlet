@@ -374,10 +374,11 @@ func (b *Bootstrap) ValidateListeners() error {
 	if b.API.Port > 0 {
 		open = append(open, listener{"api.port", b.API.Host, b.API.Port})
 	}
-	if b.API.Public.Port > 0 {
+	// THE PUBLIC AND THE ARTIFACT LISTENERS, only where they are bound: on an
+	// ingress node. Another's file names them for the fleet's addresses alone.
+	if ingress && b.API.Public.Port > 0 {
 		open = append(open, listener{"api.public.port", b.API.Public.Host, b.API.Public.Port})
 	}
-	// THE ARTIFACT LISTENER, only where it is bound: on an ingress node.
 	if ingress && b.API.Artifacts.Port > 0 {
 		open = append(open, listener{"api.artifacts.port", b.API.Artifacts.Host, b.API.Artifacts.Port})
 	}
@@ -2123,6 +2124,9 @@ type Secrets struct {
 	// opens the fleet's own.
 	Keys []SecretKey `yaml:"keys,omitempty" json:"keys,omitempty" desc:"The keys that you hold. They open the fleet's own keys, which its nodes make and which seal and sign everything, and they let a node in at an embedded fleet's broker. Several while one takes the place of another. Required on every node, here or wrapped in Vault (vault)."`
 
+	// unwrapped is that Keys came out of Vault ([Secrets.FromVault]).
+	unwrapped bool
+
 	// Vault keeps Keys wrapped in Vault instead ([SecretsVault]); the two are
 	// one keyring's two sources, so a node names one.
 	Vault *SecretsVault `yaml:"vault,omitempty" json:"vault,omitempty" desc:"Keeps the keyring as Vault transit ciphertext instead of keys: unwrapped into memory at start, so no file on the host holds key material. Set this or keys, not both."`
@@ -2192,6 +2196,10 @@ func (s *Secrets) validate(path Path) error {
 	}
 	return p.err()
 }
+
+// FromVault reports whether the keys are kept in Vault, opened already or not:
+// then no file of a node may hold them, which is what they are there for.
+func (s *Secrets) FromVault() bool { return s.Vault != nil || s.unwrapped }
 
 // Enabled reports whether this value carries a keyring at all; false answers
 // only a value built in code, which [Secrets.Keyring] refuses.

@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/clientsource"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/nodejoin"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 )
 
@@ -105,6 +106,19 @@ func TestTheDashboardWaitsPastANodesRemoval(t *testing.T) {
 	if wait <= engine.NodeRemovalWait() {
 		t.Errorf("the dashboard waits %s for a removal the node spends up to %s on", wait, engine.NodeRemovalWait())
 	}
+}
+
+// AND WHAT IT SAYS OF A SERVER THAT JOINS: a step that this list lacks has no words, and one it has alone is never said.
+func TestTheDashboardKnowsHowFarAServerThatJoinsIs(t *testing.T) {
+	t.Parallel()
+	var steps []string
+	for _, s := range nodejoin.Steps {
+		steps = append(steps, string(s))
+	}
+	holdStrings(t, clientsource.Tree(t), "JOIN_STEPS", steps, "step of a server that joins")
+	heldBothWays(t, "JoinMachine", reflect.TypeFor[nodejoin.Machine](), 6)
+	heldBothWays(t, "NodeJoin", reflect.TypeFor[engine.NodeJoinView](), 12)
+	heldBothWays(t, "NodeJoinStarted", reflect.TypeFor[engine.NodeJoinStarted](), 5)
 }
 
 // clientMillis is a wait the dashboard's source names in milliseconds. The tree is the

@@ -83,8 +83,8 @@ func (m nodeMeasures) read(ctx context.Context, out *statelog.Reading, now time.
 
 // spendUnread fills the reading with the launches this node's event log keeps
 // from the last [statelog.SpendUnreadWindow] whose spend Crewlet could not read whole
-// (`spend_unread`). A read that fails reads none and says so: the alarm is
-// judged again on the next pass. A handle an adoption or a close has ended
+// (`spend_unread`). A read that fails says so, and the alarm stands as it stood
+// until the next pass. A handle an adoption or a close has ended
 // says nothing: the next handle is read on the next pass.
 func (m nodeMeasures) spendUnread(ctx context.Context, out *statelog.Reading, now time.Time) {
 	if m.db == nil {
@@ -96,6 +96,7 @@ func (m nodeMeasures) spendUnread(ctx context.Context, out *statelog.Reading, no
 		return
 	case err != nil:
 		log.WarnContext(ctx, "engine_spend_unread_unmeasured", "error", err.Error())
+		out.Misses(statelog.SourceSpend, false)
 		return
 	}
 	out.SpendUnread, out.SpendUnreadUnknown, out.SpendUnreadSeat = got.Launches, got.Unknown, got.Seat
@@ -117,6 +118,7 @@ type localAlarms struct {
 	wakes    *alarmOutbox
 	episodes *alarmEpisodes
 	now      func() time.Time
+	unread   statelog.UnreadWatch
 
 	// beating holds a pass whole, so a pass the loop runs and one a case
 	// drives never interleave.
@@ -147,7 +149,10 @@ func (e *Engine) ownMeasures() nodeMeasures {
 func (e *Engine) newLocalAlarms(measures nodeMeasures,
 	writes func() (estate.AdvisorWriter, bool)) *localAlarms {
 	now := func() time.Time { return e.now().UTC() }
-	l := &localAlarms{measures: measures, clock: e.fleetTime, now: now, tracker: statelog.NewTracker(e.metrics, now)}
+	l := &localAlarms{measures: measures, now: now, tracker: statelog.NewTracker(e.metrics, now)}
+	if e.backends != nil && e.backends.Fleet != nil {
+		l.clock = e.fleetTime // Nobody else measures it ([Engine.runClock]), and nobody is owed an answer then.
+	}
 	// AS THE RETENTION HEARTBEAT HANDS THEM ON ([Engine.startRetention]): the
 	// wakes told of a raise where a broker takes it, the episodes otherwise.
 	// No Remember: this node's store is scratch, deleted at every boot.
@@ -221,11 +226,13 @@ func (l *localAlarms) run(ctx context.Context) {
 func (l *localAlarms) beat(ctx context.Context) {
 	l.beating.Lock()
 	defer l.beating.Unlock()
-	var reading statelog.Reading
+	reading := statelog.Reading{At: l.now()}
 	// WHAT IS UP NOW, so an alarm that clears past its raise is judged
 	// against the wider bound while it stands ([statelog.Reading.Up]).
 	reading.Up, _ = l.tracker.Standing()
-	l.measures.read(ctx, &reading, l.now(), l.measures.window())
+	l.measures.read(ctx, &reading, reading.At, l.measures.window())
 	l.clock.skewReading(&reading)
-	l.tracker.Observe(ctx, statelog.EvaluateLocal(reading))
+	l.unread.Observe(reading.At, statelog.UnreadOf(reading))
+	l.unread.Date(&reading)
+	l.tracker.Observe(ctx, statelog.EvaluateLocal(reading), statelog.Unjudged(reading)...)
 }

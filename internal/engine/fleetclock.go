@@ -311,8 +311,8 @@ func (c *fleetClock) forget() {
 
 // skewReading fills the reading's clock half from the last measure, with the
 // bound the deletions rest on (objstore.AssumedClockSkew), or nothing where it
-// holds none: the broker member's half only where this node's row joins the
-// fleet's median, since every data node raises it alike.
+// holds none, which is then unread: the broker member's half only where this
+// node's row joins the fleet's median, since every data node raises it alike.
 //
 // Assigned here, in a method of the concrete runtime, so
 // engine.TestEveryAlarmReadingFieldHasAProducer follows the call to every
@@ -323,6 +323,7 @@ func (c *fleetClock) skewReading(out *statelog.Reading) {
 	}
 	r := c.reading.Load()
 	if r == nil || r.skew == nil {
+		out.Misses(statelog.SourceFleetClock, false)
 		return
 	}
 	out.ClockSkew, out.ClockSkewNodes, out.ClockSkewBound = r.skew.node, r.skew.nodes, objstore.AssumedClockSkew

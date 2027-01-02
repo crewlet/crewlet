@@ -11,6 +11,7 @@ subcommand below is served by it.
 |---------|-------------|
 | `crewlet run [config.yaml]` | Read Tier A bootstrap (positional, or `-config`; default `./crewlet.yaml`), connect to DB, run engine; falls into unconfigured state if its store boots on no revision |
 | `crewlet engine [config.yaml]` | The engine by itself, which `crewlet run` starts and stays beside. Run it only where something else starts it again whenever it ends, as Kubernetes does; see [`crewlet engine`](#crewlet-engine) |
+| `crewlet join <address> <code> [-dir DIR]` | Make this machine a server of the company whose dashboard is opened at that address, with the code that it shows for one. Waits until an administrator has let the machine in, and writes its settings file. See [`crewlet join`](#crewlet-join) |
 | `crewlet validate [file.yaml]` | Validate a Tier A or Tier B YAML, or a repository's `.crewlet/checks.yaml`, and print a summary (`-json` for located, classified problems and warnings); with no positional it checks both tiers via `-config` and `-company` |
 | `crewlet migrate [config.yaml]` | Apply pending schema migrations (Tier A file, default `./crewlet.yaml`) without starting a process (every process migrates on open, so a CI step may run `crewlet migrate` alone). `-check` reports pending work, exits non-zero, applies nothing |
 | `crewlet budgets show [config]` | Each scope's day, ISO week and month on the company clock: spend, ceiling (`unlimited` where none), `STATE` (`ok`, `near`, `refusing`), when the window turns over, `LAST REFUSED`. Read from a running node (the counters are the fleet's); any token reads it. No reset: an allowance returns when the window turns over |
@@ -545,6 +546,38 @@ left holding the store and the ports the next one needs. The two are tied by two
 pipes, which `CREWLET_ENGINE_PARENT` names to the engine by descriptor, device and
 inode (`3:<device>:<inode>,4:<device>:<inode>`): `crewlet run` sets it, and an engine
 told of pipes that aren't there doesn't start, and says so.
+
+---
+
+## `crewlet join`
+
+```
+crewlet join <address> <code> [-dir DIR]
+```
+
+Makes the machine that it runs on a server of a company's.
+[Adding a Server](../guides/adding-a-server.md) has the whole way, and the dashboard shows
+this line with both words filled in.
+
+- **`<address>`** is where the company's dashboard is opened, `https` or `http`.
+- **`<code>`** is for one machine, for an hour, and opens nothing before a person has let that
+  machine in. So it may stand on a command line, which no token may.
+- **`-dir`** is the directory for the server's settings file and its store, the current one unless
+  you name another. It is made where it isn't there.
+
+It asks every 5 seconds, and prints the eight characters that tell this machine from another. Once
+somebody has let it in, it writes `crewlet.yaml` into the directory, readable by its user alone,
+beside it whatever files that names, prints the command that starts the server, and ends with
+status `0`. It starts nothing itself, and refuses a directory that has a `crewlet.yaml` already.
+
+**Run again in the same directory, it goes on where it was**: the machine's key waits there in
+`join.key` until the settings are written.
+
+**What the company refuses ends it** with status `1`: that another machine used the code, that the
+code is over, that somebody turned this machine away, or that no settings can be made for it.
+**What isn't the company's word doesn't**, such as an address that gives no answer, a proxy's error
+or a node that is starting: it says so once and asks on, for a day at most. A code that no node
+knows is taken for a wrong one the third time.
 
 ---
 
@@ -3525,9 +3558,10 @@ runner — only `claude-code`, `codex`, `qwen-code`, `opencode`, `copilot`, `gro
 launch and serves those seats' phases on this host only, which is a line and
 not a problem; and the tool bridge its box dials — for a `direct` cell this
 node's own listener on loopback where the node binds `api.port`, whatever its
-roles, and for any other cell `CREWLET_MCP_BRIDGE_URL`, whose absence there is
-a problem, since
-every launch on that entry would be refused
+roles, and for any other cell what `CREWLET_MCP_BRIDGE_URL` names, else the
+fleet's own address as the file at `-config` has it (`api.public.external_url`
+with a public listener, else `api.external_url`). Neither, or a loopback one of
+the fleet's, is a problem, since every launch on that entry would be refused
 ([The executor's run in a box](../concepts/llm-backends.md#the-executors-run-in-a-box)).
 Where its runner names a release floor (Codex's 0.171.0), a `direct` cell's
 harness, this host's own, below it, naming no release (a pre-release, which a

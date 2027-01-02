@@ -280,6 +280,7 @@ func wireAPI(
 		FleetLinks:    backends.FleetLinks(),
 		FleetNodes:    e.FleetNodes(),
 		NodeRemovals:  e.NodeRemovals(),
+		NodeJoins:     e.NodeJoins(),
 		FleetSettings: e.FleetSettings(),
 		// THE WAKE FEEDS' DEAD LETTERS, through the engine's one ledger, as
 		// cmd/crewlet hands them: api.New requires them.
@@ -389,6 +390,9 @@ func wireAPI(
 	srv.Listener = ln
 	srv.Start()
 	stops = append(stops, srv.Close)
+	// AND THE ENGINE TOLD, as `crewlet run` tells it: only then does the node
+	// ask whether the fleet's own address, which may be this one, leads to it.
+	e.APIServes()
 	// AND THE TOOL BRIDGE SHUT DOWN BEFORE THE LISTENER CLOSES, as
 	// `crewlet run`'s surface does ([mcpbridge.Bridge.Shutdown]): a box's
 	// call waiting for a seat holder, or a poll for its notes, is a request

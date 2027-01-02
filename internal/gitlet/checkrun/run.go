@@ -76,14 +76,14 @@ const logContentType = "text/plain; charset=utf-8"
 // run is one claimed attempt, from its box to its ending, under the runner's
 // life. It records an ending on every path but two: the row ended by somebody
 // else, which needs none, and a fault the suites inject at the claim.
-func (r *Runner) run(c gitlet.RunnableCheck, claimed time.Time, stamped fleettime.Started) {
+func (r *Runner) run(c gitlet.RunnableCheck, bases Bases, claimed time.Time, stamped fleettime.Started) {
 	ctx := r.life
 	if r.o.Faults != nil {
 		if err := r.o.Faults.Hit(ctx, gitletfault.CheckAfterClaim, 0); err != nil {
 			return
 		}
 	}
-	a := &attempt{r: r, c: c, claimed: claimed, stamped: stamped}
+	a := &attempt{r: r, c: c, bases: bases, claimed: claimed, stamped: stamped}
 	f, opID := a.run(ctx)
 	if f == nil {
 		return
@@ -114,6 +114,7 @@ func (r *Runner) endingContext() context.Context {
 type attempt struct {
 	r       *Runner
 	c       gitlet.RunnableCheck
+	bases   Bases
 	claimed time.Time
 	// stamped is the claim's StartedAt on the row, on the fleet's time: what a
 	// record repeating the claim names, never a deadline of this node's.
@@ -292,7 +293,7 @@ func (a *attempt) spec(company Company, cell sandbox.Placement, host sandbox.Eng
 		return sandbox.Spec{}, nil, a.ended(gitlet.CheckStateErrored, gitlet.CheckReasonBoxFailed, nil,
 			"no credential could be minted for the check's box: "+err.Error())
 	}
-	git, err := sandbox.BoxGit{Base: r.o.GitBase, EngineHost: host, User: gitlet.CheckUser, Token: token}.Env(env)
+	git, err := sandbox.BoxGit{Base: a.bases.Git, EngineHost: host, User: gitlet.CheckUser, Token: token}.Env(env)
 	if err != nil {
 		return sandbox.Spec{}, nil, a.ended(gitlet.CheckStateErrored, gitlet.CheckReasonSetupFailed, nil, err.Error())
 	}
@@ -330,7 +331,7 @@ func (a *attempt) checkEnv(host sandbox.EngineHost) map[string]string {
 		"CREWLET_CHECK_SHA":     a.c.OID,
 		"CREWLET_CHECK_NAME":    a.c.Name,
 		"CREWLET_CHECK_ATTEMPT": strconv.Itoa(a.c.Attempt),
-		"CREWLET_CHECK_API":     host.Address(a.r.o.CodeBase + "/" + a.c.Repo),
+		"CREWLET_CHECK_API":     host.Address(a.bases.Code + "/" + a.c.Repo),
 		"CREWLET_CHECK_SUMMARY": summaryFile,
 	}
 	if a.c.Base != "" {

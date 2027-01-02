@@ -126,6 +126,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/nodejoin"
 )
 
 var log = logging.Get("api.auth")
@@ -158,9 +159,10 @@ var unguardedExact = map[string]struct{}{
 // dashboard, which the public listener never serves. So is an artifact's link
 // ([artifacts.LinkPrefix], ADR-0200), which decides nothing and opens the
 // artifact's page, whose own reads are guarded, and a trip's pages, which
-// judge for themselves ([TripPrefix]).
+// judge for themselves ([TripPrefix]). So is what a server asks that joins the
+// fleet, which signs it with the code that somebody gave it ([nodejoin.AskPath]).
 var unguardedPrefixes = slices.Concat(publicPrefixes, []string{
-	"/static/", AuthInvitePrefix, AuthResetPrefix, OperatePrefix, artifacts.LinkPrefix, TripPrefix,
+	"/static/", AuthInvitePrefix, AuthResetPrefix, OperatePrefix, artifacts.LinkPrefix, TripPrefix, nodejoin.AskPath,
 })
 
 // OperatePrefix is the operate surface: the routes whatever runs this engine

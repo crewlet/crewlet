@@ -166,12 +166,12 @@ one for good stops the node, and a node holds leases only while its data path
 answers. Every topology opens the same buckets, the leases' among them: [a single
 node is a fleet of one](coordination.md#one-node-has-the-same-store).
 
-**The routes `ingress` terminates.**
+**The routes `ingress` terminates.** A path of the REST plane is a row of the table
+below this one.
 
 | Route | What it is |
 |---|---|
 | `/webhooks/mcp-oauth` · `/webhooks/mcp-oauth/client-metadata.json` · `/webhooks/CONNECTION` · `/webhooks/CONNECTION/AGENT` | The webhook routes. A delivery is verified, claimed once per fleet, then handed to the notification service. The last two take the deliveries of the company's modules, each at its connection's name. The two before them are the MCP server sign-in's callback and the engine's OAuth client metadata document. |
-| `/auth` · `/iam` · `/config` · `/modules` · `/secrets` · `/llm` · `/setup` · `/worklet` · `/doclet/pages` · `/knowledge` · `/chatlet` · `/artifacts` · `/artifact-folders` · `/brand` · `/assistant` · `/agents` · `/org` · `/tools` · `/stream/snapshot` · `/query` · `/events` · `/turns` · `/feed` · `/budgets` · `/containers` · `/integrations` · `/email` · `/link-hosts` · `/mcp-servers` · `/mcp-catalogue` · `/mcp-checks` · `/mcp-probe` · `/mcp-approvals` · `/mcp-sign-ins` · `/executors` · `/delegated-decisions` · `/growth` · `/schedules` · `/tokens` · `/viewer` · `/home` · `/ask` · `/fleet` · `/feeds` · `/objects` · `/backup` · `/backups` · `/diagnostics` · `/advisor` · `/operator-notices` · `/inbox` · `/gitlet` · `/atlas` · `/research` | The REST plane: signing in, the identity directory, configuration (org chart included), the company's credentials and models (Settings › Models & Fleets: a credential tested and sealed, a check, a retry, a device sign-in), the human write surface over Worklet, Doclet and Chatlet, a person's inbox, Home board and Ask Crewlet instructions, what delegates decided ([delegated decisions](../guides/delegated-decisions.md)), what agents asked for at a module's app, [Gitlet](gitlet.md)'s reads (repositories, changes, reviews, pushes, a repository's verification), the [atlas](atlas.md)'s reads, the artifacts (folders, brand, datastores), [agents' email](email.md) (how it stands, its stop, what agents got and sent, an erase), Ask Crewlet and the web pages it reads from hosts the company lists, the fleet's backups and broker membership, the wake feeds' dead letters, and reads no socket question answers. It writes through the state logs and the coordination KV, and reads the store directly. |
 | `/` · `/dashboard` · `/static/` · `/favicon.ico` | The dashboard's page and assets, served without a credential: the page that asks for one cannot require one, and it ships no data (everything comes from an authenticated fetch over REST or the socket). `/` redirects to `/dashboard`. |
 | `/trips/{connection}` | Where a person comes back to from an app they made or approved for an agent's account at an [installed module's](../getting-started/configuration.md#connecting-an-installed-module) connection, and beneath it (`/go`) the page they left from. Served without a credential, so that it can ask for one: it acts only for the person its session cookie names, with a state made as they pressed the button ([the route](../reference/api-endpoints.md#get-tripsconnection)). |
 | `/artifact/{ref}` | An artifact's link on the company's address, served without a credential: it sends a browser to the artifact's page of its own in the dashboard and decides nothing ([ADR-0200](../../adr/0200-an-artifacts-link-opens-it-on-the-companys-address-and-decides-nothing.md)); the page's authenticated reads decide who may open it. |
@@ -183,6 +183,67 @@ node is a fleet of one](coordination.md#one-node-has-the-same-store).
 | `/otlp/{token}/v1/{signal}` | Signed-token trace ingest. |
 | `/mcp/{token}` | Signed-token tool bridge: one running seat's own tool surface, served to a harness in a box, and the routes its box's browser relay posts to. Per-run, good until the run ends. A session lives in the process holding the seat, which may serve no API, so the node a call reaches relays it to that node over the broker (`internal/httprelay`) and the box dials one address for the whole fleet. |
 | `/health` · `/ready` | The two probes; [section 6](#6-one-node-or-a-fleet) says why they answer different questions. |
+
+**The REST plane's paths**, each with everything beneath it. The plane writes
+through the state logs and the coordination KV, and reads the store directly; some
+of its reads are answers no question on the socket gives.
+
+| Path | What it is |
+|---|---|
+| `/advisor` | The [Advisor](../guides/advisor.md): its findings, weekly reports and runs, and its review of what each agent may do. |
+| `/agents` | The agents with their live state, what each did, its harness memory and its executor sessions. |
+| `/artifact-folders` | Creating, changing and deleting a folder of artifacts. |
+| `/artifacts` | The [artifacts](artifacts.md), their files and their datastores. |
+| `/ask` | A person's own Ask Crewlet instructions, and the company's. |
+| `/assistant` | [Ask Crewlet](assistant.md): its conversations, and the proposals and page actions a person approves. |
+| `/atlas` | The [atlas](atlas.md)'s reads: its entries, map, log and review. |
+| `/auth` | Signing in and out, invitations, password resets and second factors. |
+| `/backup` | A backup of a node's store and streams, written on its host. |
+| `/backups` | What the fleet has backed up. |
+| `/brand` | The company's brand: the kit it adopted and the files it serves. |
+| `/budgets` | The token caps, what counts against them, and what they refuse now. |
+| `/chatlet` | [Chatlet](chatlet.md)'s rooms and messages, read and written by people. |
+| `/config` | The configuration, org chart included: read, written, checked and taken back to an earlier revision. |
+| `/containers` | The knowledge base's spaces, and how many pages each holds. |
+| `/delegated-decisions` | What delegates decided, and under which rules ([delegated decisions](../guides/delegated-decisions.md)). |
+| `/diagnostics` | The defects the engine found in itself, the nodes' recent errors, recent changes and operating insights. |
+| `/doclet/pages` | Doclet's pages, read and written by people. |
+| `/email` | [Agents' email](email.md): how it stands, its stop, what agents got and sent, and an erase. |
+| `/events` | The event log: recent events, one event, and a trace's events. |
+| `/executors` | The executors, what each says as it runs, and a person's hold on an agent's browser. |
+| `/feed` | What the company did, newest first. |
+| `/feeds` | The wake feeds' dead letters. |
+| `/fleet` | The nodes: their settings, logs and machines, and starting, stopping and removing them. The broker's membership, and another server's link to it. |
+| `/gitlet` | [Gitlet](gitlet.md)'s reads (repositories, changes, reviews, pushes), a repository's verification, and the repair of damaged copies. |
+| `/growth` | What agents asked an administrator for at a module's app. |
+| `/home` | A person's own Home board. |
+| `/iam` | The identity directory: people, their credentials and sessions, and its audit. |
+| `/inbox` | A person's inbox, every domain's notices in one list. |
+| `/integrations` | Every connected app: how it is wired, and what has arrived through it. |
+| `/knowledge` | What `crewlet knowledge` publishes to the knowledge base, and the tool skills there. |
+| `/link-hosts` | Where the company's apps live in a browser, so that a link to one is recognised. |
+| `/llm` | The company's models (Settings › Models & Fleets): a credential tested and sealed, a check, a retry, a device sign-in. |
+| `/mcp-approvals` | The tool calls a run holds until a person approves them. |
+| `/mcp-catalogue` | What an MCP server is added from. |
+| `/mcp-checks` | Testing an MCP server before it is saved. |
+| `/mcp-probe` | What answers at an address, before an MCP server is added there. |
+| `/mcp-servers` | The MCP servers on each node: their state and tools, a check, a retry, a restart. |
+| `/mcp-sign-ins` | Where a sign-in to an MCP server stands. |
+| `/modules` | The [installed modules](../getting-started/configuration.md#modules), and the store they come from. |
+| `/objects` | Going on without an object store that is gone for good. |
+| `/operator-notices` | The notices that whatever runs the engine set on the company. |
+| `/org` | The charter, and the org chart as anybody signed in may see it. |
+| `/query` | Any question of the socket, asked over REST. |
+| `/research` | The web pages Ask Crewlet reads from hosts the company lists, and its web searches. |
+| `/schedules` | The schedules, when each runs next, and what became of its last fires. |
+| `/secrets` | The company's credentials: set, listed, revealed, re-encrypted and deleted. |
+| `/setup` | Connecting an integration, and each agent's access to it. |
+| `/stream/snapshot` | What the dashboard opens with, for a client without the socket. |
+| `/tokens` | What was spent in tokens, by what, and over time. |
+| `/tools` | The registered tools, and where each comes from. |
+| `/turns` | The agents' turns, and what started each. |
+| `/viewer` | Who is asking, and what they may do. |
+| `/worklet` | [Worklet](../guides/worklet.md)'s projects and work items, read and written by people, and the retention of the state logs. |
 
 **`workers` runs the company-wide singletons, each held on its own
 `worker:DUTY` lease.** A `workers` node holds data too, because the duties read

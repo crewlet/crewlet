@@ -318,6 +318,36 @@ func TestAnEndingIsDatedAfterAResumeThatBroke(t *testing.T) {
 	}
 }
 
+// AND SO IS THE ENDING A BROKEN RESUME COMES TO AT ONCE, whose claim nothing releases:
+// past the turn's deadline the coordinator ends the run itself, and that record's
+// instant is on no row, only with the attempt.
+//
+// Mutation: end the run without the instant its resume handed on, and the loss is the older.
+func TestALossAfterAResumeThatBrokeIsDatedAfterWhatItLeft(t *testing.T) {
+	t.Parallel()
+	rig := newCoordRig(t)
+	rig.launchUntil("t1", rig.now.Add(10*time.Minute))
+	rig.coordinator.countRun("swe", StatusRunning)
+	rig.runner.Finish(Result{Success: true, Text: "done"})
+	rig.now = rig.now.Add(16 * time.Minute)
+	parked := rig.now.Add(time.Hour)
+	rig.resumer.err, rig.resumer.failsInTurn, rig.resumer.parked =
+		errors.New("the model did not answer"), true, parked
+
+	payload, ev := rig.completion("t1")
+	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
+		t.Fatalf("OnCompleted: %v", err)
+	}
+	got := rig.announcements()
+	if len(got) != 1 || got[0].failed.Reason != types.ExecutorFailureDeadline {
+		t.Fatalf("announced %+v, want the one loss at the turn's deadline", got)
+	}
+	//fixedwait:stated the instants the case gives its park and its loss
+	if !got[0].at.After(parked) {
+		t.Errorf("the loss is dated %s, want it after the park at %s", got[0].at, parked)
+	}
+}
+
 // A RESUME THAT BROKE BEFORE ITS TURN BEGAN IS ANNOUNCED, ONCE, like every other
 // run lost without its turn. Nothing of the turn ran, so no completion of its own
 // says what became of it, and the run is ended rather than retried — it used to

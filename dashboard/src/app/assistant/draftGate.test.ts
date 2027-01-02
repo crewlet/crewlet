@@ -277,7 +277,7 @@ const NOT_A_DRAFT: Readonly<Record<string, string>> = {
   "routes/chatlet/Dialogs.tsx":
     "modal: a new room, a room's topic or description, people to add, in their dialogs",
   "routes/inbox/NoticeActions.tsx": "modal: a snooze's time",
-  "routes/inbox/InboxPane.tsx":
+  "routes/inbox/kinds/decision.tsx":
     "one message: an answer to an executor's question, sent and cleared; the Inbox declares no draft",
   "routes/chatlet/Views.tsx":
     "one message: a new conversation's first message, sent and cleared; its page declares no draft",
@@ -310,6 +310,7 @@ const NOT_A_DRAFT: Readonly<Record<string, string>> = {
   "routes/settings/SecretDialog.tsx":
     "modal: a sealed secret's value, a credential and never a draft",
   "routes/settings/TakeBackupDialog.tsx": "modal: a backup's note, in its dialog",
+  "routes/settings/NodeJoins.tsx": "modal: the name a new server is let in under, in its dialog",
   "routes/settings/mcp-tools/flows/SignInDialog.tsx":
     "modal: a sign-in's consent at the vendor; its one field is the callback address, read-only",
   "routes/settings/models/flows/RemoveDialog.tsx":

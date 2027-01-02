@@ -34,7 +34,7 @@ type ModelUnserved struct {
 
 // ModelLack is one thing that a model entry's harness runs in and that some nodes are without.
 type ModelLack struct {
-	// Said is that it is missing, up to where the nodes' names follow: "no container starts on".
+	// Said is that it is missing, up to where the nodes' names follow: "no run starts in a container on".
 	Said string
 
 	// Nodes are those without it, by id, sorted.

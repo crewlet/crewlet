@@ -1486,6 +1486,24 @@ func TestAMirrorQueuedPastItsPromiseIsFailing(t *testing.T) {
 	}
 }
 
+// A MIRROR STAYS FAILING WHILE NOBODY CAN TELL WHOSE IT IS, for two promises
+// of passes that could not read placement, and no longer once a pass finds it
+// another node's, whatever later ones can't tell, or nobody asks for it.
+//
+// Mutations: take a pass that could not tell for none; keep every mirror for
+// good once one could not; keep one that is another node's.
+func TestAMirrorStaysFailingWhileNobodyCanTellWhoseItIs(t *testing.T) {
+	t.Parallel()
+	passes := 2 * int((gitlet.MirrorInterval+mirror.AttemptDeadline)/time.Minute)
+	for _, elsewhere := range []bool{false, true} {
+		unknown, after := mirror.FailingUnplaced(time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC), passes, elsewhere)
+		if unknown != 1 || after != 0 {
+			t.Errorf("after %d passes that could not tell whose the mirror is %d count failing, and %d afterwards "+
+				"(found another node's: %v); want 1 and 0", passes, unknown, after, elsewhere)
+		}
+	}
+}
+
 // AN ATTEMPT RUNNING PAST ITS PROMISE IS FAILING: push mirrors whose attempts
 // hold every slot past the promise, and a pull mirror queued behind them, all
 // count toward code_mirror_failing: the ask at every pass says the node is

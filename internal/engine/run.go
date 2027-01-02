@@ -51,6 +51,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet/host"
 	"github.com/crewlet/crewlet/internal/gitlet/mirror"
 	"github.com/crewlet/crewlet/internal/gitlet/readaudit"
+	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/authevents"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -60,6 +61,7 @@ import (
 	"github.com/crewlet/crewlet/internal/issuercheck"
 	"github.com/crewlet/crewlet/internal/issuereport"
 	"github.com/crewlet/crewlet/internal/keylock"
+	"github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/maintenance"
 	"github.com/crewlet/crewlet/internal/mcp"
@@ -711,11 +713,16 @@ type Engine struct {
 	sandboxOtel *sandbox.OtelReceiver
 
 	// bridge serves a running seat's tool surface to its executor's harness
-	// over MCP. Nil where no bridge URL is configured and this node serves no
-	// bridge route, which refuses every executor launch here, naming the
-	// variable. leaveBridgeFleet withdraws it from the fleet (bridgefleet.go).
+	// over MCP. Nil where this node serves no bridge route and knows no address
+	// of the fleet's for one, which refuses every executor launch here
+	// ([toolsOutOfReach]). leaveBridgeFleet withdraws it from the fleet
+	// (bridgefleet.go).
 	bridge           *mcpbridge.Bridge
 	leaveBridgeFleet queue.Unsubscribe
+
+	// reach is what this node knows of the fleet's own address, which its boxes
+	// dial where the environment names none (boxreach.go).
+	reach boxReach
 
 	// sessions is where every phase the engine drives serves its tools to its
 	// harness on this host: the PROCESS's one [toolsession.Host], a directory
@@ -735,10 +742,9 @@ type Engine struct {
 	// reason: the runner claiming a check mints, a Gitlet node verifies.
 	checkTokens *host.CheckTokens
 
-	// boxGitURL is Gitlet's base a coding box clones and pushes through, read
-	// by [ReadBoxURLs] from [sandbox.BoxGitURLVar]. "" refuses every run this
-	// node launches, naming the variable, rather than handing out clone
-	// commands that dial nowhere. Read once at boot.
+	// boxGitURL is Gitlet's base a coding box clones and pushes through where
+	// [sandbox.BoxGitURLVar] names one, read once at boot by [ReadBoxURLs]; ""
+	// leaves it to the fleet's own address ([Engine.boxGitBase]).
 	boxGitURL string
 
 	// core is this node's always-on runtime: the state log for every
@@ -1185,6 +1191,10 @@ type Engine struct {
 	// harnessWaiting is this node's last sample of the harness memory that
 	// waits, nil where it takes none ([Engine.harnessPendingWaits]).
 	harnessWaiting atomic.Pointer[harnessPendingSample]
+	// harnessSweepWent is how its last sweep for them went ([harnessSweep]), and
+	// harnessAsked when their alarms were first judged.
+	harnessSweepWent atomic.Int32
+	harnessAsked     atomic.Pointer[time.Time]
 
 	// machineHistory keeps what every node's machine did, where this node holds that
 	// duty ([Engine.startMachineHistory]): nil on a node that may not.
@@ -1333,6 +1343,9 @@ type Engine struct {
 	// codeRepairWire is this node's envelopes of the ask that has the fleet's
 	// Gitlet nodes repair their damaged copies, both halves (coderepair.go).
 	codeRepairWire *codeRepairWireT
+
+	// joinCodes is the keys that the codes are made of with which servers join (nodejoin.go).
+	joinCodes *keyring.Derived[runtoken.Material, runtoken.DomainKeys]
 
 	// presenceWire seals this node's presence frames and opens its peers', and
 	// presence is the hub holding its rooms; peopleWire and people are the same
@@ -1540,8 +1553,9 @@ type Options struct {
 	OtelReceiver *sandbox.OtelReceiver
 
 	// Bridge serves a seat's tools to a harness. Nil builds one from the
-	// environment and BoxHostURL: [mcpbridge.BaseURLVar] as [ReadBoxURLs]
-	// reads it, then [mcpbridge.Build].
+	// environment, BoxHostURL and the fleet's own address:
+	// [mcpbridge.BaseURLVar] as [ReadBoxURLs] reads it, [FleetBoxURL], then
+	// [mcpbridge.Build].
 	Bridge *mcpbridge.Bridge
 
 	// BoxHostURL is where a box that shares this node's loopback (the `direct`
@@ -1551,8 +1565,8 @@ type Options struct {
 	// listener derives it on a node that runs seats: an ingress node serves
 	// the routes to anyone, a node without the role serves them on api.port to
 	// this host's loopback alone (internal/api's probe surface). Empty where
-	// the node binds no such listener; its boxes then dial
-	// [mcpbridge.BaseURLVar] and [sandbox.OtelReceiverURLVar].
+	// the node binds no such listener; its boxes then dial what a box elsewhere
+	// does ([mcpbridge.Bridge.Reaches], [sandbox.OtelReceiverURLVar]).
 	BoxHostURL string
 
 	// Backends may be supplied by a caller that already opened them and keeps
@@ -1895,6 +1909,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		cores:               runtime.GOMAXPROCS(0),
 		sandboxSeats:        map[string]bool{},
 		boxGitURL:           boxURLs.Git.URL,
+		reach:               boxReach{client: httpx.Client(sandbox.CellProbeBudget)},
 		sessions:            sessions,
 		metrics:             opts.Metrics,
 		answerBudget:        queue.NewAnswerBudget(answerMeter{metrics: opts.Metrics}),

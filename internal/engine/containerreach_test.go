@@ -11,17 +11,16 @@ import (
 )
 
 // A LINUX HOST WHOSE API BINDS LOOPBACK CANNOT BE REACHED FROM ITS CONTAINER
-// BOXES, AND SAYS SO: the advisory names the field to change, api.public, which
-// serves the boxes on their network, and each variable a box dials, and stays
-// quiet wherever the bind answers or is not the one a box dials: another OS, a
-// wider bind, a public listener boxes dial instead, a node without ingress or
-// starting no container box, a company with no container cell. A Gitlet node
-// running checks in containers warns too; a seats node whose seats run direct,
-// or a Gitlet node whose checks run as pods, does not.
+// BOXES, AND SAYS SO: the advisory names the settings to change, api.public's,
+// and the variables that stand in for its address. It stays quiet wherever the
+// bind answers or is not what a box dials: another OS, a wider bind, a fleet
+// whose own address leads to it, a node without ingress or starting no container
+// box. A Gitlet node running checks in containers warns too; one whose checks run
+// as pods, or a seats node whose seats run direct, does not.
 //
-// Mutation: drop the checks arm, and the Gitlet node is quiet; judge the seats
-// arm on every cell, or the checks arm on any company running checks, and a
-// quiet node warns; leave a variable out of the advisory: red.
+// Mutations: drop the checks arm, and the Gitlet node is quiet; judge the seats
+// arm on every cell, or the checks arm on any company running checks, or warn
+// whatever address the file names, and a quiet node warns.
 func TestALoopbackBindOnLinuxWarnsAContainerCompany(t *testing.T) {
 	t.Parallel()
 	container := sandboxCompany(t, "container")
@@ -41,6 +40,18 @@ func TestALoopbackBindOnLinuxWarnsAContainerCompany(t *testing.T) {
 		{"the IPv6 loopback on linux", config.API{Host: "::1", Port: 8000}, nil, "linux", container, "api.host"},
 		{"a loopback public listener", config.API{Host: "0.0.0.0", Port: 8000,
 			Public: config.APIPublic{Host: "127.0.0.1", Port: 8080}}, nil, "linux", container, "api.public.host"},
+		{"loopback, its address loopback too", config.API{Host: "127.0.0.1", Port: 8000, ExternalURL: "http://127.0.0.1:8000"},
+			nil, "linux", container, "api.host"},
+		{"a loopback public listener, which alone serves a box, its address loopback too",
+			config.API{Host: "127.0.0.1", Port: 8000, ExternalURL: "https://crewlet.example.com",
+				Public: config.APIPublic{Host: "127.0.0.1", Port: 8080, ExternalURL: "http://localhost:8080"}},
+			nil, "linux", container, "api.public.host"},
+		{"loopback behind the proxy that the fleet's own address leads to",
+			config.API{Host: "127.0.0.1", Port: 8000, ExternalURL: "https://crewlet.example.com"}, nil, "linux", container, ""},
+		{"a loopback public listener behind the proxy that its own address leads to",
+			config.API{Host: "127.0.0.1", Port: 8000, ExternalURL: "http://127.0.0.1:8000",
+				Public: config.APIPublic{Host: "127.0.0.1", Port: 8080, ExternalURL: "https://hooks.example.com"}},
+			nil, "linux", container, ""},
 		{"loopback on macOS, where the runtime forwards it", config.API{Host: "127.0.0.1", Port: 8000}, nil, "darwin", container, ""},
 		{"every interface", config.API{Host: "", Port: 8000}, nil, "linux", container, ""},
 		{"the bridge address", config.API{Host: "172.17.0.1", Port: 8000}, nil, "linux", container, ""},
@@ -77,8 +88,8 @@ func TestALoopbackBindOnLinuxWarnsAContainerCompany(t *testing.T) {
 			if len(got) != 1 || got[0].Path != tc.wantPath {
 				t.Fatalf("warnings = %+v, want one at %s", got, tc.wantPath)
 			}
-			for _, remedy := range []string{"bind api.public.host", "keep api.host on loopback",
-				mcpbridge.BaseURLVar, sandbox.OtelReceiverURLVar, sandbox.BoxGitURLVar} {
+			for _, remedy := range []string{"bind api.public.host", "api.public.external_url", "keep api.host on loopback",
+				mcpbridge.BaseURLVar, sandbox.BoxGitURLVar} {
 				if !strings.Contains(got[0].Message, remedy) {
 					t.Errorf("the advisory does not name its remedy, %q: %s", remedy, got[0].Message)
 				}

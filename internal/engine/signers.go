@@ -111,7 +111,7 @@ func (e *Engine) buildSigners(keys fleetKeys, opts Options, boxes BoxURLs, clock
 	// A box's three credentials, and a check's: the node that launches it mints them, and whichever node it dials verifies them.
 	tokens := keys.Tokens()
 	if e.bridge = opts.Bridge; e.bridge == nil {
-		if e.bridge, err = mcpbridge.Build(boxes.Bridge.URL, tokens, opts.BoxHostURL, clock); err != nil {
+		if e.bridge, err = mcpbridge.Build(boxes.Bridge.URL, tokens, opts.BoxHostURL, FleetBoxURL(opts.Bootstrap.API), clock); err != nil {
 			return fmt.Errorf("engine: tool bridge: %w", err)
 		}
 	}
@@ -125,6 +125,10 @@ func (e *Engine) buildSigners(keys fleetKeys, opts Options, boxes BoxURLs, clock
 	}
 	if e.checkTokens, err = host.NewCheckTokens(tokens, clock); err != nil {
 		return fmt.Errorf("engine: check tokens: %w", err)
+	}
+	// Not under those that let a person in: a code lets a machine ask, and a person lets it in.
+	if e.joinCodes, err = codesOf(tokens); err != nil {
+		return err
 	}
 	return nil
 }
