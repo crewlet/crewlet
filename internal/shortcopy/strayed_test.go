@@ -548,7 +548,7 @@ func TestNothingEndsTheLookThatProvesACopy(t *testing.T) {
 		if differed {
 			r.parts(pair{"S", b}, r.self, noon)
 		}
-		was := closeLook{began: noon, latest: noon, asked: 4, level: 3, short: 1, missing: 2}
+		was := closeLook{began: noon, latest: noon, asked: 4, level: 3, short: 1}
 		r.closer[of] = was
 		r.itself("S", mine, mine, stopped(mailbox("b")), noon.Add(closeEvery))
 		if got := r.closer[of]; got != was {

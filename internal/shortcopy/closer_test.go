@@ -45,6 +45,7 @@ func staysHeard(r *record, member peerID, at time.Time) {
 func looksLong(r *record, mine, other streamCopy, at time.Time) {
 	staysHeard(r, other.member, at)
 	for d := time.Duration(0); d <= closeFor; d += closeEvery {
+		r.loses(versus{pair{"S", r.self}, other.member}, mine.trails(other, mine), at.Add(d)) // As its answer does ([record.lacksCloser]).
 		r.before = copies(mine, false)
 		r.hears(other.member, string(other.member)+"1", copies(other, false), at.Add(d))
 		r.look(copies(mine, false), copies(other, false), at.Add(d))
@@ -63,28 +64,37 @@ func TestALookAtAMailboxGoesOnForTenSeconds(t *testing.T) {
 	untell, open := verdict{compared: true, hides: true}, verdict{compared: true, open: true}
 	met := verdict{compared: true, level: true}
 	whole := verdict{compared: true}
-	of := versus{pair{"S", idOf("a")}, idOf("c")} // Another member's copy is called short by the log alone ([record.loses]).
+	of := versus{pair{"S", idOf("a")}, idOf("c")}
+	shown := func(at int) span { return span{least: 6, most: 6, at: 2000 + uint64(at), ends: 1, tells: true} }
 	outOf := func(levels, shorts int) []verdict {
 		return slices.Concat(slices.Repeat([]verdict{level}, levels), slices.Repeat([]verdict{short}, shorts), slices.Repeat([]verdict{untell}, 40-levels-shorts))
 	}
 	for name, tc := range map[string]struct {
-		looks []verdict
-		gap   int
-		want  verdict
-		over  bool
+		looks  []verdict
+		gap    int
+		before bool // Two askings of an earlier look showed the loss.
+		want   verdict
+		over   bool
 	}{
-		"nothing missing at any":        {looks: outOf(40, 0), want: open, over: true},
-		"short":                         {looks: outOf(0, 40), want: short, over: true},
-		"level at ten of forty":         {looks: outOf(10, 30), want: open, over: true},
-		"level at nine of forty":        {looks: outOf(9, 31), want: short, over: true},
-		"level at three of thirteen":    {looks: outOf(3, 10), want: short, over: true},
-		"short once, and never level":   {looks: outOf(0, 1), want: short, over: true},
-		"level once, and never short":   {looks: outOf(1, 0), want: open, over: true},
-		"none could tell":               {looks: outOf(0, 0), want: open, over: true},
-		"it broke off after half of it": {looks: outOf(0, 40), gap: 20},
+		"nothing missing at any":         {looks: outOf(40, 0), want: open, over: true},
+		"short":                          {looks: outOf(0, 40), want: short, over: true},
+		"short twice, level at the rest": {looks: outOf(38, 2), want: short, over: true},
+		"short once, and never level":    {looks: outOf(0, 1), want: open, over: true},
+		"short at an earlier look":       {looks: outOf(0, 0), before: true, want: open, over: true},
+		"and once at this one":           {looks: outOf(0, 1), before: true, want: short, over: true},
+		"level once, and never short":    {looks: outOf(1, 0), want: open, over: true},
+		"none could tell":                {looks: outOf(0, 0), want: open, over: true},
+		"it broke off after half of it":  {looks: outOf(0, 40), gap: 20},
 	} {
 		r, now := recordOf("a"), time.Now()
+		if tc.before {
+			r.loses(of, shown(-2), now.Add(-2*closeEvery))
+			r.loses(of, shown(-1), now.Add(-closeEvery))
+		}
 		for i, v := range tc.looks {
+			if v.missing > 0 {
+				v.by = shown(i)
+			}
 			if i > 0 && i == tc.gap {
 				now = now.Add(closeGap)
 			}
@@ -221,12 +231,13 @@ func TestTheNextLookAtACopyWaits(t *testing.T) {
 func TestALookGoesOnWhereAnswersAreSlow(t *testing.T) {
 	t.Parallel()
 	r, now, of := recordOf("a"), time.Now(), versus{pair{"S", idOf("a")}, idOf("c")}
+	lost := verdict{compared: true, missing: 1, hides: true, by: span{least: 1, most: 1, at: 2000, ends: 1, tells: true}}
 	for d := time.Duration(0); d < closeFor; d += 2 * time.Second {
-		if _, _, over := r.looksCloser(of, verdict{compared: true, missing: 1, hides: true}, now.Add(d)); over {
+		if _, _, over := r.looksCloser(of, lost, now.Add(d)); over {
 			t.Fatalf("over after %v", d)
 		}
 	}
-	if got, _, over := r.looksCloser(of, verdict{compared: true, missing: 1, hides: true}, now.Add(closeFor)); !over || got.missing != 1 {
+	if got, _, over := r.looksCloser(of, lost, now.Add(closeFor)); !over || got.missing != 1 {
 		t.Errorf("with an answer every two seconds it is over after ten: %t, and says %+v; want it short", over, got)
 	}
 }

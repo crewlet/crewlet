@@ -1041,7 +1041,7 @@ func (r *record) proves(p pair, against peerID, v verdict, now time.Time) bool {
 // doubted is whether the copy of holds against another's may lack letters: it was found to, or its server
 // started after a crash and it isn't proven whole beside that one yet.
 func (r *record) doubted(of versus) bool {
-	return r.told(of.pair) == copyLacking || (r.runs[of.member].unproven(of.stream) || r.mendsBeside(of) || of.member == r.self && r.hasToMeet(of.stream)) && !r.proofs[of.pair][of.against].stands()
+	return r.told(of.pair) == copyLacking || r.seemsShort(of) || (r.runs[of.member].unproven(of.stream) || r.mendsBeside(of) || of.member == r.self && r.hasToMeet(of.stream)) && !r.proofs[of.pair][of.against].stands()
 }
 
 // mendsBeside is whether of is this member's own copy of a mailbox that was short, and the looks have begun to find

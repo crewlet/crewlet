@@ -97,6 +97,7 @@ func TestOneFindTakesNoMeetings(t *testing.T) {
 		for d := time.Duration(0); d <= closeFor; d += closeEvery {
 			now := began.Add(at + d)
 			more := atWork(mail("b", 993))
+			r.loses(versus{own, b.member}, span{least: 3, most: 3, at: 2000, ends: 1, tells: true}, now)
 			r.itself("S", atWork(mail("a", 990)), atWork(mail("a", 990)), more, now)
 		}
 	}

@@ -14,7 +14,7 @@ func two(member string, msgs uint64) streamCopy {
 }
 
 // nearLook has r look closer at this member's own copy beside b's from at on with asks askings, at which short ones show three letters
-// missing, level ones nothing, and the rest can't tell. A meeting is one at which the two are found alike.
+// missing by the log, level ones nothing, and the rest can't tell. A meeting is one at which the two are found alike.
 func nearLook(r *record, asks, short, level int, meeting bool, at time.Time) {
 	mine := two("a", 990)
 	for i := range asks {
@@ -24,6 +24,7 @@ func nearLook(r *record, asks, short, level int, meeting bool, at time.Time) {
 			mine, other = with(mine, func(c *streamCopy) { c.place = place{1, 2000} }), with(other, func(c *streamCopy) { c.place = place{1, 2000} })
 		case i < short:
 			other = two("b", 993)
+			r.loses(versus{pair{"S", r.self}, other.member}, span{least: 3, most: 3, at: uint64(at.UnixMilli()) + uint64(i), ends: 1, tells: true}, at)
 		case i >= short+level:
 			other = with(two("b", 991), func(c *streamCopy) { c.last = 1003 }) // Three came since, and one of those is dropped, or lost here.
 		}
@@ -34,11 +35,11 @@ func nearLook(r *record, asks, short, level int, meeting bool, at time.Time) {
 }
 
 // WHAT CLOSER LOOKS A MINUTE APART FIND THIS MEMBER'S OWN COPY TO LACK, IT LACKS, though every single look between them shows nothing
-// missing, as under heavy mail some do. One of them is not enough, nor is it with single ones that find it short, which under mail
-// a whole one is now and then. What it found ends by one that finds the two alike.
+// missing, as under heavy mail some do. Each has to show it by the log, if only by one asking. One of them is not enough, nor is it with single ones
+// that find it short, which under mail a whole one is now and then. What it found ends by one that finds the two alike.
 //
-// Mutations: have a single look end it; have one closer look be enough, or make a minute of it and single ones; go by a look at which
-// few askings showed the loss, or of few askings; go on past one that finds the two alike, or that they meet; have one that can't tell end it; or have
+// Mutations: have a single look end it; have one closer look be enough, or make a minute of it and single ones; go by the counts; take
+// what an earlier look showed for the second; go on past one that finds the two alike, or that they meet; have one that can't tell end it; or have
 // what one found wait for ever.
 func TestAMemberFindsItsOwnCopyShortByCloserLooks(t *testing.T) {
 	t.Parallel()
@@ -62,15 +63,15 @@ func TestAMemberFindsItsOwnCopyShortByCloserLooks(t *testing.T) {
 		want   bool
 	}{
 		"two of them":                           {closer: []looks{{short: 41}, {at: 70 * time.Second, short: 41}}, want: true},
-		"two, and a third of the askings":       {closer: []looks{{short: 14}, {at: 70 * time.Second, short: 14}}, want: true},
-		"two, and fewer askings than that":      {closer: []looks{{short: 13}, {at: 70 * time.Second, short: 13}}},
-		"two of twenty askings each":            {closer: []looks{{asks: 20, short: 20}, {at: 70 * time.Second, asks: 20, short: 20}}, want: true},
-		"two of nineteen":                       {closer: []looks{{asks: 19, short: 19}, {at: 70 * time.Second, asks: 19, short: 19}}},
+		"two, by two askings and one":           {closer: []looks{{short: 2}, {at: 70 * time.Second, short: 1}}, want: true},
+		"two, by one asking each":               {closer: []looks{{short: 1}, {at: 70 * time.Second, short: 1}}},
+		"two of five askings each":              {closer: []looks{{asks: 5, short: 5}, {at: 70 * time.Second, asks: 5, short: 5}}, want: true},
+		"the second shows nothing":              {closer: []looks{{short: 41}, {at: 70 * time.Second}}},
 		"one of them":                           {closer: []looks{{short: 41}}},
 		"one, and a single one a minute later":  {closer: []looks{{short: 41}}, single: at(15, 65)},
 		"one, and every third single one":       {closer: []looks{{short: 41}}, single: at(15, 30, 45, 60, 75)},
 		"one, and every other single one":       {closer: []looks{{short: 41}}, single: at(15, 25, 35, 45, 55, 65, 75, 85, 95)},
-		"one between them finds the two alike":  {closer: []looks{{short: 41}, {at: 70 * time.Second, short: 5, level: 30}, {at: 140 * time.Second, short: 41}}},
+		"one between them finds the two alike":  {closer: []looks{{short: 41}, {at: 70 * time.Second, level: 30}, {at: 140 * time.Second, short: 41}}},
 		"the two meet between them":             {closer: []looks{{short: 41}, {at: 70 * time.Second, short: 20, meeting: true}, {at: 140 * time.Second, short: 41}}},
 		"one between them can't tell":           {closer: []looks{{short: 41}, {at: 70 * time.Second}, {at: 140 * time.Second, short: 41}}, want: true},
 		"they meet once after two of them":      {closer: []looks{{short: 41}, {at: 70 * time.Second, short: 41}, {at: 140 * time.Second, short: 20, meeting: true}}, want: true},
@@ -112,6 +113,47 @@ func TestAMemberFindsItsOwnCopyShortByCloserLooks(t *testing.T) {
 		}
 		if got && !since.Equal(began) {
 			t.Errorf("%s: it is short since %v after the first look began", name, since.Sub(began)) //fixedwait:stated the instant a person is told
+		}
+	}
+}
+
+// A SERVER THAT RUNS ON LOSES LETTERS TOO, and its member finds its own copy short while mail comes, though every other regular look hides
+// that: no start has the copy looked at, so what two askings show by the log does. A whole one isn't found short in ten minutes of it.
+//
+// Mutation: take no closer look at it for that, or by one asking alone.
+func TestAMemberFindsWhatItLostWhileItRan(t *testing.T) {
+	t.Parallel()
+	for _, lost := range []uint64{0, 1, 3} {
+		const mailbox, way = steadyMail(60), 2 * time.Millisecond
+		r, c, began := recordOf("a"), pair{"S", idOf("c")}, time.Now()
+		w := &Watch{record: r, closer: make(chan struct{}, 1)}
+		at := func(member string, after time.Duration, lost uint64) map[string]streamCopy {
+			return copies(mailbox.at(member, after, lost), false)
+		}
+		plain := func(c map[string]streamCopy) map[string]streamCopy { // The regular looks ask for no places.
+			return copies(with(c["S"], func(c *streamCopy) { c.place, c.least, c.most = place{}, 0, 0 }), false)
+		}
+		found, after := false, time.Duration(0)
+		for ; !found && after < 10*time.Minute; after += closeEvery {
+			now := began.Add(after)
+			switch {
+			case after%lookEvery == 0:
+				hidden := lost
+				if after%(2*lookEvery) == 0 {
+					hidden = 0
+				}
+				r.before, r.own = at("a", after, hidden), plain(at("a", after, hidden))
+				theirs := plain(at("c", after, 0))
+				r.hears(c.member, "C1", theirs, now)
+				r.look(r.own, theirs, now)
+			case r.looksAt(c.member, now) || after%relookEvery == 0 && r.proving(c.member, now): // As the member asks, and not else.
+				r.closerAsked[c.member] = question{at: now, own: at("a", after, lost)}
+				w.answeredCloser(c.member, at("a", after+2*way, lost), at("c", after+way, 0), now)
+			}
+			found = r.differs[c].stands()
+		}
+		if found != (lost > 0) || found && after > 5*time.Minute {
+			t.Errorf("%d letters lost: found %t after %v, want it within five minutes, and none where none is lost", lost, found, after)
 		}
 	}
 }

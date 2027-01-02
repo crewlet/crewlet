@@ -15,13 +15,12 @@ import (
 
 const (
 	// closeFor is how long a look at a mailbox's copy in doubt goes on ([record.inDoubt]), closeEvery how often it
-	// asks meanwhile, and levelIn how many askings that could tell there may be to each that showed nothing missing, or
-	// the copy is short.
+	// asks meanwhile, and levelIn how many askings there may be by whose counts a copy is whole or short, to each that says whole, for
+	// the two to be alike.
 	//
-	// ONE ASKING SHOWS NO LOSS WHERE MAIL IS READ ALL THE TIME: one member drops a letter before the other does, or
-	// after. Measured with three members, by looks of ten seconds: 2 of 292 at whole copies were below a quarter, and 1 of
-	// 421 at copies that lacked 4 letters above it. A second is too short: at 474 letters whole ones showed none for up to 3.
-	// SO THE SHARE ONLY EVER CALLS A COPY SHORT, and this member's own. Whole it is by one asking, where the two copies met ([streamCopy.meets]).
+	// THE COUNTS OF ONE ASKING SHOW NO LOSS WHERE MAIL IS READ ALL THE TIME: one member drops a letter before the other does, or
+	// after. So their share only ever ends what was found of this member's own copy ([record.nears]). Short it is by the log alone, and
+	// whole by one asking, where the two copies met ([streamCopy.meets]).
 	closeFor   = 10 * time.Second
 	closeEvery = 250 * time.Millisecond
 	levelIn    = 4
@@ -32,15 +31,6 @@ const (
 	// one waits behind the last, and none is ever answered in time. Seen after a crash on a busy machine.
 	closeGap = 3 * time.Second
 
-	// shortIn is of how many askings one at least has to show a loss, besides, for a closer look to find this member's own copy short:
-	// under mail so few may tell that a share of them alone says nothing. Measured at 97 to 240 letters a second, also in the first two
-	// minutes after a crash and over a link with 100 ms: 17 of 513 such looks at whole copies went by the share, and of those none had
-	// more than 11 askings of 39 that showed a loss. Of 160 at copies that lacked one letter or more, 158 had a third.
-	shortIn = 3
-	// fewestAsked is how many askings such a look needs for that. Of those cut down to their first 5, 10, 15 and 20, a third at whole
-	// copies would have found 33 of 800 short, 4 of 727, 1 of 684 and none of 623. So many come where an answer takes half a second;
-	// a machine too busy for that finds a short copy by the regular looks alone.
-	fewestAsked = 20
 	// nearFor is for how long what one such look found waits for the next to say so too: one that can't tell may come between.
 	nearFor = 3 * lookEvery
 
@@ -56,7 +46,6 @@ type closeLook struct {
 	began, latest time.Time
 	asked, level  int
 	short, more   int
-	missing       uint64
 }
 
 // alike is whether enough of the askings that could tell showed nothing missing.
@@ -130,11 +119,11 @@ func (c streamCopy) trails(other, after streamCopy) span {
 	return out
 }
 
-// fewer is a loss that an asking showed of a copy, when that one was first seen, and whether it showed again.
+// fewer is a loss that an asking showed of a copy, when one was first seen and last, and whether it showed again.
 type fewer struct {
 	span
-	since time.Time
-	again bool
+	since, last time.Time
+	again       bool
 }
 
 // loses takes what an asking said of a copy of a mailbox. ONE DECIDES NOTHING: a loss is one that the next asking that
@@ -151,9 +140,9 @@ func (r *record) loses(of versus, by span, now time.Time) {
 		delete(r.fewer, of)
 	case !by.tells || by.least == 0:
 	case !seen || by.ends != was.ends || by.least > was.most || was.least > by.most+by.at-min(by.at, was.at):
-		r.fewer[of] = fewer{span: by, since: now}
+		r.fewer[of] = fewer{span: by, since: now, last: now}
 	case by.at != was.at || now.Sub(was.since) >= dropsWithin:
-		r.fewer[of] = fewer{span: by, since: was.since, again: true}
+		r.fewer[of] = fewer{span: by, since: was.since, last: now, again: true}
 	}
 }
 
@@ -219,8 +208,10 @@ func (r *record) inDoubt(of versus, c streamCopy) bool {
 
 // looksCloser takes v, what one asking said of a copy beside another, and answers what they all say: that it is whole as
 // soon as the two met, and else, once that has gone on for long enough, that it is short or can't be told. While it
-// [record.rests] none begins. l is what it was over. ANOTHER MEMBER'S IS CALLED SHORT BY THE LOG ALONE ([streamCopy.lacks]), which never
-// tells that one is whole: it may hold as many as it should by letters read long ago, in place of those it lost.
+// [record.rests] none begins. l is what it was over. A COPY IS CALLED SHORT BY THE LOG ALONE ([streamCopy.lacks], [streamCopy.trails]),
+// which never tells that one is whole: it may hold as many as it should by letters that the others don't, in place of those it lost. By the counts
+// one asking in five calls a whole copy short at sixty letters a second. ONE OF THIS LOOK'S OWN ASKINGS HAS TO SHOW IT, whatever earlier ones
+// did: the copy may have been filled since.
 func (r *record) looksCloser(of versus, v verdict, now time.Time) (all verdict, l closeLook, over bool) {
 	l, goesOn := r.closer[of]
 	if !goesOn || l.asked == 0 || r.brokeOff(of, l, now) {
@@ -243,7 +234,7 @@ func (r *record) looksCloser(of versus, v verdict, now time.Time) (all verdict, 
 	case v.level:
 		l.level++
 	case v.missing > 0:
-		l.short, l.missing = l.short+1, max(l.missing, v.missing)
+		l.short++
 	}
 	r.loses(of, v.by, now)
 	if now.Sub(l.began) < closeFor {
@@ -252,11 +243,8 @@ func (r *record) looksCloser(of versus, v verdict, now time.Time) (all verdict, 
 	}
 	delete(r.closer, of)
 	r.rest[of] = now.Add(r.restsFor(of, now))
-	if was := r.fewer[of]; was.again && of.member != r.self {
+	if was := r.fewer[of]; was.again && !was.last.Before(l.began) {
 		return verdict{compared: true, missing: was.least, settles: true}, l, true
-	}
-	if of.member == r.self && !l.alike() {
-		return verdict{compared: true, missing: l.missing, settles: true}, l, true
 	}
 	return verdict{compared: true, open: true, more: 2*l.more > l.asked}, l, true
 }
@@ -269,12 +257,12 @@ func (r *record) nears(p pair, l closeLook, v verdict, mine, other streamCopy, n
 	d, found := r.differs[p]
 	_, told := d.told()
 	switch {
-	case v.missing > 0 && l.asked >= fewestAsked && l.short*shortIn >= l.asked:
+	case v.missing > 0:
 		if now.Sub(d.near.last) > nearFor {
 			d.near.since = l.began
 		}
 		if !found {
-			d.since, d.missing = now, l.missing // Past last, which the next single one goes by.
+			d.since, d.missing = now, v.missing // Past last, which the next single one goes by.
 		}
 		d.near.last, d.past = now, max(d.past, mine.last, other.last)
 		r.foundShort(p, d, told)
@@ -331,7 +319,14 @@ func (r *record) open(stream string, member peerID, now time.Time) (theirs, mine
 	}
 	p, own := pair{stream, member}, versus{pair{stream, r.self}, member}
 	theirs = looks(versus{p, r.witness(stream, member, now)}, r.settling(member, now) && r.told(p) != copyWhole || r.mailbox(p) && (r.told(p) == copyLacking || r.undecidedNew(p)) || r.mayBeCut(p) && (r.met[stream] || r.mustMeet[stream]) && !r.awaitsWord(stream) && !r.proofs[p][r.self].twice())
-	return theirs, looks(own, (r.settling(r.self, now) || r.mendsBeside(own) || r.hasToMeet(stream)) && !r.proofs[own.pair][own.against].stands())
+	return theirs, looks(own, (r.settling(r.self, now) || r.mendsBeside(own) || r.hasToMeet(stream)) && !r.proofs[own.pair][own.against].stands() || r.seemsShort(own))
+}
+
+// seemsShort is whether of is this member's own copy of a mailbox, and two askings showed by the log that it lacks something of the other one
+// ([record.loses]). A SERVER THAT RUNS ON LOSES LETTERS TOO, and then no start has the copy looked at. The regular looks go by the counts, one in
+// five of which hides the loss while mail comes, and each of those had the minute begin anew: half of such copies weren't found in half an hour.
+func (r *record) seemsShort(of versus) bool {
+	return of.member == r.self && of.against != r.self && r.fewer[of].again && r.mailbox(of.pair)
 }
 
 // proving is whether member is there to be asked now for such a look, and none goes on that asks it.
@@ -357,7 +352,7 @@ func (r *record) itself(stream string, mine, before, other streamCopy, now time.
 	if mine.level(other) && other.msgs <= mine.msgs || before.level(other) && other.msgs <= before.msgs {
 		r.noMore[pair{stream, other.member}] = true
 	}
-	if r.runs[r.self].crashed || r.mendsBeside(of) || r.hasToMeet(stream) {
+	if r.runs[r.self].crashed || r.mendsBeside(of) || r.hasToMeet(stream) || r.seemsShort(of) {
 		v, doubt, over := compare(mine, before, other), r.inDoubt(of, mine), true
 		if v.compared && doubt {
 			var l closeLook
