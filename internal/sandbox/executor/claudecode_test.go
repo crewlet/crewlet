@@ -136,8 +136,8 @@ func TestClaudesCommandCarriesNoBriefAndNamesItsSettings(t *testing.T) {
 				}
 			}
 			// Every run is one script that reads the harness's version first
-			// ([claudeRelease]), the harness on a line of its own.
-			if !strings.Contains(cmd, "\nclaude -p --output-format stream-json --verbose ") {
+			// ([claudeRelease]), the harness the last thing its child runs.
+			if !strings.Contains(cmd, "; exec claude -p --output-format stream-json --verbose ") {
 				t.Errorf("-p is not the bare print flag, with the prompt left to stdin:\n%s", cmd)
 			}
 			if every := "cs='" + p.ClaudeSettings() + "'"; !strings.Contains(cmd, every) ||
