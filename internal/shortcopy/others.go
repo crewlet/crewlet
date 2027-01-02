@@ -100,6 +100,7 @@ func (w *Watch) OthersLack(ctx context.Context) (Others, error) {
 	var own map[string]streamCopy
 	var asked time.Time
 	w.mu.Lock()
+	w.record.forgetsGlimpsed(time.Now())
 	c := comparison{found: map[pair]difference{}, seen: w.record.seenLacking(), whole: map[pair]bool{}}
 	w.mu.Unlock()
 	for began := time.Now(); ; {
@@ -137,14 +138,11 @@ func (w *Watch) OthersLack(ctx context.Context) (Others, error) {
 	r, now := w.record, time.Now()
 	lacks := slices.Clone(c.lacking)
 	for p, d := range c.found {
-		if !d.lasts() && !c.seen[p] {
+		if !d.lasts() && !c.seen[p] || r.glimpsed[p].over {
 			continue
 		}
 		if lacks = append(lacks, p); r.mailbox(p) && r.told(p) != copyLacking {
-			// WHAT WAS ANSWERED ONCE HOLDS until closer looks have proven the copy whole.
-			r.disproves(p)
-			r.weighed(p, copyLacking, lack{Missing: d.missing, Messages: own[p.stream].msgs, Last: own[p.stream].last, Beside: r.self})
-			r.glimpsed[p] = true
+			r.glimpses(p, lack{Missing: d.missing, Messages: own[p.stream].msgs, Last: own[p.stream].last, Beside: r.self}, now)
 		}
 	}
 	out := r.answered(asked)
@@ -329,6 +327,49 @@ func (r *record) comingIn(c comparison, lacks []pair, own map[string]streamCopy,
 		}
 	}
 	return of
+}
+
+// glimpse is when somebody's asking found a copy short, and whether that was given up undecided.
+type glimpse struct {
+	at   time.Time
+	over bool
+}
+
+// glimpses notes that somebody's asking at now found the copy p names to lack what lacks says: two answers a second apart, by their counts. THOSE
+// RAISE A DOUBT, AND THE LOG DECIDES IT. It refuses a stop at once, and holds until a closer look could tell ([record.looksCloser]): a loss by the
+// log makes a find of it, and one asking by which nothing is missing ends it. Under sixty letters a second one count in five is fewer at a whole
+// copy, so a find made of them alone refused stops for minutes. ONE ASKING IS ENOUGH only for a copy in no other doubt, and what that one met
+// stays: after a start, a refill or beside a new leader the two meetings are due as ever ([record.onlyGlimpsed]).
+//
+// THE LIMIT THAT STAYS: a copy that lost a letter without a start, and holds another that no other copy does, has as
+// many as it should. One with a different first letter is told from that ([streamCopy.lacks]).
+func (r *record) glimpses(p pair, lacks lack, now time.Time) {
+	if r.mayBeCut(p) || r.arrived[p] || r.runs[p.member].unproven(p.stream) {
+		r.disproves(p)
+	}
+	r.weighed(p, copyLacking, lacks)
+	r.glimpsed[p] = glimpse{at: now}
+}
+
+// onlyGlimpsed is whether nothing but somebody's asking speaks against the copy p names.
+func (r *record) onlyGlimpsed(p pair) bool {
+	is, glimpsed := r.glimpsed[p]
+	return glimpsed && !is.over && !r.mayBeCut(p) && !r.arrived[p] && !r.runs[p.member].unproven(p.stream)
+}
+
+// forgetsGlimpsed gives up what an asking found longer than hurriesFor before now and no look could decide since. THE COPY COUNTS AS NOT
+// COMPARED THEN, and holds up no stop: nobody may wait without an end for a server that doesn't say where its log stands. That it was
+// given up is kept for as long again, or the next asking would begin anew.
+func (r *record) forgetsGlimpsed(now time.Time) {
+	for p, is := range r.glimpsed {
+		switch {
+		case now.Sub(is.at) >= 2*hurriesFor:
+			delete(r.glimpsed, p)
+		case !is.over && now.Sub(is.at) >= hurriesFor:
+			r.weighed(p, copyUnseen, lack{})
+			r.glimpsed[p] = glimpse{is.at, true}
+		}
+	}
 }
 
 // lookAtOthers compares what the others said since asked with this member's copies, read after that, for

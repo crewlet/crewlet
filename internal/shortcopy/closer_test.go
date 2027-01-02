@@ -156,7 +156,9 @@ func TestAMailboxCopyFoundShortStaysThatUntilProven(t *testing.T) {
 		r.runs[c.member] = run{crashed: tc.crashed}
 		if tc.lacking {
 			r.weighed(c, copyLacking, lack{Missing: 10, Messages: 990, Last: 1000})
-			r.glimpsed[c] = strings.Contains(name, "in a second")
+			if strings.Contains(name, "in a second") {
+				r.glimpsed[c] = glimpse{at: began}
+			}
 		}
 		for _, l := range tc.looks {
 			if looksLong(r, mail("a", whole), mail("c", l.msgs), began.Add(l.at)); r.told(c) != l.want {

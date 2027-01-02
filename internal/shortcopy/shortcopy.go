@@ -868,9 +868,9 @@ type record struct {
 	atStart map[string]bool
 	// led is who led each mailbox's log last ([record.newLeads]).
 	led map[string]*led
-	// glimpsed is the mailboxes' copies among those that only somebody's asking found short, in one second
-	// ([Watch.OthersLack]). One closer look that finds it whole ends that, where its member didn't crash.
-	glimpsed map[pair]bool
+	// glimpsed is the mailboxes' copies among those that only somebody's asking found short, by the counts of one second
+	// ([Watch.OthersLack], [record.glimpses]).
+	glimpsed map[pair]glimpse
 	// proofs is what was found whole of a copy whose server started after a crash, this member's own
 	// among them ([record.proves]).
 	proofs map[pair]map[peerID]proof
@@ -1028,7 +1028,7 @@ func (r *record) proves(p pair, against peerID, v verdict, now time.Time) bool {
 	switch {
 	case mailbox && !r.doubted(of) || !mailbox && !crashed:
 		return v.whole()
-	case mailbox && !crashed && r.glimpsed[p]:
+	case mailbox && !crashed && v.missing == 0 && r.onlyGlimpsed(p): // A look that finds the loss ends what was met before it.
 		return v.whole() && !open
 	}
 	switch {
@@ -1153,7 +1153,7 @@ func newRecord(self string) *record {
 	return &record{waits: map[peerID]waiting{}, servers: map[peerID]heardOf{}, undecided: map[pair]undecidedLook{}, giving: map[string]peerID{},
 		self: idOf(self), names: names{idOf(self): self}, runs: map[peerID]run{}, noted: map[string]string{}, sole: map[string]time.Time{}, proofs: map[pair]map[peerID]proof{}, untold: map[versus]time.Time{}, closer: map[versus]closeLook{}, fewer: map[versus]fewer{}, aging: map[versus]aging{}, rest: map[versus]time.Time{}, closerAsked: map[peerID]question{}, mustMeet: map[string]bool{}, trusted: map[string]bool{}, awaited: map[string]map[peerID]bool{}, counted: map[peerID]map[string]streamCopy{}, differs: map[pair]difference{}, parted: map[pair]parting{}, likened: map[string]*likened{}, noMore: map[pair]bool{}, strayed: map[string]time.Time{}, shorter: map[pair]difference{}, handed: map[pair]handed{}, asks: map[string]int{}, lagged: map[string]bool{},
 		groups: map[string][]peerID{}, counts: map[string][]peerID{}, besideDoubt: map[pair]bool{}, arrived: map[pair]bool{}, heard: map[pair]bool{}, fresh: map[string]time.Time{},
-		judged: map[pair]bool{}, full: map[string]map[peerID]fullness{}, lacked: map[pair]lack{}, cut: map[pair]cut{}, met: map[string]bool{}, led: map[string]*led{}, still: map[string]time.Time{}, glimpsed: map[pair]bool{}, moved: map[consumer]time.Time{}, kept: map[consumer]int{}, said: map[peerID]report{}, stores: map[peerID]store{}, healths: map[peerID]health{}, held: map[string]string{},
+		judged: map[pair]bool{}, full: map[string]map[peerID]fullness{}, lacked: map[pair]lack{}, cut: map[pair]cut{}, met: map[string]bool{}, led: map[string]*led{}, still: map[string]time.Time{}, glimpsed: map[pair]glimpse{}, moved: map[consumer]time.Time{}, kept: map[consumer]int{}, said: map[peerID]report{}, stores: map[peerID]store{}, healths: map[peerID]health{}, held: map[string]string{},
 		filling: map[string]Short{}, halted: map[string]lacks{}, unled: map[string]time.Time{}, requests: map[string]request{},
 		known: map[string]known{}, mending: map[pair]time.Time{}, settled: settledFor}
 }
@@ -1173,6 +1173,7 @@ func (r *record) look(own, others map[string]streamCopy, now time.Time) (hand []
 	r.own = own
 	r.standsStill(own, false, now)
 	r.givesUp(now) // What this look finds is for the next one to tell.
+	r.forgetsGlimpsed(now)
 	defer func() {
 		r.weigh(others, r.before, now)
 		r.remains(others, now)
@@ -1406,7 +1407,10 @@ func (r *record) weighs(p pair, c, fullest, before streamCopy, now time.Time) {
 	if doubt && is == copyLacking && r.refuted(p) {
 		is = copyUnseen // Not whole: this member's own may lack the same, as it vouches for none yet.
 	}
-	r.weighed(p, is, lackOf(v, c, fullest))
+	seen, glimpsed := r.glimpsed[p]
+	if r.weighed(p, is, lackOf(v, c, fullest)); glimpsed && is == copyLacking && v.missing == 0 {
+		r.glimpsed[p] = seen // A look that can't tell makes no find of it.
+	}
 	if l, short := r.lacked[p]; short && v.more && l.Beside == fullest.member {
 		l.Unlikely = true
 		r.lacked[p] = l
@@ -1450,7 +1454,9 @@ func (r *record) weighed(p pair, is fullness, lacks lack) {
 		r.full[p.stream] = map[peerID]fullness{}
 	}
 	r.full[p.stream][p.member] = is
-	delete(r.glimpsed, p)
+	if !r.glimpsed[p].over || is == copyLacking {
+		delete(r.glimpsed, p)
+	}
 	switch {
 	case is != copyLacking && is != copyStopped:
 		delete(r.lacked, p)
@@ -1561,7 +1567,7 @@ func (r *record) forget(own map[string]streamCopy) {
 	})
 	maps.DeleteFunc(r.lacked, func(p pair, _ lack) bool { return r.full[p.stream] == nil })
 	maps.DeleteFunc(r.cut, func(p pair, _ cut) bool { return r.full[p.stream] == nil })
-	maps.DeleteFunc(r.glimpsed, func(p pair, _ bool) bool { return r.full[p.stream] == nil })
+	maps.DeleteFunc(r.glimpsed, func(p pair, _ glimpse) bool { return r.full[p.stream] == nil })
 	maps.DeleteFunc(r.met, func(stream string, _ bool) bool { return gone(stream) })
 	maps.DeleteFunc(r.trusted, func(stream string, _ bool) bool { return gone(stream) })
 	// WHILE IT IS REFILLED, its group goes on as it was: the others' copies aren't new to it afterwards, but for one that was before.

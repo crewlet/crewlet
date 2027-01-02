@@ -226,7 +226,7 @@ func (r *record) looksCloser(of versus, v verdict, now time.Time) (all verdict, 
 		if r.rests(of, now) {
 			return verdict{}, l, false
 		}
-		l = closeLook{began: now, early: now.Before(r.rest[of])}
+		l = closeLook{began: now, early: now.Before(r.rest[of]) && !r.onlyGlimpsed(of.pair)}
 	}
 	l.latest = now
 	l.asked++
@@ -238,6 +238,10 @@ func (r *record) looksCloser(of versus, v verdict, now time.Time) (all verdict, 
 		delete(r.closer, of)
 		delete(r.fewer, of)
 		r.rest[of] = now.Add(staysFor) // The next one is so late that the two prove it.
+		return verdict{compared: true}, l, true
+	case of.member != of.against && v.by.tells && v.by.most == 0 && r.onlyGlimpsed(of.pair) && r.vouches(of):
+		delete(r.closer, of)
+		delete(r.fewer, of)
 		return verdict{compared: true}, l, true
 	case v.level:
 		l.level++
@@ -301,7 +305,7 @@ func (r *record) restsFor(of versus, now time.Time) time.Duration {
 
 // rests is whether the next look at that copy is still to wait: for its rest, or WHILE A STOP WAITS only until the two can prove it.
 func (r *record) rests(of versus, now time.Time) bool {
-	return now.Before(r.rest[of]) && (!r.hurries(now) || now.Sub(r.proofs[of.pair][of.against].last) < staysFor)
+	return now.Before(r.rest[of]) && (!r.hurries(now) || !r.onlyGlimpsed(of.pair) && now.Sub(r.proofs[of.pair][of.against].last) < staysFor)
 }
 
 // hurries is whether this member's stop waits for what looks at the copies find, so that none rests. SUCH A LOOK ONLY PROVES A COPY WHOLE:
