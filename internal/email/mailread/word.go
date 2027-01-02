@@ -754,21 +754,28 @@ func (w *officeText) inStyle(l, style officeLook) officeLook {
 	return next
 }
 
+// wordPatterns are the kinds of shadings that have two colors (section 17.18.78 of the format).
+const wordPatterns = " horzStripe vertStripe reverseDiagStripe diagStripe horzCross diagCross thinHorzStripe thinVertStripe thinReverseDiagStripe " +
+	"thinDiagStripe thinHorzCross thinDiagCross pct5 pct10 pct12 pct15 pct20 pct25 pct30 pct35 pct37 pct40 pct45 pct50 pct55 pct60 pct62 pct65 " +
+	"pct70 pct75 pct80 pct85 pct87 pct90 pct95 "
+
 // shading is what a shading of Word lays behind a text: a color, or a clear one where it takes away
 // what a style laid there. It is nil for the one that Word passes over, with its colors (Microsoft's
-// notes on section 17.18.78). A pattern has two, black on white where it leaves them to the program
-// (CellColorHandler.cxx in LibreOffice), and is known where nobody can tell them apart.
+// notes on section 17.18.78). A pattern has two, black on white where it leaves them to the program,
+// and is known where nobody can tell them apart. One that says no kind, or none that there is, has its
+// fill alone, as in LibreOffice (CellColorHandler.cxx).
 func (w *officeText) shading(e *officeTag) *color {
-	fill, ink := w.o.inked(e, "fill", "themeFill"), cmp.Or(w.o.inked(e, "color", "themeColor"), &black)
-	switch kind := e.attr("val"); {
+	fill, ink, kind := w.o.inked(e, "fill", "themeFill"), cmp.Or(w.o.inked(e, "color", "themeColor"), &black), e.attr("val")
+	isPattern := isAmong(kind, wordPatterns)
+	switch {
 	case kind == "nil":
 		return nil
-	case kind == "clear":
-		return cmp.Or(fill, &color{})
-	case kind == "solid", kind != "" && !ink.isSeenOn(*cmp.Or(fill, &white)):
+	case kind == "solid", isPattern && !ink.isSeenOn(*cmp.Or(fill, &white)):
 		return ink
+	case isPattern:
+		return &pattern
 	}
-	return &pattern
+	return cmp.Or(fill, &color{})
 }
 
 // wordFill is what the element begun last fills letters or the line around them with, or nil
