@@ -50,9 +50,13 @@ var errNodesUnread = errors.New("engine: the fleet's nodes can't be judged by a 
 func (n nodesRead) reading(now time.Time, out *statelog.Reading) {
 	if nodes, err := n.conditions(); err == nil {
 		out.Nodes, out.NodesAt = nodes, now
+	} else {
+		out.Misses(statelog.SourceNodes, false)
 	}
 	if n.removalsRead {
 		out.NodeRemovals, out.NodeRemovalsAt = n.removalConditions(), now
+	} else {
+		out.Misses(statelog.SourceRemovals, false)
 	}
 }
 

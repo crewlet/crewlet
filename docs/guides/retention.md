@@ -82,7 +82,9 @@ step, it clears the day after.
 **`crewlet retention status` exits non-zero when any alarm is active** and
 prints each one's measurement and remedy on stderr. That is the alarm hook: run
 it from your own cron and page on the exit code; the engine owns no notification
-channel. The full alarm list is in [Alarms](../reference/alarms.md).
+channel. The full alarm list is in [Alarms](../reference/alarms.md). A `NOT READ`
+line names something the node couldn't read and the alarms judged by it. Those stand
+as they stood, so one that isn't printed isn't known to be over.
 
 **An alarm is one per kind, however many logs it stands on.** A condition that
 is a property of a log (`log_stopped`, `log_truncated`, `log_headroom`,

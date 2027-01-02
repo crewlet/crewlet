@@ -143,6 +143,11 @@ func TestAnAlarmIsKnownOnlyWhereNothingIsToBeFoundOut(t *testing.T) {
 	}
 }
 
+// nodeFile is a node's own database, as [statelog.Tracker.Remember] keeps its alarms in.
+func nodeFile(t *testing.T) *store.DB {
+	return storetest.OpenNode(t, filepath.Join(t.TempDir(), "node.db"), store.Options{})
+}
+
 // A RESTART DOES NOT RE-RAISE A STANDING ALARM. A tracker that remembers keeps,
 // in the node's own file, every instance whose raise was taken: the first
 // evaluation after a restart hands on nothing for an instance still up, one
@@ -194,9 +199,6 @@ func TestARestartDoesNotReRaiseAStandingAlarm(t *testing.T) {
 			out = append(out, name)
 		}
 		return out
-	}
-	nodeFile := func(t *testing.T) *store.DB {
-		return storetest.OpenNode(t, filepath.Join(t.TempDir(), "node.db"), store.Options{})
 	}
 
 	t.Run("a standing alarm through twenty restarts", func(t *testing.T) {
@@ -383,7 +385,7 @@ func TestAnAlarmStandsWhileItsFiguresCannotBeRead(t *testing.T) {
 		unread, over statelog.Reading
 	}{
 		{statelog.KindApplyLag, statelog.Reading{ApplyLagUnread: true}, statelog.Reading{ApplyLag: time.Hour}},
-		{statelog.KindCodeChecksBacklog, statelog.Reading{CodeChecksUnread: true}, statelog.Reading{CodeChecksBacklog: 1}},
+		{statelog.KindCodeChecksBacklog, statelog.Reading{Unread: map[statelog.Source]statelog.Unread{statelog.SourceCodeChecks: {}}}, statelog.Reading{CodeChecksBacklog: 1}},
 	} {
 		tracker := statelog.NewTracker(nil, func() time.Time { return reportAt })
 		stands := false

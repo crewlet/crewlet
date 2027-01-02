@@ -66,8 +66,10 @@ explain errors.
 
 An alarm about a data log's size, its reads or its cleanup stands as it was while
 the log's stream can't be read, as when it has no leader: a log that nobody
-answers for is no emptier. So do `apply_lag` and `code_checks_backlog` while the log
-they are read from can't be. That this node no longer gets anything from the log is
+answers for is no emptier. So does every other alarm while what it is judged by doesn't
+answer, such as `backup_age` while the backups can't be read: it neither ends nor is
+raised. `crewlet retention status` names what the node couldn't read and the alarms
+judged by it, and after a minute of that `alarms_unjudged` is raised. That this node no longer gets anything from the log is
 `log_stopped`.
 
 ## Every alarm

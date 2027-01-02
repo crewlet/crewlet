@@ -1,0 +1,154 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
+	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/statelog"
+)
+
+// muteFleet is a coordination store that answers no read of the backups, or of the trim floors, while it is told to.
+type muteFleet struct {
+	wrappedFleet
+	backups, floors bool
+}
+
+func (f *muteFleet) BackupPoints(ctx context.Context) ([]coord.BackupPoint, error) {
+	if f.backups {
+		return nil, errStoreDown
+	}
+	return f.wrappedFleet.BackupPoints(ctx)
+}
+
+func (f *muteFleet) Floor(ctx context.Context, domain string) (coord.TrimFloor, bool, error) {
+	if f.floors {
+		return coord.TrimFloor{}, false, errStoreDown
+	}
+	return f.wrappedFleet.Floor(ctx, domain)
+}
+
+// AN ANSWER THAT NOBODY GAVE MOVES NO ALARM. What the report couldn't read is neither "none" nor 0: an alarm that
+// stands goes on, in the report and for whoever is told, and one that doesn't isn't raised.
+//
+// Mutations: drop the error of the backups' read, or of the floors', and judge by what came with it.
+func TestAnAnswerNobodyGaveMovesNoAlarm(t *testing.T) {
+	t.Parallel()
+	identity := iamdomain.Domain{}.Name()
+	blocked := func(t *testing.T, r *retention) {
+		r.cfg.MinAgeRaw = "1ns" // So its first record is older than the window.
+		if err := coordtest.SetFloor(t.Context(), r.fleet, coord.TrimFloor{
+			Domain: identity, Generation: r.state.Domain(identity).runner.Committed().Generation, Floor: 1,
+			BlockedBy: string(statelog.TermAgeFloor), BlockedSince: time.Now().UTC().Add(-60 * 24 * time.Hour),
+			Terms:       []coord.TrimTerm{{Name: string(statelog.TermAgeFloor), Detail: "the leader did not answer"}},
+			RemovedFrom: r.state.Domain(identity).runner.StreamCreatedAt(), At: time.Now().UTC(), By: coverageNodeID,
+		}); err != nil {
+			t.Fatalf("publish the blocked floor: %v", err)
+		}
+	}
+	for name, tc := range map[string]struct {
+		kind   statelog.Kind
+		set    func(t *testing.T, e *Engine, r *retention)
+		mute   func(*muteFleet)
+		stands bool
+	}{
+		"the backups, each log backed up": {statelog.KindBackupAge,
+			func(t *testing.T, e *Engine, _ *retention) { backUp(t, e) },
+			func(f *muteFleet) { f.backups = true }, false},
+		"the backups, none taken": {statelog.KindBackupAge, nil,
+			func(f *muteFleet) { f.backups = true }, true},
+		"the trim floors, one blocked": {statelog.KindTrimBlocked,
+			func(t *testing.T, _ *Engine, r *retention) { blocked(t, r) },
+			func(f *muteFleet) { f.floors = true }, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := mixedNode(t)
+			r := quietRetention(t, e)
+			fleet := &muteFleet{wrappedFleet: r.fleet}
+			r.fleet = fleet
+			// A NODE A DAY OLD, whose logs are owed a backup by now.
+			owed := time.Now().UTC().Add(r.cfg.BackupMaxAge() + time.Hour)
+			r.now = func() time.Time { return owed }
+			if tc.set != nil {
+				tc.set(t, e, r)
+			}
+			standing := func() (said, told bool) {
+				r.beat(t.Context())
+				_, told = r.alarms.Firing()[tc.kind]
+				return alarmed(r.Report(t.Context()), tc.kind), told
+			}
+			if said, told := standing(); said != tc.stands || told != tc.stands {
+				t.Fatalf("with every answer %s stands in the report %v and for who is told %v, want %v", tc.kind, said, told, tc.stands)
+			}
+			tc.mute(fleet)
+			if said, told := standing(); said != tc.stands || told != tc.stands {
+				t.Errorf("without the answer %s stands in the report %v and for who is told %v, want %v as before", tc.kind, said, told, tc.stands)
+			}
+		})
+	}
+}
+
+// A STORE THAT STAYS SILENT IS ITSELF SAID, by the heartbeat and in the report, and neither a file that can't be measured nor
+// spend that can't be read counts as none.
+//
+// Mutations: never date what is unread; take a file nobody could measure for an empty one.
+func TestWhatTheReportCouldNotReadIsNamed(t *testing.T) {
+	t.Parallel()
+	e := mixedNode(t)
+	r := quietRetention(t, e)
+	fleet := &muteFleet{wrappedFleet: r.fleet, backups: true}
+	r.fleet = fleet
+	at := time.Now().UTC()
+	r.now = func() time.Time { return at }
+	r.beat(t.Context())
+	at = at.Add(statelog.FloorCacheStale + time.Second)
+	r.beat(t.Context())
+	rep := r.Report(t.Context())
+	if len(rep.Unread) != 1 || rep.Unread[0].Source != statelog.SourceBackups || rep.Unread[0].Since.IsZero() ||
+		!slices.Contains(rep.Unread[0].Alarms, statelog.KindBackupAge) {
+		t.Errorf("the report names as unread %+v, want the backups since the first heartbeat without them", rep.Unread)
+	}
+	if _, told := r.alarms.Firing()[statelog.KindAlarmsUnjudged]; !told || !alarmed(rep, statelog.KindAlarmsUnjudged) {
+		t.Error("a store silent for more than four heartbeats is no alarm")
+	}
+	fleet.backups = false
+	r.beat(t.Context())
+	if rep := r.Report(t.Context()); len(rep.Unread) > 0 || alarmed(rep, statelog.KindAlarmsUnjudged) {
+		t.Errorf("once it answers the report still says unread %+v, alarms %+v", rep.Unread, rep.Alarms)
+	}
+
+	ended, end := context.WithCancel(t.Context())
+	end()
+	reading := statelog.Reading{At: at}
+	r.measures().spendUnread(ended, &reading, at)
+	if _, unread := reading.Unread[statelog.SourceSpend]; !unread {
+		t.Error("spend that couldn't be read counts as none")
+	}
+
+	// ITS DIRECTORY IS A FILE FOR A MOMENT, so that no size under it can be read.
+	dir := filepath.Dir(r.db.ReplicatedFile())
+	aside := dir + "-aside"
+	if err := os.Rename(dir, aside); err != nil {
+		t.Fatal(err)
+	}
+	failed := os.WriteFile(dir, nil, 0o600)
+	replica, files := r.replica(), statelog.Reading{}
+	r.measures().space(&files, at)
+	if err := errors.Join(failed, os.Remove(dir), os.Rename(aside, dir)); err != nil {
+		t.Fatal(err)
+	}
+	if replica.StoreUnmeasured == "" || replica.WithinWindow() {
+		t.Errorf("a store that couldn't be measured is reported as %+v", replica)
+	}
+	if _, unread := files.Unread[statelog.SourceStoreFile]; !unread {
+		t.Error("a write-ahead log that couldn't be measured counts as empty")
+	}
+}

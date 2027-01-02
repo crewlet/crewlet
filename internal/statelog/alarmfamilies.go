@@ -49,27 +49,31 @@ type family[T any] struct {
 	in func(Reading) ([]T, time.Time)
 	// name is what one is called.
 	name func(T) string
+	// from is the sources they are gathered from ([rule.from]).
+	from []Source
 }
 
 // The families.
 var (
 	models = family[ModelCondition]{AboutModel,
 		func(r Reading) ([]ModelCondition, time.Time) { return r.Models, r.ModelsAt },
-		func(m ModelCondition) string { return m.Key }}
+		func(m ModelCondition) string { return m.Key }, []Source{SourceStatuses, SourceStatusClock}}
 	toolServers = family[MCPServerCondition]{AboutToolServer,
 		func(r Reading) ([]MCPServerCondition, time.Time) { return r.MCPServers, r.MCPServersAt },
-		func(s MCPServerCondition) string { return s.Server }}
+		func(s MCPServerCondition) string { return s.Server }, []Source{SourceStatuses}}
 	nodes = family[NodeCondition]{AboutNode,
 		func(r Reading) ([]NodeCondition, time.Time) { return r.Nodes, r.NodesAt },
-		func(n NodeCondition) string { return n.Node }}
+		func(n NodeCondition) string { return n.Node }, []Source{SourceNodes}}
 	removals = family[NodeRemovalCondition]{AboutNode,
 		func(r Reading) ([]NodeRemovalCondition, time.Time) { return r.NodeRemovals, r.NodeRemovalsAt },
-		func(n NodeRemovalCondition) string { return n.Node }}
+		func(n NodeRemovalCondition) string { return n.Node }, []Source{SourceRemovals}}
 )
 
 // entryRule is a rule that is judged once for each of a family.
 type entryRule interface {
 	about() About
+	// sources is what each of them is gathered from.
+	sources() []Source
 	// holds is an entry for each of r's that the rule holds for, by its name: none
 	// where r gathered none.
 	holds(r Reading) []AlarmEntry
@@ -101,6 +105,8 @@ func (e eachOf[T]) unless(unread func(one T) bool) eachOf[T] {
 }
 
 func (e eachOf[T]) about() About { return e.family.about }
+
+func (e eachOf[T]) sources() []Source { return e.family.from }
 
 func (e eachOf[T]) holds(r Reading) []AlarmEntry {
 	all, at := e.family.in(r)

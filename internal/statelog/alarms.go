@@ -402,6 +402,9 @@ const (
 	// KindSpendUnread is the node's event log's: a launch whose spend Crewlet
 	// could not read whole, counted short against its seat's cap.
 	KindSpendUnread Kind = "spend_unread"
+
+	// KindAlarmsUnjudged is part of what the alarms are judged by going unread.
+	KindAlarmsUnjudged Kind = "alarms_unjudged"
 	// KindFleetSettingWaits is the fleet's, on the node that brings its settings about: one that some streams
 	// don't come to have. KindFleetSettingNotSet is the node's: its file asks for one that nobody set for the
 	// fleet, and that the streams don't have.
@@ -470,6 +473,10 @@ type Reading struct {
 	// ([Tracker.Standing]): a rule that clears past its raise ([rule.stays])
 	// is judged by it.
 	Up []Kind
+
+	// At is when it was gathered, and Unread every source that didn't answer then ([Reading.Misses]).
+	At     time.Time
+	Unread map[Source]Unread
 
 	// ApplyLag is how far this node's furthest-behind log is behind, by the
 	// figure a request is refused on: the backlog over the drain rate, or how
@@ -975,9 +982,6 @@ type Reading struct {
 	CodeChecksBacklogMore   bool
 	CodeChecksBacklogOldest time.Duration
 	CodeChecksBacklogCheck  string
-	// CodeChecksUnread is that nobody could count them, as while the code log has no leader: what
-	// stood goes on standing ([Unjudged]).
-	CodeChecksUnread bool
 
 	// CodeMergeRateOver is how many merge queues this node is the home of were
 	// asked to land more changes within CodeMergeRateWindow (internal/gitlet's
@@ -1401,6 +1405,9 @@ type rule struct {
 	// unread, where set, reports that what a node-wide condition is judged by could not be read,
 	// so an alarm that is up stands ([Unjudged]).
 	unread func(Reading) bool
+	// from is the sources it is judged by, where one of them may not answer, beside those of each's
+	// family: unread, the rule neither raises nor clears ([rule.silent]).
+	from []Source
 	// remedy is what an operator does about it.
 	remedy string
 	// onNode, where set, ends an alarm's remedy with figures of the node it
@@ -1630,6 +1637,7 @@ var table = []rule{
 		// THE POLICY is owed none yet: raised at once, every new company opened on
 		// an alarm its schedule clears within the hour, and a real one reads alike.
 		kind:  KindBackupAge,
+		from:  []Source{SourceBackups},
 		title: "No recent backup",
 		person: "Without a recent verified backup, " +
 			"data logs are not cleaned up and grow until they refuse changes. " +
@@ -1680,6 +1688,7 @@ var table = []rule{
 		// held by different terms. A trim that does not run, or removes nothing,
 		// is judged first and at once whatever the log holds: its row is old news.
 		kind:  KindTrimBlocked,
+		from:  []Source{SourceFloors},
 		title: "Log cleanup is stuck",
 		person: "A data log's cleanup has stalled, so the log keeps growing toward its size limit. " +
 			"Fix what is holding it.",
@@ -2012,6 +2021,7 @@ var table = []rule{
 	},
 	{
 		kind:        KindWALLarge,
+		from:        []Source{SourceStoreFile},
 		environment: true,
 		local:       true,
 		title:       "A database file has grown large",
@@ -2668,8 +2678,26 @@ var table = []rule{
 			"issuer is asked again every hour.",
 	},
 	{
+		kind:  KindAlarmsUnjudged,
+		local: true,
+		title: "Some alarms can't be judged",
+		person: "A server can't read what some alarms are judged by, so a new problem may not be told. " +
+			"Check the message broker.",
+		fires: func(r Reading) (string, bool) {
+			longest, which := r.unjudgedFor()
+			return fmt.Sprintf("this node has had no answer for %s: %s", spoken(longest), strings.Join(which, ", ")),
+				len(which) > 0
+		},
+		remedy: "`crewlet retention status` names, under \"not read\", each alarm that is judged by what didn't answer. Meanwhile " +
+			"such an alarm stands as it stood, or is judged on what was last said, and a new condition may not be raised. All " +
+			"but the code checks, the code refs, the agents' spend and the store's files are read from the coordination store: " +
+			"look at the broker's health and at how long its answers take. Those four are this node's own databases and disk, and its log " +
+			"says why each couldn't be read. It clears with the first heartbeat that reads them.",
+	},
+	{
 		// Either kind: a cut figure counts against the cap short too.
 		kind:   KindSpendUnread,
+		from:   []Source{SourceSpend},
 		local:  true,
 		title:  "Some agent spend could not be read",
 		person: types.SpendUnreadWords + " Check spend.",
@@ -2978,7 +3006,7 @@ var table = []rule{
 					count, r.CodeChecksBacklogCheck, spoken(r.CodeChecksBacklogOldest)),
 				r.CodeChecksBacklog > 0
 		},
-		unread: func(r Reading) bool { return r.CodeChecksUnread },
+		from: []Source{SourceCodeChecks},
 		remedy: "A queued attempt waits for a Gitlet node that runs checks to " +
 			"claim it, so the backlog is no Gitlet node claiming: the fleet's Gitlet " +
 			"nodes gone, stopped or failing their checks' boxes, none setting " +
@@ -3039,6 +3067,7 @@ var table = []rule{
 		// delete. Every data node's reader judges each repository, so the rule
 		// fires at any count, before the first create is refused.
 		kind:  KindCodeRefsNearLimit,
+		from:  []Source{SourceCodeRefs},
 		title: "A repository is near its branch limit",
 		person: "A repository creates branches and tags so fast it will reach its limit, " +
 			"and then new ones are refused. " +
@@ -3263,6 +3292,7 @@ var table = []rule{
 		// failure, so the rule fires at any count (ADR-0015). Read fleet-wide off
 		// the heartbeat of the node holding the seat, which may evaluate no table.
 		kind:     KindExecutorResumeBlocked,
+		from:     []Source{SourceStatuses},
 		explains: []string{"sandbox_resume_failed"},
 		halts:    true,
 		title:    "An agent's finished work is stuck",
@@ -3295,6 +3325,7 @@ var table = []rule{
 		// one that this run needs isn't known here. None that halts work, since a store
 		// that answers again ends it without a person.
 		kind:  KindExecutorEndingWaits,
+		from:  []Source{SourceStatuses},
 		title: "An agent's finished run can't be closed",
 		person: "Each finished run that can't be closed takes up a slot of its agent or keeps messages waiting. " +
 			"Follow the steps in its details.",
@@ -3321,6 +3352,7 @@ var table = []rule{
 		// matters got worse. A server nobody is signed in to is
 		// `mcp_oauth_needs_sign_in`'s: no restart ends that.
 		kind:  KindMCPServerFailing,
+		from:  []Source{SourceGrants},
 		title: "A tool server is down",
 		person: "A tool server is not running, so no agent can use its tools. " +
 			"Fix the error it reports, then try it again.",
@@ -3341,6 +3373,7 @@ var table = []rule{
 		// Some instances serving and some not, past the same ceiling: a node's
 		// environment, one agent's credentials or one child that keeps dying.
 		kind:  KindMCPServerPartial,
+		from:  []Source{SourceGrants},
 		title: "A tool server is down for some agents",
 		person: "A tool server is not running everywhere, so some agents cannot use its tools. " +
 			"Fix the error it reports, then try it again.",
@@ -3407,6 +3440,7 @@ var table = []rule{
 		// its grant (in the vendor's words). Raised at once: it is a person's
 		// step and no wait ends it.
 		kind:  KindMCPOAuthNeedsSignIn,
+		from:  []Source{SourceGrants},
 		known: true,
 		title: "A tool server needs a sign-in",
 		person: "A tool server's sign-in is missing or can no longer be renewed, " +
@@ -3435,6 +3469,7 @@ var table = []rule{
 		// A grant running out within [MCPSignInNotice], where its vendor said
 		// when: nothing renews the grant itself but a person signing in again.
 		kind:  KindMCPOAuthExpiring,
+		from:  []Source{SourceGrants},
 		known: true,
 		title: "A tool server sign-in runs out soon",
 		person: "A tool server's sign-in is running out, and agents lose its tools when it does. " +
@@ -3461,6 +3496,7 @@ var table = []rule{
 		// A call waiting on a person past the grace: its run is parked and its
 		// seat free, so nothing fails, but the work waits on somebody.
 		kind:  KindMCPApprovalWaiting,
+		from:  []Source{SourceRuns},
 		known: true,
 		title: "A tool call waits for approval",
 		person: "An agent's work is paused until someone answers a tool call it asked to make. " +
@@ -3927,6 +3963,9 @@ func EvaluateLocal(r Reading) []Alarm {
 // judge is a node-wide rule over r: its stays condition while it is up
 // ([Reading.Up]), else its fires condition.
 func (rule rule) judge(r Reading) (Alarm, bool) {
+	if rule.silent(r) {
+		return Alarm{}, false
+	}
 	judge := rule.fires
 	if rule.stays != nil && slices.Contains(r.Up, rule.kind) {
 		judge = rule.stays
@@ -3942,6 +3981,9 @@ func (rule rule) judge(r Reading) (Alarm, bool) {
 // listing the entries it holds for, ordered by key, leading with the
 // longest-standing entry's detail (the earliest Since, ties to the lower key).
 func (rule rule) evaluateEntries(r Reading) (Alarm, bool) {
+	if rule.silent(r) {
+		return Alarm{}, false
+	}
 	entries := rule.each.holds(r)
 	if len(entries) == 0 {
 		return Alarm{}, false
@@ -3979,12 +4021,16 @@ type AlarmRef struct {
 // Unjudged is every instance r cannot judge, which [Tracker.Observe] keeps as it
 // stands rather than clearing: a kind whose rows r did not gather at all, a row a
 // rule cannot read ([MCPServerCondition.ChangesUnread]) or not judge yet
-// ([NodeCondition.unheard]), and a node-wide condition whose figures nobody could
-// read ([Reading.ApplyLagUnread]). A source unread, at a boot or a stop too, is
+// ([NodeCondition.unheard]), a node-wide condition whose figures nobody could
+// read ([Reading.ApplyLagUnread]), and one whose source didn't answer ([rule.from]). A source unread, at a boot or a stop too, is
 // not a condition cleared, so a standing alarm is not raised again after it.
 func Unjudged(r Reading) []AlarmRef {
 	var out []AlarmRef
 	for _, rule := range table {
+		if rule.silent(r) {
+			out = append(out, AlarmRef{Kind: rule.kind})
+			continue
+		}
 		if rule.unread != nil && rule.unread(r) {
 			out = append(out, AlarmRef{Kind: rule.kind})
 		}

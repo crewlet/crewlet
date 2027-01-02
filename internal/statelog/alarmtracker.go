@@ -291,6 +291,122 @@ func (t *Tracker) Observe(ctx context.Context, alarms []Alarm, unjudged ...Alarm
 	return alarms
 }
 
+// Hold is alarms with every instance that stands here and that its evaluation could not judge ([Unjudged]), as it was last
+// judged: so a report says of it what this node's gauge and wakes do, and not that it ended.
+func (t *Tracker) Hold(alarms []Alarm, unjudged []AlarmRef) []Alarm {
+	live := map[instance]bool{}
+	at := map[Kind]int{}
+	out := slices.Clone(alarms)
+	for i, a := range out {
+		at[a.Kind] = i
+		keys, _ := instancesOf(a)
+		for _, key := range keys {
+			live[key] = true
+		}
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	holds := func(key instance) bool {
+		_, stands := t.firing[key]
+		return stands && !live[key] && judgedNot(key, unjudged)
+	}
+	for _, last := range t.latest {
+		if _, listed := at[last.Kind]; listed {
+			continue
+		}
+		// AS IT WAS LISTED, in its order and under its headline, less what was judged and is over.
+		if a, left := only(last, holds); left {
+			at[a.Kind], out = len(out), append(out, a)
+			keys, _ := instancesOf(a)
+			for _, key := range keys {
+				live[key] = true
+			}
+		}
+	}
+	for _, key := range slices.SortedFunc(maps.Keys(t.firing), compareInstances) {
+		if !holds(key) {
+			continue
+		}
+		i, listed := at[key.kind]
+		if !listed {
+			a, known := recalled(key, t.firing[key].detail)
+			if !known {
+				continue // an older build's, which nothing judges any more
+			}
+			i = len(out)
+			at[key.kind], out = i, append(out, a)
+		}
+		out[i] = t.with(out[i], key)
+	}
+	slices.SortStableFunc(out, func(a, b Alarm) int { return tableIndex(a.Kind) - tableIndex(b.Kind) })
+	return out
+}
+
+// only is a with no more than the instances that holds answers for, and whether there is one. Its headline is its own while
+// that is still one of theirs.
+func only(a Alarm, holds func(instance) bool) (Alarm, bool) {
+	if len(a.Entries) == 0 && len(a.Domains) == 0 {
+		return a, holds(instance{kind: a.Kind})
+	}
+	said := false
+	var first string
+	kept := func(detail string) {
+		said = said || detail == a.Detail
+		first = cmp.Or(first, detail)
+	}
+	entries, domains := a.Entries, a.Domains
+	a.Entries, a.Domains = nil, nil
+	for _, e := range entries {
+		if holds(instance{kind: a.Kind, entry: e.Key}) {
+			a.Entries = append(a.Entries, e)
+			kept(e.Detail)
+		}
+	}
+	for _, d := range domains {
+		d.Domains = slices.DeleteFunc(slices.Clone(d.Domains), func(name string) bool { return !holds(instance{kind: a.Kind, domain: name}) })
+		if len(d.Domains) > 0 {
+			a.Domains = append(a.Domains, d)
+			kept(d.Detail)
+		}
+	}
+	if !said && first != "" {
+		a.Detail = first
+	}
+	return a, len(a.Entries)+len(a.Domains) > 0
+}
+
+// recalled is key's alarm with none of its instances, in the table's words and with detail: one that stood before a restart.
+func recalled(key instance, detail string) (Alarm, bool) {
+	title, person, known := PersonWords(key.kind)
+	_, remedy, _ := Describe(key.kind)
+	return Alarm{Kind: key.kind, Title: title, Person: person, Detail: detail, Remedy: remedy}, known
+}
+
+// with is a listing key too, as the latest evaluation had it.
+func (t *Tracker) with(a Alarm, key instance) Alarm {
+	was := t.firing[key]
+	var last Alarm
+	if i := slices.IndexFunc(t.latest, func(a Alarm) bool { return a.Kind == key.kind }); i >= 0 {
+		last = t.latest[i]
+	}
+	switch {
+	case key.entry != "":
+		entry := AlarmEntry{Key: key.entry, Detail: was.detail, Since: was.run}
+		if i := slices.IndexFunc(last.Entries, func(e AlarmEntry) bool { return e.Key == key.entry }); i >= 0 {
+			entry = last.Entries[i]
+		}
+		a.Entries = append(slices.Clip(a.Entries), entry)
+		slices.SortFunc(a.Entries, func(a, b AlarmEntry) int { return cmp.Compare(a.Key, b.Key) })
+	case key.domain != "":
+		entry := AlarmDomain{Domains: []string{key.domain}, Detail: was.detail}
+		if i := slices.IndexFunc(last.Domains, func(d AlarmDomain) bool { return slices.Contains(d.Domains, key.domain) }); i >= 0 {
+			entry.Term, entry.Since = last.Domains[i].Term, last.Domains[i].Since
+		}
+		a.Domains = withEntry(slices.Clone(a.Domains), entry)
+	}
+	return a
+}
+
 // judgedNot reports whether key is among the instances an evaluation could not
 // judge.
 func judgedNot(key instance, unjudged []AlarmRef) bool {

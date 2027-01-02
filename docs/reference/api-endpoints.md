@@ -6342,6 +6342,16 @@ solo fleet takes no snapshots). `seq` is `0` in the other three rather than
 absent, so a term permitting nothing *yet* (what holds a young fleet's trim) is
 distinguishable from one with no sequence to give.
 
+**`unread`** is present while something that alarms are judged by didn't answer
+this node, with an entry for each: its `source` (`backup_points`, `trim_floors`,
+`nodes`, `node_removals`, `node_statuses`, `node_status_clock`, `tool_server_grants`,
+`waiting_runs`, `code_checks`, `code_refs`, `agent_spend` or `store_file`), `since` when the
+heartbeat has missed it, and the `alarms` judged by it. Those stand as they stood,
+and none of them is raised or ends meanwhile; with `kept` they are judged on what the
+source last said. So one that is missing from the report's own `alarms` isn't known to be over. Under
+`replica`, `store_unmeasured` is why the store's file couldn't be measured, and its
+two figures say nothing then.
+
 `register_readable` keeps an empty `nodes` block honest: "this fleet has no
 nodes" cannot happen, while "coordination could not be listed" happens during
 exactly the outage somebody is running this in.

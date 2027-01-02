@@ -258,6 +258,7 @@ type retention struct {
 	// [retention.heartbeat].
 	refsNear      gitlet.RefsNear
 	refsNearKnown bool
+	refsRead      bool // the last tick had an answer, if only that this node measures none
 
 	// pooled is the last `sql.DBStats` wait counters seen per store file,
 	// so the histogram is fed the DELTA rather than the process's
@@ -311,6 +312,9 @@ type retention struct {
 	// fold an earlier beat's look at the floors over a later one's and hand
 	// the tracker an older reading after a newer one.
 	beating sync.Mutex
+
+	// unread is since when what the alarms are judged by hasn't answered the heartbeat.
+	unread statelog.UnreadWatch
 
 	// logger is where a block's transitions are said; nil is the package's
 	// own logger. See [retention.sayBlock].
@@ -822,6 +826,7 @@ func (r *retention) beat(ctx context.Context) {
 		return
 	}
 	rep := r.Report(ctx)
+	r.unread.Observe(rep.At, rep.Unread)
 	r.alarms.Observe(ctx, rep.Alarms, rep.Unjudged...)
 }
 

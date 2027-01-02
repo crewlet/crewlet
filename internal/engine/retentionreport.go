@@ -3,7 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
-	"os"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -85,7 +85,8 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 	// reads of the floors a round trip apart could disagree about the floor
 	// a row prints and the floor its refusal was judged by.
 	read := readFloorsOf(ctx, r.fleet, registeredNames())
-	backups, _ := r.fleet.BackupPoints(ctx)
+	// NO ANSWER IS NO WORD OF "NONE": each log would be one that nobody ever backed up.
+	backups, backupsErr := r.fleet.BackupPoints(ctx)
 	// THE BACKUP POLICY IS AGED PER LOG, against the point each log's trim
 	// counts — see [retention.newestCounted] and the `BackupAt` filled per
 	// domain below.
@@ -275,7 +276,21 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 	in.Tombstones = fleetTombstones(perLog)
 
 	in.Reading = r.reading(ctx, now, applyLag, lagUnread, nodes)
-	return statelog.NewReport(in)
+	if backupsErr != nil {
+		in.Reading.Misses(statelog.SourceBackups, false)
+	}
+	if slices.ContainsFunc(in.Domains, func(d statelog.DomainInputs) bool { return d.FloorState == statelog.TrimFloorUnreadable }) {
+		in.Reading.Misses(statelog.SourceFloors, false)
+	}
+	if in.Replica.StoreUnmeasured != "" {
+		in.Reading.Misses(statelog.SourceStoreFile, false)
+	}
+	r.unread.Date(&in.Reading)
+	rep := statelog.NewReport(in)
+	if r.alarms != nil {
+		rep.Alarms = r.alarms.Hold(rep.Alarms, rep.Unjudged)
+	}
+	return rep
 }
 
 // LogGenerations is the generation each log that claims identity is at now, by stream, the
@@ -470,9 +485,12 @@ func (r *retention) replica() statelog.ReplicaReport {
 	// an adoption holding it closed is replacing it, and the file the node
 	// would have to be given again is still the one at that name.
 	if path := r.db.ReplicatedFile(); path != "" {
-		if info, err := os.Stat(path); err == nil {
-			out.StoreBytes += info.Size()
+		size, err := fileBytes(path)
+		if err != nil {
+			out.StoreUnmeasured = err.Error()
+			return out
 		}
+		out.StoreBytes = size
 	}
 	out.ProjectedJoinSeconds = statelog.ProjectJoinSeconds(out.StoreBytes)
 	return out
@@ -491,7 +509,7 @@ func (r *retention) replica() statelog.ReplicaReport {
 func (r *retention) reading(ctx context.Context, now time.Time,
 	applyLag time.Duration, lagUnread bool, nodes nodesRead) statelog.Reading {
 
-	out := statelog.Reading{ApplyLag: applyLag, ApplyLagUnread: lagUnread}
+	out := statelog.Reading{At: now, ApplyLag: applyLag, ApplyLagUnread: lagUnread}
 	// WHAT IS UP NOW, so an alarm that clears past its raise is judged against
 	// the wider bound while it stands ([statelog.Reading.Up]).
 	if r.alarms != nil {
