@@ -209,6 +209,21 @@ func worstFiles(t testing.TB, length int) map[string]func() []byte {
 		"old drawings of a letter": func() []byte {
 			return word("<w:p><w:r><w:pict>"+many(100_000, `<v:shapetype id="#" path="m"/><v:rect type="#" fillcolor="red [9]"/>`)+"</w:pict></w:r></w:p>", "")
 		},
+		"old drawings with one long color": func() []byte {
+			return word("<w:p><w:r><w:pict>"+`<v:shapetype id="a" fillcolor="`+strings.Repeat("aB", 100_000)+`"/>`+strings.Repeat(`<v:rect type="#a"/>`, length/50)+"</w:pict></w:r></w:p>", "")
+		},
+		"fills of an old drawing with one": func() []byte {
+			return word("<w:p><w:r><w:pict>"+`<v:rect fillcolor="`+strings.Repeat("aB", 100_000)+`">`+strings.Repeat(`<v:fill/>`, length/40)+"</v:rect></w:pict></w:r></w:p>", "")
+		},
+		"attributes in an old drawing": func() []byte {
+			return word("<w:p><w:r><w:pict><v:rect>"+strings.Repeat("<v:fill "+strings.Repeat(`a="" `, 1_000)+"/>", length/7_000)+"</v:rect></w:pict></w:r></w:p>", "")
+		},
+		"colors that an old drawing runs through": func() []byte {
+			return word("<w:p><w:r><w:pict><v:rect>"+strings.Repeat(`<v:fill colors="`+strings.Repeat("0 a;", 1_000)+`"/>`, length/6_000)+"</v:rect></w:pict></w:r></w:p>", "")
+		},
+		"old drawings in old drawings": func() []byte {
+			return word("<w:p><w:r><w:pict>"+strings.Repeat(strings.Repeat("<v:rect>", 80)+strings.Repeat("<w:p/>", 2_000)+strings.Repeat("</v:rect>", 80), 200)+"</w:pict></w:r></w:p>", "")
+		},
 		"links of one long namespace": func() []byte {
 			return word(`<w:p xmlns:x="`+strings.Repeat("aB", 400_000)+`">`+strings.Repeat(`<w:hyperlink x:id="a"/>`, 500_000)+"</w:p>", "")
 		},

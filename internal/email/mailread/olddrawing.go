@@ -2,102 +2,211 @@ package mailread
 
 import (
 	"cmp"
+	"strconv"
 	"strings"
 )
 
-// oldFill is what a drawing in the form of before 2010 (VML, in part 4 of ECMA-376) says of what fills
-// it, in the words of the file. What it doesn't say it has from the form that it names, one by one.
-type oldFill struct {
-	on, allowed string // whether it is filled, and whether its outline lets it be
-	color, kind string // and with what: a color, or a run of some, a pattern or a picture
-	opacity     string
-	form        string // the number of its form, or 0 for an outline of its own
+// oldLook is how a drawing in the form of before 2010 looks (VML, in part 4 of ECMA-376). What it doesn't say
+// itself it has from the form that it names, one by one, and else from the format.
+type oldLook struct {
+	isForm          bool    // whether it is a form for others
+	number          int     // of its form, or -1 where nobody says it
+	own, path       oldArea // those of an outline that is drawn point by point: its own, and whoever's it is
+	area            oldArea // how much of what its words stand on is its fill
+	filled, mayFill bool    // whether it is filled, and whether its outline lets it be
+	lined           bool    // whether it has a line around it
+	paints          [oldPaints]oldPaint
+	kind            string // of its fill, where that is not one color
+	between         *color // what a run of colors goes through between its ends, where it says more of that
+	picture         bool   // whether its fill names a picture that is in the file,
+	covered         bool   // and whether it shows one itself, which then lies behind its words
 }
 
-// with is the fill f for a drawing of which an element says something else.
-func (f oldFill) with(e *officeTag) oldFill {
-	switch e.name {
-	case "v:fill":
-		f.on, f.color, f.kind = cmp.Or(e.attr("on"), f.on), cmp.Or(e.attr("color"), f.color), cmp.Or(e.attr("type"), f.kind)
-		f.opacity = cmp.Or(e.attr("opacity"), f.opacity)
-	case "v:path":
-		f.allowed = cmp.Or(e.attr("fillok"), f.allowed)
-	case "v:shape", "v:shapetype", "v:rect", "v:roundrect", "v:oval", "v:background":
-		f.on, f.color = cmp.Or(e.attr("filled"), f.on), cmp.Or(e.attr("fillcolor"), f.color)
-		number, _ := e.said("o:", "spt")
-		if f.form = cmp.Or(number, f.form); e.attr("path") != "" && number == "" {
-			f.form = "0"
+// plainOld is how one looks that says nothing.
+var plainOld = oldLook{number: -1, filled: true, mayFill: true, lined: true, paints: [oldPaints]oldPaint{
+	oldFill: {own: white, covers: 1}, oldFill2: {own: white, covers: 1}, oldLine: {own: black, covers: 1},
+	oldLine2: {own: white, covers: 1}, oldShadow: {own: color{r: 0.5, g: 0.5, b: 0.5, a: 1}, covers: 1},
+}}
+
+// oldArea is how much of what the words in such a drawing stand on is its fill. It is nothing where nobody
+// says what outline it has.
+type oldArea uint8
+
+const (
+	noArea   oldArea = iota + 1 // nothing, where its outline is a line
+	along                       // nothing either, since WordArt writes along that line
+	someArea                    // nobody knows how much
+	wholeArea
+)
+
+// oldOutlines are those that the elements have by their names, whatever they say of it.
+var oldOutlines = map[string]oldArea{"v:rect": wholeArea, "v:roundrect": wholeArea, "v:oval": wholeArea, "v:background": wholeArea,
+	"v:line": noArea, "v:image": noArea, "v:arc": someArea, "v:curve": someArea, "v:polyline": someArea}
+
+// oldHollow are the forms of [hollowForms] by their numbers of before 2010 ([MS-ODRAW], section 2.4.24).
+const oldHollow = " 19 23 57 90 91 95 99 101 102 103 104 105 125 "
+
+// areaOf is that of the form with a number there. The frame of a picture is none that LibreOffice fills, and some
+// numbers are no form, or one that only a path gives its outline.
+func areaOf(n int) oldArea {
+	switch {
+	case n >= 24 && n <= 31, n >= 136 && n <= 175:
+		return along
+	case n == 20, n >= 32 && n <= 40, n == 75:
+		return noArea
+	case n < 1, n == 14, n == 100, n == 129, n == 201, n > 202:
+		return 0
+	case isAmong(strconv.Itoa(n), oldHollow):
+		return someArea
+	}
+	return wholeArea
+}
+
+// isYes is whether a word switches something on. Any other one than these two switches it off, as in LibreOffice
+// (decodeBool in oox/source/vml/vmlformatting.cxx).
+func isYes(word string) bool { return word == "t" || word == "true" }
+
+// read reads what an element says, which is the drawing itself, or one with the name in, and a blank behind it, that
+// stands in it.
+func (l *oldLook) read(r *reader, in string, e *officeTag) {
+	for _, a := range e.attrs {
+		name, isOn := in+prefixOf(a.Name.Space)+a.Name.Local, isYes(a.Value)
+		switch name {
+		case "o:spt": // which its form says first, as in LibreOffice (ShapeTypeModel::assignUsed in vmlshape.cxx)
+			if l.number < 0 {
+				l.formed(a.Value)
+			}
+		case "filled", "v:fill on":
+			l.filled = isOn
+		case "v:path fillok":
+			l.mayFill = isOn
+		case "v:fill type":
+			l.kind = a.Value
+		case "v:fill colors":
+			l.between = oldRun(r, a.Value)
+		case "stroked", "v:stroke on":
+			l.lined = isOn
+		case "path", "v:path v":
+			if a.Value != "" {
+				l.path = someArea
+				if !l.isForm {
+					l.own = someArea
+				}
+			}
+		default:
+			if which := oldAttributes[name]; which > 0 {
+				l.say(which, a.Value)
+			} else if which := oldCovers[name]; which > 0 {
+				l.paints[which].covers = max(0, min(fractionOf(a.Value, 1), 1))
+			}
 		}
-	default: // a line has nothing to fill, and a group shows none (Microsoft's notes on section 19.1.2.7)
-		f.form = "0"
 	}
-	return f
 }
 
-// oldHollow are the forms of hollowForms by their numbers of before 2010 ([MS-ODRAW], section 2.4.24), and
-// 0 and 100 for one that is drawn point by point.
-const oldHollow = " 0 19 20 23 57 90 91 95 99 100 101 102 103 104 105 125 "
+// formed gives it the form with a number.
+func (l *oldLook) formed(number string) { l.number = max(0, int(numberOr(number, 0))) }
 
-// oldColors are the colors that have a name there (section 20.1.2.3).
-var oldColors = colorTable("aqua 00ffff black 000000 blue 0000ff fuchsia ff00ff gray 808080 green 008000 lime 00ff00 maroon 800000 " +
-	"navy 000080 olive 808000 purple 800080 red ff0000 silver c0c0c0 teal 008080 white ffffff yellow ffff00")
+// fill is what fills the drawing where it lies on behind, or a clear color where nothing does. What a picture shows
+// is not known, and neither is a run of colors, but for one that looks the same from end to end.
+func (l *oldLook) fill(behind *color) *color {
+	if !l.filled || !l.mayFill {
+		return &color{}
+	}
+	first := l.paint(oldFill)
+	switch l.kind {
+	case "tile", "pattern", "frame": // which are one color without a picture (Microsoft's notes on section 19.1.2.5)
+		if l.picture {
+			return &pattern
+		}
+	case "gradient", "gradientRadial":
+		others := []color{l.paint(oldFill2)}
+		if l.between != nil {
+			one, two := *l.between, *l.between
+			one.a, two.a = first.a, others[0].a
+			others = append(others, one, two)
+		}
+		for _, c := range others {
+			if c.on(behind).isSeenOn(*first.on(behind)) {
+				return &pattern
+			}
+		}
+	}
+	return &first
+}
 
-// over is what the fill looks like on what is behind the drawing. One is filled, in a plain white that
-// covers all, where it says nothing else (sections 19.1.2.5 and 19.1.2.19). What is no plain color is not known.
-func (f oldFill) over(behind *color) *color {
-	if isAmong(f.on, " f false ") || isAmong(f.allowed, " f false ") {
-		return behind
-	}
-	name, _, _ := strings.Cut(cmp.Or(f.color, "white"), " [") // before its number in a palette
-	digits, isDigits := strings.CutPrefix(name, "#")
-	if !isDigits {
-		digits = oldColors()[strings.ToLower(name)]
-	}
-	c, ok := hexColor(digits)
-	opacity, isParts := strings.CutSuffix(cmp.Or(f.opacity, "1"), "f") // of which a whole has 65,536
-	if c.a = numberOr(opacity, -1); isParts {
-		c.a /= 65_536
-	}
-	if !ok || len(digits)%3 != 0 || c.a < 0 || cmp.Or(f.kind, "solid") != "solid" || isAmong(f.form, oldHollow) {
+// ground is what the words in the drawing stand on, where behind is what is behind it.
+func (l *oldLook) ground(behind *color) *color {
+	fill := l.fill(behind).on(behind)
+	switch {
+	case l.covered:
+		return &pattern
+	case l.area == wholeArea:
+		return fill
+	case l.area == someArea && fill.isSeenOn(*cmp.Or(behind, &pattern)):
 		return &pattern
 	}
-	return c.on(behind)
+	return behind
+}
+
+// oldLook is how the drawing looks that begins with e, by all that stands in it. Some of that can stand behind its
+// words, so it is read before them.
+func (w *officeText) oldLook(e *officeTag) oldLook {
+	if e.name == "v:group" { // in which one thing can lie behind another
+		return oldLook{covered: true}
+	}
+	l, isForm := plainOld, e.name == "v:shapetype"
+	if !isForm { // which takes from no other (section 19.1.2.20)
+		name := strings.TrimPrefix(e.attr("type"), "#")
+		w.r.seek(name)
+		if form, ok := w.forms[name]; ok {
+			l = form
+		} else if number := strings.TrimPrefix(strings.TrimPrefix(name, "_x0000_t"), "shapetype_"); number != name {
+			l.formed(number) // by which Word knows it as well: it writes letters in which such a form is not there
+		}
+	}
+	l.isForm = isForm
+	l.read(w.r, "", e)
+	w.x.ahead(func(e *officeTag) {
+		l.read(w.r, e.name+" ", e)
+		isHere := w.o.parts[w.uses.part(e.used())] != nil
+		l.picture = l.picture || isHere && e.name == "v:fill"
+		l.covered = l.covered || isHere && e.name == "v:imagedata"
+	})
+	l.area = cmp.Or(oldOutlines[e.name], l.own, areaOf(l.number), l.path) // the path of a form counts where its number gives it no outline
+	return l
 }
 
 // oldShape writes what stands in a drawing in the form of before 2010.
 func (w *officeText) oldShape(e *officeTag, l *officeLook) {
-	inGroup := l.behind != nil // and so it stands where that does
+	w.r.spend(6 * workKept)        // for its look, whether a form keeps that or not
+	inGroup := l.behind != nil     // and so it stands where that does
+	position, visibility := "", "" // of which the last that it says counts (Microsoft's notes on section 19.1.2.1)
 	for said := range strings.SplitSeq(e.attr("style"), ";") {
 		name, value, _ := strings.Cut(said, ":")
-		switch strings.TrimSpace(name) + ":" + strings.TrimSpace(value) {
-		case "position:absolute":
-			if !inGroup {
-				w.afloat(l)
-			}
-		case "visibility:hidden":
-			l.way = SignNotShown
+		switch name, value = strings.TrimSpace(name), strings.TrimSpace(value); {
+		case value == "":
+		case name == "position":
+			position = value
+		case name == "visibility":
+			visibility = value
 		}
 	}
-	form := strings.TrimPrefix(e.attr("type"), "#")
-	w.r.seek(form)
-	was, fill := l.ground(), w.forms[form].with(e)
-	l.behind = fill.over(was)
-	if e.name == "v:shapetype" { // a form for others, which is not shown itself
+	if position == "absolute" && !inGroup {
+		w.afloat(l)
+	}
+	if visibility == "hidden" {
 		l.way = SignNotShown
 	}
-	w.x.each(func(e *officeTag) {
-		if e.name == "v:fill" || e.name == "v:path" {
-			fill = fill.with(e)
-			l.behind = fill.over(was)
-			return
+	look := w.oldLook(e)
+	l.behind = look.ground(l.ground())
+	if look.isForm {
+		l.way = SignNotShown // for it is not shown itself
+		if id := e.attr("id"); id != "" {
+			if w.forms == nil {
+				w.forms = map[string]oldLook{}
+			}
+			w.forms[id] = look
 		}
-		w.element(e, l)
-	})
-	if id := e.attr("id"); e.name == "v:shapetype" && id != "" {
-		w.r.spend(2 * workKept)
-		if w.forms == nil {
-			w.forms = map[string]oldFill{}
-		}
-		w.forms[id] = fill
 	}
+	w.inside(l)
 }

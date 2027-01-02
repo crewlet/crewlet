@@ -25,7 +25,7 @@ type officeText struct {
 	first  officeLook            // of all its paragraphs, whatever their styles say besides
 	wordParagraph
 	lists    map[string]*wordList
-	forms    map[string]oldFill // what fills the drawings of before 2010 that take one of these forms
+	forms    map[string]oldLook // how the drawings of before 2010 look that take one of these forms of their part
 	simple   bool               // whether the drawing that floats now says its place in the simple way
 	colored  bool               // whether its pages are seen in their color, which Word shows only where it is told to
 	paper    *color             // and that color, or nil where they have none
@@ -82,7 +82,7 @@ func (o *officeFile) showWord(s *sheet) (whole string) {
 // show writes the text of a part.
 func (w *officeText) show(part string, l officeLook) {
 	x, uses := w.x, w.uses
-	w.uses = w.o.usesOf(part)
+	w.uses, w.forms = w.o.usesOf(part), nil
 	w.o.read(part, func(x *officeXML) {
 		w.x = x
 		x.strange = func() { w.inside(&officeLook{way: SignNotShown}) }

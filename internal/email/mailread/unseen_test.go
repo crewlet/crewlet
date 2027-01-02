@@ -498,8 +498,12 @@ func TestAWordStandsOnTheShadingThatWordShows(t *testing.T) {
 		return `<w:r><w:drawing><wp:inline><lc:lockedCanvas><a:sp><a:spPr>` + fill + `</a:spPr><a:txSp><a:txBody><a:p><a:r><a:rPr><a:solidFill><a:srgbClr val="INK"/></a:solidFill></a:rPr>` +
 			`<a:t>SECRET</a:t></a:r></a:p></a:txBody></a:txSp></a:sp></lc:lockedCanvas></wp:inline></w:drawing></w:r>`
 	}
-	// old is a drawing in the form of before 2010, by what it says of itself, in it and in the form that it has.
+	// old is a drawing in the form of before 2010, by what it says of itself, in it and in the form that it has,
+	// which is that of a text box where it says no other.
 	old := func(about, inside, form string) string {
+		if !strings.Contains(form, "o:spt") {
+			form = `o:spt="202" ` + form
+		}
 		return `<w:r><w:pict><v:shapetype id="form" ` + form + `</v:shapetype><v:shape type="#form" ` + about + `>` + inside + `<v:textbox><w:txbxContent>` + in("", word("")) + `</w:txbxContent></v:textbox></v:shape></w:pict></w:r>`
 	}
 
@@ -572,8 +576,8 @@ func TestAWordStandsOnTheShadingThatWordShows(t *testing.T) {
 		"one in a color":                           {in("", old(`fillcolor="#1F497D"`, "", ">")), "", fill},
 		"one that says its number too":             {in("", old(`fillcolor="#1f497d [3215]"`, "", ">")), "", fill},
 		"one in a color with a name":               {in(dark, old(`fillcolor="White [3212]"`, "", `fillcolor="red">`)), "", page},
-		"one in a color of Windows":                {in("", old(`fillcolor="window"`, "", ">")), "", unknown},
-		"one in a color of eight digits":           {in(dark, old(`fillcolor="#FFFFFF00"`, "", ">")), "", unknown},
+		"one in a color of Windows":                {in(dark, old(`fillcolor="window"`, "", ">")), "", page},
+		"one in a color of eight digits":           {in(dark, old(`fillcolor="#FFFFFF00"`, "", ">")), "", page},
 		"one by its fill":                          {in("", old("", `<v:fill color="#1F497D"/>`, ">")), "", fill},
 		"one by its form":                          {in("", old("", "", `fillcolor="#1F497D">`)), "", fill},
 		"one by the fill of that":                  {in("", old("", "", `><v:fill color="#1F497D"/>`)), "", fill},
@@ -585,15 +589,15 @@ func TestAWordStandsOnTheShadingThatWordShows(t *testing.T) {
 		"one that lets all through":                {in(dark, old("", `<v:fill opacity="0"/>`, ">")), "", fill},
 		"one that does so in parts":                {in(dark, old("", `<v:fill opacity="655f"/>`, ">")), "", fill},
 		"one that lets nothing through":            {in(dark, old("", `<v:fill opacity="65536f"/>`, ">")), "", page},
-		"one that says that in another way":        {in("", old("", `<v:fill opacity="all"/>`, ">")), "", unknown},
-		"one with a run of colors":                 {in("", old("", `<v:fill type="gradient"/>`, ">")), "", unknown},
-		"one with a hole":                          {in("", old("", "", `o:spt="23">`)), "", unknown},
-		"one with a path of its own":               {in("", old(`path="m0,0l9,9e"`, "", `o:spt="1">`)), "", unknown},
+		"one that says that in another way":        {in(dark, old("", `<v:fill opacity="all"/>`, ">")), "", page},
+		"one with a run of colors":                 {in("", old("", `<v:fill type="gradient" color2="#1F497D"/>`, ">")), "", unknown},
+		"one with a hole":                          {in("", old(`fillcolor="#1F497D"`, "", `o:spt="23">`)), "", unknown},
+		"one with a path of its own":               {in("", old(`fillcolor="#1F497D" path="m0,0l9,9e"`, "", `o:spt="1">`)), "", unknown},
 		"one of an old group":                      {in("", strings.NewReplacer(`<w:pict>`, `<w:pict><v:group>`, `</w:pict>`, `</v:group></w:pict>`).Replace(old(`filled="f"`, "", ">"))), "", unknown},
 		"an old one that floats over a paragraph":  {in(dark, old(`style="width:9pt; position:absolute" filled="f"`, "", ">")), "", unknown},
 	}
-	// Of the other old drawings those that are lines, or show a picture, have no fill that is known.
-	for name, on := range map[string]string{"rect": fill, "roundrect": fill, "oval": fill, "arc": unknown, "curve": unknown, "line": unknown, "polyline": unknown, "image": unknown} {
+	// Of the other old drawings a line and a picture have nothing to fill, and of some nobody knows where their fill lies.
+	for name, on := range map[string]string{"rect": fill, "roundrect": fill, "oval": fill, "arc": unknown, "curve": unknown, "line": page, "polyline": unknown, "image": page} {
 		named := strings.NewReplacer("v:shape ", "v:"+name+" ", "/v:shape>", "/v:"+name+">")
 		rows["an old "+name] = row{in("", named.Replace(old(`fillcolor="#1F497D"`, "", ">"))), "", on}
 	}

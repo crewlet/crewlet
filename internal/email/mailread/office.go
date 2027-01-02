@@ -308,6 +308,16 @@ type officeXML struct {
 
 	names   []officeName // the prefixes that the open elements declare, the innermost last
 	strange func()       // looks at an element begun last that no program knows, or nil
+
+	kept    []keptToken // what was read ahead ([officeXML.ahead]),
+	again   int         // how many of them were read once more since,
+	isAhead bool        // and whether more of them are to be kept
+}
+
+// keptToken is a tag or a text that was read ahead.
+type keptToken struct {
+	xml.Token
+	at int64 // how many bytes of the part were taken with it
 }
 
 // officeName is a prefix that stands for a namespace in an element, and in all that it holds.
@@ -336,7 +346,7 @@ func (x *officeXML) ReadByte() (byte, error) {
 // leave passes over all that stands in the element e, which was begun last. No element of its
 // name may stand in it.
 func (x *officeXML) leave(e *officeTag) {
-	if x.before != '/' { // else it has ended in its tag
+	if x.before != '/' && x.again == len(x.kept) { // else it has ended in its tag, or its end was read
 		x.pass = e.name[strings.IndexByte(e.name, ':')+1:]
 	}
 }
@@ -383,13 +393,35 @@ func (x *officeXML) passOver() (byte, error) {
 // Read is only there because the decoder asks for it.
 func (x *officeXML) Read(p []byte) (int, error) { return x.in.Read(p) }
 
+// read is the next tag or text, of those that were read ahead or of the part.
+func (x *officeXML) read() (xml.Token, error) {
+	if x.token = 0; x.again == len(x.kept) {
+		if !x.isAhead {
+			x.kept, x.again = nil, 0
+			return x.xml.Token()
+		}
+		token, err := x.xml.Token()
+		if err != nil {
+			return nil, err
+		}
+		size := 1
+		if t, ok := token.(xml.StartElement); ok {
+			size += len(t.Attr)
+		}
+		x.r.spend(size * workKept)
+		x.kept = append(x.kept, keptToken{xml.CopyToken(token), x.at})
+	}
+	token := x.kept[x.again]
+	x.again, x.at = x.again+1, token.at
+	return token.Token, nil
+}
+
 // next is the next tag or text, or nil where none can be read any more.
 func (x *officeXML) next() xml.Token {
 	if x.err != nil {
 		return nil
 	}
-	x.token = 0
-	token, err := x.xml.Token()
+	token, err := x.read()
 	names := 0
 	switch t := token.(type) {
 	case xml.StartElement:
@@ -459,6 +491,16 @@ func (x *officeXML) each(do func(e *officeTag)) {
 			}
 		}
 	}
+}
+
+// ahead calls do for each element that stands in the one begun last, and goes back to where it was, so that all
+// that stands there is read once more. Some elements say behind their words how these look.
+func (x *officeXML) ahead(do func(e *officeTag)) {
+	was := *x
+	x.isAhead, x.strange = true, nil
+	x.each(do)
+	x.isAhead, x.strange, x.err = was.isAhead, was.strange, was.err // an error comes again where it stands
+	x.depth, x.names, x.again, x.at = was.depth, was.names, was.again, was.at
 }
 
 // choose calls do for what stands in the first version that needs nothing Office doesn't know.
