@@ -27,7 +27,7 @@ func TestThePageReadsWhatTheRoutesSend(t *testing.T) {
 	release, wants := storeindex.Release{Version: "1.5.0", Source: "ghcr.io/acme/suite", Digest: digest, Format: module.Format}, asks.Of(suite)
 	next.listing = storeindex.Listing{ReadAt: time.Now(), List: &storeindex.List{Modules: []storeindex.Item{{
 		Name: "suite", Title: "Suite", Category: module.CategoryCloud, Publisher: "acme",
-		Products: []storeindex.Product{{Name: "suite_mail", Title: "Mail"}}, Releases: []storeindex.Release{release}}}}}
+		Releases: []storeindex.Offer{{Release: release, Products: []storeindex.Product{{Name: "suite_mail", Title: "Mail"}}}}}}}}
 	next.details = storeindex.Details{Versions: []storeindex.Version{{Release: release, Asks: &wants}}}
 	company := running(t, was)
 

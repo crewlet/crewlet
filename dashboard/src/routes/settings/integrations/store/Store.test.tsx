@@ -210,7 +210,7 @@ function fleet(statuses: Record<string, "ok" | "error" | "">) {
 
 interface Engine {
   /** What is installed, or what is by then. */
-  installed?: ModuleRow[] | (() => ModuleRow[]);
+  installed?: ModuleRow[] | (() => ModuleRow[] | Response);
   shelf?: StoreAnswer | Response;
   /** What the store answers for one module's page beside its tile, and for its logo. */
   beside?: Partial<typeof BESIDE> | (() => Response);
@@ -247,14 +247,17 @@ async function open(
     }
     if (path === "/modules") {
       const { installed = [] } = engine;
-      return say({ modules: typeof installed === "function" ? installed() : installed });
+      const now = typeof installed === "function" ? installed() : installed;
+      return say(now instanceof Response ? now : { modules: now });
     }
     if (path === "/modules/store") return say(engine.shelf ?? SHELF);
     if (path?.startsWith("/modules/store/")) {
-      if (path.endsWith("/logo")) return engine.logo?.() ?? say({ logo: STRIPE.logo });
-      if (typeof engine.beside === "function") return engine.beside();
       const { modules } = (engine.shelf ?? SHELF) as StoreAnswer;
-      const of = modules.find((m) => path === `/modules/store/${m.name}`);
+      const of = modules.find((m) => path.startsWith(`/modules/store/${m.name}`));
+      if (path.endsWith("/logo")) {
+        return engine.logo?.() ?? say({ digest: of?.logo, logo: STRIPE.logo });
+      }
+      if (typeof engine.beside === "function") return engine.beside();
       return say({ ...of, ...BESIDE, ...engine.beside });
     }
     if (path === "/setup/integrations") {
@@ -551,6 +554,39 @@ test("a logo is read once, when its tile is on screen", async () => {
   await screen.findByRole("link", { name: "Stripe" });
   expect(mark()!.tagName).toBe("IMG");
   expect(asked(calls, "/logo")).toBe(0);
+});
+
+// TWO NODES CAN HAVE TWO LISTS, so a logo is kept as what it is and not as what was asked
+// for. Mutation: keep it under the digest that the page has.
+test("another logo than the one asked for is kept for none but itself", async () => {
+  const other = '<svg xmlns="http://www.w3.org/2000/svg"><title>other</title></svg>';
+  const shelf = (digit: string) => ({ ...SHELF, modules: [{ ...LISTED, logo: digest(digit) }] });
+  const shownLogo = async () => {
+    const tile = (await screen.findByRole("link", { name: "Stripe" })).closest("li")!;
+    await waitFor(() => expect(tile.querySelector("img.module-logo")).toBeTruthy());
+    return decodeURIComponent(tile.querySelector<HTMLImageElement>("img.module-logo")!.src);
+  };
+  await open(STORE, {
+    shelf: shelf("4"),
+    logo: () => engineAnswer({ digest: digest("5"), logo: other }, 200),
+  });
+  expect(await shownLogo()).toContain("other");
+  cleanup();
+
+  let calls = await open(STORE, { shelf: shelf("4") });
+  expect(await shownLogo()).not.toContain("other");
+  expect(asked(calls, "/logo")).toBe(1);
+  cleanup();
+
+  calls = await open(STORE, { shelf: shelf("5") });
+  expect(await shownLogo()).toContain("other");
+  expect(asked(calls, "/logo")).toBe(0);
+});
+
+// Mutation: wait for what is installed, which never comes, and the README loads for ever.
+test("a module's page has its README though what is installed can't be read", async () => {
+  await open(PAGE, { installed: () => engineAnswer({ error: "internal_error" }, 500) });
+  expect(await screen.findByText("It watches payments.")).toBeTruthy();
 });
 
 test("a module whose logo can't be read is drawn with a plug", async () => {

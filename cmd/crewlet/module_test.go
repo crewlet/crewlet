@@ -322,6 +322,10 @@ func (s *storeShelf) Fetch(_ context.Context, _ registry.Reference, digest strin
 	return nil, registry.ErrNotFound
 }
 
+func (s *storeShelf) FetchWithin(ctx context.Context, r registry.Reference, digest string, _ int64) ([]byte, error) {
+	return s.Fetch(ctx, r, digest)
+}
+
 func (s *storeShelf) Find(context.Context, registry.Reference, string) error { return nil }
 
 func (s *storeShelf) Resolve(context.Context, registry.Reference) (string, error) {

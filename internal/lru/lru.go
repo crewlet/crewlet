@@ -10,8 +10,9 @@ import (
 // Cache keeps values up to a number of bytes, and drops those that were not asked for
 // the longest.
 //
-// IMMUTABLE VALUES ONLY: each is named by a digest of its content or by a version that
-// never changes, so a hit can't be stale. Nothing here expires by itself.
+// NOTHING HERE EXPIRES: a value stays until it is the oldest or another is put in its
+// place. So a key names what never changes, such as a digest of it, or whoever keeps a
+// value that can go stale says so in the value and looks at that.
 type Cache[K comparable, V any] struct {
 	mu     sync.Mutex
 	max    int64

@@ -220,7 +220,7 @@ func (d *draft) takeOver(last *Index) {
 		return
 	}
 	had := last.Modules[i]
-	shown := newest(releases(had.Versions), module.Format)
+	shown := newest(had.Versions, module.Format)
 	for _, r := range d.rows {
 		j := slices.IndexFunc(had.Versions, func(v Version) bool {
 			return v.Version == r.Version.Version && v.Source == r.Source && v.Digest == r.Digest

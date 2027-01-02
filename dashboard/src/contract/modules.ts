@@ -274,6 +274,7 @@ export interface StoreModule {
   summary: string;
   category: ModuleCategory;
   publisher: string;
+  /** What comes with `newest`. */
   products: StoreProduct[];
   /** The digest of its logo, which `/modules/store/{name}/logo` answers. */
   logo: string;
@@ -291,6 +292,8 @@ export interface StoreModulePage extends StoreModule {
 }
 
 export interface StoreLogo {
+  /** Which logo this is, by what is in it. */
+  digest: string;
   /** An SVG file, its author's: shown as an image, never put into the page. */
   logo: string;
 }

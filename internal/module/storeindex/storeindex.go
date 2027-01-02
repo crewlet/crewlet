@@ -1,6 +1,6 @@
-// Package storeindex reads the list of modules a company can browse: one
-// signed file in a container registry, read when somebody opens a page that
-// shows some of it.
+// Package storeindex reads the list of modules a company can browse: a signed
+// file in a container registry and the files it names beside it, each read when
+// somebody opens a page that shows some of it.
 //
 // # The list is small, and the rest is read when it is looked at
 //
@@ -127,15 +127,31 @@ type Item struct {
 	Category  module.Category `json:"category"`
 	Publisher string          `json:"publisher"`
 
-	// Products are the module's, which people look for by their own names.
-	Products []Product `json:"products"`
-
-	// Logo and Details are the digests of its two files: an SVG file, and [Details] as JSON.
-	Logo    string `json:"logo"`
-	Details string `json:"details"`
+	// Logo and Details are its two files: an SVG file, and [Details] as JSON.
+	Logo    File `json:"logo"`
+	Details File `json:"details"`
 
 	// Releases are those that some engine is offered, the newest first.
-	Releases []Release `json:"releases"`
+	Releases []Offer `json:"releases"`
+}
+
+// File is a file beside the list: what is in it, and how much of it there is, so that a
+// node reads no more than that from a registry that sends something else.
+type File struct {
+	Digest string `json:"digest"`
+	Size   int64  `json:"size"`
+}
+
+func fileOf(content []byte) File {
+	return File{Digest: pack.Digest(content), Size: int64(len(content))}
+}
+
+// Offer is one release that some engine is offered, and the products that come with it,
+// which people look for by their own names.
+type Offer struct {
+	Release
+
+	Products []Product `json:"products"`
 }
 
 // Product is one product of a module.
@@ -167,11 +183,11 @@ func (d *Details) Asks(digest string) *asks.Asks {
 
 // Newest is the newest release this build can run, and false where every one
 // needs a newer engine.
-func (i Item) Newest() (Release, bool) {
+func (i Item) Newest() (Offer, bool) {
 	if at := newest(i.Releases, module.Format); at >= 0 {
 		return i.Releases[at], true
 	}
-	return Release{}, false
+	return Offer{}, false
 }
 
 // Module is the module of that name, and false where the list has none.
@@ -182,13 +198,18 @@ func (l *List) Module(name string) (Item, bool) {
 	return Item{}, false
 }
 
+// released is a [Release], or what has one in it.
+type released interface{ release() Release }
+
+func (r Release) release() Release { return r }
+
 // newest is where the newest of all is that an engine of that module format can run, and
 // -1 where it can run none. One with a suffix is unfinished, so it is offered only by a
 // module that has published no other.
-func newest(all []Release, format int) int {
+func newest[T released](all []T, format int) int {
 	for _, unfinished := range []bool{false, true} {
-		for i, r := range all {
-			if r.Format <= format && strings.Contains(r.Version, "-") == unfinished {
+		for i, of := range all {
+			if r := of.release(); r.Format <= format && strings.Contains(r.Version, "-") == unfinished {
 				return i
 			}
 		}
@@ -198,9 +219,9 @@ func newest(all []Release, format int) int {
 
 // offered is where those of all are that some engine is offered, an older one among them:
 // whichever format it stops at, [newest] finds the same one among these as among all.
-func offered(all []Release) (at []int) {
-	for i, r := range all {
-		if newest(all, r.Format) == i {
+func offered[T released](all []T) (at []int) {
+	for i, of := range all {
+		if newest(all, of.release().Format) == i {
 			at = append(at, i)
 		}
 	}
@@ -309,31 +330,21 @@ func Seal(index *Index, key ed25519.PrivateKey) (*Sealed, error) {
 
 // apart is e as the list has it, and the files it is named with.
 func (e Entry) apart() (Item, ModuleFiles, error) {
-	item := Item{Name: e.Name, Title: e.Title, Summary: e.Summary, Category: e.Category, Publisher: e.Publisher, Products: []Product{}}
-	all := releases(e.Versions)
-	for _, i := range offered(all) {
-		item.Releases = append(item.Releases, all[i])
-	}
-	if i := newest(all, module.Format); i >= 0 {
+	item := Item{Name: e.Name, Title: e.Title, Summary: e.Summary, Category: e.Category, Publisher: e.Publisher}
+	for _, i := range offered(e.Versions) {
+		offer := Offer{Release: e.Versions[i].Release, Products: []Product{}}
 		for _, p := range e.Versions[i].Asks.Products {
-			item.Products = append(item.Products, Product{Name: p.Name, Title: p.Title, Summary: p.Summary, Category: p.Category})
+			offer.Products = append(offer.Products, Product{Name: p.Name, Title: p.Title, Summary: p.Summary, Category: p.Category})
 		}
+		item.Releases = append(item.Releases, offer)
 	}
 	details, err := json.Marshal(Details{Readme: e.Readme, Licence: e.Licence, Versions: e.Versions})
 	if err != nil {
 		return Item{}, ModuleFiles{}, err
 	}
 	files := ModuleFiles{Name: e.Name, Details: details, Logo: []byte(e.Logo)}
-	item.Details, item.Logo = pack.Digest(files.Details), pack.Digest(files.Logo)
+	item.Details, item.Logo = fileOf(files.Details), fileOf(files.Logo)
 	return item, files, errors.Join(fetched("the details of "+e.Name, files.Details), fetched("the logo of "+e.Name, files.Logo))
-}
-
-func releases(all []Version) []Release {
-	out := make([]Release, len(all))
-	for i, v := range all {
-		out[i] = v.Release
-	}
-	return out
 }
 
 // fetched refuses a file that no engine would fetch: published, it would stand in place of
@@ -374,7 +385,7 @@ func (x *Index) check() error {
 			}
 			versions[v.Version] = true
 		}
-		shown := offered(releases(e.Versions))
+		shown := offered(e.Versions)
 		for i, v := range e.Versions {
 			if (v.Asks != nil) != slices.Contains(shown, i) {
 				return fmt.Errorf("%q needs what each version that is offered asks for, and no other's: %q", e.Name, v.Version)

@@ -66,7 +66,7 @@ func (p *packages) Details(context.Context, storeindex.Item) (*storeindex.Detail
 }
 
 func (p *packages) Logo(_ context.Context, of storeindex.Item) (string, error) {
-	return "<svg>" + of.Logo + "</svg>", p.filesErr
+	return "<svg>" + of.Logo.Digest + "</svg>", p.filesErr
 }
 
 func (p *packages) Definition(_ context.Context, _ string, m config.Module) (*module.Definition, error) {
@@ -296,9 +296,9 @@ func TestAnInstalledModuleIsListedWithoutItsPackage(t *testing.T) {
 func TestAModuleOfTheStoreIsTakenAtItsDigest(t *testing.T) {
 	t.Parallel()
 	read := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
-	item := storeindex.Item{Name: "tracker", Title: "Acme Tracker", Publisher: "Acme", Logo: "sha256:logo", Releases: []storeindex.Release{
-		{Version: "2.0.0", Source: "ghcr.io/acme/tracker", Digest: "sha256:newer", Format: module.Format + 1},
-		{Version: "1.4.0", Source: "ghcr.io/acme/tracker", Digest: digest, Format: module.Format}}}
+	item := storeindex.Item{Name: "tracker", Title: "Acme Tracker", Publisher: "Acme", Releases: []storeindex.Offer{
+		{Release: storeindex.Release{Version: "2.0.0", Source: "ghcr.io/acme/tracker", Digest: "sha256:newer", Format: module.Format + 1}},
+		{Release: storeindex.Release{Version: "1.4.0", Source: "ghcr.io/acme/tracker", Digest: digest, Format: module.Format}}}}
 	p := &packages{definition: tracker(t), listing: storeindex.Listing{ReadAt: read, Late: errors.New("the registry is away"),
 		List: &storeindex.List{Modules: []storeindex.Item{item}}}}
 
@@ -329,7 +329,7 @@ func TestAnOfferSaysWhoMadeIt(t *testing.T) {
 	listing := func(digests ...string) storeindex.Listing {
 		item := storeindex.Item{Name: "tracker", Publisher: "Acme"}
 		for i, d := range digests {
-			item.Releases = append(item.Releases, storeindex.Release{Version: fmt.Sprintf("%d.0.0", 9-i), Digest: d, Format: module.Format})
+			item.Releases = append(item.Releases, storeindex.Offer{Release: storeindex.Release{Version: fmt.Sprintf("%d.0.0", 9-i), Digest: d, Format: module.Format}})
 		}
 		return storeindex.Listing{List: &storeindex.List{Modules: []storeindex.Item{item}}}
 	}
@@ -364,13 +364,14 @@ func TestTheStoresPageOfAModule(t *testing.T) {
 	newer := storeindex.Release{Version: "2.0.0", Digest: "sha256:newer", Format: module.Format + 1}
 	p := &packages{details: storeindex.Details{Readme: "# Tracker", Licence: "MIT", Versions: []storeindex.Version{
 		{Release: newer, Asks: &asks.Asks{Hosts: []string{"newer.example.com"}}}, {Release: release, Asks: &wants}}}}
-	item := storeindex.Item{Name: "tracker", Title: "Acme Tracker", Publisher: "Acme", Logo: "sha256:logo", Releases: []storeindex.Release{newer, release}}
+	item := storeindex.Item{Name: "tracker", Title: "Acme Tracker", Publisher: "Acme", Logo: storeindex.File{Digest: "sha256:logo"},
+		Releases: []storeindex.Offer{{Release: newer, Products: []storeindex.Product{{Title: "Newer"}}}, {Release: release, Products: []storeindex.Product{{Title: "Forms"}}}}}
 	p.listing = storeindex.Listing{List: &storeindex.List{Modules: []storeindex.Item{item, {Name: "ahead", Releases: item.Releases[:1]}}}}
 
 	var page modulesapi.OfferedPage
 	if w := ask(t, p, nil, iam.AllGrants, "GET /modules/store/tracker", "", &page); page.Title != "Acme Tracker" || page.Publisher != "Acme" ||
 		page.Newest == nil || *page.Newest != release || page.Readme != "# Tracker" || page.Licence != "MIT" || page.Asks == nil ||
-		!slices.Equal(page.Asks.Hosts, wants.Hosts) {
+		!slices.Equal(page.Asks.Hosts, wants.Hosts) || len(page.Products) != 1 || page.Products[0].Title != "Forms" {
 		t.Errorf("its page answers %d %s", w.Code, w.Body)
 	}
 	if w := ask(t, p, nil, iam.AllGrants, "GET /modules/store/ahead", "", nil); w.Code != http.StatusOK ||
@@ -378,7 +379,7 @@ func TestTheStoresPageOfAModule(t *testing.T) {
 		t.Errorf("one that needs a newer engine answers %d %s", w.Code, w.Body)
 	}
 	var logo modulesapi.Logo
-	if w := ask(t, p, nil, iam.AllGrants, "GET /modules/store/tracker/logo", "", &logo); logo.Logo != "<svg>sha256:logo</svg>" ||
+	if w := ask(t, p, nil, iam.AllGrants, "GET /modules/store/tracker/logo", "", &logo); logo.Logo != "<svg>sha256:logo</svg>" || logo.Digest != "sha256:logo" ||
 		w.Header().Get("Content-Type") != "application/json" {
 		t.Errorf("its logo answers %d %s as %s", w.Code, w.Body, w.Header().Get("Content-Type"))
 	}
@@ -392,6 +393,7 @@ func TestTheStoresPageOfAModule(t *testing.T) {
 			"nobody lists":           {p, "notes", http.StatusNotFound, "not_found"},
 			"of a node with no list": {&packages{}, "tracker", http.StatusNotFound, "not_found"},
 			"of a list unread":       {&packages{storeErr: storeindex.ErrSignature}, "tracker", http.StatusServiceUnavailable, "isn't signed by a key"},
+			"whose files are gone":   {&packages{listing: p.listing, filesErr: registry.ErrNotFound}, "tracker", http.StatusNotFound, "no such public package"},
 			"whose files are unread": {&packages{listing: p.listing, filesErr: errors.New("the registry is away")}, "tracker", http.StatusServiceUnavailable, "registry is away"},
 		} {
 			if w := ask(t, tc.of, nil, iam.AllGrants, "GET /modules/store/"+tc.named+path, "", nil); w.Code != tc.status || !strings.Contains(w.Body.String(), tc.says) {

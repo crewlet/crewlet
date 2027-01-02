@@ -13,11 +13,13 @@ import (
 	"os"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 	"testing/synctest"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/asks"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/module/pack"
@@ -38,6 +40,8 @@ type shelf struct {
 	fetched int
 	// answers holds every question until it is closed, where there is one.
 	answers chan struct{}
+	// slow is how long a fetch takes.
+	slow time.Duration
 }
 
 func (s *shelf) Resolve(ctx context.Context, r registry.Reference) (string, error) {
@@ -56,10 +60,19 @@ func (s *shelf) Resolve(ctx context.Context, r registry.Reference) (string, erro
 
 func (s *shelf) Fetch(_ context.Context, _ registry.Reference, digest string) ([]byte, error) {
 	s.fetched++
+	time.Sleep(s.slow)
 	if file, ok := s.files[digest]; ok || s.away != nil {
 		return file, s.away
 	}
 	return nil, registry.ErrNotFound
+}
+
+func (s *shelf) FetchWithin(ctx context.Context, r registry.Reference, digest string, most int64) ([]byte, error) {
+	file, err := s.Fetch(ctx, r, digest)
+	if int64(len(file)) > most {
+		return nil, errors.New("more than its size")
+	}
+	return file, err
 }
 
 // Find counts as no fetch: what it asks is whether one would do.
@@ -235,13 +248,13 @@ func TestAListIsSmallAndNamesTheRest(t *testing.T) {
 	for _, p := range index.Modules[0].Versions[0].Asks.Products {
 		products = append(products, fmt.Sprint(p.Name, p.Title, p.Summary, p.Category))
 	}
-	for i, p := range item.Products {
+	for i, p := range newest.Products {
 		if i >= len(products) || fmt.Sprint(p.Name, p.Title, p.Summary, p.Category) != products[i] {
 			t.Errorf("a product reads %+v, want %q", p, products)
 		}
 	}
-	if len(products) == 0 || len(item.Products) != len(products) {
-		t.Errorf("it has %d products of %d", len(item.Products), len(products))
+	if len(products) == 0 || len(newest.Products) != len(products) {
+		t.Errorf("it has %d products of %d", len(newest.Products), len(products))
 	}
 	for range 2 {
 		details, detailsErr := r.Details(t.Context(), item)
@@ -292,6 +305,29 @@ func TestAListHasWhatEachEngineIsOffered(t *testing.T) {
 	}
 }
 
+// WHAT COMES WITH A MODULE is what comes with the version this engine installs, not with
+// the one that the engine which made the list would. Mutation: list one module's products once.
+func TestEachOfferHasItsOwnProducts(t *testing.T) {
+	t.Parallel()
+	public, private := newKey(t)
+	s := newShelf()
+	index := built(t, s, monday, "1.5.0", "1.4.0")
+	all := index.Modules[0].Versions
+	older := *all[0].Asks
+	older.Products = []asks.Product{{Name: "tracker_forms", Title: "Acme Forms"}}
+	all[0].Format, all[1].Asks = module.Format+1, &older
+	s.keeps(t, index, private)
+	listing, err := reader(t, s, public).Read(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	offer, ok := listing.Modules[0].Newest()
+	if !ok || offer.Version != "1.4.0" || len(offer.Products) != 1 || offer.Products[0].Title != "Acme Forms" ||
+		len(listing.Modules[0].Releases[0].Products) != 0 {
+		t.Errorf("this engine is offered %+v of %+v", offer, listing.Modules[0].Releases)
+	}
+}
+
 // A FILE THAT CAN'T BE HAD is not asked for by everybody who looks at the page, and is once
 // its registry is back.
 func TestAFileIsAskedForAgainOnceItsRegistryIsBack(t *testing.T) {
@@ -319,6 +355,87 @@ func TestAFileIsAskedForAgainOnceItsRegistryIsBack(t *testing.T) {
 	if logo, err := r.Logo(t.Context(), listing.Modules[0]); err != nil || logo != "<svg/>" {
 		t.Errorf("once it is back: %q, %v", logo, err)
 	}
+}
+
+// THE SIGNATURE HOLDS FOR A FILE THROUGH ITS DIGEST: whatever fetched it, other bytes are
+// neither shown nor kept. Mutation: keep what was fetched as it came.
+func TestAChangedFileIsRefused(t *testing.T) {
+	t.Parallel()
+	public, private := newKey(t)
+	s, now := newShelf(), monday
+	s.keeps(t, built(t, s, monday, "1.4.0"), private)
+	r := reader(t, s, public)
+	r.SetNow(func() time.Time { return now })
+	listing, err := r.Read(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := listing.Modules[0]
+	logo, details := s.files[item.Logo.Digest], s.files[item.Details.Digest]
+	s.files[item.Logo.Digest] = []byte("<svg!>")
+	s.files[item.Details.Digest] = bytes.Replace(details, []byte("MIT"), []byte("BSD"), 1)
+	if got, err := r.Logo(t.Context(), item); got != "" || !errors.Is(err, registry.ErrOtherBytes) {
+		t.Errorf("another logo reads %q (%v)", got, err)
+	}
+	if got, err := r.Details(t.Context(), item); got != nil || !errors.Is(err, registry.ErrOtherBytes) {
+		t.Errorf("other details read %+v (%v)", got, err)
+	}
+	s.files[item.Logo.Digest], s.files[item.Details.Digest] = logo, details
+	now = now.Add(10 * time.Second)
+	_, logoErr := r.Logo(t.Context(), item)
+	_, detailsErr := r.Details(t.Context(), item)
+	if logoErr != nil || detailsErr != nil {
+		t.Errorf("its own files are refused since: %v, %v", logoErr, detailsErr)
+	}
+}
+
+// A REGISTRY CAN SEND ANYTHING, so what is asked for is no longer than the list says.
+func TestAFileIsReadNoFurtherThanItsSize(t *testing.T) {
+	t.Parallel()
+	public, private := newKey(t)
+	s := newShelf()
+	s.keeps(t, built(t, s, monday, "1.4.0"), private)
+	r := reader(t, s, public)
+	listing, err := r.Read(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := listing.Modules[0]
+	if item.Logo.Size != int64(len("<svg/>")) || item.Details.Size != int64(len(s.files[item.Details.Digest])) {
+		t.Errorf("the list says its files are %d and %d bytes", item.Logo.Size, item.Details.Size)
+	}
+	s.files[item.Logo.Digest] = append(s.files[item.Logo.Digest], ' ')
+	if _, err := r.Logo(t.Context(), item); err == nil || !strings.Contains(err.Error(), "more than its size") {
+		t.Errorf("a longer one says %v", err)
+	}
+}
+
+// MANY WHO LOOK AT ONE PAGE are one request. Mutation: ask for each.
+func TestOneRequestServesEverybodyWhoWaits(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		public, private := newKey(t)
+		s := newShelf()
+		s.keeps(t, built(t, s, monday, "1.4.0"), private)
+		r := reader(t, s, public)
+		listing, err := r.Read(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.fetched, s.slow = 0, time.Second
+		var all sync.WaitGroup
+		for range 20 {
+			all.Go(func() {
+				if logo, err := r.Logo(t.Context(), listing.Modules[0]); err != nil || logo != "<svg/>" {
+					t.Errorf("the logo reads %q (%v)", logo, err)
+				}
+			})
+		}
+		all.Wait()
+		if s.fetched != 1 {
+			t.Errorf("twenty readers took %d requests", s.fetched)
+		}
+	})
 }
 
 func TestAStoreThatListsWhatIsNotThereIsNotBuilt(t *testing.T) {
@@ -405,7 +522,7 @@ func TestAnOlderBuildsDetailsAskForNothingItDidNotKnow(t *testing.T) {
 	read := func(file []byte) asks.Asks {
 		t.Helper()
 		s.files[pack.Digest(file)] = file
-		got, err := r.Details(t.Context(), storeindex.Item{Details: pack.Digest(file)})
+		got, err := r.Details(t.Context(), storeindex.Item{Details: storeindex.File{Digest: pack.Digest(file), Size: int64(len(file))}})
 		if err != nil {
 			t.Fatal(err)
 		}

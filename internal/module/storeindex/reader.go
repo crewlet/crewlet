@@ -12,6 +12,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/crewlet/crewlet/internal/lru"
+	"github.com/crewlet/crewlet/internal/module/pack"
 	"github.com/crewlet/crewlet/internal/module/registry"
 )
 
@@ -54,6 +55,7 @@ type Listing struct {
 type Registry interface {
 	Resolve(ctx context.Context, r registry.Reference) (string, error)
 	Fetch(ctx context.Context, r registry.Reference, digest string) ([]byte, error)
+	FetchWithin(ctx context.Context, r registry.Reference, digest string, most int64) ([]byte, error)
 }
 
 // Reader keeps the list one address serves, and the files it names there.
@@ -158,22 +160,35 @@ func (r *Reader) Logo(ctx context.Context, of Item) (string, error) {
 	return string(file), err
 }
 
-// file is the one that the list names by digest, fetched from beside the list and kept.
-func (r *Reader) file(ctx context.Context, digest string) ([]byte, error) {
+// file is one that the list names, fetched from beside the list and kept.
+func (r *Reader) file(ctx context.Context, of File) ([]byte, error) {
 	if r.at == nil {
 		return nil, ErrNone
 	}
-	had, known := r.files.Get(digest)
-	if known && (had.err == nil || r.now().Sub(had.tried) < retryAfter) {
+	if had, known := r.had(of); known {
 		return had.file, had.err
 	}
-	file, err := r.once(ctx, digest, func(ctx context.Context) (any, error) {
-		got, err := r.from.Fetch(ctx, *r.at, digest)
-		r.files.Put(digest, kept{file: got, err: err, tried: r.now()})
+	file, err := r.once(ctx, of.Digest, func(ctx context.Context) (any, error) {
+		if had, known := r.had(of); known {
+			return had.file, had.err
+		}
+		got, err := r.from.FetchWithin(ctx, *r.at, of.Digest, of.Size)
+		// ONLY WHAT THE LIST NAMES IS SHOWN, whatever fetched it: the signature holds for
+		// a file through its digest alone.
+		if err == nil && pack.Digest(got) != of.Digest {
+			got, err = nil, fmt.Errorf("%s: %w: asked for %s", r.at, registry.ErrOtherBytes, of.Digest)
+		}
+		r.files.Put(of.Digest, kept{file: got, err: err, tried: r.now()})
 		return got, err
 	})
 	got, _ := file.([]byte)
 	return got, err
+}
+
+// had is what is kept of a file, and false where it is time to ask for it.
+func (r *Reader) had(of File) (kept, bool) {
+	had, known := r.files.Get(of.Digest)
+	return had, known && (had.err == nil || r.now().Sub(had.tried) < retryAfter)
 }
 
 // Index is the list and every file that it names, in one as [Build] made it and as it

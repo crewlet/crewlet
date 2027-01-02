@@ -81,8 +81,8 @@ func (c *Client) Replace(ctx context.Context, r Reference, list []byte, login Lo
 }
 
 // ReplaceListed publishes at r the two files that a store's list names of one module, in
-// place of those there. A node asks for each by its digest: the image is what keeps them,
-// since a registry may delete a file that no image has.
+// place of those there. A node asks for each by its digest. The image is what keeps them in
+// the registry, and one that lost its tag to this keeps them for as long as it is there.
 func (c *Client) ReplaceListed(ctx context.Context, r Reference, details, logo []byte, login Login) error {
 	ctx, cancel := context.WithTimeoutCause(ctx, fetchWithin, errSlow)
 	defer cancel()
@@ -114,10 +114,11 @@ func (c *Client) push(ctx context.Context, r Reference, kind string, login Login
 	}
 	for i, f := range files {
 		// What the image there has already is in the registry.
-		if !slices.Contains(there, digests[i]) {
-			if _, err := p.upload(ctx, f.file, f.kind); err != nil {
-				return err
-			}
+		if slices.Contains(there, digests[i]) {
+			continue
+		}
+		if _, err = p.upload(ctx, f.file, f.kind); err != nil {
+			return err
 		}
 	}
 	config, err := p.upload(ctx, []byte(emptyConfig), emptyKind)

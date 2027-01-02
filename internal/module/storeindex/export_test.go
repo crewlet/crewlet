@@ -7,6 +7,6 @@ func (r *Reader) SetNow(now func() time.Time) { r.now = now }
 
 // Newest and Offered are newest and offered.
 var (
-	Newest  = newest
-	Offered = offered
+	Newest  = newest[Release]
+	Offered = offered[Release]
 )

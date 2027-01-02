@@ -170,7 +170,7 @@ function open(hash: string, looked?: Response) {
         200,
       );
     }
-    if (path?.endsWith("/logo")) return engineAnswer({ logo: LOGO }, 200);
+    if (path?.endsWith("/logo")) return engineAnswer({ digest: m.logo, logo: LOGO }, 200);
     const opened = SHELF.find((one) => path === `/modules/store/${one.name}`);
     if (opened) return engineAnswer({ ...opened, ...beside(opened) }, 200);
     if (path === "/setup/integrations") return engineAnswer({ tools: [], external_url: null }, 200);

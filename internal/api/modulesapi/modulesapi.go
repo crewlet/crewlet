@@ -35,6 +35,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module/asks"
 	"github.com/crewlet/crewlet/internal/module/modulekeep"
 	"github.com/crewlet/crewlet/internal/module/pack"
+	"github.com/crewlet/crewlet/internal/module/registry"
 	"github.com/crewlet/crewlet/internal/module/storeindex"
 )
 
@@ -240,12 +241,14 @@ type Shelf struct {
 
 // Offered is one module of the list.
 type Offered struct {
-	Name      string               `json:"name"`
-	Title     string               `json:"title"`
-	Summary   string               `json:"summary"`
-	Category  module.Category      `json:"category"`
-	Publisher string               `json:"publisher"`
-	Products  []storeindex.Product `json:"products"`
+	Name      string          `json:"name"`
+	Title     string          `json:"title"`
+	Summary   string          `json:"summary"`
+	Category  module.Category `json:"category"`
+	Publisher string          `json:"publisher"`
+
+	// Products are what come with Newest.
+	Products []storeindex.Product `json:"products"`
 
 	// Logo is the digest of its logo, which has a route of its own.
 	Logo string `json:"logo"`
@@ -257,9 +260,9 @@ type Offered struct {
 
 func offeredOf(i storeindex.Item) Offered {
 	o := Offered{Name: i.Name, Title: i.Title, Summary: i.Summary, Category: i.Category, Publisher: i.Publisher,
-		Products: append([]storeindex.Product{}, i.Products...), Logo: i.Logo}
+		Products: []storeindex.Product{}, Logo: i.Logo.Digest}
 	if newest, ok := i.Newest(); ok {
-		o.Newest = &newest
+		o.Newest, o.Products = &newest.Release, append(o.Products, newest.Products...)
 	}
 	return o
 }
@@ -279,6 +282,10 @@ type OfferedPage struct {
 
 // Logo is a module's logo.
 type Logo struct {
+	// Digest says which it is: the node that answers may have a newer list than the one
+	// whose page asks.
+	Digest string `json:"digest"`
+
 	// Logo is an SVG file, somebody else's: shown as an image, never put into a page.
 	Logo string `json:"logo"`
 }
@@ -321,8 +328,13 @@ func (s *Service) item(w http.ResponseWriter, r *http.Request) (storeindex.Item,
 	return storeindex.Item{}, false
 }
 
-// unread answers for a list, or a file of it, that can't be read just now.
+// unread answers for a list, or a file of it, that can't be read just now. One the registry
+// says it doesn't have is not there in ten seconds either, so nobody is told to wait for it.
 func unread(w http.ResponseWriter, err error) {
+	if errors.Is(err, registry.ErrNotFound) {
+		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeNotFound, map[string]string{"detail": err.Error()})
+		return
+	}
 	httpjson.UnavailableWith(w, httpjson.CodeUnavailable, retryAfter, httpjson.Detail{"detail": err.Error()})
 }
 
@@ -353,7 +365,7 @@ func (s *Service) logo(w http.ResponseWriter, r *http.Request) {
 		unread(w, err)
 		return
 	}
-	httpjson.Write(w, http.StatusOK, Logo{Logo: logo})
+	httpjson.Write(w, http.StatusOK, Logo{Digest: item.Logo.Digest, Logo: logo})
 }
 
 // listed reads the package the store's list names by name, at its digest: what
@@ -388,7 +400,7 @@ func (s *Service) publisher(ctx context.Context, name, digest string) *string {
 	if !ok {
 		return &nobody
 	}
-	if slices.ContainsFunc(item.Releases, func(v storeindex.Release) bool { return v.Digest == digest }) {
+	if slices.ContainsFunc(item.Releases, func(o storeindex.Offer) bool { return o.Digest == digest }) {
 		return &item.Publisher
 	}
 	// The list has only what it offers; an older version is in the details.

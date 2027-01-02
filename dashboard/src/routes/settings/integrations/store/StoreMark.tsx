@@ -6,7 +6,7 @@ import { ModuleLogo } from "~/components/AppMark.tsx";
 import type { StoreLogo, StoreModule } from "~/contract/modules.ts";
 import { useOnScreen } from "~/lib/useOnScreen.ts";
 import { useRest } from "~/lib/useRest.ts";
-import { rest } from "~/protocol/rest.ts";
+import { pathSegment, rest } from "~/protocol/rest.ts";
 
 /** Every logo read since the page was loaded, by the digest that says what is in it. */
 const read = new Map<string, string>();
@@ -27,9 +27,12 @@ export function StoreMark({
   const { data, error } = useRest(
     seen && had === undefined ? `store-logo:${module.logo}` : null,
     async (signal) => {
-      const path = `/modules/store/${encodeURIComponent(module.name)}/logo`;
-      const { logo } = (await rest.get(path, signal)) as StoreLogo;
-      read.set(module.logo, logo);
+      const { digest, logo } = (await rest.get(
+        `/modules/store/${pathSegment(module.name)}/logo`,
+        signal,
+      )) as StoreLogo;
+      // KEPT AS WHAT IT IS: the node that answered may have a newer list than this page.
+      read.set(digest, logo);
       return logo;
     },
     { refetchOnReconnect: "unreached" },

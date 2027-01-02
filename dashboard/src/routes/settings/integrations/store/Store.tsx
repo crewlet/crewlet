@@ -178,8 +178,10 @@ export function Store({
   const listed = shelf.data?.modules ?? [];
   const has = installed.find((m) => m.name === name);
   const offered = listed.find((m) => m.name === name);
-  // WHAT IS INSTALLED SPEAKS FOR ITSELF, so nothing more is read of the store's.
-  const beside = useStoreModule(offered && modules.data && !has ? offered.name : null);
+  // WHAT IS INSTALLED SPEAKS FOR ITSELF, so nothing more is read of the store's: not before
+  // it is known what is, unless that can't be read.
+  const settled = modules.data !== null || modules.error !== null;
+  const beside = useStoreModule(offered && settled && !has ? offered.name : null);
   const close = () => {
     reset();
     setAsking(null);

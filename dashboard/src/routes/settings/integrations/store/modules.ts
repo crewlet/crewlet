@@ -19,7 +19,7 @@ import type {
 import type { CompanyDocument } from "~/protocol/types.ts";
 import { moduleConnections } from "~/lib/connectedApps.ts";
 import { agentRoles } from "~/lib/modelUses.ts";
-import { rest } from "~/protocol/rest.ts";
+import { pathSegment, rest } from "~/protocol/rest.ts";
 import { useRest, type RestResult } from "~/lib/useRest.ts";
 import type { SettingChange } from "~/lib/useSettingWrite.ts";
 import { useViewer } from "~/lib/viewer.ts";
@@ -68,8 +68,11 @@ export function useShelf(asked: boolean): RestResult<StoreAnswer> {
 
 /** What the store has of one module beside its tile, asked for when its page is opened. */
 export function useStoreModule(name: string | null): RestResult<StoreModulePage> {
-  const path = name === null ? null : `/modules/store/${encodeURIComponent(name)}`;
-  return useRest(path, async (signal) => (await rest.get(path!, signal)) as StoreModulePage);
+  return useRest(
+    name === null ? null : `store-module:${name}`,
+    async (signal) =>
+      (await rest.get(`/modules/store/${pathSegment(name!)}`, signal)) as StoreModulePage,
+  );
 }
 
 /** What names a package: one of the store's by its name, an address, or a file. */

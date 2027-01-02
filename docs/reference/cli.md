@@ -1106,10 +1106,12 @@ A store is a container repository with one tag for the list and one for each mod
 
 | Tag | Holds | Read by a node |
 |-----|-------|----------------|
-| The address's own, `latest` if it names none | The signed list: each module's title, summary, category, publisher, products and versions, and the digests of its details and its logo | When somebody opens the store, at most once an hour |
-| `NAME`, one for each module | Its details (README, licence, and what the versions a node can be offered ask for) and its logo, each a file of its own | The details when somebody opens its page, the logo when its tile is on screen |
+| The address's own, `latest` if it names none | The signed list: each module's title, summary, category and publisher, the versions a node can be offered with their products, and the digest and size of its details and its logo | When somebody opens the store, at most once an hour |
+| `NAME`, one for each module | Its details (README, licence, every version, and what those a node can be offered ask for) and its logo, each a file of its own | The details when somebody opens its page, the logo when its tile is on screen |
 
-Only the list is signed. It names every other file by its digest, and a node refuses one that has changed. `-list` uploads only the files that the repository doesn't have yet, and the list last, so the list there never names a file that isn't. No module can therefore have the name of the list's tag, nor the name `latest`. To copy a store, copy every tag.
+Only the list is signed. It names every other file by its digest, and a node refuses one that has changed. `-list` uploads only the files that a module's tag doesn't have yet, and the list last, so the list there never names a file that isn't. No module can therefore have the name of the list's tag, nor the name `latest`.
+
+A node may have a list for an hour after the next one is out, and then asks for files whose image has lost its tag. So let the registry keep images without a tag for a day or more. To copy a store, copy every tag, the list's last. Where a file is missing, the page says that the README can't be read, or shows a plug for the logo. The module can still be installed.
 
 ---
 

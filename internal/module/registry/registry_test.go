@@ -463,6 +463,34 @@ func TestARegistryThatHangsIsGivenUpOn(t *testing.T) {
 	}
 }
 
+// A FILE WHOSE SIZE IS KNOWN is read no further than that, whatever the registry says of it.
+func TestAFileIsFetchedWithinItsSize(t *testing.T) {
+	t.Parallel()
+	digest := pack.Digest([]byte("x"))
+	for name, sent := range map[string]string{"its own bytes": "x", "another as long": "y", "a longer one": "xx"} {
+		s := &shelf{answers: map[string]http.HandlerFunc{blobs + digest: func(w http.ResponseWriter, _ *http.Request) {
+			// Without a length: it is told from what arrives.
+			_ = http.NewResponseController(w).Flush()
+			_, _ = io.WriteString(w, sent)
+		}}}
+		got, err := client(t, s).FetchWithin(t.Context(), stripe, digest, 1)
+		switch sent {
+		case "x":
+			if err != nil || string(got) != "x" {
+				t.Errorf("%s: %q, %v", name, got, err)
+			}
+		case "y":
+			if !errors.Is(err, registry.ErrOtherBytes) {
+				t.Errorf("%s: %q, %v", name, got, err)
+			}
+		default:
+			if err == nil || errors.Is(err, registry.ErrOtherBytes) {
+				t.Errorf("%s: %q, %v", name, got, err)
+			}
+		}
+	}
+}
+
 func TestACallerWhoLeavesEndsTheFetch(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		digest := pack.Digest([]byte("x"))
