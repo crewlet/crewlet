@@ -140,6 +140,9 @@ type rig struct {
 	// waitsForPlugins is a harness that sends its model nothing before each of a person's plugins has started,
 	// so that a launch asks what the box brings once they have ([fact.waitsForAPersonsPlugins]).
 	waitsForPlugins bool
+	// tidies is where OpenCode keeps the memory that it tidies up once a day beside a run, by path below the
+	// home ([fact.tidiesUpAfterItsRun]).
+	tidies string
 	// installsItself is a harness that fetches parts of itself as it first runs
 	// in a home, so it is never given a stand-in for the internet.
 	installsItself bool
@@ -395,6 +398,7 @@ var rigs = map[string]rig{
 		configured: executor.Paths.OpenCodeConfig,
 
 		waitsForPlugins: true,
+		tidies:          ".local/share/opencode/files",
 		ownFiles: map[string]string{".config/opencode/AGENTS.md": ownRule + "\n",
 			".config/opencode/agents/" + ownAgent + ".md":       "---\ndescription: A run's own.\nmode: subagent\n---\nSay it, and no more.\n",
 			".config/opencode/skills/" + ownSkill + "/SKILL.md": "---\nname: " + ownSkill + "\ndescription: A run's own.\n---\nSay it.\n",

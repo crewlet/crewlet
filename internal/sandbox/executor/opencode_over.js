@@ -34,7 +34,8 @@
 //
 // A SESSION BESIDE THE RUN'S (opencode_sessions.js) IS NO WORK OF THE RUN'S: no run waits
 // for it, none tells the engine of it. Its requests count against the run's cap all the
-// same, as opencode_count.js counts them.
+// same, as opencode_count.js counts them, which counts none of a pass's: nothing of one is
+// heard here.
 //
 // HOW EACH SHELL ENDED is a line of `file`.shells, for the run's script to add to
 // the stream, which says of a command left running only that it was (2.3.2). So is
@@ -337,8 +338,9 @@ const stateFor = (file, main, cap, counter, hold, prompt) => {
   }
   state = {
     // hear takes an event of a session that is owner's, every one's but a session's
-    // beside the run for the run's own.
+    // beside the run for the run's own, and none of a pass's.
     hear(event, owner) {
+      if (owner === "pass") return
       const id = event?.id
       if (typeof id === "string" && id !== "") {
         if (seen.has(id)) return
@@ -355,6 +357,7 @@ const stateFor = (file, main, cap, counter, hold, prompt) => {
     // note that waits behind the turn held is given up: it can never be delivered.
     async asked(input) {
       const session = input?.sessionID
+      if (session !== main && (await whose(input)) === "pass") return
       if (session !== main || !wokenByWork(input.messages, words, answered) || !short()) {
         const own = asksOf(session)
         const last = input?.messages?.findLast?.((message) => message.role === "assistant" && typeof message.id === "string")?.id

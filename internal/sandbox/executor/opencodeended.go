@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // openCodeStoppedEvent is the type of the line a run's script adds after its
@@ -62,6 +63,20 @@ func openCodeStoppedPages(ans string, times openCodeTimes) string {
 		`printf '{"type":"%[6]s","session":"%%s","page":' "$us"; tr -d '\n' < %[1]s; printf '}\n'; fi; done`,
 		ans, secs(times.call), openCodeContextBytes, openCodeStoppedIDs, sizeWithin("un", openCodeContextBytes),
 		openCodeStoppedEvent)
+}
+
+// openCodeReported defines the script's `reported`, which adds WHAT THE RUN'S SESSIONS SPENT to
+// its stream, from the sessions and not the stream: `run --format json` drops the final step's
+// counts, and shows no subagent's ([openCodeUsageEvent]). Before it what the list will not say
+// ([openCodeSpentEvent]), read after the list, so that a session deleted since is in one of
+// them. After it the newest request of each session of its that was stopped, whose tokens no
+// total holds ([openCodeStoppedPages]), within the call's bound. A pass's lines are not among
+// them ([openCodePass]): still at work, it would have an answer go out with its spend short.
+func openCodeReported(paths Paths, ans string, times openCodeTimes) string {
+	return fmt.Sprintf(`reported() { ud=$(%[2]s)
+if bounded report %[3]d - opencode api --server "$url" session.list --param order=desc --param limit=%[4]d > %[5]s 2> /dev/null; then report=$(cat %[5]s) && case "$report" in '{'*) cat %[1]s 2> /dev/null; printf '{"type":"%[6]s","session":"%%s","sessions":%%s}\n' "$sid" "$report"; %[7]s;; esac; fi; rm -f %[5]s; }
+`, shellword.Quote(paths.OpenCodeSpent()), times.clock, secs(times.call), openCodeTreeSessions, ans, openCodeUsageEvent,
+		openCodeStoppedPages(ans, times))
 }
 
 // openCodeNewest is what a stopped session's newest request says of itself:

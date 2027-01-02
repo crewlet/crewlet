@@ -133,8 +133,9 @@ type OpenCodeTimes struct {
 	// given, and Stop how long it gives a process of its own to go.
 	Listen, MCP, Sync, Stop time.Duration
 	// Call and SessionCall are how long it waits for each kind of call to its
-	// own server ([openCodeBounded]).
-	Call, SessionCall time.Duration
+	// own server ([openCodeBounded]), and Pass for OpenCode's own work after the
+	// run ([openCodePass]).
+	Call, SessionCall, Pass time.Duration
 	// Clock is the command the script reads the time from, in whole seconds.
 	Clock string
 }
@@ -153,7 +154,7 @@ func (t OpenCodeTimes) orRun() openCodeTimes {
 		listen: cmp.Or(t.Listen, run.listen), mcp: cmp.Or(t.MCP, run.mcp),
 		sync: cmp.Or(t.Sync, run.sync), stop: cmp.Or(t.Stop, run.stop),
 		call: cmp.Or(t.Call, run.call), sessionCall: cmp.Or(t.SessionCall, run.sessionCall),
-		clock: cmp.Or(t.Clock, run.clock),
+		pass: cmp.Or(t.Pass, run.pass), clock: cmp.Or(t.Clock, run.clock),
 	}
 }
 

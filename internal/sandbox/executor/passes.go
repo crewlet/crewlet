@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // finisher is a harness whose run's script says when its agent is done and only
@@ -38,6 +39,24 @@ func (p Paths) PassesEnded() string { return p.WorkDir() + "/passes-ended" }
 // earlier job's marker would read as this one's FINISHING.
 func (p Paths) passFiles() []string {
 	return []string{p.Finishing(), p.Finishing() + ".next", p.PassesEnded(), p.PassesEnded() + ".next"}
+}
+
+// memoryPassBegan is the shell of a script whose harness has only its memory's pass
+// left ([sandbox.PassMemory]), its turn gone well: [Paths.Finishing], bound the most
+// that pass runs.
+func memoryPassBegan(paths Paths, bound time.Duration) string {
+	marker := shellword.Quote(paths.Finishing())
+	mark, _ := json.Marshal(finishingMarker{V: markerVersion, Code: new(0), Passes: []sandbox.HarnessPass{sandbox.PassMemory},
+		BoundS: waitSeconds(bound)}) // strings and ints cannot fail to encode
+	return fmt.Sprintf(`printf '%%s\n' %s > %s.next && mv -f %s.next %s`, shellword.Quote(string(mark)), marker, marker, marker)
+}
+
+// memoryPassEnded is the shell that says how that pass ended, in [Paths.PassesEnded],
+// outcome a shell word.
+func memoryPassEnded(paths Paths, outcome string) string {
+	ended := shellword.Quote(paths.PassesEnded())
+	return fmt.Sprintf(`printf '{"v":%d,"passes":[{"pass":"%s","outcome":"%%s"}]}\n' %s > %s.next && mv -f %s.next %s`,
+		passesEndedVersion, sandbox.PassMemory, outcome, ended, ended, ended)
 }
 
 // markerVersion is the marker's shape this build writes and reads; one of

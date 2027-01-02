@@ -2040,9 +2040,10 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	}
 
 	// A REQUEST OUT AS ITS ANSWER IS READ IN FINISHING is one the harness is still
-	// making, its passes' own: the collection at OVER says whether it was answered.
+	// making, its passes' own or beside them: the collection at OVER says whether it
+	// was answered.
 	if handle.Finishing {
-		lost.unanswered, lost.subagentCut = false, false
+		lost.unanswered, lost.subagentCut, lost.sideOut = false, false, false
 	}
 	result = neverAnswered(result, noneAnswered, lost)
 	result = silentZero(result, spent, charged)

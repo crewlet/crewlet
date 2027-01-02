@@ -272,7 +272,7 @@ func (OpenCode) Script(req sandbox.RunRequest, session Session, paths Paths, _ s
 func openCodeRunTimes() openCodeTimes {
 	return openCodeTimes{
 		listen: openCodeListenWait, mcp: openCodeMCPWait, sync: openCodeLoginSync, stop: sandbox.JobStopGrace,
-		call: openCodeCallWait, sessionCall: openCodeSessionCallWait,
+		call: openCodeCallWait, sessionCall: openCodeSessionCallWait, pass: openCodePassBound,
 		clock: openCodeClock,
 	}
 }
@@ -285,7 +285,7 @@ func openCodeRunTimes() openCodeTimes {
 // runs out rather than racing the wall clock.
 type openCodeTimes struct {
 	listen, mcp, sync, stop time.Duration
-	call, sessionCall       time.Duration
+	call, sessionCall, pass time.Duration
 	clock                   string
 }
 
@@ -615,7 +615,8 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 	// THE CHECKOUTS' END ([openCodeCheckoutsEnd]) once the server has stopped,
 	// on every end: a teardown's signal, an exit before the run, and its own.
 	line(`ocput() { %s; }`, openCodeCheckoutsEnd(paths))
-	line(`quit() { trap '' USR1; trap - EXIT TERM INT HUP; unbound; end "$harness"; harness=; unsync; [ -z "$imported" ] || keep quit %s --standalone; stop; ocput; exit "$1"; }`, next)
+	b.WriteString(openCodePassed(paths))
+	line(`quit() { trap '' USR1; trap - EXIT TERM INT HUP; unbound; passed; end "$harness"; harness=; unsync; [ -z "$imported" ] || keep quit %s --standalone; stop; ocput; exit "$1"; }`, next)
 	line(`trap 'unsync; stop; ocput' EXIT`)
 	line(`trap 'quit 143' TERM; trap 'quit 130' INT; trap 'quit 129' HUP`)
 	b.WriteString(openCodeSessionGate(session, paths, req.FreshWiring != nil))
@@ -736,16 +737,8 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 	if req.Steer.Set() || req.Hold != "" {
 		line(`%s`, openCodeLeftoverSteers(ans, times))
 	}
-	// THE USAGE from the sessions, not the stream: `run --format json` drops
-	// the final step's counts, and shows no subagent's ([openCodeUsageEvent]).
-	// Before it what the list will not say ([openCodeSpentEvent]), read after the
-	// list, so that a session deleted since is in one of them. After it the newest
-	// request of each session of its that was stopped, whose tokens no total holds
-	// ([openCodeStoppedPages]), within the call's bound.
-	line(`ud=$(%s)`, times.clock)
-	line(`if bounded report %d - opencode api --server "$url" session.list --param order=desc --param limit=%d > %s 2> /dev/null; then report=$(cat %s) && case "$report" in '{'*) cat %s 2> /dev/null; printf '{"type":"%s","session":"%%s","sessions":%%s}\n' "$sid" "$report"; %s;; esac; fi; rm -f %s`,
-		secs(times.call), openCodeTreeSessions, ans, ans, shellword.Quote(paths.OpenCodeSpent()), openCodeUsageEvent,
-		openCodeStoppedPages(ans, times), ans)
+	b.WriteString(openCodeReported(paths, ans, times))
+	line(`reported`)
 	// NOTHING TO EXPORT of a session the run never started: an end before its
 	// client started leaves a minted session OpenCode does not hold.
 	line(`if [ "$endedas" != before ] || [ "$k" = yes ]; then`)
@@ -754,6 +747,7 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 	// WHAT THE SESSION'S NEWEST REQUEST CARRIED, asked of its server once it is
 	// exported, and never on an end request: see [openCodeContext].
 	b.WriteString(openCodeContext(paths, times))
+	b.WriteString(openCodePass(paths, times))
 	line(`unsync`)
 	line(`[ -z "$imported" ] || keep last %s --server "$url"`, next)
 	line(`stop; ocput; trap - EXIT TERM INT HUP`)
@@ -1120,7 +1114,8 @@ func openCodeStops(paths Paths) string {
 	// WHAT WORKED BESIDE THE RUN SPENT IS SAID ONCE ITS SERVER HAS GONE, on every way out of
 	// the script, a run refused before it began among them: until then it works on
 	// ([openCodeSpentEvent]).
-	return `stop() { end "$spid"; spid=; cat ` + shellword.Quote(paths.OpenCodeSpent()) + ` 2> /dev/null || :; }
+	spent := shellword.Quote(paths.OpenCodeSpent()) + " " + shellword.Quote(paths.OpenCodePass()+".spent")
+	return `stop() { end "$spid"; spid=; cat ` + spent + ` 2> /dev/null || :; }
 unsync() { [ -z "$xpid" ] || { end "$xpid" again || wait "$xpid" 2> /dev/null; xpid= bcur=` + openCodeSyncTag + ` bs=; }; [ -z "$xout" ] || rm -f "$xout"; unbound; }
 `
 }
@@ -1177,7 +1172,8 @@ func openCodeEndCalls(times openCodeTimes) map[string]time.Duration {
 // the login loop, the export a killed loop leaves and the server. The watcher's
 // call ([openCodeOver]) may take one more as it is ended with the watcher: the
 // sum holds it already, since inbox and cancel are given a grace each and never
-// both spend it (a listing that ran out cancels nothing). The engine waits
+// both spend it (a listing that ran out cancels nothing). A report said again for a
+// pass ([openCodePass]) is asked for only past those three's calls. The engine waits
 // [sandbox.JobEndWait] for an ended job before it kills it and packs its
 // session on demand, so the path is held under it
 // (TestAnEndedRunsPathFitsTheEnginesWait, which also holds openCodeEndCalls to
@@ -1570,8 +1566,7 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 	if err := box.WriteFile(ctx, paths.OpenCodeSessionsPlugin()+"/"+openCodeSteerEntry, openCodeSessionsPlugin); err != nil {
 		return "", fmt.Errorf("executor: writing the plugin that tells an OpenCode run's sessions from others: %w", err)
 	}
-	plugins = append(plugins, map[string]any{"package": paths.OpenCodeSessionsPlugin(),
-		"options": map[string]string{"file": paths.OpenCodeSpent()}})
+	plugins = append(plugins, map[string]any{"package": paths.OpenCodeSessionsPlugin(), "options": openCodeSessionsOptions(paths)})
 	if req.Steer.Set() {
 		if err := box.WriteFile(ctx, paths.OpenCodeSteerPlugin()+"/"+openCodeSteerEntry, openCodeSteerPlugin); err != nil {
 			return "", fmt.Errorf("executor: writing OpenCode's notes plugin: %w", err)
@@ -2352,7 +2347,8 @@ func (d *openCodeEvents) Line(line []byte) {
 	case openCodeUsageEvent:
 		if ev.Sessions != nil {
 			var note string
-			if d.usage, d.listed, d.stopped, d.usageShort, note = openCodeRunUsage(ev.Session, ev.Sessions.Data); note != "" {
+			told := d.usageShort != ""
+			if d.usage, d.listed, d.stopped, d.usageShort, note = openCodeRunUsage(ev.Session, ev.Sessions.Data); note != "" && !told {
 				d.transcript.add(activityline.Words(activityline.TagNote, note))
 			}
 			d.settled()
@@ -2897,7 +2893,8 @@ func (OpenCode) notesOffWhy() string {
 func (OpenCode) artifactFiles(p Paths) []string {
 	return []string{p.OpenCodeConfig(), p.OpenCodeDatabase() + ".next", p.OpenCodeRenewExport(), p.OpenCodeCount(), p.OpenCodeCount() + ".next",
 		p.OpenCodeCountLost(), p.OpenCodeRequestLost(), p.OpenCodeWebUsed(), p.OpenCodeOver(), p.OpenCodeOver() + ".next", p.OpenCodeOver() + ".ended",
-		p.OpenCodeOver() + ".jobs", p.OpenCodeOver() + ".shells", p.OpenCodeSpent(), p.OpenCodeSpent() + ".next", p.OpenCodeServer(),
+		p.OpenCodeOver() + ".jobs", p.OpenCodeOver() + ".shells", p.OpenCodeSpent(), p.OpenCodeSpent() + ".next", p.OpenCodePass(),
+		p.OpenCodePass() + ".next", p.OpenCodePass() + ".spent", p.OpenCodePass() + ".spent.next", p.OpenCodeServer(),
 		p.OpenCodeVersionRead(), p.OpenCodeAnswer(),
 		p.OpenCodeContext(), p.OpenCodePlugins(), p.CredentialDocument() + ".next", p.CredentialDocument() + ".sync"}
 }

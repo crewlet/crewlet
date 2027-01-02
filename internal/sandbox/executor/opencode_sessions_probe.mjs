@@ -2,8 +2,8 @@
 // whose each session is, and has it hear the server's events and hold each request
 // (opencodesessions_test.go). It is set up twice, as a server of two instances does, each
 // hearing every event, the second over an OpenCode that answers of no session and with the
-// hook every request here goes through. Its clock is the probe's, so nothing waits. A step
-// is one of:
+// hook every request here goes through, as OpenCode runs its own work in one of its own.
+// Its clock is the probe's, so nothing waits. A step is one of:
 //   {"is": SESSION}     what OpenCode answers of a session from now on, by its id
 //   {"hangs": ID}       a session OpenCode never answers of
 //   {"ask": ID}         whose it is, asked and not waited for
@@ -13,8 +13,10 @@
 //   {"emit": [EVENT…]}  the server's events, what sessions have spent said after them
 //   {"tick": MS}        time passing
 // It prints one JSON object: `whose`, the answer to each ask in order, null where there is
-// none yet, and `kept`, what the `file` option's holds in the end. One it never heard of
-// fails, as OpenCode's does.
+// none yet; `kept`, what the `file` option's holds in the end, and `passed`, the `pass`
+// option's `.spent`; `words`, what stands at `pass` after each step that changed it; and
+// `sent`, each request as the plugin leaves it. One session it never heard of fails, as
+// OpenCode's does.
 import { mock } from "node:test"
 import { existsSync, readFileSync } from "node:fs"
 import { resolve } from "node:path"
@@ -73,7 +75,10 @@ const plugin = (await import(pathToFileURL(resolve("opencode_sessions.js")).href
 await plugin.setup({ options, session: { get, hook: async () => {} }, event: { subscribe } })
 await plugin.setup({ options, session: { hook }, event: { subscribe } })
 await settle()
+const text = (file) => (existsSync(file) ? readFileSync(file, "utf8") : "")
 const whose = []
+const words = [""]
+const sent = []
 for (const step of JSON.parse(process.argv[3])) {
   if (step.is) sessions.set(step.is.id, { ...spentNothing, ...step.is })
   else if (step.hangs) sessions.set(step.hangs, new Promise(() => {}))
@@ -83,6 +88,7 @@ for (const step of JSON.parse(process.argv[3])) {
   else if (step.request) {
     await run("context", step.request)
     await run("model.request", { sessionID: step.request.sessionID, kind: "primary" })
+    sent.push(step.request)
   } else if (step.ask) {
     const at = whose.push(null) - 1
     globalThis[Symbol.for("crewlet.whose")](step.ask).then((answer) => (whose[at] = answer))
@@ -94,6 +100,8 @@ for (const step of JSON.parse(process.argv[3])) {
     }
   }
   await settle()
+  const word = text(options.pass)
+  if (word !== words.at(-1)) words.push(word)
 }
-const kept = existsSync(options.file) ? readFileSync(options.file, "utf8") : ""
-process.stdout.write(JSON.stringify({ whose, kept }) + "\n", () => process.exit(0))
+const report = { whose, kept: text(options.file), passed: text(options.pass + ".spent"), words: words.slice(1), sent }
+process.stdout.write(JSON.stringify(report) + "\n", () => process.exit(0))

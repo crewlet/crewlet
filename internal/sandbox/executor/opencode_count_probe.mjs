@@ -8,8 +8,8 @@
 // read its events and prints one JSON object: `file`, what the record it
 // names holds ("" where it names none). Where the options hold `sessions`, what
 // OpenCode answers of each by its id, the sessions plugin is loaded first, as in
-// every run, hears nothing and keeps its lines at `spent`. Nothing here decides
-// anything.
+// every run, hears nothing and keeps its lines at `spent` and, of a pass, beside
+// it. Nothing here decides anything.
 
 import { resolve } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -23,7 +23,7 @@ const reads = []
 if (options.sessions) {
   const sessions = (await import(pathToFileURL(resolve("opencode_sessions.js")).href)).default
   await sessions.setup({
-    options: { file: options.spent },
+    options: { file: options.spent, pass: options.spent + ".pass", tools: "crewlet_", told: [] },
     session: { get: async ({ sessionID }) => options.sessions[sessionID], hook: async () => {} },
     event: { subscribe: () => (async function* () { await new Promise(() => {}) })() },
   })

@@ -114,8 +114,8 @@ func TestWhatAStoppedOpenCodeSessionDoesNotSayMarksItsRun(t *testing.T) {
 		if got, why := gapOf(dec, strings.Join(c.lines, "\n")); got != "" {
 			t.Errorf("%s: marked %q (%q) beside its request, want none", c.name, got, why)
 		}
-		if got := lostSignsOf(dec, recordMarks{}); got.unanswered != c.want || got.side != c.aside {
-			t.Errorf("%s: a request is unanswered: %v, a side one: %v, want %v and %v", c.name, got.unanswered, got.side, c.want, c.aside)
+		if got := lostSignsOf(dec, recordMarks{}); got.unanswered != c.want || got.sideOut != c.aside {
+			t.Errorf("%s: a request is unanswered: %v, a side one: %v, want %v and %v", c.name, got.unanswered, got.sideOut, c.want, c.aside)
 		}
 	}
 }

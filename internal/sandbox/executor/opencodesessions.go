@@ -6,15 +6,26 @@ import (
 	"slices"
 
 	"github.com/crewlet/crewlet/internal/activityline"
+	"github.com/crewlet/crewlet/internal/config"
 )
 
 // openCodeSessionsPlugin is opencode_sessions.js, which tells an OpenCode run's own
-// sessions from those a plugin of the box's opens beside it, and keeps what those spend.
+// sessions from those a plugin of the box's opens beside it and from OpenCode's own work
+// after the run, and keeps what those spend.
 // Written as its directory's `index` module ([Paths.OpenCodeSessionsPlugin],
 // [openCodeSteerEntry]), and named before our other plugins, which ask it.
 //
 //go:embed opencode_sessions.js
 var openCodeSessionsPlugin []byte
+
+// openCodeSessionsOptions is the plugin's options: where it keeps its lines and its word on
+// OpenCode's own work after the run ([openCodePass]), and what that work gets none of: the
+// tools of the run's bridge, by how each one's name begins, and the files the run is told in.
+func openCodeSessionsOptions(paths Paths) map[string]any {
+	return map[string]any{"file": paths.OpenCodeSpent(), "pass": paths.OpenCodePass(),
+		"tools": openCodeToolPrefix(config.ToolServerName) + "_",
+		"told":  []string{paths.System(), paths.OpenCodeCheckoutSections()}}
+}
 
 // openCodeSpentEvent is the type of the lines that plugin keeps ([Paths.OpenCodeSpent]),
 // one a session, which the run's script adds to the stream with the list of the run's own

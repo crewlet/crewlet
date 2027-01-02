@@ -81,8 +81,8 @@ const spend = (requests) => {
 const load = async (file) => (await import(pathToFileURL(resolve(file)).href)).default
 if (options.sessions) {
   const get = async ({ sessionID }) => options.sessions[sessionID]
-  const session = { get, hook: async () => {} }
-  await (await load("opencode_sessions.js")).setup({ options: { file: options.kept }, session, event: { subscribe } })
+  const own = { file: options.kept, pass: options.kept + ".pass", tools: "crewlet_", told: [] }
+  await (await load("opencode_sessions.js")).setup({ options: own, session: { get, hook: async () => {} }, event: { subscribe } })
 }
 if (!options.uncounted) await (await load("opencode_count.js")).setup({ options: { file: options.count }, event: { subscribe } })
 let before

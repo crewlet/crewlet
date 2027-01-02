@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -15,12 +17,31 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 )
 
-// askWhose plays steps, each a JSON object, over the sessions plugin in a run whose
-// session is ses_main (opencode_sessions_probe.mjs): whose each session asked about is, ""
-// where nothing was said yet, and the lines it keeps in the end.
-func askWhose(t *testing.T, steps ...string) ([]string, string) {
+// sessionsPlay is what a play of the sessions plugin left (opencode_sessions_probe.mjs).
+type sessionsPlay struct {
+	// Whose is whose each session asked about is, "" where nothing was said yet.
+	Whose []string `json:"whose"`
+	// Kept is the lines it keeps in the end, and Passed those of OpenCode's own work after the
+	// run, whose state Words is, each as it came.
+	Kept   string   `json:"kept"`
+	Passed string   `json:"passed"`
+	Words  []string `json:"words"`
+	// Sent is each request as the plugin left it.
+	Sent []struct {
+		Tools  map[string]any `json:"tools"`
+		System []struct {
+			Text string `json:"text"`
+		} `json:"system"`
+	} `json:"sent"`
+}
+
+// playSessions plays steps, each a JSON object, over the sessions plugin in a run whose
+// session is ses_main and which is told what to do in the files told.
+func playSessions(t *testing.T, told []string, steps ...string) sessionsPlay {
 	t.Helper()
-	options, _ := json.Marshal(map[string]string{"file": filepath.Join(t.TempDir(), "spent")})
+	dir := t.TempDir()
+	options, _ := json.Marshal(map[string]any{"file": filepath.Join(dir, "spent"), "pass": filepath.Join(dir, "pass"), "tools": "crewlet_",
+		"told": append([]string{}, told...)})
 	play := "[" + strings.Join(steps, ",") + "]"
 	cmd := exec.CommandContext(t.Context(), nodeForNotes(t), "opencode_sessions_probe.mjs", string(options), play) //nolint:gosec // the probe under test
 	cmd.Env = append(os.Environ(), "CREWLET_RUN_SESSION=ses_main")
@@ -28,14 +49,18 @@ func askWhose(t *testing.T, steps ...string) ([]string, string) {
 	if err != nil {
 		t.Fatalf("the probe: %v\n%s", err, out)
 	}
-	var got struct {
-		Whose []string `json:"whose"`
-		Kept  string   `json:"kept"`
-	}
+	var got sessionsPlay
 	if err = json.Unmarshal(out, &got); err != nil {
 		t.Fatalf("the probe's report: %v\n%s", err, out)
 	}
-	return got.Whose, got.Kept
+	return got
+}
+
+// askWhose is [playSessions] where nothing else is asked of it.
+func askWhose(t *testing.T, steps ...string) (whose []string, kept string) {
+	t.Helper()
+	play := playSessions(t, nil, steps...)
+	return play.Whose, play.Kept
 }
 
 // sessionIs is the probe's step that has OpenCode answer of session id, under parent where
@@ -45,6 +70,12 @@ func sessionIs(id, parent string) string {
 		return fmt.Sprintf(`{"is":{"id":%q}}`, id)
 	}
 	return fmt.Sprintf(`{"is":{"id":%q,"parentID":%q}}`, id, parent)
+}
+
+// tidyIs is the probe's step that has OpenCode answer of session id as one it opened for its
+// memory's daily tidy-up, marks being its mark's value.
+func tidyIs(id, marks string) string {
+	return fmt.Sprintf(`{"is":{"id":%q,"metadata":{"homeMemoryMaintenance":%s}}}`, id, marks)
 }
 
 // whoseIs is the probe's step that asks whose session id is.
@@ -244,11 +275,124 @@ func TestARequestNobodyAnsweredInAnOpenCodeRunsServerIsSaid(t *testing.T) {
 	}
 }
 
+// OPENCODE'S DAILY TIDY-UP OF ITS MEMORY IS TOLD BY ITS SESSION'S MARK, every session under
+// it with it; and what it spends is kept apart, since the run's answer goes out before.
+//
+// Mutations, each red: take it for a session a plugin opened; any mark for OpenCode's own; its
+// sub-agent for the run's; keep its lines with the others'.
+func TestOpenCodesTidyUpIsToldFromTheSessionsBesideARun(t *testing.T) {
+	t.Parallel()
+	tells := &serverTells{}
+	// a sub-agent's has its marks too, and its caller may be gone.
+	const orphan = `{"is":{"id":"ses_orphan","parentID":"ses_gone","metadata":{"homeMemoryMaintenance":true}}}`
+	play := playSessions(t, nil, tidyIs("ses_tidy", "true"), sessionIs("ses_tidysub", "ses_tidy"), tidyIs("ses_marked", `"yes"`), sessionIs("ses_own", ""),
+		orphan, whoseIs("ses_tidysub"), whoseIs("ses_tidy"), whoseIs("ses_marked"), whoseIs("ses_own"), whoseIs("ses_orphan"),
+		tells.spends("step.ended", "ses_tidy", 1, 10, ""), tells.spends("step.ended", "ses_own", 2, 20, ""), tells.asks("ses_tidysub", ""))
+	if want := []string{"pass", "pass", "beside", "beside", "pass"}; !slices.Equal(play.Whose, want) {
+		t.Errorf("they are %q, want %q", play.Whose, want)
+	}
+	if want := spentLine("ses_own", 2, 20, 2, 3, 4, 5, besideIt); play.Kept != want {
+		t.Errorf("beside the run it kept\n%swant\n%s", play.Kept, want)
+	}
+	if want := spentLine("ses_tidy", 1, 10, 2, 3, 4, 5, besideIt) +
+		spentLine("ses_tidysub", 0, 0, 0, 0, 0, 0, besideIt+`,"unsaid":true`); play.Passed != want {
+		t.Errorf("of the tidy-up it kept\n%swant\n%s", play.Passed, want)
+	}
+}
+
+// OPENCODE'S TIDY-UP GETS NOTHING OF THE RUN'S, whose tools act in its name and whose
+// instructions have whoever reads them write its report: none of them is in a request of the
+// tidy-up's or of a sub-agent's of its, nor anything else missing there, or from another's.
+//
+// Mutations, each red: leave it the tools, or the text; take either from a session beside the
+// run, or from the run's own; take its other tools, or the rest of a part, with them.
+func TestOpenCodesTidyUpGetsNothingOfTheRuns(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	const rule = "Write your report to $&.\nOutcome: succeeded (or failed)\n"
+	told := []string{filepath.Join(dir, "system.md"), filepath.Join(dir, "none.md"), filepath.Join(dir, "blank.md")}
+	for file, text := range map[string]string{told[0]: rule, told[2]: " \n"} {
+		if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// as OpenCode lays the instructions it found out, each under the file's name.
+	laid := "Instructions from: /home/u/AGENTS.md\nBe brief.\n\n\nInstructions from: " + told[0] + "\n" + rule
+	request := func(session string) string {
+		raw, _ := json.Marshal(map[string]any{"request": map[string]any{"sessionID": session, "messages": []any{},
+			"tools":  map[string]any{"read": 1, "crewlet_finish": 2, "my_crewlet_notes": 3},
+			"system": []any{map[string]any{"text": "You are an agent."}, map[string]any{"text": laid}, map[string]any{"text": rule}}}})
+		return string(raw)
+	}
+	sessions := []string{"ses_tidy", "ses_tidysub", "ses_own", "ses_main"}
+	play := playSessions(t, told, tidyIs("ses_tidy", "true"), sessionIs("ses_tidysub", "ses_tidy"), sessionIs("ses_own", ""),
+		request(sessions[0]), request(sessions[1]), request(sessions[2]), request(sessions[3]))
+	for i, sent := range play.Sent {
+		tools, text := []string{"crewlet_finish", "my_crewlet_notes", "read"}, []string{"You are an agent.", laid, rule}
+		if i < 2 {
+			tools, text = tools[1:], []string{"You are an agent.", "Instructions from: /home/u/AGENTS.md\nBe brief.\n\n\n", ""}
+		}
+		var parts []string
+		for _, part := range sent.System {
+			parts = append(parts, part.Text)
+		}
+		if got := slices.Sorted(maps.Keys(sent.Tools)); !slices.Equal(got, tools) || !slices.Equal(parts, text) {
+			t.Errorf("a request of %s's has the tools %q and the text %q, want %q and %q", sessions[i], got, parts, tools, text)
+		}
+	}
+	if len(play.Sent) != len(sessions) {
+		t.Errorf("%d requests were sent, want %d", len(play.Sent), len(sessions))
+	}
+}
+
+// OPENCODE'S TIDY-UP IS AT WORK UNTIL EVERY SESSION OF ITS HAS RESTED FIVE SECONDS, for it
+// rests as a sub-agent of its works in the background, and is woken once that one ends; and
+// how it ended is how the last of them did. No other session's work is any of it.
+//
+// Mutations, each red: say it is over as its session rests, or as one of two does; not let it
+// begin again; hear a session beside the run, or the run's own; call one that failed or was
+// stopped done.
+func TestHowOpenCodesTidyUpGoesIsSaid(t *testing.T) {
+	t.Parallel()
+	tells := &serverTells{}
+	begins := func(session string) string { return tells.event("execution.started", session, "") }
+	ends := func(session, how string) string { return tells.event("execution."+how, session, "") }
+	tick := func(ms int) string { return fmt.Sprintf(`{"tick":%d}`, ms) }
+	for name, c := range map[string]struct {
+		steps []string
+		want  []string
+	}{
+		"at work":               {[]string{begins("ses_tidy"), tick(60_000)}, []string{"working"}},
+		"over":                  {[]string{begins("ses_tidy"), ends("ses_tidy", "succeeded"), tick(5_000)}, []string{"working", "done"}},
+		"just at rest":          {[]string{begins("ses_tidy"), ends("ses_tidy", "succeeded"), tick(4_999)}, []string{"working"}},
+		"failed":                {[]string{begins("ses_tidy"), ends("ses_tidy", "failed"), tick(5_000)}, []string{"working", "crashed"}},
+		"stopped":               {[]string{begins("ses_tidy"), ends("ses_tidy", "interrupted"), tick(5_000)}, []string{"working", "cut"}},
+		"its sub-agent at work": {[]string{begins("ses_tidy"), begins("ses_tidysub"), ends("ses_tidy", "succeeded"), tick(60_000)}, []string{"working"}},
+		"woken by its end": {[]string{begins("ses_tidy"), begins("ses_tidysub"), ends("ses_tidy", "succeeded"), ends("ses_tidysub", "failed"), tick(4_999),
+			begins("ses_tidy"), tick(60_000), ends("ses_tidy", "succeeded"), tick(5_000)}, []string{"working", "done"}},
+		"the next day's":       {[]string{begins("ses_tidy"), ends("ses_tidy", "failed"), tick(5_000), begins("ses_tidy")}, []string{"working", "crashed", "working"}},
+		"one beside the run's": {[]string{begins("ses_own"), ends("ses_own", "succeeded"), tick(5_000)}, nil},
+		"the run's own":        {[]string{begins("ses_main"), ends("ses_main", "succeeded"), tick(5_000)}, nil},
+		"beside another's work": {[]string{begins("ses_tidy"), begins("ses_main"), begins("ses_own"), ends("ses_tidy", "succeeded"), tick(5_000)},
+			[]string{"working", "done"}},
+	} {
+		are := []string{tidyIs("ses_tidy", "true"), sessionIs("ses_tidysub", "ses_tidy"), sessionIs("ses_own", "")}
+		var got []string
+		for _, word := range playSessions(t, nil, append(are, c.steps...)...).Words {
+			got = append(got, strings.TrimSuffix(word, "\n"))
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: it said %q, want %q", name, got, c.want)
+		}
+	}
+}
+
 // EVERY OPENCODE RUN LOADS THE PLUGIN THAT TELLS ITS SESSIONS FROM OTHERS, before its
-// other plugins, which ask it, its lines where the run's script looks for them.
+// other plugins, which ask it, its lines where the run's script looks for them, and told
+// what OpenCode's own work after the run is to get none of.
 //
 // Mutations, each red: write it for a run with a cap alone; name it last; hand it another
-// file.
+// file, or leave out one the run is told in.
 func TestEveryOpenCodeRunLoadsThePluginThatTellsItsSessions(t *testing.T) {
 	t.Parallel()
 	source, err := os.ReadFile("opencode_sessions.js")
@@ -266,13 +410,14 @@ func TestEveryOpenCodeRunLoadsThePluginThatTellsItsSessions(t *testing.T) {
 			t.Fatal(err)
 		}
 		var first struct {
-			Package string            `json:"package"`
-			Options map[string]string `json:"options"`
+			Package string         `json:"package"`
+			Options map[string]any `json:"options"`
 		}
 		named := slices.IndexFunc(cfg.Plugins, func(entry json.RawMessage) bool { return json.Unmarshal(entry, &first) == nil })
-		if named < 0 || first.Package != p.OpenCodeSessionsPlugin() || first.Options["file"] != p.OpenCodeSpent() {
-			t.Errorf("%s: the first plugin of its own is %+v, want %s keeping its lines at %s:\n%s", name, first,
-				p.OpenCodeSessionsPlugin(), p.OpenCodeSpent(), raw)
+		want := map[string]any{"file": p.OpenCodeSpent(), "pass": p.OpenCodePass(), "tools": "crewlet_",
+			"told": []any{p.System(), p.OpenCodeCheckoutSections()}}
+		if named < 0 || first.Package != p.OpenCodeSessionsPlugin() || !reflect.DeepEqual(first.Options, want) {
+			t.Errorf("%s: the first plugin of its own is %+v, want %s with %v:\n%s", name, first, p.OpenCodeSessionsPlugin(), want, raw)
 		}
 		if written, err := b.ReadFile(t.Context(), p.OpenCodeSessionsPlugin()+"/index.js"); err != nil || !bytes.Equal(written, source) {
 			t.Errorf("%s: the plugin in the box is not opencode_sessions.js (%v)", name, err)

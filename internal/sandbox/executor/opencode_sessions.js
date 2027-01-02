@@ -3,8 +3,15 @@
 // (opencodesessions.go). THE RUN'S are its own and every one under it, each sub-agent's.
 // Any other is BESIDE THE RUN: a plugin of the box's opened it for work of its own.
 //
-// OUR OTHER PLUGINS ASK IT, a function on globalThis, whose a session is: "run" or
-// "beside". It is the run's where OpenCode does not say: a run that waits for another's
+// A PASS is OpenCode's own work after a run's: the daily tidy-up of its memory, which it
+// has an agent do in a session of its own beside whatever the server works on, its
+// sub-agents under it (opencodepass.go). IT GETS NOTHING OF THE RUN'S: not the tools its
+// bridge offers (the `tools` option, how each one's name begins), with which it would act
+// in the run's name, nor what the run is told to do (`told`, the files it is told in),
+// which has whoever reads it write the run's report over.
+//
+// OUR OTHER PLUGINS ASK IT, a function on globalThis, whose a session is: "run", "beside"
+// or "pass". It is the run's where OpenCode does not say: a run that waits for another's
 // work ends later, one that lets a sub-agent's go loses it. ONE ANSWER A SESSION, FOR
 // GOOD: one that changed sides once its work began would leave the run waiting for its end.
 //
@@ -19,8 +26,13 @@
 // beside the agent's work is `side` in its place, and one that failed stays so: OpenCode
 // says nothing of it. NEVER A TITLE, which a session opened with none asks for as it begins:
 // each one that failed would mark a run for a few hundred tokens.
+//
+// A PASS'S LINES ARE IN `pass`.spent, since the script says its run's answer before the
+// pass is over; and in `pass` how it goes, one word: `working`, then how it ended, as the
+// engine names it: `done`, `crashed` where its work failed, `cut` where something
+// interrupted it.
 
-import { renameSync, writeFileSync } from "node:fs"
+import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 
 // LOOK_MS bounds one look at a session, which took OpenCode up to 5 ms (measured on
 // 2.3.2 and 2.7.0).
@@ -49,6 +61,23 @@ const ENDS = new Set([
 ])
 const STOPPED = new Set(["aborted", "compaction.interrupted"])
 
+// GOES is the word for a pass whose session's work began, or ended, with an event.
+const GOES = {
+  "session.execution.started": "working",
+  "session.execution.succeeded": "done",
+  "session.execution.failed": "crashed",
+  "session.execution.interrupted": "cut",
+}
+
+// REST_MS is how long none of a pass's sessions works before it is over. One whose
+// sub-agent works in the background rests, and OpenCode wakes it some 30 ms after that one
+// ends (measured on 2.7.0): five seconds are for a busy box.
+const REST_MS = 5_000
+
+// tidies reports whether session is one of the tidy-up's: OpenCode marks the one it opens,
+// and a sub-agent's has its parent's marks (measured on 2.7.0; 2.3.2 has none).
+const tidies = (session) => session?.metadata?.homeMemoryMaintenance === true
+
 // figures is what a session or an event says was spent: its cost, then each kind of token.
 const figures = ({ cost, tokens } = {}) => {
   const { input, output, reasoning, cache } = tokens ?? {}
@@ -62,13 +91,13 @@ const put = (file, text) => {
   renameSync(file + ".next", file)
 }
 
-// sessionsOf is the run's whose session is main. A session's place is "run", "beside", or
-// undefined where OpenCode does not say. No walk up goes round: a session is made after
-// the one it is under.
-const sessionsOf = (main, file, get) => {
+// sessionsOf is the run's whose session is main. A session's place is "run", "beside",
+// "pass", or undefined where OpenCode does not say. No walk up goes round: a session is
+// made after the one it is under.
+const sessionsOf = (main, file, pass, get) => {
   const places = new Map()
   const asks = new Map()
-  const lines = new Map()
+  const lines = { [file]: new Map(), [pass + ".spent"]: new Map() }
   const seen = new Set()
   // of is what a session spent here, and its requests. heard is what its steps and summaries
   // said one by one, before and now its totals as it was first seen and since. open is how
@@ -96,14 +125,40 @@ const sessionsOf = (main, file, get) => {
     const tokens = { input, output, reasoning, cache: { read, write } }
     const said = { id, cost, tokens, ...(beside && { beside }), ...(unsaid && { unsaid }), ...(side && { side }) }
     const line = JSON.stringify({ type: "crewlet.spent", spent: said }) + "\n"
-    const nothing = !unsaid && !side && tokensIn(all) === 0 && !lines.has(id)
-    if (nothing || line === lines.get(id)) return
-    lines.set(id, line)
+    const at = place === "pass" ? pass + ".spent" : file
+    const nothing = !unsaid && !side && tokensIn(all) === 0 && !lines[at].has(id)
+    if (nothing || line === lines[at].get(id)) return
+    lines[at].set(id, line)
     try {
-      put(file, [...lines.values()].join(""))
+      put(at, [...lines[at].values()].join(""))
     } catch (err) {
-      process.stderr.write(`crewlet: what session ${id} spent could not be written to ${file}: ${err.message}\n`)
+      process.stderr.write(`crewlet: what session ${id} spent could not be written to ${at}: ${err.message}\n`)
     }
+  }
+  const working = new Set()
+  let resting
+  let word = ""
+  const say = (now) => {
+    if (now === word) return
+    try {
+      put(pass, now + "\n")
+      word = now
+    } catch (err) {
+      // No word is one that no script waits on.
+      rmSync(pass, { force: true })
+      word = ""
+      process.stderr.write(`crewlet: how OpenCode's own work after this run goes could not be kept at ${pass}: ${err.message}\n`)
+    }
+  }
+  const goes = (id, how) => {
+    clearTimeout(resting)
+    if (how === "working") {
+      working.add(id)
+      say(how)
+      return
+    }
+    working.delete(id)
+    if (working.size === 0) resting = setTimeout(() => say(how), REST_MS)
   }
   const look = async (id) => {
     let timer
@@ -112,6 +167,7 @@ const sessionsOf = (main, file, get) => {
     clearTimeout(timer)
     if (session?.tokens) of(id).before = figures(session)
     if (id === main) return "run"
+    if (tidies(session)) return "pass"
     return session?.parentID ? placeOf(session.parentID) : session && "beside"
   }
   const placeOf = (id) => {
@@ -120,11 +176,12 @@ const sessionsOf = (main, file, get) => {
   }
   return {
     whose: async (id) => (typeof id === "string" && id !== main && (await placeOf(id))) || "run",
-    // asked comes as a request of an agent's is made up.
+    // asked comes as a request of an agent's is made up, and says whose it is.
     async asked({ sessionID: id, messages }) {
       const last = messages?.findLast?.((message) => message.role === "assistant" && typeof message.id === "string")?.id
-      await placeOf(id)
+      const place = await placeOf(id)
       of(id).made = last
+      return place
     },
     // sends comes as one goes out, an agent's (`primary`) or another: NEVER FROM `asked`, as
     // opencode_over.js holds some there for good.
@@ -170,25 +227,46 @@ const sessionsOf = (main, file, get) => {
       const stopped = STOPPED.has(error?.type) || type === "session.execution.interrupted"
       if (over && stopped && (!said || SUMMED.has(type))) own.cut = true
       keep(id, place)
+      if (place === "pass" && Object.hasOwn(GOES, type)) goes(id, GOES[type])
     },
   }
+}
+
+// untold is a request's system text without the files the run is told in. OpenCode lays
+// each file out whole, under a line that names it (read in 2.7.0).
+const untold = (text, told) => {
+  for (const file of told) {
+    let said = ""
+    try {
+      said = readFileSync(file, "utf8")
+    } catch {
+      // The run has none: nothing of it is there.
+    }
+    if (said.trim() === "") continue
+    for (const whole of [`Instructions from: ${file}\n${said}`, said]) text = text.replaceAll(whole, "")
+  }
+  return text
 }
 
 export default {
   id: "crewlet.sessions",
   async setup(ctx) {
-    const file = ctx?.options?.file
+    const { file, pass, tools, told } = ctx?.options ?? {}
     const main = globalThis.process?.env?.CREWLET_RUN_SESSION ?? ""
     if (typeof file !== "string" || file === "" || main === "") return undefined
     // ONE FOR THE SERVER, which sets a plugin up for each instance it runs.
     const get = async (session) => ctx.session.get(session)
-    const sessions = (globalThis[Symbol.for("crewlet.sessions")] ??= sessionsOf(main, file, get))
+    const sessions = (globalThis[Symbol.for("crewlet.sessions")] ??= sessionsOf(main, file, pass, get))
     globalThis[Symbol.for("crewlet.whose")] = sessions.whose
     try {
-      await ctx.session.hook("context", sessions.asked)
+      await ctx.session.hook("context", async (input) => {
+        if ((await sessions.asked(input)) !== "pass") return
+        for (const name of Object.keys(input.tools ?? {})) if (name.startsWith(tools)) delete input.tools[name]
+        for (const part of input.system ?? []) if (typeof part?.text === "string") part.text = untold(part.text, told)
+      })
       await ctx.session.hook("model.request", sessions.sends)
     } catch (err) {
-      const why = "one cut in this run may go unsaid"
+      const why = "one cut in this run may go unsaid, and OpenCode's own work after it has the run's tools"
       process.stderr.write(`crewlet: OpenCode runs no hook before a request, so ${why}: ${err.message}\n`)
     }
     // For the server's whole life, as opencode_count.js listens.

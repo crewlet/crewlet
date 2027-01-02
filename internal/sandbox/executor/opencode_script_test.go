@@ -137,6 +137,7 @@ api)
     [ "$(wc -l < "$d/jobs-asked")" -gt "${FAKE_JOBS_BUSY:-0}" ] || printf ',{"id":"cm_1","kind":"codemode"}'
     [ -z "${FAKE_JOBS_SUB:-}" ] || printf ',{"kind":"subagent","id":"%s","status":"running","title":"a \"childSessionID\":\"ses_none\"","childSessionID":"%s"}' "$FAKE_JOBS_SUB" "$FAKE_JOBS_SUB"
     echo ']}' ;;
+  experimental.job.cancel) shift; echo "$*" >> "$d/jobs-ended"; echo '{"data":{}}' ;;
   session.get)
     held "${3#sessionID=}" || { echo "Error: Session not found: ${3#sessionID=}" >&2; exit 1; }
     echo '{"data":{"id":"'"${3#sessionID=}"'","cost":0.5,"tokens":{"input":10,"output":2,"reasoning":3,"cache":{"read":40,"write":1}}}}' ;;

@@ -82,6 +82,9 @@ var openCodeScopes = func() []memoryScope {
 		scopes = append(scopes, workspaceFile(name, executorkeep.FileConfig), homeFile(name, executorkeep.FileConfig))
 	}
 	return append(scopes, homeFile(claudeFolder+"/CLAUDE.md", executorkeep.FileInstructions),
+		// What its agents keep there for themselves (opencodepass.go).
+		memoryScope{Dir: openCodeFiles, Kind: executorkeep.FileMemory, Shared: true,
+			Folder: &memoryFolder{Own: []string{openCodeCopies, "**/__pycache__"}, Trees: fetchedTrees}},
 		// Its server's record, with a password, and what it writes its screen's settings through.
 		openCodeFolderScope(openCodeFolder, []string{"service.json*", "service-*", "cli.json.*"}, "AGENTS.md"),
 		// What its installer puts there, and the plans its plan agent writes.

@@ -98,9 +98,9 @@ func TestAnOpenCodeRunIsOverThoughAShellStillRuns(t *testing.T) {
 	}
 }
 
-// A SESSION BESIDE THE RUN'S HOLDS NO RUN, one a plugin of the box's opened for itself:
-// neither it or a sub-agent of its at work, nor its end, which wakes nobody, nor a shell of
-// its, which the client does not wait for.
+// A SESSION BESIDE THE RUN'S HOLDS NO RUN, one a plugin of the box's opened for itself or
+// OpenCode for its tidy-up: neither it or a sub-agent of its at work, nor its end, which
+// wakes nobody, nor a shell of its, which the client does not wait for.
 //
 // Mutations, each red: hear its events as the run's own; ask whose a session's own events
 // are alone, not its shell's.
@@ -125,6 +125,8 @@ func TestAnOpenCodeRunIsOverWhateverASessionBesideItDoes(t *testing.T) {
 		want   string
 	}{
 		"at work":                  {[]string{main, begun("ses_own"), shell("sh_1", "ses_main"), answered}, "msg_1\n"},
+		"the tidy-up at work":      {[]string{main, begun("ses_tidy"), shell("sh_1", "ses_main"), answered}, "msg_1\n"},
+		"a shell of the tidy-up's": {[]string{main, begun("ses_tidy"), shell("sh_own", "ses_tidy"), answered}, ""},
 		"its sub-agent at work":    {[]string{main, begun("ses_own"), begun("ses_ownsub"), shell("sh_1", "ses_main"), answered}, "msg_1\n"},
 		"ended":                    {[]string{main, begun("ses_own"), shell("sh_1", "ses_main"), ended("ses_own"), answered}, "msg_1\n"},
 		"a shell of its alone":     {[]string{main, begun("ses_own"), shell("sh_own", "ses_own"), answered}, ""},
@@ -133,12 +135,16 @@ func TestAnOpenCodeRunIsOverWhateverASessionBesideItDoes(t *testing.T) {
 		dir := t.TempDir()
 		with := map[string]any{"file": filepath.Join(dir, "over"), "spent": filepath.Join(dir, "spent"), "sessions": map[string]any{
 			"ses_own": map[string]string{"id": "ses_own"}, "ses_ownsub": map[string]string{"id": "ses_ownsub", "parentID": "ses_own"},
-			"ses_sub": map[string]string{"id": "ses_sub", "parentID": "ses_main"}}}
+			"ses_sub": map[string]string{"id": "ses_sub", "parentID": "ses_main"}, "ses_tidy": tidySession}}
 		if got := probeOverWith(t, with, "["+strings.Join(c.events, ",")+"]"); got != c.want {
 			t.Errorf("%s: the word is %q, want %q", name, got, c.want)
 		}
 	}
 }
+
+// tidySession is the session OpenCode opens for its memory's daily tidy-up, ses_tidy, as it
+// answers of it.
+var tidySession = map[string]any{"id": "ses_tidy", "metadata": map[string]bool{"homeMemoryMaintenance": true}}
 
 // HOW EACH SHELL ENDED IS KEPT, ONE LINE EACH, for the run's script: its code, or
 // that its time ran out, or neither for one a signal ended. One heard by two of
