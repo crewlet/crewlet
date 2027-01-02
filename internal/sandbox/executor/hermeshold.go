@@ -52,7 +52,7 @@ func hermesClient(req sandbox.RunRequest, paths Paths) (define, launch, last str
 	if req.Hold == "" {
 		return "", first, ""
 	}
-	return hermesHeldRun(req, paths, first), `hermesrun "$@"`, "owned\n"
+	return hermesHeldRun(req, paths, hermesInstructions+" "+first), `hermesrun "$@"`, "owned\n"
 }
 
 // hermesHeldRun defines `hermesrun`, a held run's harness under the end protocol
@@ -79,7 +79,7 @@ func hermesHeldRun(req sandbox.RunRequest, paths Paths, first string) string {
 	open := func(file string) string { return fmt.Sprintf(`printf '%%s' %s > %s`, q(file), prompt) }
 	left := "echo " + hermesClientLeft + " > " + prompt
 	b.WriteString(hermesTurnOrder(paths))
-	line(`hermesrun() { cp= bp= rp= sn=0; trap 'end "$bp"; end "$cp" again; [ -z "$rp" ] || { true 3<> "$np"; drained; }; exit 143' TERM`)
+	line(`hermesrun() { cp= bp= rp= sn=0; trap 'end "$bp"; end "$cp" again; [ -z "$rp" ] || { true 3<> "$np"; drained; }; exit 143' TERM; %s`, unlessAsked(paths))
 	line(`np=%s; rm -f %s %s %s %s %s`, pipe, q(paths.HermesHeld()), own, count, word, q(paths.HermesEnding()))
 	line(`%s; %s & cp=$!; wait "$cp"; c=$?; cp=; %s`, open(paths.HermesBrief()), first, left)
 	line(`[ "$c" != 0 ] || [ -s %s ] || echo 'crewlet: the runner'"'"'s Hermes plugin did not say what the agent left running, so it ends with the run' >&2`,
@@ -95,7 +95,7 @@ func hermesHeldRun(req sandbox.RunRequest, paths Paths, first string) string {
 	line(`%s -working & bp=$!`, asks)
 	line(`noted < "$np" & rp=$!`)
 	line(`%s > "$np" & cp=$!; wait "$cp"; nc=$?; cp=; %s; drained; end "$bp"; bp=`,
-		hermesLaunch(req, paths, paths.HermesNote(), `-c "$sid"`, ">>"), left)
+		hermesInstructions+" "+hermesLaunch(req, paths, paths.HermesNote(), `-c "$sid"`, ">>"), left)
 	line(`if [ "$nc" = 0 ]; then sn=$hn; continue; fi`)
 	line(`if [ "$nc" = 1 ] && tail -n 1 %s | grep -qF -e %s -e %s; then c=1; break; fi`, q(paths.Result()),
 		q(hermesCapSentence), q(hermesCapNoSummary))

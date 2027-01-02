@@ -800,7 +800,7 @@ func (r *Runner) launchClears(p Paths) []string {
 		p.Launch(), p.HarnessScript(), p.SessionRecord(), p.SessionRecord() + ".next", p.SessionReport(), p.sessionReportStaging(), p.SessionCarried(),
 		p.MCPConfig(), p.MCPConfigFresh(), p.MCPServers(),
 		p.BrowserRelay(), p.BrowserRelayContinued(), p.BrowserRelayFresh(), p.BrowserRelayLog(),
-		p.JobScript(), p.JobScript() + ".next", p.JobEnded(), p.JobEnded() + ".next", p.HeldRefresh(), p.HeldRefresh() + ".next", p.JobClaim(), p.JobRefused(), p.SessionAsked(),
+		p.JobScript(), p.JobScript() + ".next", p.JobEnded(), p.JobEnded() + ".next", p.EndAsked(), p.HeldRefresh(), p.HeldRefresh() + ".next", p.JobClaim(), p.JobRefused(), p.SessionAsked(),
 		p.CountRecord(), p.CountRecord() + ".next", p.Over(), p.RunSkillsUnchanged(),
 		// THE ERROR STREAM TOO, and the event stream below, so each job
 		// writes them as new files: a `>` into the last job's would cut it

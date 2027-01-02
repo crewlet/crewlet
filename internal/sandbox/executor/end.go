@@ -48,10 +48,42 @@ const goneFunction = `gone() { ! kill -0 "$1" 2> /dev/null || if [ -r /proc/self
 // `again` re-sends SIGTERM each probe while `kill -0` still finds PID, since the
 // first can be lost on a process forked while its parent trapped SIGTERM
 // ([openCodeStops]' exporter); a pid reaped and reused within one 0.1 s probe
-// is the one residual.
+// is the one residual. The first waits for a child that execs ([becomesCommand]).
 func endFunction(stop time.Duration) string {
-	return fmt.Sprintf(`end() { [ -n "$1" ] || return 0; kill "$1" 2> /dev/null || return 0; i=0; while kill -0 "$1" 2> /dev/null && [ "$i" -lt %d ]; do sleep 0.1; i=$((i+1)); [ -z "$2" ] || { kill -0 "$1" 2> /dev/null && kill "$1" 2> /dev/null; }; done; if kill -0 "$1" 2> /dev/null; then kill -9 "$1" 2> /dev/null; return 1; fi; return 0; }
-`, int(stop/(100*time.Millisecond)))
+	return fmt.Sprintf(`end() { [ -n "$1" ] || return 0; i=0; while [ "$1" = "${execs:-}" ] && [ "$i" -lt %d ] && cmp -s "/proc/$$/cmdline" "/proc/$1/cmdline" 2> /dev/null; do sleep 0.1; i=$((i+1)); done; kill "$1" 2> /dev/null || return 0; while kill -0 "$1" 2> /dev/null && [ "$i" -lt %d ]; do sleep 0.1; i=$((i+1)); [ -z "$2" ] || { kill -0 "$1" 2> /dev/null && kill "$1" 2> /dev/null; }; done; if kill -0 "$1" 2> /dev/null; then kill -9 "$1" 2> /dev/null; return 1; fi; return 0; }
+`, int(min(becomesCommand, stop/2)/(100*time.Millisecond)), int(stop/(100*time.Millisecond)))
+}
+
+// becomesCommand is the longest an `end` holds its one SIGTERM for the script's execs
+// to become its command ([asCommand]): an exec takes milliseconds, and a second leaves
+// the harness most of its grace, which the wait is part of, and it goes out all the same
+// then. ONE SENT SOONER CAN BE LOST, and a second could interrupt a harness's own
+// shutdown. Until its exec the child's command line is the script's.
+//
+// WITHOUT /proc, OR WITHOUT cmp, nothing tells, and [asCommand]'s look alone stands:
+// enough under dash, bash and busybox. mksh can lose the signal between the look and
+// the exec, and the harness is then killed once its grace is over.
+const becomesCommand = time.Second
+
+// asCommand is command, a simple one with its redirections and no assignment before
+// it, as the script's background child runs it with the exports given: NOT AT ALL ONCE
+// THE JOB WAS ASKED TO END ([Paths.EndAsked]), since a SIGTERM that meets the child
+// after its fork can be lost, and the command would then run on. The handler leaves the
+// file before it signals, so a child that lost the signal finds it. Its pid is the
+// command's, and the script's execs ([endFunction]).
+func asCommand(command string, paths Paths, exports ...string) string {
+	var b strings.Builder
+	for _, assigned := range exports {
+		b.WriteString("export " + assigned + "; ")
+	}
+	return "( " + b.String() + unlessAsked(paths) + "; exec " + command + " )"
+}
+
+// unlessAsked ends the shell that runs it where the job was asked to end, as SIGTERM
+// would: what a function the script runs in the background does once its own trap is
+// set ([launchFunction]).
+func unlessAsked(paths Paths) string {
+	return "[ ! -e " + shellword.Quote(paths.EndAsked()) + " ] || exit 143"
 }
 
 // watcher is the two parts of a run's script around its harness that run loop
@@ -80,10 +112,10 @@ const watcherIdle = "while ! gone $$; do " + watcherPoll + "; done"
 
 // endPrologue opens every run's script: the protocol's variables — endasked (a
 // request came), endhalted (the harness's end is under way), harness (its pid
-// while it runs), endedas (how the job ended, for [Paths.JobEnded]) — and its
-// browser relay's ([relayPrologue]), then [endFunction], the handler endask
-// (records the request and, while the harness runs, calls the script's
-// `endharness`), the trap, and only then the pid published as `1 <pid>`
+// while it runs), endedas (for [Paths.JobEnded]), execs (the newest child that
+// execs) — and its browser relay's ([relayPrologue]), then [endFunction], the
+// handler endask (records the request, in [Paths.EndAsked] too, and ends the
+// harness while it runs), the trap, and only then the pid published as `1 <pid>`
 // ([Paths.JobScript]), moved into place whole. Published after the trap, a
 // request sent through the file always meets the handler, never SIGUSR1's
 // default, which kills. Then [startRefused], [heldRefresh], [heldStands] and `gone`.
@@ -92,8 +124,8 @@ const watcherIdle = "while ! gone $$; do " + watcherPoll + "; done"
 // scripts already keep (s, k, w, h, d, a, b, c, i, z, v).
 func endPrologue(paths Paths, stop time.Duration) string {
 	next := shellword.Quote(paths.JobScript() + ".next")
-	return "endasked= endhalted= harness= endedas=\n" + relayPrologue() + endFunction(stop) +
-		`endask() { endasked=1; [ -z "$harness" ] || endharness; }
+	return "endasked= endhalted= harness= endedas= execs=\n" + relayPrologue() + endFunction(stop) +
+		`endask() { endasked=1; printf 'asked\n' 2> /dev/null > ` + shellword.Quote(paths.EndAsked()) + `; [ -z "$harness" ] || endharness; }
 trap endask USR1
 ` + fmt.Sprintf(`printf '%d %%s\n' "$$" > %s && mv -f %s %s
 `, jobScriptProtocol, next, next, shellword.Quote(paths.JobScript())) + startRefused(paths) +
@@ -168,10 +200,11 @@ func endBefore(paths Paths) string {
 		`[ -z "$endasked" ] || endbefore` + "\n"
 }
 
-// awaited is the shell that waits for the script's newest background command (cpid), an
-// end request meanwhile ending it and then running ended, the script's word on that end.
-func awaited(ended string) string {
-	return "cpid=$!\n" +
+// awaited is the shell that runs command, a simple one with its redirections, in the
+// background (cpid, [asCommand]) and waits for it, an end request meanwhile ending it and
+// then running ended, the script's word on that end.
+func awaited(command, ended string, paths Paths) string {
+	return asCommand(command, paths) + " &\ncpid=$! execs=$!\n" +
 		`while kill -0 "$cpid" 2> /dev/null; do [ -z "$endasked" ] || { end "$cpid"; ` + ended + `; }; sleep 0.1; done` + "\n"
 }
 
@@ -188,13 +221,27 @@ func awaited(ended string) string {
 // the harness is over, before the pack, so it stands even if the pack is killed.
 func launchHarness(harness string, paths Paths) string { return launchWatched(harness, "", paths) }
 
+// launchFunction is [launchWatched] of a function of the script's, which stays a shell
+// and runs the harness under a SIGTERM trap of its own: it asks [unlessAsked] once that
+// stands, and an end waits for no exec of it.
+func launchFunction(function, watch string, paths Paths) string {
+	return launched(function, "", watch, paths)
+}
+
 // launchWatched is [launchHarness] with watch, a command of the script's own,
 // run once the harness has started and before it is waited for: a check of
-// what the harness reported as it started, which may end it ([claudeGuard]).
+// what the harness reported as it started, which may end it ([claudeGuard]). exports
+// are the assignments of the harness's alone ([asCommand]).
 // It runs in the script itself, so an end request still meets the handler.
 // The job's browser relay starts just before the harness and is ended once
 // the harness is over ([relayStep]); a request before the launch starts none.
-func launchWatched(harness, watch string, paths Paths) string {
+func launchWatched(harness, watch string, paths Paths, exports ...string) string {
+	return launched(asCommand(harness, paths, exports...), " execs=$!", watch, paths)
+}
+
+// launched is the launch of harness, as the script's child runs it, with noted beside the
+// line that keeps its pid.
+func launched(harness, noted, watch string, paths Paths) string {
 	start, stop := relayStep(paths)
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
@@ -204,7 +251,7 @@ func launchWatched(harness, watch string, paths Paths) string {
 	b.WriteString(start + askSession(paths))
 	line(`exec 3<&0`)
 	line(`%s <&3 3<&- &`, harness)
-	line(`harness=$!`)
+	line(`harness=$!%s`, noted)
 	line(`exec 3<&-`)
 	// NOT WHERE THE HANDLER HAS ENDED IT SINCE ITS PID WAS KEPT: a second end would take its
 	// first step again and record as asked a harness the first one killed.

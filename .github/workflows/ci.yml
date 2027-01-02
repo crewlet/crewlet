@@ -1214,8 +1214,8 @@ jobs:
   # `make test-gitproc` builds the pinned gits with the recipe's macOS branch
   # and runs gitproc's suite on them; `make test-capture` runs the harness
   # output capture's darwin calls (flock's pin, F_PREALLOCATE, F_PUNCHHOLE,
-  # procgroup's sysctl), a node's reading of its own Mac, the note helper's
-  # renames, a module's program in its worker and what is refused there for want
+  # procgroup's sysctl), a node's reading of its own Mac, a run's end as its
+  # harness starts under its sh, the note helper's renames, a module's program in its worker and what is refused there for want
   # of Linux's walls, under -race. No module cache: `build + vet` saves it on
   # Linux, and a cache restores only on the OS that saved it.
   macos:

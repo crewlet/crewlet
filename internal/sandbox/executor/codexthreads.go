@@ -529,5 +529,5 @@ func codexRememberAsk(paths Paths, answer, ended string) string {
 	raw, _ := json.Marshal(map[string]any{"socket": paths.CodexSocket(),
 		"wait_seconds": waitSeconds(codexRememberWait), "threads": paths.codexRememberIDs()}) // strings and ints cannot fail to encode
 	return `printf '%s\n' ` + shellword.Quote(string(raw)) + ` > "$rr/codex-remember.json"
-"$rh" -adapter codex-remember -config "$rr/codex-remember.json" < /dev/null > ` + shellword.Quote(answer) + " &\n" + awaited(ended) + "wait \"$cpid\" || :\n"
+` + awaited(`"$rh" -adapter codex-remember -config "$rr/codex-remember.json" < /dev/null > `+shellword.Quote(answer), ended, paths) + "wait \"$cpid\" || :\n"
 }

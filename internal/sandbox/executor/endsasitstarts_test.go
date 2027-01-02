@@ -1,13 +1,82 @@
 package executor_test
 
 import (
+	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
+
+// harnessThatRan is a harness's program, which says in ran that it started and ends on SIGTERM.
+func harnessThatRan(t *testing.T, ran string) string {
+	t.Helper()
+	at := filepath.Join(t.TempDir(), "harness")
+	writeStandIn(t, at, "#!/bin/sh\n: > "+shellword.Quote(ran)+"\nexec sleep 30\n")
+	return shellword.Quote(at)
+}
+
+// notHeld fails the case where file is there, and says why it may not be.
+func notHeld(t *testing.T, file, why string) {
+	t.Helper()
+	if _, err := os.Stat(file); err == nil {
+		t.Error(why)
+	}
+}
+
+// A HARNESS IS SENT ITS ONE SIGTERM ONCE IT IS THE HARNESS, and not while the script's child
+// has yet to become it, where the signal can be lost: the child here notes one that comes
+// early, and goes on only once the script waits.
+//
+// Mutation: send it at once, or compare with nothing → red under every shell.
+func TestAnEndWaitsUntilTheChildIsTheHarness(t *testing.T) {
+	t.Parallel()
+	forEachShell(t, func(t *testing.T, sh boxShell) {
+		p, dir := boxPaths(t), t.TempDir()
+		q := func(name string) string { return shellword.Quote(filepath.Join(dir, name)) }
+		ran := filepath.Join(dir, "ran")
+		open, launch := executor.EndsAsItStarts(p, harnessThatRan(t, ran), "", sandbox.JobStopGrace)
+		launch = cutInto(t, launch,
+			cut{"|| exit 143; exec ", "|| exit 143; trap ': > " + q("early") + "' TERM; : > " + q("looked") +
+				"; until [ -e " + q("go") + " ]; do command sleep 0.02; done; trap - TERM; exec "},
+			cut{"exec 3<&-\n", "exec 3<&-\nuntil [ -e " + q("looked") + " ]; do command sleep 0.02; done; kill -USR1 $$\n"})
+		said := shellRun(t, sh, open+"sleep() { : > "+q("go")+"; command sleep \"$@\"; }\n"+launch+"echo \"$endedas\"\n")
+		if said != "asked\n" {
+			t.Errorf("the harness's end is recorded as %q, want asked", said)
+		}
+		notHeld(t, filepath.Join(dir, "early"), "the SIGTERM came before the child was the harness")
+	})
+}
+
+// A CHILD THAT NEVER BECOMES ITS COMMAND IS TOLD AND KILLED ALL THE SAME, the kill no later
+// than the grace it would have had without the wait.
+//
+// Mutations, each red: wait without a bound; count the grace anew after the wait; skip the
+// SIGTERM where the wait ran out.
+func TestAnEndsWaitIsWithinItsGrace(t *testing.T) {
+	t.Parallel()
+	forEachShell(t, func(t *testing.T, sh boxShell) {
+		p, dir := boxPaths(t), t.TempDir()
+		q := func(name string) string { return shellword.Quote(filepath.Join(dir, name)) }
+		open, launch := executor.EndsAsItStarts(p, "sleep 30", "", sandbox.JobStopGrace)
+		launch = cutInto(t, launch,
+			cut{"|| exit 143; exec ", "|| exit 143; trap ': > " + q("told") + "' TERM; : > " + q("looked") +
+				"; while :; do command sleep 0.02; done; exec "},
+			cut{"exec 3<&-\n", "exec 3<&-\nuntil [ -e " + q("looked") + " ]; do command sleep 0.02; done; kill -USR1 $$\n"})
+		said := shellRun(t, sh, open+"naps=0; sleep() { naps=$((naps+1)); command sleep 0.02; }\n"+launch+
+			"echo \"$endedas after $naps\"\n")
+		if want := "killed after " + strconv.Itoa(int(sandbox.JobStopGrace.Milliseconds()/100)) + "\n"; said != want {
+			t.Errorf("a child that stays the shell's copy: %q, want %q", said, want)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "told")); err != nil {
+			t.Errorf("it was killed without a SIGTERM: %v", err)
+		}
+	})
+}
 
 // A HARNESS IS ENDED ONCE, AND RECORDED AS IT ENDED, wherever in its launch the request comes:
 // before the script has its pid, once it has, and after the launch's own look. The step that
@@ -33,6 +102,53 @@ func TestAHarnessIsEndedOnceWhereverInItsLaunch(t *testing.T) {
 				if want := "killed after 1\n"; said != want {
 					t.Errorf("a harness deaf to SIGTERM ended %q, want %q", said, want)
 				}
+			})
+		})
+	}
+}
+
+// A CHILD THAT LOST THE SIGNAL STARTS NOTHING, a harness, a step before it or a harness that
+// is a function of its script: it finds the job was asked to end. The loss is made, by a
+// child that ignores SIGTERM until it looks, where nothing can tell the script to wait: a box
+// with no cmp, as one with no /proc.
+//
+// Mutation: drop the look from any one of them, or leave the file after the signal → red.
+func TestAChildThatLostTheSignalStartsNothing(t *testing.T) {
+	t.Parallel()
+	for _, what := range []string{"harness", "step", "codexrun", "hermesrun"} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			forEachShell(t, func(t *testing.T, sh boxShell) {
+				p, dir := boxPaths(t), t.TempDir()
+				q := func(name string) string { return shellword.Quote(filepath.Join(dir, name)) }
+				ran := filepath.Join(dir, "ran")
+				open, piece := executor.EndsAsItStarts(p, harnessThatRan(t, ran), "", sandbox.JobStopGrace)
+				deaf := "trap '' TERM; : > " + q("up") + "; until [ -e " + q("go") + " ]; do command sleep 0.02; done; "
+				asked := "until [ -e " + q("up") + " ]; do command sleep 0.02; done; kill -USR1 $$\n"
+				want := "asked 143\n"
+				switch what {
+				case "harness":
+					piece = cutInto(t, piece, cut{"( [ ! -e ", "( " + deaf + "[ ! -e "}, cut{"exec 3<&-\n", "exec 3<&-\n" + asked})
+				case "step":
+					piece = cutInto(t, executor.StepBefore(p, harnessThatRan(t, ran)),
+						cut{"( [ ! -e ", "( " + deaf + "[ ! -e "}, cut{"execs=$!\n", "execs=$!\n" + asked})
+					want = ""
+				default:
+					piece = executor.HeldRuns(p, ": > "+q("ran"))[what]
+					_, launch, _ := strings.Cut(piece, "if [ -n \"$endasked\" ]")
+					piece = strings.Replace(piece, launch, cutInto(t, launch, cut{"exec 3<&-\n", "exec 3<&-\n" + asked}), 1)
+					piece = cutInto(t, piece, cut{"[ ! -e " + shellword.Quote(p.EndAsked()) + " ]",
+						deaf + "[ ! -e " + shellword.Quote(p.EndAsked()) + " ]"})
+				}
+				job := startPieces(t, sh, open+"cmp() { return 1; }\nsleep() { : > "+q("go")+"; command sleep \"$@\"; }\n"+
+					piece+"echo \"$endedas $code\"\n").wait()
+				if job.stdout != want {
+					t.Errorf("it ended %q, want %q\n%s", job.stdout, want, job.stderr)
+				}
+				if got := strings.TrimSpace(readIn(t, p.Home, ".crewlet/job-ended")); got != map[bool]string{true: "before", false: "asked"}[what == "step"] {
+					t.Errorf("the job's end is recorded as %q", got)
+				}
+				notHeld(t, ran, "it ran all the same")
 			})
 		})
 	}

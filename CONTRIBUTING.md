@@ -88,10 +88,11 @@ is built where a Mac contributor builds it; on Linux `make test` runs the same
 packages. It then runs `make test-capture`: internal/flock's pin cases, a
 harness's output capture cases, internal/sockcount's and internal/machine's
 suites, a direct job's supervisor, a session store's rebuild held to its limits
-and the note helper's renames, which rest on darwin calls no Linux job makes,
-and the suites of internal/module/host, whose worker has none of its Linux walls
-there, of internal/walled, which holds those walls, and of
-internal/email/mailserver, which opens no email without them.
+and the note helper's renames, which rest on darwin calls no Linux job makes, a
+run's end as its harness starts, under macOS's own `sh`, and the suites of
+internal/module/host, whose worker has none of its Linux walls there, of
+internal/walled, which holds those walls, and of internal/email/mailserver,
+which opens no email without them.
 
 **What fetching Chromium takes**: `curl`, `unzip` and the same SHA-256 tool;
 `zip` for `make chromium-test` (the recipe's own suite, in `make check`); and on

@@ -185,9 +185,10 @@ const codexPluginsUnbrought = "crewlet: the plugins this run switches on were no
 // ENDS OVER IT.
 func codexPluginsBring(paths Paths) string {
 	return fmt.Sprintf(`if [ -s %[1]s ]; then
-"$rh" -adapter codex-plugins -config %[1]s -- codex app-server "$@" < /dev/null > %[2]s &
 %[3]sif wait "$cpid"; then IFS= read -r pl < %[2]s; [ -z "$pl" ] || set -- "$@" -c "$pl"; else echo %[4]s >&2; fi; fi
-`, shellword.Quote(paths.CodexPlugins()), codexPluginsLine, awaited("endbefore"), shellword.Quote(codexPluginsUnbrought))
+`, shellword.Quote(paths.CodexPlugins()), codexPluginsLine, awaited(`"$rh" -adapter codex-plugins -config `+
+		shellword.Quote(paths.CodexPlugins())+` -- codex app-server "$@" < /dev/null > `+codexPluginsLine, "endbefore", paths),
+		shellword.Quote(codexPluginsUnbrought))
 }
 
 // codexPluginsSaid is the part that puts what came of it into the stream.
