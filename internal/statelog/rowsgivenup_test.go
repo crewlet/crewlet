@@ -80,9 +80,10 @@ func TestAnEvictionOfRowsOfNoKnownPlaceHasToComeWellAfter(t *testing.T) {
 // record, and asks before. One that names no place goes by the broker's instants alone, and one brought along by neither.
 //
 // Mutations: take one for a word on all that the node holds; go by the log's last word where the rows read an earlier one; go by the
-// instants alone; take an earlier place for a sign that the node read on; leave out the room; give it to what was brought along; take a
-// place in another log, or another record's, for one past these rows; take a last word for a place; drop what the rows say where the log
-// says nothing any more, or names an earlier one; go by the instant of one that a reanchor brought along.
+// instants alone; take an earlier place for a sign that the node read on; leave out the room, or ask for it of one that names no place;
+// give it to what was brought along; take a place in another log, or another record's, for one past these rows; take a last word for a
+// place; drop what the rows say where the log says nothing any more, or names an earlier one; go by the instant of one that a reanchor
+// brought along.
 func TestAnEvictionGivesUpWhatWasHeldByThen(t *testing.T) {
 	t.Parallel()
 	stored := func(seq uint64) time.Time { return reanchorCreated.Add(time.Duration(seq) * time.Second) }
@@ -176,8 +177,10 @@ func TestAnEvictionGivesUpWhatWasHeldByThen(t *testing.T) {
 		"unread, and names a generation these rows aren't in, soon":    {lines: []gateLine{plain, names(stood(4, 9))}, late: inRoom, to: 1, held: held(5), stands: true},
 		"unread, and names a generation these rows aren't in, later":   {lines: []gateLine{plain, names(stood(4, 9))}, late: after, to: 1, held: held(5), gave: true, stands: true},
 		"unread, and names its last word, stored later":                {lines: []gateLine{plain, names(lastWord)}, late: time.Hour, to: 1, held: held(5), gave: true, stands: true},
+		"unread, and names its last word, stored later, soon":          {lines: []gateLine{plain, names(lastWord)}, late: 7 * time.Second, to: 1, held: held(5), gave: true, stands: true},
 		"unread, and names its last word, stored before":               {lines: []gateLine{plain, names(lastWord)}, to: 1, held: held(5), stands: true},
 		"unread, and the node had no row":                              {lines: []gateLine{plain, names(statelog.PeerStands{})}, late: time.Hour, to: 1, held: held(5), gave: true, stands: true},
+		"unread, and the node had no row, soon":                        {lines: []gateLine{plain, names(statelog.PeerStands{})}, late: 7 * time.Second, to: 1, held: held(5), gave: true, stands: true},
 		"evicted again where it stands, on a clock that is behind":     {lines: []gateLine{plain, names(stood(3, 12))}, to: 1, rows: read(9), held: held(12), gave: true, stands: true},
 		"evicted again on such a clock, and it read on since":          {lines: []gateLine{plain, names(stood(3, 11))}, to: 1, rows: read(9), held: held(12), stands: true},
 		"evicted before the one they read, which names less":           {lines: []gateLine{plain, names(stood(3, 8))}, to: 1, rows: read(9), held: held(12), stands: true},
