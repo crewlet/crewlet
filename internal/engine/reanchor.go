@@ -117,6 +117,7 @@ func (e *Engine) Reanchor(ctx context.Context, req ReanchorRequest) (done Reanch
 		if in.Elsewhere, err = e.reanchoredElsewhere(ctx, running); err != nil {
 			return Reanchored{}, err
 		}
+		e.evictionElsewhere(ctx, running, &in, 0)
 		if err = e.replacedElsewhere(ctx, running, &in, time.Time{}); err != nil {
 			return Reanchored{}, err
 		}
@@ -671,7 +672,7 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 		abandonsStood(&in, rows, domain, past, openers, evicted)
 	}
 	in.ReanchoredPeers, in.FurtherOnDeleted = reanchoredPeers(rows, domain, past, openers, self, evicted)
-	if len(in.ReanchoredPeers) > 0 {
+	if len(in.Evictees()) > 0 {
 		in.AfterEviction = statelog.VoidedBy{Uncounted: true} // UNTIL IT IS COUNTED: a status can be out of time before that
 	}
 	if err = c.log.weighEvictions(ctx, running, &in, rows, past, openers, evicted); err != nil {
@@ -1004,7 +1005,7 @@ func (e *Engine) reanchorInputsWithin(ctx context.Context, running *runningLog,
 	return in, countedAll, err
 }
 
-// onceEvicted is what evicting nodes gives up of what running's log holds ([statelog.OnceEvicted]). Where that can't be read the
+// onceEvicted is what evicting nodes gives up of running's log ([statelog.OnceEvicted]). Where that can't be read the
 // refusal says that it isn't counted: a number is no reason to withhold the way on. Nor where all of nodes are taken as evicted
 // already: THE FACTS ASK THIS AGAIN while they name anybody past these rows, and would without end.
 func (e *Engine) onceEvicted(ctx context.Context, running *runningLog, enc statelog.GenerationEncoder, nodes []string) statelog.VoidedBy {
@@ -1044,8 +1045,8 @@ func (e *Engine) restoredTail(ctx context.Context, running *runningLog, in *stat
 	which, _, _ := in.Case()
 	stream := running.spec.Name
 	// FIRST, since a refusal says it before anybody evicts, and a status can run out of time.
-	if len(in.ReanchoredPeers) > 0 {
-		in.AfterEviction = e.onceEvicted(ctx, running, enc, in.ReanchoredPeers)
+	if evictees := in.Evictees(); len(evictees) > 0 {
+		in.AfterEviction = e.onceEvicted(ctx, running, enc, evictees)
 	}
 	if in.EachWay, err = statelog.EachWay(ctx, running.domain, running.spec, enc, running.standing(), *in,
 		running.gonePeer(c.log)); err != nil {
@@ -1284,6 +1285,7 @@ func (e *Engine) ReanchorStatusWithin(ctx context.Context, stream string, within
 		if in.Elsewhere, err = e.reanchoredElsewhere(ctx, running); err != nil {
 			return ReanchorView{}, fmt.Errorf("engine: read who re-anchored the other logs: %w", err)
 		}
+		e.evictionElsewhere(ctx, running, &in, within)
 		budget := GateJudgeBudget
 		if within > 0 {
 			budget = statusJudgeBudget

@@ -12,10 +12,12 @@ import (
 )
 
 // VoidedBy is what the log holds and nobody applies any more once somebody goes on past the nodes that wrote it. Uncounted is
-// that the time was up before the count was through, so that Records may lack any of them.
+// that the time was up before the count was through, so that Records may lack any of them. Lost is what goes with those nodes of what
+// the log LOST ([ReanchorInputs.lostWith]), told of an eviction alone, and nil where that couldn't be read.
 type VoidedBy struct {
 	SkippedRecords
 	Uncounted bool
+	Lost      []GoesToo
 }
 
 // all is how many there are, by nodes that are evicted or not, and the newest.
@@ -27,9 +29,9 @@ func (v VoidedBy) all() (int, *TailRecord) {
 func (v VoidedBy) writers() []string { return eachOnce(v.Writers, v.EvictedWriters) }
 
 // none is whether nothing is lost, as far as that was counted.
-func (v VoidedBy) none() bool { n, _ := v.all(); return n == 0 && !v.Uncounted }
+func (v VoidedBy) none() bool { n, _ := v.all(); return n == 0 && !v.Uncounted && len(v.Lost) == 0 }
 
-// said names them for a sentence. NEVER NOTHING where the count isn't through: the operator evicts on it.
+// said names those that the log holds, for a sentence. NEVER NOTHING where the count isn't through: the operator evicts on it.
 func (v VoidedBy) said() string {
 	n, newest := v.all()
 	if n == 0 {
@@ -60,14 +62,26 @@ func (g gateReader) evicting(node string) bool {
 }
 
 // OnceEvicted is what goes void of what the log holds once the peers past these rows are evicted, which their refusal sends the
-// operator to do: AN EVICTION IS THE CONSENT TO THAT, so it's counted before. after is the facts as they are then ([Evicting]).
-// ALL THE WAY until this node serves: rows that go on in an open generation first give up what's newer with the run after that.
+// operator to do, and what the log lost and goes with them: AN EVICTION IS THE CONSENT TO THAT, so it's counted before. after is the
+// facts as they are then, and log who is evicted ([Evicting]). ALL THE WAY until this node serves: rows that go on in an open generation
+// first give up what's newer with the run after that.
 func OnceEvicted(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log GenerationLog,
 	after ReanchorInputs, gone PeerGone) VoidedBy {
 
 	if len(after.ReanchoredPeers) > 0 {
 		return after.AfterEviction // of whom the next answer names, and with them
 	}
+	void := onceVoid(ctx, d, spec, enc, log, after, gone)
+	if then, ok := log.(evictingLog); ok {
+		void.Lost = after.lostWith(then.nodes)
+	}
+	return void
+}
+
+// onceVoid is the part of [OnceEvicted] that the log holds.
+func onceVoid(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log GenerationLog,
+	after ReanchorInputs, gone PeerGone) VoidedBy {
+
 	if after.Unheld != nil {
 		return VoidedBy{Uncounted: true} // the verb asks about those by the newest, and counts none
 	}
@@ -276,32 +290,43 @@ func (in ReanchorInputs) eachWaySaid() string {
 	return strings.Join(said, ". ")
 }
 
-// EvictingGivesUp is whether the eviction that this reanchor's refusal sends to gives up some of what the log holds, or may.
+// EvictingGivesUp is whether the eviction that this reanchor's refusal sends to gives something up, or may.
 func (in ReanchorInputs) EvictingGivesUp() bool {
 	return !in.AfterEviction.none() && in.adoption() == nil
 }
 
-// evictingGivesUp is refusal, which sends the operator to evict the peers past these rows, with what that gives up of what the log holds.
+// evictingGivesUp is refusal, which sends the operator to evict the peers past these rows, with what that gives up, and where else it
+// counts: EVERY LOG TAKES THE EVICTION, and this answer speaks of one.
 func (in ReanchorInputs) evictingGivesUp(refusal error) error {
 	var told *Telling
-	if in.AfterEviction.none() || !errors.As(refusal, &told) {
+	if in.AfterEviction.none() && len(in.EvictedOn) == 0 || !errors.As(refusal, &told) {
 		return refusal
 	}
-	void := in.AfterEviction.said()
-	if other := in.besideAnotherLog(in.ReanchoredPeers); other != "" {
-		void += fmt.Sprintf(", and what the rows of %s hold and these lack: they are of a different log", words.And([]string{other}))
+	say := strings.TrimSuffix(told.Say, ".")
+	gives, may := in.evictionCosts()
+	if other := in.besideAnotherLog(in.ReanchoredPeers); other != "" && gives != "" {
+		gives += fmt.Sprintf(", and what the rows of %s hold and these lack: they are of a different log", words.And([]string{other}))
 	}
-	return &Telling{Say: fmt.Sprintf("%s. GOING ON FROM THIS NODE'S ROWS GIVES UP %s", strings.TrimSuffix(told.Say, "."), void), Err: told.Err}
+	if gives != "" {
+		say += ". GOING ON FROM THIS NODE'S ROWS GIVES UP " + gives
+	}
+	if may != "" {
+		say += ". GOING ON FROM THIS NODE'S ROWS MAY GIVE UP " + may
+	}
+	if len(in.EvictedOn) > 0 {
+		say += fmt.Sprintf(". The eviction counts on every log, so run this verb on %s before it too: that names what goes there", words.And(in.EvictedOn))
+	}
+	return &Telling{Say: say, Err: told.Err}
 }
 
-// instead is what the log holds of others and this node gives up as it goes on before them, and the way that keeps it: that one
-// gives up what only these rows hold, THEIR OWN TAIL TOO where the other isn't shown to hold it. By [ReanchorInputs.tailWithout], since
-// one that re-anchored can have a row of this generation again, as where its database is new.
+// instead is what this node gives up of others as it goes on before them, and the way that keeps it: that one gives up what only these
+// rows hold, THEIR OWN TAIL TOO where the other isn't shown to hold it. By [ReanchorInputs.tailWithout], since one that re-anchored can
+// have a row of this generation again, as where its database is new.
 func (in ReanchorInputs) instead(others []string) string {
 	if in.AfterEviction.none() {
 		return ""
 	}
-	gives := fmt.Sprintf(" Going on here gives up %s.", in.AfterEviction.said())
+	gives := fmt.Sprintf(" Going on here %s.", givingUp(in.evictionCosts()))
 	at := slices.IndexFunc(others, func(node string) bool { return slices.Contains(in.ReanchoredPeers, node) })
 	if at < 0 {
 		return gives
@@ -311,21 +336,18 @@ func (in ReanchorInputs) instead(others []string) string {
 	if own != nil && slices.ContainsFunc(lacks, func(r LostRecord) bool { return r.Held.is(own.Held) }) {
 		own = nil
 	}
+	may := ""
 	if own != nil && sure {
 		lacks = append(lacks, *own)
+	} else if own != nil {
+		may = own.String()
 	}
-	var costs []string
-	if len(lacks) > 0 {
-		costs = append(costs, "gives up "+lostSaid(lacks))
-	}
-	if own != nil && !sure {
-		costs = append(costs, "may give up "+own.String())
-	}
-	if len(costs) == 0 {
+	costs := givingUp(lostSaid(lacks), may)
+	if costs == "" {
 		return gives
 	}
 	return gives + fmt.Sprintf(" To keep them, stop this node and re-anchor on %s instead, which then %s.",
-		words.And(others[at:at+1]), strings.Join(costs, ", and "))
+		words.And(others[at:at+1]), costs)
 }
 
 // evictedRuns is refusal, which may be nil, and what a reanchor makes void of evicted nodes that may still run. WHERE ONE IS GONE

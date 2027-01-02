@@ -487,23 +487,37 @@ func (n *fleetNode) evictsAsTold() {
 	w.t.Helper()
 	in, err := n.inputs(w.t.Context())
 	w.must(err)
-	if len(in.ReanchoredPeers) == 0 || slices.ContainsFunc(in.ReanchoredPeers, func(node string) bool { return w.runs[node] }) {
+	nodes := in.Evictees()
+	if len(nodes) == 0 || slices.ContainsFunc(nodes, func(node string) bool { return w.runs[node] }) {
 		return
 	}
-	told, onLog := in.AfterEviction, w.onLog()
-	for _, node := range in.ReanchoredPeers {
+	told, onLog, before := in.AfterEviction, w.onLog(), w.beforeEvicting(n, in)
+	for _, node := range nodes {
 		if _, err := n.gates(node, false, w.op()); err != nil {
 			return // and another way is named
 		}
 	}
+	var asked []statelog.LostRecord
 	for range 4 {
-		if said, _, done := n.goesOnAnyhow(); n.up() || !done {
+		then, err := n.inputs(w.t.Context())
+		w.must(err)
+		said, _, done := n.goesOnAnyhow()
+		if then.Followed != nil {
+			then.Voids = append(then.Voids, then.Followed.Held...)
+		}
+		for _, r := range then.Voids {
+			if strings.Contains(said, r.Held.String()) {
+				asked = append(asked, r)
+			}
+		}
+		if n.up() || !done {
 			if !done {
-				w.fails("%s evicted %q as told, and no flag takes it on: %s", n.id, in.ReanchoredPeers, said)
+				w.fails("%s evicted %q as told, and no flag takes it on: %s", n.id, nodes, said)
 			}
 			break
 		}
 	}
+	w.keptToItsWord(before, asked)
 	var void []string
 	for _, room := range onLog {
 		if n.up() && !slices.Contains(n.rooms(), room) {
@@ -511,7 +525,7 @@ func (n *fleetNode) evictsAsTold() {
 		}
 	}
 	if counted := told.Records + told.Evicted; !told.Uncounted && !told.AtLeast && counted < len(void) {
-		w.fails("%s evicted %q as told, and %s are void: the refusal counted %d", n.id, in.ReanchoredPeers,
+		w.fails("%s evicted %q as told, and %s are void: the refusal counted %d", n.id, nodes,
 			strings.Join(void, " and "), counted)
 	}
 }

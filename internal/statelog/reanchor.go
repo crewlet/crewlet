@@ -289,10 +289,13 @@ type ReanchorInputs struct {
 	Others     []RegisterRow
 	OwnEvicted bool
 
-	// AfterEviction is what the refusal that sends to evict ReanchoredPeers gives up ([OnceEvicted]), and EachWay the nodes whose
-	// rows would give up what the log holds ([EachWay]).
+	// AfterEviction is what the refusal that sends to evict [ReanchorInputs.Evictees] gives up ([OnceEvicted]), and EachWay the nodes
+	// whose rows would give up what the log holds ([EachWay]).
 	AfterEviction VoidedBy
 	EachWay       map[string]VoidedBy
+
+	// EvictedOn is the other logs on which one of those stands past this node's rows, or holds what that log lost: the eviction counts there too.
+	EvictedOn []words.Said
 
 	// OnLog is every other peer beside Ahead whose rows are of these rows' log, at the record it stands on:
 	// such a one loses nothing but where a trim took what it read and these didn't.
@@ -642,6 +645,23 @@ type ReanchoredElsewhere struct {
 	// FloorUnread is why the trim's floor of that log couldn't be read, so that nothing says whether an eviction
 	// of Peer would be taken there. Nil where it was, where the log holds a word on Peer, or with Trimmed or OffLog.
 	FloorUnread error
+}
+
+// Evictees is the peers that the refusal of these facts sends the operator to evict, by name ([ReanchorInputs.splitting]).
+func (in ReanchorInputs) Evictees() (nodes []string) {
+	if !in.ClaimsIdentity {
+		return nil
+	}
+	if len(in.ReanchoredPeers) > 0 {
+		return in.ReanchoredPeers
+	}
+	for _, peer := range in.FurtherOnDeleted {
+		nodes = append(nodes, peer.Node)
+	}
+	if len(nodes) == 0 && len(in.Elsewhere) > 0 {
+		nodes = []string{in.Elsewhere[0].Peer}
+	}
+	return nodes
 }
 
 // Splitting is the refusal no flag waives but where [ReanchorInputs.goesOn], nil where

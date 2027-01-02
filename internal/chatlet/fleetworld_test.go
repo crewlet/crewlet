@@ -1572,8 +1572,8 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	if in.Through, err = statelog.WentThrough(ctx, db, d, spec, enc, n.standing(), in.Generation); err != nil {
 		return in, err
 	}
-	if len(in.ReanchoredPeers) > 0 {
-		if in.AfterEviction, err = n.onceEvicted(ctx, in.ReanchoredPeers); err != nil {
+	if evictees := in.Evictees(); len(evictees) > 0 {
+		if in.AfterEviction, err = n.onceEvicted(ctx, evictees); err != nil {
 			return in, err
 		}
 	}
