@@ -655,7 +655,7 @@ func (r *record) spare(stream string, own map[string]streamCopy, ends ends, now 
 	}
 	mailbox := r.mailbox(pair{stream, leader.member})
 	if short := r.shortOf(stream, leader.member, mine.members); mailbox && len(short) > 1 && slices.Contains(short, r.self) {
-		if !r.fewerThan(stream, mine, leader.member, now) || slices.ContainsFunc(mine.members, func(m peerID) bool { return r.holdsMore(stream, m, leader.member) }) {
+		if r.doubtOf(stream, leader.member) != doubtNone || !r.fewerThan(stream, mine, leader.member, now) || slices.ContainsFunc(mine.members, func(m peerID) bool { return r.holdsMore(stream, m, leader.member) }) {
 			delete(r.requests, stream)
 			return leader, comparedFirst // Whoever starts anew is filled from that one.
 		}

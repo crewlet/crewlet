@@ -12,9 +12,12 @@ import (
 // and what only the old one held would be in its old blocks, outside the group. Of a mailbox one asking shows more letters at the leader
 // now and then, also where that one is the short one.
 //
+// NOR WHERE THE LEADER CAME BACK FROM A CRASH and nothing has shown yet what that cost it: it may hold more than both and lack what they hold.
+//
 // NOR IS THIS MEMBER'S COPY MADE ANEW FROM ONE THAT WAS FOUND SHORT, which may lack what only this one holds.
 //
-// Mutations: go by what one asking shows of this member's copy, or of the third's; or leave out that the leader was found short.
+// Mutations: go by what one asking shows of this member's copy, or of the third's; leave out that the leader was found short; ask for its crash only where one
+// copy is short; or name nobody beside it for good.
 func TestNobodyIsRestartedToBeFilledFromAShortCopy(t *testing.T) {
 	t.Parallel()
 	const (
@@ -29,9 +32,13 @@ func TestNobodyIsRestartedToBeFilledFromAShortCopy(t *testing.T) {
 		beside    string   // Whom this member's copy is short of by looks that stand.
 		leads, at fullness // How full the leader's copy, and c's, were found to be.
 		third     uint64   // What this asking shows at c, 990 where it says nothing.
+		crashed   bool     // Whether the leader came back from a crash,
+		proven    bool     // and was found equal to c's copy since.
 		want      string
 	}{
 		"both are short of a whole leader":                 {beside: "b", leads: copyWhole, at: copyLacking, want: both},
+		"the leader came back from a crash":                {beside: "b", leads: copyWhole, at: copyLacking, crashed: true, want: comparedFirst},
+		"it did, and was proven since":                     {beside: "b", leads: copyWhole, at: copyLacking, crashed: true, proven: true, want: both},
 		"the leader was found short":                       {beside: "b", leads: copyLacking, at: copyLacking, want: nobody},
 		"the leader was, and this one beside the third":    {beside: "c", leads: copyLacking, at: copyWhole, want: nobody},
 		"only this one is short, and so is the leader":     {beside: "b", leads: copyLacking, at: copyWhole, third: 993, want: nobody},
@@ -47,6 +54,9 @@ func TestNobodyIsRestartedToBeFilledFromAShortCopy(t *testing.T) {
 		lacksBeside(r, tc.beside, 3, now)
 		r.full["S"] = map[peerID]fullness{idOf("b"): tc.leads, idOf("c"): tc.at}
 		showsWhole(r, "c", "b", a, now)
+		if r.runs[idOf("b")] = (run{crashed: tc.crashed}); tc.proven {
+			r.proofs[pair{"S", idOf("b")}] = map[peerID]proof{idOf("c"): {since: now.Add(-time.Minute), last: now}}
+		}
 		_, why := r.spare("S", own, before(1000), now)
 		if why != tc.want {
 			t.Errorf("%s: the alarm says %q, want %q", name, why, tc.want)
