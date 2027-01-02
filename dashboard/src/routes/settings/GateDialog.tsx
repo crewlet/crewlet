@@ -39,7 +39,7 @@
  * ([newGateOpID]) before it asks, waits past the node's own bound
  * ([GATE_REQUEST_TIMEOUT_MS]), and offers **Finish this gesture** — the same
  * request, the same id, force carried — for a request nobody answered and for
- * a log whose remedy keeps the id ([keepsOperation]). "Nobody answered"
+ * a log whose remedy keeps the id ([keepsGesture]). "Nobody answered"
  * includes an answer the ENGINE did not write ([RestError.unanswered]): a
  * reverse proxy whose read timeout is shorter than the node's own answer
  * budget hands a slow gesture to this page as a gateway's 504 — and read as a
@@ -77,7 +77,7 @@ import { Modal } from "~/components/Modal.tsx";
 import { Refused } from "~/components/Refused.tsx";
 import { ServerGlyph } from "@crewlethq/icons/glyphs";
 import { GATE_REQUEST_TIMEOUT_MS } from "~/contract/gate.ts";
-import { keepsOperation, newGateOpID, pathSegment, rest, RestError } from "~/protocol/index.ts";
+import { keepsGesture, newGateOpID, pathSegment, rest, RestError } from "~/protocol/index.ts";
 import type { RetentionGateDomain, RetentionGateResult } from "~/protocol/index.ts";
 import { href } from "~/app/router.tsx";
 import { engineWords } from "~/lib/refusal.ts";
@@ -112,7 +112,7 @@ export interface GateGesture {
 export function finishable(g: GateGesture): boolean {
   if (g.unanswered) return true;
   if (!g.answer || g.answer.complete) return false;
-  return remedies(g.answer).some((actions) => actions.some(keepsOperation));
+  return remedies(g.answer).some(keepsGesture);
 }
 
 /**
@@ -562,7 +562,7 @@ export function GateOutcome({
   const unfinished = result.domains.filter((d) => !holds(d));
   const pending = result.domains.filter((d) => d.outcome === "pending");
   const retryNow = remedies(result).some((actions) => actions.includes("retry_same_op"));
-  const keeps = remedies(result).some((actions) => actions.some(keepsOperation));
+  const keeps = remedies(result).some(keepsGesture);
 
   let summary;
   if (result.complete && pending.length === 0) {
@@ -642,14 +642,12 @@ export function GateOutcome({
             {d.gives_up && <span className="t-caption">{d.gives_up}</span>}
             {d.hint && <span className="t-caption">{d.hint}</span>}
             {!holds(d) &&
-              (d.actions ?? []).map((a) => (
+              ownActions(d.actions ?? []).map((a) => (
                 <span key={a} className="t-caption">
                   {actionWords(a, {
                     stream: d.stream,
                     opId: result.op_id,
-                    past: d.past?.length
-                      ? `crewlet retention ${result.evicted ? "evict" : "readmit"} ${result.node} -confirm ${result.node} -op-id ${result.op_id}${force ? " -force" : ""}${d.past.map((at) => ` -past ${at}`).join("")}`
-                      : "",
+                    past: byHand(result, d, force),
                   })}
                 </span>
               ))}
@@ -662,6 +660,19 @@ export function GateOutcome({
       </span>
     </div>
   );
+}
+
+/** The actions to put in words: a new gesture beside another action is that one without this operation,
+ *  which its command leaves out ([byHand]). */
+const ownActions = (actions: string[]): string[] =>
+  actions.length > 1 ? actions.filter((a) => a !== "new_gesture") : actions;
+
+/** The command that names each record d asks for, "" where it asks for none. Under this gesture's own id only where that can finish it. */
+function byHand(result: RetentionGateResult, d: RetentionGateDomain, force: boolean): string {
+  if (!d.past?.length) return "";
+  const own = keepsGesture(d.actions ?? []) ? ` -op-id ${result.op_id}` : "";
+  const names = d.past.map((at) => ` -past ${at}`).join("");
+  return `crewlet retention ${result.evicted ? "evict" : "readmit"} ${result.node} -confirm ${result.node}${own}${force ? " -force" : ""}${names}`;
 }
 
 /** Whether a log holds the record durably. */
@@ -730,6 +741,7 @@ function actionWords(
         ? "Nothing was written. Send it again once the cause has cleared."
         : "Finish this gesture sends it again under the same operation id.";
     case "new_gesture":
+      if (past) return `This operation cannot be finished. To start a new one, run \`${past}\`.`;
       return "This operation cannot be finished: start a new gesture if the node should still change.";
     case "force":
       return code.startsWith("readmission")

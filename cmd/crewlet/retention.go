@@ -1040,9 +1040,8 @@ func retentionGate(environ config.Source, args []string, stdout, stderr io.Write
 			waits = waits || d.Outcome == string(statelog.OutcomePending)
 		}
 		retry = retry || slices.Contains(d.Actions, string(statelog.GateRetrySameOp))
-		keep = keep || slices.ContainsFunc(d.Actions, func(a string) bool {
-			return statelog.GateAction(a).KeepsOperation()
-		})
+		keep = keep || !slices.Contains(d.Actions, string(statelog.GateNewGesture)) &&
+			slices.ContainsFunc(d.Actions, func(a string) bool { return statelog.GateAction(a).KeepsOperation() })
 		for _, line := range gateAdvice(d.Actions, gateAdviceContext{
 			flags: flags, readmit: !evict, node: node,
 			stream: d.Stream, past: d.Past, perLog: true}) {
@@ -1182,17 +1181,19 @@ type gestureFlags struct {
 
 // naming is the flags with each of more named too, every record once: a log's answer lists those it was told of as well.
 func (f gestureFlags) naming(more []string) string {
-	out := "-op-id " + f.op
-	if f.forced {
-		out += " -force"
+	var out []string
+	if f.op != "" {
+		out = append(out, "-op-id "+f.op)
 	}
-	named := map[string]bool{}
+	if f.forced {
+		out = append(out, "-force")
+	}
 	for _, at := range slices.Concat(f.past, more) {
-		if !named[at] {
-			named[at], out = true, out+" -past "+at
+		if flag := "-past " + at; !slices.Contains(out, flag) {
+			out = append(out, flag)
 		}
 	}
-	return out
+	return strings.Join(out, " ")
 }
 
 // gateAdviceContext is what [gateAdvice] needs to spell an action as a
@@ -1230,6 +1231,13 @@ type gateAdviceContext struct {
 // sentence above it still says what it is.
 func gateAdvice(actions []string, c gateAdviceContext) []string {
 	again := c.flags.naming(c.past)
+	// BESIDE ANOTHER ACTION, A NEW GESTURE is that one without this operation, so the two are one line.
+	const afresh = "without -op-id, so it takes a fresh one"
+	fresh := slices.Contains(actions, string(statelog.GateNewGesture))
+	if fresh {
+		c.flags.op = ""
+		again = c.flags.naming(c.past)
+	}
 	var out []string
 	for _, a := range actions {
 		switch statelog.GateAction(a) {
@@ -1238,7 +1246,13 @@ func gateAdvice(actions []string, c gateAdviceContext) []string {
 				out = append(out, "run it again with "+again)
 			}
 		case statelog.GateNewGesture:
-			out = append(out, "run it again without -op-id, so it takes a fresh one")
+			switch {
+			case slices.Contains(actions, string(statelog.GateOtherNode)):
+			case len(c.past) > 0:
+				out = append(out, "run it again "+afresh+", and with "+again)
+			default:
+				out = append(out, "run it again "+afresh)
+			}
 		case statelog.GateForce:
 			switch {
 			case c.flags.forced:
@@ -1250,8 +1264,11 @@ func gateAdvice(actions []string, c gateAdviceContext) []string {
 					"-force")
 			}
 		case statelog.GateOtherNode:
-			out = append(out, "run it through another node the fleet still counts: "+
-				"-api <that node> "+again)
+			through := "run it through another node the fleet still counts"
+			if fresh {
+				through += ", " + afresh
+			}
+			out = append(out, through+": -api <that node> "+again)
 		case statelog.GateReanchor:
 			out = append(out, "crewlet retention reanchor -stream "+c.stream+
 				", then run this again with "+again)

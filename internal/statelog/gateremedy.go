@@ -21,8 +21,10 @@ const (
 
 	// GateNewGesture — this operation cannot be finished and a NEW gesture,
 	// under a fresh operation id, is what the operator runs if they still
-	// want the effect: the id names another object's record, or a later
-	// gate has undone this one.
+	// want the effect: the id names another object's record, a later
+	// gate has undone this one, or its record is on the log and nobody can
+	// tell whether it counts ([Unavailable.Uncounted]). BESIDE ANOTHER ACTION
+	// it is that one under a fresh id, whatever [GateAction.KeepsOperation] says.
 	GateNewGesture GateAction = "new_gesture"
 
 	// GateForce — go past the judgement: evict a node wedged in a way that

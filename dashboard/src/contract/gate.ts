@@ -41,7 +41,7 @@ export const GATE_ACTIONS = [
  * but a FRESH gesture once the ceiling was raised — which writes every log
  * that already held the first record again, re-dating each eviction and
  * restarting its fence window. So the id is kept for all of these, and only
- * `new_gesture` lets it go.
+ * `new_gesture` lets it go, also where it stands beside one of them.
  */
 export const GATE_ACTIONS_KEEPING_OPERATION = [
   "retry_same_op",

@@ -103,6 +103,8 @@ func gateAnswerScenarios() map[string]engine.GateResult {
 	aboutItself := &statelog.Unavailable{Reason: statelog.ReasonEvictionUnknown,
 		Detail: "An unread record is about node-1, this node itself. Do the same on another data node",
 		Name:   []statelog.Position{below(2), below(1)}, Cause: statelog.UnreadGates{{At: below(1), Node: "node-1", Err: statelog.ErrRecordUnverified}}}
+	again := *aboutItself
+	again.Detail, again.Uncounted = "An unread record is about node-1, this node itself. Do the same on another data node, under a fresh operation id", true
 	return map[string]engine.GateResult{
 		"applied": result(engine.DomainGate{
 			Outcome: statelog.OutcomeApplied, Position: at}),
@@ -115,10 +117,15 @@ func gateAnswerScenarios() map[string]engine.GateResult {
 			&statelog.Unavailable{Reason: statelog.ReasonNameRecord,
 				Detail: "this node can't read two records that say who is evicted",
 				Name:   []statelog.Position{below(2), below(1)}})}),
-		"name_record_elsewhere": result(engine.DomainGate{Err: fmt.Errorf("%s: %w", logs[1].Name(), aboutItself)}),
-		"gives_up":              givesUp,
-		"gives_up_went_on":      wentOn,
-		"unknown":               result(engine.DomainGate{Outcome: statelog.OutcomeUnknown}),
+		"name_record_afresh": result(engine.DomainGate{Err: fmt.Errorf("%s: %w", logs[1].Name(),
+			&statelog.Unavailable{Reason: statelog.ReasonNameRecord, Uncounted: true,
+				Detail: "the log holds this operation's record already, so name them under a fresh operation id",
+				Name:   []statelog.Position{below(2), below(1)}})}),
+		"name_record_elsewhere_afresh": result(engine.DomainGate{Err: fmt.Errorf("%s: %w", logs[1].Name(), &again)}),
+		"name_record_elsewhere":        result(engine.DomainGate{Err: fmt.Errorf("%s: %w", logs[1].Name(), aboutItself)}),
+		"gives_up":                     givesUp,
+		"gives_up_went_on":             wentOn,
+		"unknown":                      result(engine.DomainGate{Outcome: statelog.OutcomeUnknown}),
 		"unvouched": result(engine.DomainGate{Outcome: statelog.OutcomeUnknown,
 			Unvouched: true}),
 		"log_full": result(engine.DomainGate{Err: fmt.Errorf("%s: %w", logs[1].Name(),

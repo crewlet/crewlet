@@ -543,6 +543,9 @@ func (d DomainGate) Remedy() statelog.GateRemedy {
 			return only(statelog.GateRestore, "a store and a stream were restored "+
 				"out of step, which no retry clears: restore them from one backup")
 		case statelog.ReasonNameRecord:
+			if refusal.Uncounted { // a repeat would answer with the record that is there, and end nothing
+				return only(statelog.GateNewGesture, refusal.Detail)
+			}
 			return only(statelog.GateNameRecord, refusal.Detail)
 		case statelog.ReasonBehind:
 			return retry("this node is catching up with the log, which clears on " +
@@ -556,7 +559,11 @@ func (d DomainGate) Remedy() statelog.GateRemedy {
 				"under the same operation id finishes it once coordination answers")
 		case statelog.ReasonEvictionUnknown:
 			if errors.As(refusal.Cause, new(statelog.UnreadGates)) { // no waiting tells it
-				return only(statelog.GateOtherNode, refusal.Detail)
+				remedy := only(statelog.GateOtherNode, refusal.Detail)
+				if refusal.Uncounted { // as above
+					remedy.Actions = append(remedy.Actions, statelog.GateNewGesture)
+				}
+				return remedy
 			}
 			return retry("this node could not read its own eviction state, which " +
 				"clears the moment it reads again: then the same gesture under the " +

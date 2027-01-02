@@ -40,7 +40,7 @@ export {
   unreadAnswer,
   whenRequestsSettle,
 } from "./rest.ts";
-export { keepsOperation, layoutOpID, newGateOpID } from "./gate.ts";
+export { keepsGesture, layoutOpID, newGateOpID } from "./gate.ts";
 export type { GateAction } from "./gate.ts";
 export { BROKER_FINDING_KINDS, BROKER_KINDS, BROKER_REMOVE_TIMEOUT_MS } from "./broker.ts";
 export type {

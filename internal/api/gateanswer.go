@@ -94,7 +94,7 @@ type GateDomainAnswer struct {
 	Hint    string                `json:"hint,omitempty"`
 
 	// Past is, beside [statelog.GateNameRecord], each record to name: sent back as `past`, once each, with the gesture's op_id. Beside
-	// [statelog.GateOtherNode] it is each to name through that node.
+	// [statelog.GateOtherNode] it is each to name through that node, and beside [statelog.GateNewGesture] each to name without that id.
 	Past []string `json:"past,omitempty"`
 }
 

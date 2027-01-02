@@ -3236,7 +3236,8 @@ export interface RetentionGateDomain {
    */
   actions?: string[];
   hint?: string;
-  /** Beside the action `name_record`, each record to name to go past it. Beside `other_node`, each to name there. */
+  /** Beside the action `name_record`, each record to name to go past it. Beside `other_node`, each to name there.
+   *  Beside `new_gesture`, each to name in the new one. */
   past?: string[];
 }
 

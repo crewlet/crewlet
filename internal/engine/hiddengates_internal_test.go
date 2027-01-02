@@ -413,3 +413,47 @@ func TestTheNextHolderTakesANewOperationWhereTheOneBeforeUsedItUp(t *testing.T) 
 		t.Errorf("with the command run the removal stands as %q and waits for %q, want it to wait for nothing", is.Step, is.Waits)
 	}
 }
+
+// WHOEVER DOES WHAT THE ANSWER SAYS HAS THE NODE COUNTED NO MORE: with this operation's record on the log and one above it that nobody can read,
+// about the same node, a repeat under that operation writes nothing more, so the answer asks for a fresh one with each record named.
+//
+// Mutation: ask for the names under the operation whose record is there.
+func TestWhatTheAnswerSaysEndsAnEvictionWhoseRecordNobodyCanCount(t *testing.T) {
+	t.Parallel()
+	const goes = "node-x"
+	e, _, _ := bootRejoinNode(t)
+	e.stopNodeRemovals()
+	quietHeartbeat(e.core.Load().log)
+	quietTheCollector(e)
+	readsAsFarAs(t, e, goes)
+	forgesGate(t, e, statelog.Subject{Kind: "forged"}) // from here on it decides by the log itself
+	req := GateRequest{Node: goes, OpID: statelog.NewOpID(time.Now(), "evict"), By: gateOperator}
+	evicts := func() GateResult {
+		t.Helper()
+		res, err := e.NodeGate().Evict(t.Context(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	if first := evicts(); !first.Complete() {
+		t.Fatalf("the eviction ends as %+v, want it on every log", first.Domains)
+	}
+	gate := forgesGate(t, e, worklet.EvictionSubject(goes))
+
+	on := trackerGate(t, evicts())
+	refused, is := errors.AsType[*statelog.Unavailable](on.Err)
+	if !is || !slices.Equal(on.Remedy().Actions, []statelog.GateAction{statelog.GateNewGesture}) ||
+		!slices.Equal(refused.Name, []statelog.Position{gate}) {
+		t.Fatalf("the same eviction again ends as %+v and offers %v, want a new one that names %s", on, on.Remedy(), gate)
+	}
+	req.OpID, req.Past = statelog.NewOpID(time.Now(), "evict"), refused.Name
+	res := evicts()
+	if said := trackerGate(t, res); !res.Complete() || said.Hidden != nil {
+		t.Errorf("done as the answer says it ends as %+v (%q), want the node counted no more", res.Domains, said.Remedy().Detail)
+	}
+	waitUntil(t, time.Minute, "every log to have it evicted and none that can't tell", func() bool {
+		by := e.readEvictions(t.Context())
+		return by.on(goes) == len(logsThatCount()) && by.untold(goes) == 0
+	})
+}

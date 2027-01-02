@@ -2795,7 +2795,8 @@ itself `evicted` cannot write, so it prints `-api <that node>` with the same
 `-op-id`; a `wrong_stream` log needs a [reanchor](#crewlet-retention-reanchor)
 first, then the same `-op-id`; a `superseded` operation (an eviction
 retried after a readmission took the node back) is a new gesture, without
-`-op-id`. The indented sentence is the node's own and names no flag,
+`-op-id`, and so is one whose record the log holds already
+while another that can't be read leaves open whether it counts. The indented sentence is the node's own and names no flag,
 because the dashboard renders it too; the line under it is this
 command's rendering of the node's `actions` (see
 [the gate answer](api-endpoints.md#the-three-retention-gestures-that-write)).
