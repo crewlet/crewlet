@@ -560,7 +560,9 @@ mcp_servers:
 `)
 	e, _ := reviewingEngine(t, company)
 	conds := []statelog.MCPServerCondition{{Server: "tracker"}, {Server: "docs"}}
-	e.changedConditions(ctx, company, conds)
+	if e.changedConditions(ctx, company, conds) {
+		t.Error("before the listings are read they are said to be")
+	}
 	if !conds[0].ChangesUnread || !conds[1].ChangesUnread {
 		t.Fatalf("before the listings are read the conditions are %+v, want both unread", conds)
 	}
@@ -578,7 +580,9 @@ mcp_servers:
 		coord.MCPListingKey("tracker", "node-a"): fakeListing("tracker", "node-a", 1, "close_items").listing}
 	e.listings.mu.Unlock()
 	conds = []statelog.MCPServerCondition{{Server: "tracker"}, {Server: "docs"}}
-	e.changedConditions(ctx, company, conds)
+	if !e.changedConditions(ctx, company, conds) {
+		t.Error("once the listings are read they are said not to be")
+	}
 	if conds[0].ChangesUnread || conds[0].Changes != 0 {
 		t.Errorf("a listed server as accepted is %+v, want judged with no change", conds[0])
 	}

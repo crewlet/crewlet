@@ -425,14 +425,16 @@ func (e *Engine) sweepMCPAccepted(ctx context.Context, accepted []coord.MCPAccep
 // A REMOVAL OR A CHANGE THAT HOLDS NOTHING (a tool that already asks, or is
 // blocked) is not counted: nothing waits on its review. Nor is a change its
 // server's `tools.auto_accept_changes` accepts at the next beat.
-func (e *Engine) changedConditions(ctx context.Context, c *Company, conds []statelog.MCPServerCondition) {
+//
+// It reports whether the listings and the accepted copy were read at all.
+func (e *Engine) changedConditions(ctx context.Context, c *Company, conds []statelog.MCPServerCondition) bool {
 	live, ok := e.LiveMCPListings()
 	index, answered := e.reviewIndex()
 	if !ok || !answered {
 		for i := range conds {
 			conds[i].ChangesUnread = true
 		}
-		return
+		return false
 	}
 	at := make(map[string]int, len(conds))
 	for i := range conds {
@@ -492,6 +494,7 @@ func (e *Engine) changedConditions(ctx context.Context, c *Company, conds []stat
 				Loosened: p.change.Loosened}
 		}
 	}
+	return true
 }
 
 // seenAt is when the fleet first stored each definition digest names, by its

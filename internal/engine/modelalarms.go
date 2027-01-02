@@ -116,8 +116,17 @@ func (e *Engine) entriesReading(ctx context.Context, now time.Time, out *statelo
 	}
 	if servers {
 		out.MCPServers = mcpConditions(c, statuses, e.grantsReading(ctx, c, out), now)
+		if grants, missed := out.Unread[statelog.SourceGrants]; missed && !grants.Kept {
+			for _, s := range out.MCPServers {
+				if s.SignIn != nil {
+					s.SignIn.Unread = true
+				}
+			}
+		}
 		heldConditions(out.MCPServers, e.heldRuns(ctx, out))
-		e.changedConditions(ctx, c, out.MCPServers)
+		if !e.changedConditions(ctx, c, out.MCPServers) {
+			out.Misses(statelog.SourceToolLists, false)
+		}
 		out.MCPServersAt = now
 	}
 }

@@ -57,6 +57,10 @@ type Tracker struct {
 	// latest is the latest evaluation's alarms, for [Tracker.Latest].
 	latest []Alarm
 
+	// recalled is that what stood before a restart was read back by a report,
+	// ahead of the first evaluation.
+	recalled bool
+
 	// kept keeps the instances up, and the lapses, across a restart; nil
 	// keeps them in memory alone.
 	kept *store.DB
@@ -208,8 +212,12 @@ func (t *Tracker) Observe(ctx context.Context, alarms []Alarm, unjudged ...Alarm
 
 	// THE FIRST EVALUATION READS BACK WHAT STOOD BEFORE A RESTART, so only
 	// a change is a transition.
-	if !t.observed {
-		t.recall(ctx)
+	if !t.observed && !t.recalled {
+		if err := t.recall(ctx); err != nil {
+			t.logger.WarnContext(ctx, "alarm_standing_unread", "error", err.Error(),
+				"detail", "the alarms that stood before this node started could not be read, "+
+					"so every alarm up now is raised again")
+		}
 	}
 	var made []AlarmTransition
 	moved := false
@@ -292,8 +300,9 @@ func (t *Tracker) Observe(ctx context.Context, alarms []Alarm, unjudged ...Alarm
 }
 
 // Hold is alarms with every instance that stands here and that its evaluation could not judge ([Unjudged]), as it was last
-// judged: so a report says of it what this node's gauge and wakes do, and not that it ended.
-func (t *Tracker) Hold(alarms []Alarm, unjudged []AlarmRef) []Alarm {
+// judged: so a report says of it what this node's gauge and wakes do, and not that it ended. One that is asked for before
+// the first evaluation reads back what stood before a restart, as that does; unread, it is left to that one to say.
+func (t *Tracker) Hold(ctx context.Context, alarms []Alarm, unjudged []AlarmRef) []Alarm {
 	live := map[instance]bool{}
 	at := map[Kind]int{}
 	out := slices.Clone(alarms)
@@ -306,6 +315,9 @@ func (t *Tracker) Hold(alarms []Alarm, unjudged []AlarmRef) []Alarm {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if !t.observed && !t.recalled {
+		t.recalled = t.recall(ctx) == nil
+	}
 	holds := func(key instance) bool {
 		_, stands := t.firing[key]
 		return stands && !live[key] && judgedNot(key, unjudged)
@@ -416,13 +428,13 @@ func judgedNot(key instance, unjudged []AlarmRef) bool {
 }
 
 // recall reads back the instances that stood when this node last kept them,
-// and those cleared within [ExplainsFor]. An unreadable file recalls nothing,
-// said once, so every standing instance is raised again.
-func (t *Tracker) recall(ctx context.Context) {
+// and those cleared within [ExplainsFor]. An unreadable file recalls nothing, so
+// every standing instance is raised again.
+func (t *Tracker) recall(ctx context.Context) error {
 	if t.kept == nil {
-		return
+		return nil
 	}
-	err := t.kept.Read(ctx, func(tx *sql.Tx) error {
+	return t.kept.Read(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx,
 			`SELECT kind, domain, entry, since, run, cleared, detail FROM alarm_standing`)
 		if err != nil {
@@ -450,11 +462,6 @@ func (t *Tracker) recall(ctx context.Context) {
 		}
 		return rows.Err()
 	})
-	if err != nil {
-		t.logger.WarnContext(ctx, "alarm_standing_unread", "error", err.Error(),
-			"detail", "the alarms that stood before this node started could not be read, "+
-				"so every alarm up now is raised again")
-	}
 }
 
 // Told records that the raise with transition id was taken by whoever is told

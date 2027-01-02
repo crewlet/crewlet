@@ -938,7 +938,14 @@ const harnessPendingSampleFor = 2*maintenance.Interval + harnessPendingSweep
 
 // harnessPendingWaits reports whether any harness memory waits, and keeps what
 // the listing shows of it for the gauges and the alarm.
-func (e *Engine) harnessPendingWaits(ctx context.Context) (bool, error) {
+func (e *Engine) harnessPendingWaits(ctx context.Context) (waits bool, err error) {
+	defer func() {
+		if at := time.Now(); err != nil {
+			e.harnessMissed.Store(&at)
+		} else {
+			e.harnessMissed.Store(nil)
+		}
+	}()
 	listing, err := e.backends.Fleet.ListHarnessPending(ctx, "")
 	if err != nil {
 		return false, err
@@ -989,10 +996,17 @@ func sampleOf(listing coord.HarnessPendingListing) harnessPendingSample {
 
 // harnessPendingReading fills the alarm reading's harness memory that waits and
 // sets its gauges, from this node's last sample, and withdraws them where the
-// sample is too old to stand ([harnessPendingSampleFor]).
+// sample is too old to stand ([harnessPendingSampleFor]): another node then has
+// the duty and the alarm, unless it is this one that can't read the store.
 func (e *Engine) harnessPendingReading(now time.Time, out *statelog.Reading) {
+	e.harnessAsked.CompareAndSwap(nil, &now)
 	s := e.harnessWaiting.Load()
+	if missed := e.harnessMissed.Load(); missed != nil && now.Sub(*missed) <= harnessPendingSampleFor {
+		out.Misses(statelog.SourceHarness, s != nil && now.Sub(s.read) <= harnessPendingSampleFor)
+	}
 	if s == nil {
+		// WHOSE DUTY IT IS shows at the first sweeps: until then what stood before a restart stands.
+		out.HarnessMemoryUnasked = now.Sub(*e.harnessAsked.Load()) <= harnessPendingSampleFor
 		return
 	}
 	if now.Sub(s.read) > harnessPendingSampleFor {

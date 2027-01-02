@@ -384,7 +384,7 @@ func TestAnAlarmStandsWhileItsFiguresCannotBeRead(t *testing.T) {
 		kind         statelog.Kind
 		unread, over statelog.Reading
 	}{
-		{statelog.KindApplyLag, statelog.Reading{ApplyLagUnread: true}, statelog.Reading{ApplyLag: time.Hour}},
+		{statelog.KindApplyLag, statelog.Reading{Unread: map[statelog.Source]statelog.Unread{statelog.SourceLogStreams: {}}}, statelog.Reading{ApplyLag: time.Hour}},
 		{statelog.KindCodeChecksBacklog, statelog.Reading{Unread: map[statelog.Source]statelog.Unread{statelog.SourceCodeChecks: {}}}, statelog.Reading{CodeChecksBacklog: 1}},
 	} {
 		tracker := statelog.NewTracker(nil, func() time.Time { return reportAt })

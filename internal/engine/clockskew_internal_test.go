@@ -529,9 +529,10 @@ func TestAHeartbeatThatStoppedHoldsNoClockMeasure(t *testing.T) {
 
 // A MEASURE STANDS UNTIL TWO BEATS IN A ROW CANNOT RENEW IT: one beat that
 // measured nothing keeps the last measure, any measure renews it, and the
-// second miss in a row drops it.
+// second miss in a row drops it. Without one the clock is unread, which ends no
+// alarm.
 //
-// Mutation: drop the measure at the first miss, keep it past the second, or
+// Mutation: call a clock without a measure right; drop the measure at the first miss, keep it past the second, or
 // leave the misses counted across a measure, and a step below fails.
 func TestAClockMeasureStandsUntilTwoBeatsInARowCannotRenewIt(t *testing.T) {
 	t.Parallel()
@@ -539,6 +540,9 @@ func TestAClockMeasureStandsUntilTwoBeatsInARowCannotRenewIt(t *testing.T) {
 	held := func() time.Duration {
 		var r statelog.Reading
 		clock.skewReading(&r)
+		if _, unread := r.Unread[statelog.SourceFleetClock]; unread != (r.ClockSkew == 0) {
+			t.Errorf("with a measure of %v the clock is unread: %v", r.ClockSkew, unread)
+		}
 		return r.ClockSkew
 	}
 	for i, step := range []struct {

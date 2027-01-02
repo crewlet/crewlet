@@ -66,11 +66,16 @@ explain errors.
 
 An alarm about a data log's size, its reads or its cleanup stands as it was while
 the log's stream can't be read, as when it has no leader: a log that nobody
-answers for is no emptier. So does every other alarm while what it is judged by doesn't
-answer, such as `backup_age` while the backups can't be read: it neither ends nor is
-raised. `crewlet retention status` names what the node couldn't read and the alarms
-judged by it, and after a minute of that `alarms_unjudged` is raised. That this node no longer gets anything from the log is
-`log_stopped`.
+answers for is no emptier. That this node no longer gets anything from the log is
+`log_stopped`. Every other alarm that is judged by something the node has to ask for
+stands too while that doesn't answer, as `backup_age` does while the backups can't be read.
+It isn't raised then either, unless what did answer is enough for it: one server that is
+down is told though another's sign-in can't be read. Only `volume_low` is raised by the
+failure itself, since a volume nobody can measure may be full.
+
+`crewlet retention status` names what the node couldn't read and the alarms judged by it.
+After a minute of that `alarms_unjudged` is raised, or after 16 for what is asked only every
+quarter hour.
 
 ## Every alarm
 

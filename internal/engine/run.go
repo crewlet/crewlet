@@ -1185,6 +1185,9 @@ type Engine struct {
 	// harnessWaiting is this node's last sample of the harness memory that
 	// waits, nil where it takes none ([Engine.harnessPendingWaits]).
 	harnessWaiting atomic.Pointer[harnessPendingSample]
+	// harnessMissed is when it last failed to take one, nil since it took one, and
+	// harnessAsked when its alarms were first judged.
+	harnessMissed, harnessAsked atomic.Pointer[time.Time]
 
 	// machineHistory keeps what every node's machine did, where this node holds that
 	// duty ([Engine.startMachineHistory]): nil on a node that may not.

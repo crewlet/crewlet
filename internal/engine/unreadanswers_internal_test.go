@@ -9,11 +9,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/maintenance"
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/store/storetest"
 )
 
 // muteFleet is a coordination store that answers no read of the backups, or of the trim floors, while it is told to.
@@ -100,7 +106,7 @@ func TestAnAnswerNobodyGaveMovesNoAlarm(t *testing.T) {
 // A STORE THAT STAYS SILENT IS ITSELF SAID, by the heartbeat and in the report, and neither a file that can't be measured nor
 // spend that can't be read counts as none.
 //
-// Mutations: never date what is unread; take a file nobody could measure for an empty one.
+// Mutations: never date what is unread; take a file nobody could measure for an empty one; leave out a log that wasn't read.
 func TestWhatTheReportCouldNotReadIsNamed(t *testing.T) {
 	t.Parallel()
 	e := mixedNode(t)
@@ -118,12 +124,22 @@ func TestWhatTheReportCouldNotReadIsNamed(t *testing.T) {
 		t.Errorf("the report names as unread %+v, want the backups since the first heartbeat without them", rep.Unread)
 	}
 	if _, told := r.alarms.Firing()[statelog.KindAlarmsUnjudged]; !told || !alarmed(rep, statelog.KindAlarmsUnjudged) {
-		t.Error("a store silent for more than four heartbeats is no alarm")
+		t.Error("a store silent for more than a minute is no alarm")
 	}
 	fleet.backups = false
 	r.beat(t.Context())
 	if rep := r.Report(t.Context()); len(rep.Unread) > 0 || alarmed(rep, statelog.KindAlarmsUnjudged) {
 		t.Errorf("once it answers the report still says unread %+v, alarms %+v", rep.Unread, rep.Alarms)
+	}
+
+	// A LOG THAT CAN'T SAY HOW FAR IT GOES, as before its leader was ever heard, may be the one furthest behind.
+	first := r.state.running()[0]
+	was := first.unverified.Swap(true)
+	rep = r.Report(t.Context())
+	first.unverified.Store(was)
+	if len(rep.Unread) != 1 || rep.Unread[0].Source != statelog.SourceLogStreams || !slices.Contains(rep.Unread[0].Alarms, statelog.KindApplyLag) ||
+		!slices.Contains(rep.Unjudged, statelog.AlarmRef{Kind: statelog.KindApplyLag}) {
+		t.Errorf("with a log that can't say how far it goes the report names as unread %+v and leaves %+v unjudged", rep.Unread, rep.Unjudged)
 	}
 
 	ended, end := context.WithCancel(t.Context())
@@ -174,7 +190,7 @@ func TestACompanyWithNoneLeftEndsTheirAlarms(t *testing.T) {
 		in := statelog.ReportInputs{NodeID: "node-b", At: now}
 		e.entriesReading(t.Context(), now, &in.Reading)
 		rep := statelog.NewReport(in)
-		rep.Alarms = tracker.Hold(rep.Alarms, rep.Unjudged)
+		rep.Alarms = tracker.Hold(t.Context(), rep.Alarms, rep.Unjudged)
 		tracker.Observe(t.Context(), rep.Alarms, rep.Unjudged...)
 		return rep
 	}
@@ -200,5 +216,213 @@ func TestACompanyWithNoneLeftEndsTheirAlarms(t *testing.T) {
 	e.entriesReading(t.Context(), now, &r)
 	if !r.ModelsAt.Equal(now) || !r.MCPServersAt.Equal(now) || len(r.Models)+len(r.MCPServers) > 0 {
 		t.Errorf("a company with neither is read as %+v at %v and %+v at %v, want none of either now", r.Models, r.ModelsAt, r.MCPServers, r.MCPServersAt)
+	}
+}
+
+// DEAD LETTERS NOBODY COULD COUNT SINCE THE START ARE NOT NONE, so an alarm from before it stands; later ones go by the last
+// count that answered.
+//
+// Mutations: read a silent broker as holding none; call a last count none.
+func TestDeadLettersNobodyCountedAreUnread(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 11, 8, 12, 0, 0, 0, time.UTC)
+	box := &letterBox{}
+	box.set(errStoreDown, queue.Kept{Seq: 1, StoredAt: now.Add(-time.Hour), Expires: now.Add(24 * time.Hour)})
+	w := newDeadLetterWatch(newDeadLetterLedger(box, nil), nil, nil)
+	for _, step := range []struct {
+		fail         error
+		unread, kept bool
+		letters      int
+	}{{errStoreDown, true, false, 0}, {nil, false, false, 1}, {errStoreDown, true, true, 1}} {
+		box.failing(step.fail)
+		var feeds, inbound statelog.Reading
+		letters := w.read(t.Context(), boxFeeds, now, &feeds)["tracker"]
+		w.readInbound(t.Context(), now, &inbound)
+		for of, r := range map[string]statelog.Reading{"feeds": feeds, "inbound": inbound} {
+			if u, unread := r.Unread[statelog.SourceDeadLetters]; unread != step.unread || u.Kept != step.kept || len(letters) != step.letters {
+				t.Errorf("with the broker answering %v the %s' are unread %v, on a last word %v, %d held; want %+v", step.fail, of,
+					unread, u.Kept, len(letters), step)
+			}
+		}
+	}
+}
+
+// pendingFleet is a coordination store whose harness memory answers as it is told to.
+type pendingFleet struct {
+	wrappedFleet
+	err error
+}
+
+func (f *pendingFleet) ListHarnessPending(context.Context, string) (coord.HarnessPendingListing, error) {
+	return coord.HarnessPendingListing{}, f.err
+}
+
+func (f *pendingFleet) HarnessPendingBytes(context.Context) (int64, error) { return 0, f.err }
+
+// HARNESS MEMORY THAT NOBODY COULD COUNT ENDS NO ALARM, and neither does a start, until the sweeps have shown whose duty the
+// count is. A node that doesn't have the duty says nothing of it after that.
+//
+// Mutations: forget the sweep that failed; leave the alarm unjudged for good; end it at the start.
+func TestHarnessMemoryNobodyCountedIsUnread(t *testing.T) {
+	t.Parallel()
+	fleet := &pendingFleet{err: errStoreDown}
+	e := epochEngine(mcpAlarmFixture(t))
+	e.backends = &Backends{Fleet: fleet}
+	start := time.Now()
+	read := func(at time.Time) (unread, kept, unasked bool) {
+		var r statelog.Reading
+		e.harnessPendingReading(at, &r)
+		u, missed := r.Unread[statelog.SourceHarness]
+		return missed, u.Kept, r.HarnessMemoryUnasked
+	}
+	if unread, _, unasked := read(start); unread || !unasked {
+		t.Errorf("at the start it is unread %v, not asked yet %v, want the second alone", unread, unasked)
+	}
+	if unread, _, unasked := read(start.Add(harnessPendingSampleFor + time.Minute)); unread || unasked {
+		t.Errorf("on a node without the duty it is unread %v, not asked yet %v, want neither", unread, unasked)
+	}
+	if _, err := e.harnessPendingWaits(t.Context()); err == nil {
+		t.Fatal("premise: the store answers")
+	}
+	if unread, kept, _ := read(time.Now()); !unread || kept {
+		t.Errorf("after a sweep that failed it is unread %v, on a last word %v, want unread with none", unread, kept)
+	}
+	fleet.err = nil
+	if _, err := e.harnessPendingWaits(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if unread, _, _ := read(time.Now()); unread {
+		t.Error("after a sweep that read it, it is still unread")
+	}
+	fleet.err = errStoreDown
+	if _, err := e.harnessPendingWaits(t.Context()); err == nil {
+		t.Fatal("premise: the store answers")
+	}
+	if unread, kept, _ := read(time.Now()); !unread || !kept {
+		t.Errorf("after one failed sweep it is unread %v, on a last word %v, want the sample before it to stand", unread, kept)
+	}
+	if maintenance.Interval > statelog.TrimInterval {
+		t.Errorf("it is counted every %s, and `alarms_unjudged` waits for a second miss within %s", maintenance.Interval, statelog.TrimInterval)
+	}
+}
+
+// storeWithoutOne is a coordination store that answers everything but what it is told to keep silent about.
+type storeWithoutOne struct {
+	wrappedFleet
+	silent statelog.Source
+}
+
+func (f *storeWithoutOne) NodeStatusRecords(ctx context.Context, read coord.NodeStatusRead) ([]coord.NodeStatusRecord, error) {
+	if f.silent == statelog.SourceStatuses {
+		return nil, errStoreDown
+	}
+	return f.wrappedFleet.NodeStatusRecords(ctx, read)
+}
+
+func (f *storeWithoutOne) StoreClock(ctx context.Context, bucket coord.BucketClock) (time.Time, error) {
+	if f.silent == statelog.SourceStatusClock {
+		return time.Time{}, errStoreDown
+	}
+	return f.wrappedFleet.StoreClock(ctx, bucket)
+}
+
+func (f *storeWithoutOne) ListOAuthGrants(ctx context.Context, family coord.GrantFamily) ([]coord.OAuthGrant, error) {
+	if f.silent == statelog.SourceGrants {
+		return nil, errStoreDown
+	}
+	return f.wrappedFleet.ListOAuthGrants(ctx, family)
+}
+
+func (f *storeWithoutOne) SandboxRuns(ctx context.Context) ([]coord.Record, error) {
+	if f.silent == statelog.SourceRuns {
+		return nil, errStoreDown
+	}
+	return f.wrappedFleet.SandboxRuns(ctx)
+}
+
+// WHAT THE MODELS, THE TOOL SERVERS AND THE RUNS ARE JUDGED BY IS NAMED where the store is silent about it: with nothing to go
+// by since the start, and on the last word after one answer. The time has no last word, nor have the listings, which a node
+// that read them once goes on hearing of.
+//
+// Mutations: leave out any one of them; judge a server's sign-in by grants that nobody read.
+func TestWhatTheEntriesAreJudgedByIsNamedWhereItIsSilent(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	for source, kept := range map[statelog.Source]bool{statelog.SourceStatuses: true, statelog.SourceStatusClock: false,
+		statelog.SourceGrants: true, statelog.SourceRuns: true, statelog.SourceToolLists: false} {
+		c := companyFor(t, needsDoc(onTheHost, "    llm: claude", ""))
+		c.Config.MCPServers = []config.MCPServer{{Name: "docs", Command: "docs-mcp"},
+			{Name: "crm", URL: "https://crm.example.com/mcp", OAuth: &config.MCPOAuth{}}}
+		leases, fleet := coordmemory.New(), &storeWithoutOne{coordmemory.NewFleet(), source}
+		liveNode(t, leases, "node-a")
+		e := epochEngine(c)
+		e.backends, e.testNode = &Backends{Coord: leases, Fleet: fleet}, "node-b"
+		heard := source != statelog.SourceToolLists
+		e.listings.answered, e.listings.presenceRead, e.reviews.answered = heard, heard, heard
+		read := func() (out statelog.Reading) {
+			e.entriesReading(t.Context(), now, &out)
+			return out
+		}
+		only := func(when string, r statelog.Reading, kept bool) {
+			if u, unread := r.Unread[source]; !unread || u.Kept != kept || len(r.Unread) != 1 {
+				t.Errorf("with the store silent about %s %s the reading names %+v, want it alone, on a last word %v", source, when, r.Unread, kept)
+			}
+		}
+		first := read()
+		only("since the start", first, false)
+		for _, s := range first.MCPServers {
+			if unknown := s.Server == "crm" && source == statelog.SourceGrants; s.SignIn != nil && s.SignIn.Unread != unknown {
+				t.Errorf("with the store silent about %s the sign-in of %s is unread: %v", source, s.Server, s.SignIn.Unread)
+			}
+		}
+		if !heard {
+			continue
+		}
+		fleet.silent = ""
+		if r := read(); len(r.Unread) > 0 {
+			t.Errorf("with every answer the reading names %+v", r.Unread)
+		}
+		fleet.silent = source
+		only("after an answer", read(), kept)
+	}
+
+	fleet := &storeWithoutOne{coordmemory.NewFleet(), statelog.SourceStatuses}
+	e := epochEngine(mcpAlarmFixture(t))
+	e.backends, e.testNode = &Backends{Coord: coordmemory.New(), Fleet: fleet}, "node-b"
+	for _, kept := range []bool{false, true} {
+		var r statelog.Reading
+		fleet.silent = statelog.SourceStatuses
+		e.executorReading(t.Context(), now, &r)
+		if u, unread := r.Unread[statelog.SourceStatuses]; !unread || u.Kept != kept {
+			t.Errorf("with the statuses silent the runs' reading names %+v, want them on a last word %v", r.Unread, kept)
+		}
+		fleet.silent = ""
+		e.executorReading(t.Context(), now, &r)
+	}
+}
+
+// A NODE WITHOUT DATA SAYS TOO WHAT IT CAN'T JUDGE, a minute after its first pass without an answer, until one has it.
+//
+// Mutations: never note since when; note it and leave the reading undated.
+func TestANodeWithoutDataSaysWhatItCantJudge(t *testing.T) {
+	t.Parallel()
+	db := storetest.OpenNode(t, filepath.Join(t.TempDir(), "node.db"), store.Options{})
+	t.Cleanup(func() { _ = db.Close() })
+	e := seatOnlyEngine("seats")
+	l := e.newLocalAlarms(nodeMeasures{db: db}, func() (estate.AdvisorWriter, bool) { return nil, false })
+	at := time.Now().UTC()
+	l.now = func() time.Time { return at }
+	ended, end := context.WithCancel(t.Context())
+	end()
+	for _, step := range []struct {
+		ctx  context.Context
+		past time.Duration
+		want bool
+	}{{ended, 0, false}, {ended, statelog.FloorCacheStale + time.Second, true}, {t.Context(), time.Second, false}} {
+		at = at.Add(step.past)
+		l.beat(step.ctx)
+		if _, said := l.tracker.Firing()[statelog.KindAlarmsUnjudged]; said != step.want {
+			t.Errorf("%s after the pass before, its reads failing %v, it says what it can't judge: %v", step.past, step.ctx.Err() != nil, said)
+		}
 	}
 }

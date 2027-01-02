@@ -20,22 +20,37 @@ func unreadOf(r statelog.Reading, kept bool, sources ...statelog.Source) statelo
 }
 
 // A SOURCE THAT DIDN'T ANSWER SAYS NOTHING OF ITS ALARMS: each is unjudged, whatever the reading holds of it, unless it is
-// judged on that source's last word. Every source has an alarm that is judged by it.
+// judged on that source's last word. One that the source answers for in part is raised by the rest, and isn't over by it.
+// Every source has an alarm that is judged by it.
 //
-// Mutations: judge a rule whatever its source answered; take a last word for none.
+// Mutations: judge a rule whatever its source answered; take a last word for none; silence one that lacks a part, or end it.
 func TestASourceThatDidNotAnswerJudgesNoAlarm(t *testing.T) {
 	t.Parallel()
-	firing := statelog.Reading{SpendUnread: 3, WALBytes: statelog.WALAlarmBytes + 1, ExecutorResumesBlocked: 2, CodeChecksBacklog: 9}
-	for source, kind := range map[statelog.Source]statelog.Kind{
-		statelog.SourceSpend: statelog.KindSpendUnread, statelog.SourceStoreFile: statelog.KindWALLarge,
-		statelog.SourceStatuses: statelog.KindExecutorResumeBlocked, statelog.SourceCodeChecks: statelog.KindCodeChecksBacklog,
+	firing := statelog.Reading{SpendUnread: 3, WALBytes: statelog.WALAlarmBytes + 1, ExecutorResumesBlocked: 2, CodeChecksBacklog: 9,
+		ExecutorEndingsStuck: 1, ApplyLag: time.Hour, ClockSkew: 3 * time.Hour, ClockSkewBound: time.Hour, HarnessMemoryUnread: 1,
+		InboundDeadLetters: []statelog.FeedDeadLetter{{Age: time.Hour}}, FeedDeadLetters: []statelog.FeedDeadLetter{{Age: time.Hour}}}
+	for kind, by := range map[statelog.Kind]struct {
+		source statelog.Source
+		partly bool
+	}{
+		statelog.KindSpendUnread:           {statelog.SourceSpend, false},
+		statelog.KindCodeChecksBacklog:     {statelog.SourceCodeChecks, false},
+		statelog.KindClockSkew:             {statelog.SourceFleetClock, false},
+		statelog.KindHarnessMemoryHeldUp:   {statelog.SourceHarness, false},
+		statelog.KindInboundDeadLettered:   {statelog.SourceDeadLetters, false},
+		statelog.KindFeedDeadLettered:      {statelog.SourceDeadLetters, false},
+		statelog.KindWALLarge:              {statelog.SourceStoreFile, true},
+		statelog.KindApplyLag:              {statelog.SourceLogStreams, true},
+		statelog.KindExecutorResumeBlocked: {statelog.SourceStatuses, true},
+		statelog.KindExecutorEndingWaits:   {statelog.SourceStatuses, true},
 	} {
+		source := by.source
 		for what, c := range map[string]struct {
 			reading        statelog.Reading
 			fires, unknown bool
 		}{
 			"answered":         {unreadOf(firing, false), true, false},
-			"unread":           {unreadOf(firing, false, source), false, true},
+			"unread":           {unreadOf(firing, false, source), by.partly, true},
 			"on its last word": {unreadOf(firing, true, source), true, false},
 		} {
 			fires := slices.ContainsFunc(statelog.Evaluate(c.reading), func(a statelog.Alarm) bool { return a.Kind == kind })
@@ -76,7 +91,7 @@ func TestAnUnjudgedAlarmStaysInTheReport(t *testing.T) {
 			ReplayWindow: replayWindow, BackupMaxAge: 24 * time.Hour})
 	}
 	held := func(tr *statelog.Tracker, rep statelog.Report) string {
-		body, err := json.Marshal(tr.Hold(rep.Alarms, rep.Unjudged))
+		body, err := json.Marshal(tr.Hold(t.Context(), rep.Alarms, rep.Unjudged))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -99,6 +114,12 @@ func TestAnUnjudgedAlarmStaysInTheReport(t *testing.T) {
 	}
 	if got := held(tracker, unread); got != string(stood) {
 		t.Errorf("with the backups and the spend unread the report lists\n%s\nwant it as it stood\n%s", got, stood)
+	}
+	// A REPORT CAN COME BEFORE THE FIRST HEARTBEAT, and takes nothing from it: what stood is read back once.
+	early := statelog.NewTracker(nil, clock)
+	early.Remember(db)
+	if got := held(early, unread); !strings.Contains(got, "spend_unread") || !strings.Contains(got, "backup_age") {
+		t.Errorf("before the first heartbeat after a restart the report lists %s, want what stood before it", got)
 	}
 	again := statelog.NewTracker(nil, clock)
 	again.Remember(db)
@@ -137,7 +158,7 @@ func TestAnUnreadFloorLeavesItsOwnLogUnjudged(t *testing.T) {
 			in.Reading.Misses(statelog.SourceFloors, false) // as the engine says of one unread floor
 		}
 		rep := statelog.NewReport(in)
-		rep.Alarms = tracker.Hold(rep.Alarms, rep.Unjudged)
+		rep.Alarms = tracker.Hold(t.Context(), rep.Alarms, rep.Unjudged)
 		tracker.Observe(t.Context(), rep.Alarms, rep.Unjudged...)
 		for _, a := range rep.Alarms {
 			for _, d := range a.Domains {
@@ -165,7 +186,7 @@ func TestAnUnreadFloorLeavesItsOwnLogUnjudged(t *testing.T) {
 	}
 }
 
-// WHAT STAYS UNREAD IS AN ALARM ITSELF, or a store that is always slow would hide every other for good: after four heartbeats
+// WHAT STAYS UNREAD IS AN ALARM ITSELF, or a store that is always slow would hide every other for good: after a minute
 // in a row, counted from the first and by the heartbeat alone. One answer in between begins it anew, and a log's floor has an
 // alarm of its own.
 //
@@ -199,7 +220,10 @@ func TestWhatStaysUnreadIsAnAlarm(t *testing.T) {
 		t.Errorf("over the floors alone it says %q", said)
 	}
 	if said := beat(past, statelog.SourceBackups, statelog.SourceSpend); !strings.Contains(said, "backup points") || strings.Contains(said, "agent spend") {
-		t.Errorf("after four heartbeats it says %q, want the backup points and not what was only just missed", said)
+		t.Errorf("after a minute it says %q, want the backup points and not what was only just missed", said)
+	}
+	if said, _ := at(reportAt.Add(statelog.TrimInterval), statelog.SourceHarness); said != "" {
+		t.Errorf("over harness memory that no heartbeat missed it says %q", said)
 	}
 	// THE REFS ARE COUNTED EVERY QUARTER HOUR: one count that failed is no alarm, a second one is.
 	beat(reportAt, statelog.SourceCodeRefs)
@@ -233,7 +257,7 @@ func TestUnreadEvictionsDoNotBlameTheBroker(t *testing.T) {
 	alarms := statelog.Evaluate(r)
 	at := slices.IndexFunc(alarms, func(a statelog.Alarm) bool { return a.Kind == statelog.KindAlarmsUnjudged })
 	if at < 0 {
-		t.Fatalf("evictions unread for eight heartbeats raise %+v", alarms)
+		t.Fatalf("evictions unread for two minutes raise %+v", alarms)
 	}
 	said := alarms[at]
 	if !strings.Contains(said.Detail, "log evictions") || strings.Contains(said.Detail+said.Person, "broker") {
@@ -247,5 +271,88 @@ func TestUnreadEvictionsDoNotBlameTheBroker(t *testing.T) {
 	}
 	if !strings.Contains(steps, "own copies of the logs") || !strings.Contains(steps, "log_stopped") || strings.Contains(steps, "broker") {
 		t.Errorf("its steps say of them %q, want the alarm about the copy first", steps)
+	}
+}
+
+// WHAT DID ANSWER CAN'T END WHAT THE REST MAY HAVE KEPT UP: an alarm of any kind stands, one of the sources it is judged by goes
+// silent and every other answers that there is nothing, and it goes on standing. Once that one answers the same, it ends.
+//
+// Mutations: judge a rule by the sources that answered alone, for one that is silent without them, one that is judged in part,
+// and one about a log.
+func TestNoAlarmEndsByTheSourcesThatAnswered(t *testing.T) {
+	t.Parallel()
+	// reported is what a node says that had no answer from silent, "" for none, and heard from every other that all is well.
+	reported := func(silent statelog.Source) statelog.Report {
+		r := servers(statelog.MCPServerCondition{Server: "one", Started: 1, SignIn: &statelog.MCPSignInCondition{Held: true}})
+		r.At, r.ModelsAt, r.MCPServersAt, r.NodesAt, r.NodeRemovalsAt = reportAt, reportAt, reportAt, reportAt, reportAt
+		log := healthyDomain("tracker", false)
+		log.BackupAge = statelog.Age(time.Hour)
+		if silent != "" {
+			r.Misses(silent, false)
+		}
+		switch silent { // As the engine says of the one that it is about.
+		case statelog.SourceGrants:
+			r.MCPServers[0].SignIn = &statelog.MCPSignInCondition{Unread: true}
+		case statelog.SourceFloors:
+			log.FloorState = statelog.TrimFloorUnreadable
+		case statelog.SourceLogStreams:
+			log.StreamReadable = false
+		}
+		return statelog.NewReport(statelog.ReportInputs{NodeID: "node-1", At: reportAt, Reading: r, ReplayWindow: replayWindow,
+			BackupMaxAge: 24 * time.Hour, Domains: []statelog.DomainInputs{log}})
+	}
+	by := map[statelog.Kind]int{}
+	for _, silent := range statelog.Sources() {
+		unread := reported(silent)
+		if len(unread.Unread) != 1 {
+			t.Fatalf("with %s silent the report names %+v", silent, unread.Unread)
+		}
+		for _, kind := range unread.Unread[0].Alarms {
+			by[kind]++
+			stood := statelog.Alarm{Kind: kind, Detail: "as it was"}
+			switch {
+			case statelog.AboutOf(kind) != "":
+				stood.Entries = []statelog.AlarmEntry{{Key: "one", Detail: "as it was"}}
+			case slices.Contains(statelog.PerLogKinds(), kind):
+				stood.Domains = []statelog.AlarmDomain{{Domains: []string{"tracker"}, Detail: "as it was"}}
+			}
+			tracker := statelog.NewTracker(nil, func() time.Time { return reportAt })
+			tracker.Observe(t.Context(), []statelog.Alarm{stood})
+			tracker.Observe(t.Context(), unread.Alarms, unread.Unjudged...)
+			if _, stands := tracker.Firing()[kind]; !stands {
+				t.Errorf("%s ended while %s was silent and the rest had nothing to say", kind, silent)
+			}
+			well := reported("")
+			tracker.Observe(t.Context(), well.Alarms, well.Unjudged...)
+			if _, stands := tracker.Firing()[kind]; stands {
+				t.Errorf("%s stands though everything it is judged by answered that all is well", kind)
+			}
+		}
+	}
+	several := 0
+	for _, sources := range by {
+		if sources > 1 {
+			several++
+		}
+	}
+	if several < 10 {
+		t.Errorf("only %d kinds are judged by more than one source: %v", several, by)
+	}
+}
+
+// ONE LOG THAT NOBODY COULD READ SILENCES NO OTHER: a log near its ceiling is told beside it.
+//
+// Mutation: silence every alarm about a log's size over one that wasn't read.
+func TestOneUnreadLogSilencesNoOther(t *testing.T) {
+	t.Parallel()
+	silent, full := healthyDomain("pages", false), healthyDomain("tracker", false)
+	silent.StreamReadable = false
+	full.Bytes = full.MaxBytes - 1
+	in := statelog.ReportInputs{NodeID: "node-1", At: reportAt, ReplayWindow: replayWindow, Domains: []statelog.DomainInputs{silent, full}}
+	in.Reading.Misses(statelog.SourceLogStreams, false)
+	rep := statelog.NewReport(in)
+	at := slices.IndexFunc(rep.Alarms, func(a statelog.Alarm) bool { return a.Kind == statelog.KindLogHeadroom })
+	if at < 0 || len(rep.Alarms[at].Domains) != 1 || !slices.Equal(rep.Alarms[at].Domains[0].Domains, []string{"tracker"}) {
+		t.Errorf("a full log beside one that wasn't read raises %+v, want its headroom told", rep.Alarms)
 	}
 }

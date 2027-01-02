@@ -20,10 +20,15 @@ const (
 	SourceNodes       Source = "nodes"             // the nodes' rows, and which are live or away
 	SourceEvictions   Source = "log_evictions"     // whom each log has evicted, in this node's copy of it
 	SourceRemovals    Source = "node_removals"     // how far each removal of a node is
+	SourceLogStreams  Source = "log_streams"       // how far each log goes and how large it is, but for a log with an alarm of its own
+	SourceFleetClock  Source = "fleet_clock"       // how far this node's clock stands from the others'
 	SourceStatuses    Source = "node_statuses"     // what each node says of its models, tool servers and runs
 	SourceStatusClock Source = "node_status_clock" // the time those are aged by
 	SourceGrants      Source = "tool_server_grants"
-	SourceRuns        Source = "waiting_runs" // the runs that wait for a person's approval
+	SourceToolLists   Source = "tool_server_listings" // what tools each server lists, and which of those were accepted
+	SourceRuns        Source = "waiting_runs"         // the runs that wait for a person's approval
+	SourceDeadLetters Source = "dead_letters"         // the wakes and messages that no node could read
+	SourceHarness     Source = "harness_memory"       // the agents' memory that waits to be stored, counted every quarter hour
 	SourceCodeChecks  Source = "code_checks"
 	SourceCodeRefs    Source = "code_refs" // how many refs each repository has, counted on the trim's tick
 	SourceSpend       Source = "agent_spend"
@@ -32,17 +37,18 @@ const (
 
 // Sources is every one, in the order a report names them.
 func Sources() []Source {
-	return []Source{SourceBackups, SourceFloors, SourceNodes, SourceEvictions, SourceRemovals, SourceStatuses, SourceStatusClock,
-		SourceGrants, SourceRuns, SourceCodeChecks, SourceCodeRefs, SourceSpend, SourceStoreFile}
+	return []Source{SourceBackups, SourceFloors, SourceNodes, SourceEvictions, SourceRemovals, SourceLogStreams, SourceFleetClock,
+		SourceStatuses, SourceStatusClock, SourceGrants, SourceToolLists, SourceRuns, SourceDeadLetters, SourceHarness,
+		SourceCodeChecks, SourceCodeRefs, SourceSpend, SourceStoreFile}
 }
 
 // Valid reports whether s is one this build knows.
 func (s Source) Valid() bool { return slices.Contains(Sources(), s) }
 
-// patience is how long s may go unread before that is an alarm: four heartbeats, and for what is only asked on the trim's tick
-// until the next tick has missed it too.
+// patience is how long s may go unread before that is an alarm: a minute, and for what is asked only every quarter hour until
+// it was missed a second time.
 func (s Source) patience() time.Duration {
-	if s == SourceCodeRefs {
+	if s == SourceCodeRefs || s == SourceHarness {
 		return TrimInterval + FloorCacheStale
 	}
 	return FloorCacheStale
@@ -75,15 +81,25 @@ func (r Reading) misses(s Source) bool {
 	return missed
 }
 
-// judgedBy reports whether rule is judged by s.
+// judgedBy reports whether rule is judged by s, if only in part.
 func (rule rule) judgedBy(s Source) bool {
+	return rule.needs(s) || slices.Contains(rule.partly, s) || rule.ofStream && s == SourceLogStreams
+}
+
+// needs reports whether rule can't be judged at all without s.
+func (rule rule) needs(s Source) bool {
 	return slices.Contains(rule.from, s) || rule.each != nil && slices.Contains(rule.each.sources(), s)
 }
 
-// silent reports whether what rule is judged by didn't answer, with no last word of it to go by.
+// lacks reports whether a part of what rule is judged by didn't answer, with no last word of it to go by.
+func (rule rule) lacks(r Reading) bool {
+	return slices.ContainsFunc(rule.partly, func(s Source) bool { return r.misses(s) && !r.Unread[s].Kept })
+}
+
+// silent reports whether what rule can't be judged without didn't answer, with no last word of it to go by.
 func (rule rule) silent(r Reading) bool {
 	for s, u := range r.Unread {
-		if !u.Kept && rule.judgedBy(s) {
+		if !u.Kept && rule.needs(s) {
 			return true
 		}
 	}

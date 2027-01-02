@@ -59,12 +59,12 @@ func TestTheRefsAlarmIsMeasuredOnTheTrimTick(t *testing.T) {
 	now := time.Now().UTC()
 	evaluate := func() (alarm statelog.Alarm, firing bool) {
 		for range 10 {
-			alarm, firing = refsAlarm(statelog.Evaluate(r.reading(ctx, now, 0, false, nodesRead{})))
+			alarm, firing = refsAlarm(statelog.Evaluate(r.reading(ctx, now, 0, nil, nodesRead{})))
 		}
 		return alarm, firing
 	}
 	unjudged := func() bool {
-		return slices.Contains(statelog.Unjudged(r.reading(ctx, now, 0, false, nodesRead{})),
+		return slices.Contains(statelog.Unjudged(r.reading(ctx, now, 0, nil, nodesRead{})),
 			statelog.AlarmRef{Kind: statelog.KindCodeRefsNearLimit})
 	}
 

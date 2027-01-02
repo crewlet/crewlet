@@ -6344,10 +6344,11 @@ distinguishable from one with no sequence to give.
 
 **`unread`** is present while something that alarms are judged by didn't answer
 this node, with an entry for each: its `source` (`backup_points`, `trim_floors`,
-`nodes`, `log_evictions`, `node_removals`, `node_statuses`, `node_status_clock`, `tool_server_grants`,
-`waiting_runs`, `code_checks`, `code_refs`, `agent_spend` or `store_file`), `since` when the
-heartbeat has missed it, and the `alarms` judged by it. Those stand as they stood,
-and none of them is raised or ends meanwhile; where `kept` is true they are judged on what the
+`nodes`, `log_evictions`, `node_removals`, `log_streams`, `fleet_clock`, `node_statuses`,
+`node_status_clock`, `tool_server_grants`, `tool_server_listings`, `waiting_runs`, `dead_letters`,
+`harness_memory`, `code_checks`, `code_refs`, `agent_spend` or `store_file`), `since` when the
+heartbeat has missed it, and the `alarms` judged by it. None of those ends meanwhile, and one is
+raised only where what did answer is enough for it; where `kept` is true they are judged on what the
 source last said. So one that is missing from the report's own `alarms` isn't known to be over. Under
 `replica`, `store_unmeasured` is why the store's file couldn't be measured, and its
 two figures say nothing then.

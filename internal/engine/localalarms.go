@@ -149,7 +149,10 @@ func (e *Engine) ownMeasures() nodeMeasures {
 func (e *Engine) newLocalAlarms(measures nodeMeasures,
 	writes func() (estate.AdvisorWriter, bool)) *localAlarms {
 	now := func() time.Time { return e.now().UTC() }
-	l := &localAlarms{measures: measures, clock: e.fleetTime, now: now, tracker: statelog.NewTracker(e.metrics, now)}
+	l := &localAlarms{measures: measures, now: now, tracker: statelog.NewTracker(e.metrics, now)}
+	if e.backends != nil && e.backends.Fleet != nil {
+		l.clock = e.fleetTime // Nobody else measures it ([Engine.runClock]), and nobody is owed an answer then.
+	}
 	// AS THE RETENTION HEARTBEAT HANDS THEM ON ([Engine.startRetention]): the
 	// wakes told of a raise where a broker takes it, the episodes otherwise.
 	// No Remember: this node's store is scratch, deleted at every boot.

@@ -245,10 +245,12 @@ type deadLetterWatch struct {
 
 // letterTree is the marks every cached listing of one subtree agrees with, and
 // whether any were recorded yet: until then every subject the marks count an
-// entry on is listed.
+// entry on is listed. answered is that one reading of it had every answer, so
+// that one without is judged on the last.
 type letterTree struct {
 	agreed   queue.Marks
 	recorded bool
+	answered bool
 }
 
 // watched is one subject the reading lists, and how an entry the retention let
@@ -275,9 +277,9 @@ func newDeadLetterWatch(ledger *deadLetterLedger, claims expiryClaims,
 
 // read is the dead letters of each domain's feed in feeds as the alarm reads
 // them at now, each aged and every expiry counted ([deadLetterWatch]). A domain
-// whose feed holds none has no entry.
+// whose feed holds none has no entry. What didn't answer is noted on out.
 func (w *deadLetterWatch) read(ctx context.Context, feeds map[string]changefeed.Source,
-	now time.Time) map[string][]statelog.FeedDeadLetter {
+	now time.Time, out *statelog.Reading) map[string][]statelog.FeedDeadLetter {
 
 	if w == nil || w.ledger == nil || len(feeds) == 0 {
 		return nil
@@ -289,20 +291,20 @@ func (w *deadLetterWatch) read(ctx context.Context, feeds map[string]changefeed.
 		subject := changefeed.DeadLetterSubject(src)
 		subjects = append(subjects, watched{subject: subject, expired: w.feedExpired(src, subject)})
 	}
-	w.readTree(ctx, &w.feeds, changefeed.DeadLettersUnder(), subjects, now)
-	out := make(map[string][]statelog.FeedDeadLetter, len(feeds))
+	w.readTree(ctx, &w.feeds, changefeed.DeadLettersUnder(), subjects, now, out)
+	held := make(map[string][]statelog.FeedDeadLetter, len(feeds))
 	for domain, src := range feeds {
 		if letters := lettersAt(w.seen[changefeed.DeadLetterSubject(src)].kept, now); len(letters) > 0 {
-			out[domain] = letters
+			held[domain] = letters
 		}
 	}
-	return out
+	return held
 }
 
 // readInbound is the inbound group's unhandled deliveries as
 // `inbound_dead_lettered` reads them at now, read as [deadLetterWatch.read]
 // reads a feed's. Empty while it holds none.
-func (w *deadLetterWatch) readInbound(ctx context.Context, now time.Time) []statelog.FeedDeadLetter {
+func (w *deadLetterWatch) readInbound(ctx context.Context, now time.Time, out *statelog.Reading) []statelog.FeedDeadLetter {
 	if w == nil || w.ledger == nil {
 		return nil
 	}
@@ -310,16 +312,17 @@ func (w *deadLetterWatch) readInbound(ctx context.Context, now time.Time) []stat
 	defer w.mu.Unlock()
 	subject := notify.UnhandledSubject()
 	w.readTree(ctx, &w.inbound, inboundLettersUnder,
-		[]watched{{subject: subject, expired: w.inboundExpired(subject)}}, now)
+		[]watched{{subject: subject, expired: w.inboundExpired(subject)}}, now, out)
 	return lettersAt(w.seen[subject].kept, now)
 }
 
 // readTree reads the marks of the subtree under once and lists again each of
 // subjects they say can have changed since tree's agreed marks
 // ([deadLetterWatch.listMoved]). A marks read that fails keeps the last
-// listings that answered, aged to now by the caller.
+// listings that answered, aged to now by the caller; where none ever did, the
+// alarms stand as they stood ([statelog.Reading.Misses]).
 func (w *deadLetterWatch) readTree(ctx context.Context, tree *letterTree, under string,
-	subjects []watched, now time.Time) {
+	subjects []watched, now time.Time, out *statelog.Reading) {
 
 	marks, err := w.ledger.DeadLetterMarks(ctx, under)
 	if err != nil {
@@ -327,21 +330,27 @@ func (w *deadLetterWatch) readTree(ctx context.Context, tree *letterTree, under 
 		// alarms, and this runs on every beat of every data node.
 		log.DebugContext(ctx, "dead_letter_marks_unread", "under", under, "error", err.Error(),
 			"detail", "the alarm reads the last listings that answered, aged to now")
+		out.Misses(statelog.SourceDeadLetters, tree.answered)
 		return
 	}
-	w.listMoved(ctx, tree, subjects, marks, now)
+	if !w.listMoved(ctx, tree, subjects, marks, now) {
+		out.Misses(statelog.SourceDeadLetters, tree.answered)
+		return
+	}
+	tree.answered = true
 }
 
 // listMoved relists each of subjects marks says can have changed since tree's
 // agreed marks, counts what expired from each, and records marks as agreed only
-// if every listing agrees with them ([deadLetterWatch]).
+// if every listing agrees with them ([deadLetterWatch]). It reports whether each
+// listing answered.
 func (w *deadLetterWatch) listMoved(ctx context.Context, tree *letterTree, subjects []watched,
-	marks queue.Marks, now time.Time) {
+	marks queue.Marks, now time.Time) bool {
 
 	// SOMETHING WAS KEPT since the agreed marks — or none were ever
 	// agreed — so every subject that holds an entry or held one is listed.
 	stored := !tree.recorded || marks.Last != tree.agreed.Last
-	agrees := true
+	agrees, answered := true, true
 	for _, sub := range subjects {
 		subject := sub.subject
 		prior := w.seen[subject]
@@ -357,7 +366,7 @@ func (w *deadLetterWatch) listMoved(ctx context.Context, tree *letterTree, subje
 			log.DebugContext(ctx, "dead_letters_unread", "subject", subject,
 				"error", err.Error(),
 				"detail", "the alarm reads the last listing that answered, aged to now")
-			agrees = false
+			agrees, answered = false, false
 			continue
 		}
 		w.countExpired(ctx, sub, prior, listed, now)
@@ -376,6 +385,7 @@ func (w *deadLetterWatch) listMoved(ctx context.Context, tree *letterTree, subje
 	if agrees {
 		tree.agreed, tree.recorded = marks, true
 	}
+	return answered
 }
 
 // countExpired counts, as sub counts one, every entry prior held that kept
