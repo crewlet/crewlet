@@ -308,9 +308,9 @@ func (r *record) rests(of versus, now time.Time) bool {
 	return now.Before(r.rest[of]) && (!r.hurries(now) && !r.hurriesAbout(versus{of.pair, r.self}, now) || !r.onlyGlimpsed(of.pair) && now.Sub(r.proofs[of.pair][of.against].last) < staysFor)
 }
 
-// hurries is whether this member's stop waits for what looks at the copies find, so that none rests. SUCH A LOOK ONLY PROVES A COPY WHOLE:
-// what is short is found by those that come anyway. Six times as many looks would call six times as many whole copies short by mistake,
-// while mail is heavy, and what is found falsely holds the stop up that the looks are for. NOT
+// hurries is whether this member's stop waits for what looks at the copies find, so that none rests. SUCH A LOOK ONLY PROVES A COPY WHOLE,
+// or settles what one asking found of it: any other loss is found by those that come anyway. Six times as many looks would call six times
+// as many whole copies short by mistake, while mail is heavy, and what is found falsely holds the stop up that the looks are for. NOT
 // FOR LONGER THAN [hurriesFor], for the stop may wait for something else, for days.
 func (r *record) hurries(now time.Time) bool {
 	return now.Sub(r.stops.last) < asksWithin && now.Sub(r.stops.since) < hurriesFor

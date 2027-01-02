@@ -31,7 +31,8 @@ type shown struct {
 // this one minutes later. Nor do the counts say it, which hide a loss behind a letter that the others don't hold, and show one where there is none.
 // A SHORT COPY IS MADE ANEW only once the two that stay have shown it beside each other ([record.spare]).
 //
-// What may take letters from c ends it: its server's start, another leader or term, a refill and a loss that was found.
+// What may take letters from c ends it: its server's start, another leader or term, and a loss that was found. A refill does only where
+// a look sees the member out of the group: the counts of whoever asks see that the new copy doesn't go as far yet.
 // One asking by which c lacks some of this member's is a doubt, as one by the counts is ([record.glimpses]), while a stop waits. Else nobody
 // has to know before the next look finds it.
 func (r *record) shows(of versus, c, before, after, mine streamCopy, now time.Time) {
