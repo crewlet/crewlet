@@ -89,7 +89,10 @@ func (s *shelf) published(t *testing.T, version string, edits ...string) string 
 
 func (s *shelf) packed(t *testing.T, version string, files pack.Files) string {
 	t.Helper()
-	files.Logo, files.Readme, files.Licence = []byte("<svg/>"), []byte("# T\n"), []byte("MIT\n")
+	files.Logo, files.Readme = []byte("<svg/>"), []byte("# T\n")
+	if files.Licence == nil {
+		files.Licence = []byte("MIT\n")
+	}
 	archive, err := pack.Write(files)
 	if err != nil {
 		t.Fatal(err)

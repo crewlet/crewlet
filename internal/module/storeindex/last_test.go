@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -293,6 +294,35 @@ func TestAListIsSignedOnlyAsTheFolderHasIt(t *testing.T) {
 	} {
 		if _, err := storeindex.Unsigned([]byte(file), folder, tuesday); err == nil || !strings.Contains(err.Error(), says) {
 			t.Errorf("a file that should say %q says %v", says, err)
+		}
+	}
+}
+
+// WHAT THE CHECK OF A PACKAGE LETS THROUGH, SIGNING DOES TOO: a licence is its author's file,
+// and whatever its first line holds may not keep the list from everybody.
+func TestALicenceOfAnyFirstLineIsSigned(t *testing.T) {
+	t.Parallel()
+	definition, err := os.ReadFile("../testdata/tracker.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for licence, named := range map[string]string{
+		"\n  Apache License\tVersion 2.0\r\nmore": "Apache License Version 2.0",
+		"MIT\rCopyright\rmore":                    "MIT",
+		"\x1b[1mMIT\u0085License\n":               "[1mMIT License",
+	} {
+		s := newShelf()
+		folder := store("1.4.0", s.packed(t, "1.4.0", pack.Files{Definition: definition, Licence: []byte(licence)}))
+		index, err := storeindex.Build(t.Context(), folder, s, programs{}, monday, storeindex.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		file, err := json.Marshal(index)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := storeindex.Unsigned(file, folder, tuesday); err != nil || got.Modules[0].Licence != named {
+			t.Errorf("%q: %v, signed as %+v, want %q", licence, err, got, named)
 		}
 	}
 }
