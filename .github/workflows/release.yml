@@ -40,7 +40,7 @@ concurrency:
 jobs:
   dashboard:
     name: hold the tag to its dashboard build
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     # Read-only and no secret: it runs npm over the lockfile's packages.
     permissions:
@@ -69,8 +69,7 @@ jobs:
   build:
     name: build the release
     needs: dashboard
-    # A fixed LTS image, never `ubuntu-latest`: ci.yml's `build` job says why.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     # release-check.yml's snapshot does this job's work (goreleaser's four cold
     # builds and both images, arm64 under QEMU) in 15-29 minutes.
     timeout-minutes: 60 # slowest green 29, the snapshot's (ci.yml's THE TIMEOUTS)
@@ -183,7 +182,7 @@ jobs:
   scan:
     name: scan the release image (${{ matrix.platform }})
     needs: build
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 15 # 0.4 is main-image.yml's same scan, a proxy, so 15 stands (ci.yml's THE TIMEOUTS)
     permissions:
       contents: read
@@ -207,7 +206,7 @@ jobs:
   publish:
     name: publish the release
     needs: [build, scan]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 10 # ~1.6 is inferred, so 10 stands (ci.yml's THE TIMEOUTS)
     permissions:
       # Publishing the draft Release.

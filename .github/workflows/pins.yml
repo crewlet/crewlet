@@ -81,8 +81,7 @@ concurrency:
 jobs:
   check:
     name: the pinned ${{ matrix.what }} against upstream
-    # A fixed LTS image, never `ubuntu-latest`: ci.yml's `build` job says why.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     # Each leg runs whatever the others' outcomes: a stale git pin is no
     # reason to stop asking about Chromium or Node, nor the reverse.
     strategy:

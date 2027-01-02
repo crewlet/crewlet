@@ -69,10 +69,11 @@ concurrency:
 jobs:
   build:
     name: build + vet
-    # ONE FIXED LTS IMAGE for every Linux job here (`*linux`), never
-    # `ubuntu-latest`: GitHub moves that label to a new Ubuntu release under
-    # every job at once, and CI's environment would change with no commit.
-    runs-on: &linux ubuntu-24.04
+    # GITHUB'S NEWEST UBUNTU, for every Linux job here (`*linux`) and in the
+    # other workflows. The cost: GitHub moves the label under every job at once,
+    # so CI can turn red with no commit behind it. The fix is what the new image
+    # needs, never an older one: `Set up job` names the image a job ran on.
+    runs-on: &linux ubuntu-latest
     timeout-minutes: 25 # slowest green 10.6
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

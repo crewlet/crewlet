@@ -59,8 +59,7 @@ permissions:
 jobs:
   approve-and-merge:
     name: approve + queue merge
-    # A fixed LTS image, never `ubuntu-latest`: ci.yml's `build` job says why.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 5 # slowest green 0.1 (ci.yml's THE TIMEOUTS)
 
     # BOTH halves are load-bearing and neither implies the other. The author

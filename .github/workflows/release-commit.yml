@@ -39,7 +39,7 @@ concurrency:
 jobs:
   build:
     name: build the dashboard
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
       node: ${{ steps.node.outputs.version }}
@@ -82,7 +82,7 @@ jobs:
   commit:
     name: commit and push the release branch
     needs: build
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
