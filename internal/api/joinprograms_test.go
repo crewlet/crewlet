@@ -97,7 +97,9 @@ func TestAFewProgramsAreSentAtOnce(t *testing.T) {
 		}()
 		<-sending
 	}
-	late := fetches(t.Context(), a, programAt("abc"), "")
+	came, went := context.WithCancel(t.Context())
+	went() // so that one which got a place all the same doesn't wait in it
+	late := fetches(came, a, programAt("abc"), "")
 	if said, err := io.ReadAll(late.Body); err != nil || late.StatusCode != http.StatusServiceUnavailable || late.Header.Get("Retry-After") != "5" ||
 		!strings.Contains(string(said), "join_programs_busy") {
 		t.Errorf("one more than there are places hears %d %s %v, %v", late.StatusCode, said, late.Header, err)
