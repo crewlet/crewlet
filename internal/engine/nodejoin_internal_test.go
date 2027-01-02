@@ -32,10 +32,15 @@ type joinStore struct {
 	moves              int    // how often somebody else writes the record first
 	looks              int    // how often one was read
 	meanwhile          func() // what somebody else does just before the next write
+	beforeLook         func() // and just before all are read the next time
 }
 
 func (s *joinStore) NodeJoins(ctx context.Context) ([]coord.NodeJoin, error) {
 	s.looks++
+	if does := s.beforeLook; does != nil {
+		s.beforeLook = nil
+		does()
+	}
 	if s.unread != nil {
 		return nil, s.unread
 	}
@@ -424,11 +429,15 @@ func TestAServerIsLetInUnderAnIdOfItsOwn(t *testing.T) {
 		OpID: "op", Step: coord.RemovalOut, StaysOut: true, Since: f.FleetTime().Started()}); err != nil {
 		t.Fatal(err)
 	}
-	first, one, two, reserved := f.joins(t, "box-3"), f.joins(t, "Box"), f.joins(t, "box.example.com"), f.joins(t, coord.OperatorBackupOwner)
-	for _, box := range []*newcomer{first, one, two, reserved} {
+	var boxes []*newcomer
+	for _, name := range []string{"Box", "box.example.com", coord.OperatorBackupOwner, "the last to ask"} {
+		box := f.joins(t, name)
 		box.asks(t, nodejoin.Asked)
+		boxes = append(boxes, box)
+		f.passes(time.Second)
 	}
-	f.lets(t, first, "box-3")
+	one, two, reserved := boxes[0], boxes[1], boxes[2]
+	f.lets(t, boxes[3], "box-3")
 	offered := map[string]bool{}
 	for _, box := range []*newcomer{one, two, reserved} {
 		is, _ := box.shown(t)
@@ -437,6 +446,7 @@ func TestAServerIsLetInUnderAnIdOfItsOwn(t *testing.T) {
 		}
 		offered[is.Node] = true
 	}
+	f.store.meanwhile = func() { t.Error("a server was let in for a moment under an id that it can't have") }
 	for id, want := range map[string]error{"": ErrJoinNodeID, "a box": ErrJoinNodeID, coord.OperatorBackupOwner: ErrJoinNodeID,
 		fleetServers[1]: ErrJoinNodeTaken, "box": ErrJoinNodeTaken, "box-2": ErrJoinNodeTaken, "box-3": ErrJoinNodeTaken} {
 		if _, err := f.NodeJoins().Approve(t.Context(), one.code.ID(), id, ada); !errors.Is(err, want) {
@@ -446,6 +456,7 @@ func TestAServerIsLetInUnderAnIdOfItsOwn(t *testing.T) {
 	if is, _ := one.shown(t); is.Step != nodejoin.Asked {
 		t.Errorf("after each refusal it is at %q, want it to wait on", is.Step)
 	}
+	f.store.meanwhile = nil
 	f.lets(t, one, "box-4")
 }
 
@@ -500,6 +511,23 @@ func TestOneOfTwoServersIsLetInUnderOneId(t *testing.T) {
 		t.Errorf("the later is at %+v, want it as it waited", is)
 	}
 	later.asks(t, nodejoin.Asked)
+
+	// AND WHERE THE LATER IS WRITTEN BEFORE THE EARLIER LOOKS AGAIN, the earlier stays let in: else neither would be.
+	third := f.joins(t, "three")
+	third.asks(t, nodejoin.Asked)
+	f.store.meanwhile = func() {
+		f.store.beforeLook = func() {
+			is, _, err := f.store.fleetStore.NodeJoin(t.Context(), later.code.ID())
+			if err != nil {
+				t.Fatal(err)
+			}
+			is.Step, is.Node = nodejoin.Approved, "box-3"
+			if _, ok, err := f.store.fleetStore.SetNodeJoin(t.Context(), is); err != nil || !ok {
+				t.Fatalf("let the later in: %t, %v", ok, err)
+			}
+		}
+	}
+	f.lets(t, third, "box-3")
 }
 
 // SOMEBODY ENDS A JOIN WHEREVER IT STANDS, and hears where that was. A machine that waits, or was let in and hasn't come, hears no; one
