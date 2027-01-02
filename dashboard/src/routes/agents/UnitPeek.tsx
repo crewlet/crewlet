@@ -87,30 +87,24 @@ function Members({ seats, nameOf }: { seats: readonly Seat[]; nameOf: NameOf }) 
     <RowList label="Members">
       {seats.map((seat) => {
         const about = { name: seat.name, end: seat.title || undefined, href: href(seatPath(seat)) };
-        if (seat.kind === "human") {
+        const row = seat.kind === "human" ? undefined : liveRowFor(agents, seat);
+        const state = activityOf(row);
+        if (seat.kind !== "human" && state === "needs") {
           return (
             <Row
               key={seat.key}
               {...about}
               face={<SeatFace seat={seat} />}
-              quiet={seat.availability || "Person"}
+              waits={labelOf(row, now, nameOf)}
             />
           );
         }
-        const row = liveRowFor(agents, seat);
-        const state = activityOf(row);
-        return state === "needs" ? (
+        const status = seat.kind === "human" ? undefined : statusOf(state);
+        return (
           <Row
             key={seat.key}
             {...about}
-            face={<SeatFace seat={seat} />}
-            waits={labelOf(row, now, nameOf)}
-          />
-        ) : (
-          <Row
-            key={seat.key}
-            {...about}
-            face={<SeatFace seat={seat} status={statusOf(state)} />}
+            face={<SeatFace seat={seat} status={status} />}
             quiet={stateLine(row, { now, seat, nameOf })}
           />
         );

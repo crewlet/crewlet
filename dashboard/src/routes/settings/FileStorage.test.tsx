@@ -5,7 +5,7 @@
 
 import { afterEach, describe, expect, test, vi } from "vitest";
 
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 
 import {
   auditRow,
@@ -26,6 +26,7 @@ import { afterMicrotasks } from "~/test/settle.ts";
 import { mountSettings } from "~/test/settingsScreen.tsx";
 import { allNodes, filesIn, fleetEngine } from "./fleetSettingsFixtures.ts";
 import type { Reply } from "./nodeSettingsFixtures.ts";
+import { FLEET_POLL_MS } from "./useFleet.ts";
 import type { FleetSettings } from "~/contract/nodeSettings.ts";
 
 /**
@@ -65,8 +66,8 @@ describe("file storage", () => {
   }
 
   /** The whole page over what the fleet is told, with the collector's report. */
-  async function mountPage(says: FleetSettings | Reply) {
-    fleetEngine(() => says);
+  async function mountPage(says: FleetSettings | Reply | (() => FleetSettings | Reply)) {
+    fleetEngine(typeof says === "function" ? says : () => says);
     mountSettings(
       <SessionReading>
         <FileStoragePage />
@@ -227,6 +228,22 @@ describe("file storage", () => {
     expect(screen.queryByRole("table", { name: "Where files are kept" })).toBeNull();
     const card = screen.getByText("Where files are kept").closest(".crewlet-card") as HTMLElement;
     expect(within(card).getByRole("status").textContent).toContain(message);
+  });
+
+  // IT CAN'T BE CHANGED FROM A READ THAT IS OVER, and nothing else on this page says so.
+  // Mutation: hand the row no reason.
+  test("what was read last stays, held, with the reason in its row", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    let says: FleetSettings | Reply = allNodes();
+    await mountPage(() => says);
+    const pencil = () => screen.getByRole("button", { name: /^Change Store/ });
+    expect(pencil().getAttribute("aria-disabled")).not.toBe("true");
+    says = [503, { error: "unavailable", message: "Not now." }];
+    await act(() => vi.advanceTimersByTimeAsync(FLEET_POLL_MS));
+    await afterMicrotasks();
+    expect(pencil().getAttribute("aria-disabled")).toBe("true");
+    const row = screen.getByRole("row", { name: /^Store/ });
+    expect(within(row).getAllByText(/can’t be read just now/).length).toBeGreaterThan(0);
   });
 
   // A BUCKET OF S3'S HAS NO SIZE HERE: what the setting is about is the fleet's own.

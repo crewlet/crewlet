@@ -782,9 +782,7 @@ describe("what a seat is doing", () => {
       "No turn yet",
     );
     expect(stateLine(undefined, { now })).toBe("No state from the engine yet");
-    expect(stateLine(null, { now, seat: index.byName.get("Jane Founder")! })).toMatch(
-      /human|Human/,
-    );
+    expect(stateLine(null, { now, seat: index.byName.get("Jane Founder")! })).toBe("Person");
   });
 
   test("a parked turn is its executor while working, and says so", () => {

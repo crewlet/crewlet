@@ -181,3 +181,53 @@ test("a member that waits for somebody is amber, and no other is", async () => {
   expect(b!.querySelector(".surface-waits")).toBeNull();
   expect(b!.querySelector(".surface-quiet")?.textContent).toBe("No turn yet");
 });
+
+// Mutations: say of every team that nobody wrote its purpose, or leave out who leads a team inside.
+test("a team says what it is for, and who leads each team inside", async () => {
+  const [top] = ORG.units as unknown as { children: object[] }[];
+  await unitAt("engineering", {
+    ...ORG,
+    units: [{ ...top, purpose: "Builds the product" }],
+    derived: {
+      ...(ORG as unknown as { derived: object }).derived,
+      units: [
+        { id: "engineering", name: "Engineering", type: "department", seats: ["vpe"] },
+        { id: "backend", name: "Backend", type: "team", seats: ["dev-a", "dev-b"], lead: "dev-b" },
+      ],
+    },
+  } as unknown as OrgProjection);
+  expect(screen.getByText("Builds the product")).toBeTruthy();
+  expect(screen.queryByText(/Nobody has written/)).toBeNull();
+  const inside = within(screen.getByRole("list", { name: "Teams inside" }));
+  expect(inside.getByText("Dev B")).toBeTruthy();
+  cleanup();
+
+  await unitAt("backend");
+  expect(screen.getByText(/Nobody has written/)).toBeTruthy();
+});
+
+// NOBODY OF ITS OWN IS NOT NOBODY. Mutation: say "Nobody is in this team" of both.
+test("a team whose people are all in teams inside doesn't read as empty", async () => {
+  const empty = (children: object[]) =>
+    ({
+      ...ORG,
+      units: [{ id: "engineering", name: "Engineering", type: "department", roles: [], children }],
+      derived: {
+        ...(ORG as unknown as { derived: object }).derived,
+        units: [
+          { id: "engineering", name: "Engineering", type: "department", seats: [] },
+          ...(children.length > 0
+            ? [{ id: "backend", name: "Backend", type: "team", seats: ["dev-a", "dev-b"] }]
+            : []),
+        ],
+      },
+    }) as unknown as OrgProjection;
+  const [top] = ORG.units as unknown as { children: object[] }[];
+  await unitAt("engineering", empty(top!.children));
+  expect(screen.getByText("Everybody in it is in one of the teams inside.")).toBeTruthy();
+  expect(screen.queryByText(/Nobody is in this team/)).toBeNull();
+  cleanup();
+
+  await unitAt("engineering", empty([]));
+  expect(screen.getByText(/Nobody is in this team/)).toBeTruthy();
+});

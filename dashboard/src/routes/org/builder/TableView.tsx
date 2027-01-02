@@ -722,7 +722,7 @@ function SeatStatus({ view, problemsShown }: { view: SeatView; problemsShown: bo
   const human = s.seat.kind === "human";
   const note = s.pauseNote;
   const detail = [
-    human ? s.seat.availability || "Human teammate" : doingLine(s),
+    human ? s.seat.availability || "Person" : doingLine(s),
     ...waitingWords(s.row?.waiting).map((w) => w.text),
     note ? PAUSE_NOTE_WORDS[note].sentence : "",
     ...problems.map((p) => p.sentence),

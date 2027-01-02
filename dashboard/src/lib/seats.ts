@@ -1665,7 +1665,7 @@ export function stateLine(
 ): string {
   const { now, seat, nameOf = AS_WRITTEN } = opts;
   if (seat?.kind === "human") {
-    return seat.availability || "Human teammate";
+    return seat.availability || "Person";
   }
   const state = activityOf(row);
   switch (state) {
