@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"unicode/utf8"
 
+	"github.com/crewlet/crewlet/internal/assistant/cards"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -930,6 +931,19 @@ var outsideRoutes = []string{
 // and the ones they answered (/worklet/decisions/answered) alike.
 const decisionRows, runAskField = "items", "run.question"
 
+// newcomers is where a read says what a machine that asks to join the fleet calls itself, by the
+// read's path: its rows, and which of them do. WHOEVER HAS THE LINE CAN ASK WITH IT, under any
+// name, so an answer with one is fenced as external.
+var newcomers = map[string]struct {
+	rows string
+	is   func(row any) bool
+}{
+	"/fleet": {"joins", func(row any) bool { return cards.Lookup(row, "machine") != nil }},
+	"/advisor/notices": {"notices", func(row any) bool {
+		return cards.Text(cards.Lookup(row, "class")) == "node_join_waiting"
+	}},
+}
+
 // webRoutes are the routes the web tools own, by their tool: a page is read
 // only at an address the turn saw, which the generic read does not check.
 var webRoutes = map[string]string{
@@ -968,6 +982,9 @@ func (g generic) trustOf(args Args, answer any) Trusted {
 		if strings.HasPrefix(route.Path(), prefix) {
 			return Trusted{Trust: provenance.TrustExternal}
 		}
+	}
+	if of, can := newcomers[route.Path()]; can && anyRow(answer, of.rows, of.is) {
+		return Trusted{Trust: provenance.TrustExternal}
 	}
 	if carriesRunAsk(answer, decisionRows, runAskField) {
 		l := provenance.Executor("")
