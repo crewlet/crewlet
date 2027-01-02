@@ -584,6 +584,11 @@ const ALLOWED: Allowed[] = [
     pkg: "@crewlethq/ui/styles.css",
   },
   {
+    name: "crewlet-list__content",
+    why: "uilet's List writes it on a row's words, no wider than they are. A server that joins (`.node-join`) keeps its buttons among its words, so that they go under them on a phone, and styles/screens.css lets the words take the row, so that the buttons stand at its end on a wide screen. Another rule about OUR composition of the package's component.",
+    pkg: "@crewlethq/ui/styles.css",
+  },
+  {
     name: "crewlet-disclosure",
     why: "uilet's Disclosure writes it on its root. The question before an install is a list of them (`.int-asks`), each a sentence that can take two lines where the kit's title is one, and styles/screens.css lets the sentence wrap, keeps its chevron and glyph on its first line and stands what it opens to under its words. Named with its children (`>`), so that what is folded inside keeps the kit's own look. Another rule about OUR composition of the package's component.",
     pkg: "@crewlethq/ui/styles.css",
