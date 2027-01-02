@@ -127,7 +127,7 @@ func (s *stateLog) beatOn(ctx context.Context, running *runningLog, look logLook
 	// covers a node with nothing to apply (a restored log written
 	// exactly to its checkpoint), a stopped one, and a broker
 	// restored between the loop's moments. One direct read a beat.
-	verified := s.verifyCheckpoint(ctx, name, running.runner)
+	verified := s.verifyCheckpoint(ctx, name, running.runner) == nil
 	// AFTER THAT, so that no beat takes this question back before the other stands.
 	s.judgesReadAgain(ctx, running)
 	if verified && !running.unjudged.Load() {

@@ -1913,17 +1913,19 @@ func TestTheNoApplicableLimitClauseNamesTheClassAndNotTheCapacityLever(t *testin
 // for which stream: the broker's own words name neither. No other error gets
 // any of these.
 //
-// Mutations: say nothing where a stream has too few servers; say it of a
+// Mutations: say nothing where a stream has too few servers, or leave out their own limit; say it of a
 // stream that can be placed nowhere.
 func TestAConsumersRefusalSaysWhatToDo(t *testing.T) {
 	t.Parallel()
-	for code, want := range map[jetstream.ErrorCode]string{
-		errCodeMaxConsumers:    "limits { default_max_consumers: -1 }",
-		errCodeNoConsumerPeers: "start the broker's servers that are away, or add one",
+	for code, wants := range map[jetstream.ErrorCode][]string{
+		errCodeMaxConsumers:    {"limits { default_max_consumers: -1 }"},
+		errCodeNoConsumerPeers: {"start the broker's servers that are away, or add one", "limits { max_ha_assets }"},
 	} {
 		said := ConsumerRefusal("ORDERS", fmt.Errorf("create it: %w", &jetstream.APIError{ErrorCode: code}))
-		if !strings.HasPrefix(said, " — ORDERS ") || !strings.Contains(said, want) {
-			t.Errorf("refused with %d it says %q, want ORDERS and %q", code, said, want)
+		for _, want := range append(wants, " — ORDERS ") {
+			if !strings.Contains(said, want) {
+				t.Errorf("refused with %d it says %q, want %q", code, said, want)
+			}
 		}
 	}
 	for name, err := range map[string]error{

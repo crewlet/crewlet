@@ -70,6 +70,12 @@ func inks(color string) string {
 	return `<a:solidFill><a:` + kind + ` val="` + color + `"/></a:solidFill>`
 }
 
+// shade is what one says of a color that is changed: its kind and what stands in its tag, and the
+// steps behind it.
+func shade(color, steps string) string {
+	return `<a:solidFill><a:` + color + `>` + steps + `</a:` + strings.Fields(color)[0] + `></a:solidFill>`
+}
+
 // ground is what a slide, a layout or a master says that it is filled with.
 func ground(fill string) string { return `<p:bg><p:bgPr>` + fill + `<a:effectLst/></p:bgPr></p:bg>` }
 
@@ -101,6 +107,7 @@ func TestLettersInTheColorOfWhatIsBehindThemOnASlide(t *testing.T) {
 		return fmt.Sprintf(`<a:p><a:pPr lvl="%d"/><a:r><a:rPr>%s</a:rPr><a:t>SECRET</a:t></a:r></a:p>`, n-1, look)
 	}
 	secret := func(color string) string { return box("", at(1, 1, 4, 2)+form, run(inks(color))) }
+	shaded := func(color, steps string) string { return box("", at(1, 1, 4, 2)+form, run(shade(color, steps))) }
 	other := func(place, own string) string { return box("", place+own, `<a:p/>`) }
 	styled := func(shape, style string) string {
 		return strings.Replace(shape, `</p:spPr>`, `</p:spPr><p:style>`+style+`</p:style>`, 1)
@@ -171,6 +178,11 @@ func TestLettersInTheColorOfWhatIsBehindThemOnASlide(t *testing.T) {
 	filledIn := func(color string) string { // the plain fill of the theme, in a color that is not one of its own
 		return `<p:bg><p:bgRef idx="1001"><a:srgbClr val="` + color + `"/></p:bgRef></p:bg>`
 	}
+	lightIs := func(element string) func(d *deck) { // the light color of the theme
+		return func(d *deck) {
+			d.theme = strings.Replace(usualTheme, `<a:sysClr val="window" lastClr="FFFFFF"/>`, element, 1)
+		}
+	}
 	shadow := func(color string) string {
 		return `<a:effectLst>` + strings.ReplaceAll(strings.Replace(inks(color), `solidFill>`, `outerShdw dist="38100">`, 1), `solidFill>`, `outerShdw>`) + `</a:effectLst>`
 	}
@@ -195,11 +207,24 @@ func TestLettersInTheColorOfWhatIsBehindThemOnASlide(t *testing.T) {
 		"on a ground that says nothing":          {on("", secret(white)), on(`<p:bg><p:bgPr/></p:bg>`, secret(white)), same},
 		"on a plain ground of the theme":         {on(groundOf("1001", "accent2"), secret("C0504D")), on(groundOf("1002", "accent2"), secret("C0504D")), same},
 		"on one of its fills":                    {on(groundOf("1", "accent2"), secret("C0504D")), on(groundOf("3", "accent2"), secret("C0504D")), same},
-		"on none of them":                        {on("", secret(white)), on(groundOf("1000", "bg1"), secret(white)), same},
-		"on the light color of a theme":          {with(deck{shapes: secret(navy)}, func(d *deck) { d.theme = strings.Replace(usualTheme, `lastClr="FFFFFF"`, `lastClr="000080"`, 1) }), with(deck{shapes: secret(white)}, func(d *deck) { d.theme = strings.Replace(usualTheme, `lastClr="FFFFFF"`, `lastClr="000080"`, 1) }), same},
-		"on one that nobody can work out": {with(deck{shapes: secret(white)}, func(d *deck) { d.theme = usualTheme }), with(deck{shapes: secret(white)}, func(d *deck) {
-			d.theme = strings.Replace(usualTheme, `<a:sysClr val="window" lastClr="FFFFFF"/>`, `<a:hslClr hue="0" sat="0" lum="0"/>`, 1)
+		"on the shade of one":                    {on(groundOf("3", "accent2"), secret("8C3836")), on(groundOf("3", "accent2"), secret(white)), same},
+		"on one that has a color of its own": {with(usual(secret(navy)), func(d *deck) {
+			d.slide, d.theme = groundOf("1002", "accent2"), strings.Replace(usualTheme, `<a:blipFill/>`, inks(navy), 1)
+		}), with(usual(secret("C0504D")), func(d *deck) {
+			d.slide, d.theme = groundOf("1002", "accent2"), strings.Replace(usualTheme, `<a:blipFill/>`, inks(navy), 1)
 		}), same},
+		"on one in another color of the theme": {with(usual(secret("4F81BD")), func(d *deck) {
+			d.slide, d.theme = groundOf("1002", "accent2"), strings.Replace(usualTheme, `<a:blipFill/>`, inks("accent1"), 1)
+		}), with(usual(secret("C0504D")), func(d *deck) {
+			d.slide, d.theme = groundOf("1002", "accent2"), strings.Replace(usualTheme, `<a:blipFill/>`, inks("accent1"), 1)
+		}), same},
+		"on a shade of a color":                   {on(ground(shade(`schemeClr val="accent2"`, `<a:lumMod val="75000"/>`)), secret("953735")), on(ground(shade(`schemeClr val="accent2"`, `<a:lumMod val="75000"/>`)), secret(white)), same},
+		"on none of them":                         {on("", secret(white)), on(groundOf("1000", "bg1"), secret(white)), same},
+		"on the light color of a theme":           {with(deck{shapes: secret(navy)}, lightIs(`<a:srgbClr val="000080"/>`)), with(deck{shapes: secret(white)}, lightIs(`<a:srgbClr val="000080"/>`)), same},
+		"on one that is said by its hue":          {with(deck{shapes: secret("000000")}, lightIs(`<a:hslClr hue="0" sat="0" lum="0"/>`)), with(deck{shapes: secret(white)}, lightIs(`<a:hslClr hue="0" sat="0" lum="0"/>`)), same},
+		"on one that is a shade":                  {with(deck{shapes: secret(white)}, lightIs(`<a:srgbClr val="000000"><a:lumOff val="95000"/></a:srgbClr>`)), with(deck{shapes: secret("000000")}, lightIs(`<a:srgbClr val="000000"><a:lumOff val="95000"/></a:srgbClr>`)), same},
+		"on one that names another one":           {with(deck{shapes: secret(white)}, lightIs(`<a:srgbClr val="FFFFFF"/>`)), with(deck{shapes: secret(white)}, lightIs(`<a:schemeClr val="lt1"/>`)), same}, // which no theme can
+		"on one that nobody can work out":         {with(deck{shapes: secret(white)}, lightIs(`<a:srgbClr val="FFFFFF"><a:lumMod val="100000"/></a:srgbClr>`)), with(deck{shapes: secret(white)}, lightIs(`<a:srgbClr val="FFFFFF"><a:later val="100000"/></a:srgbClr>`)), same},
 		"in the color of its master's theme":      {themed(secret("C0504D"), "theme"), themed(secret("00B050"), "theme"), same},
 		"in that of the presentation's":           {themed(secret("00B050"), "x"), themed(secret("C0504D"), "x"), same},
 		"on a dark one by the names of a master":  {with(usual(secret("000000")), replace(usualNames, darkNames)), with(usual(secret(white)), replace(usualNames, darkNames)), same},
@@ -215,6 +240,9 @@ func TestLettersInTheColorOfWhatIsBehindThemOnASlide(t *testing.T) {
 		// What the shape is filled with:
 		"in a shape filled by its style":     {plain(styled(box("", at(1, 1, 4, 2)+form, run(inks("4F81BD"))), fillOf("1", "accent1"))), plain(styled(box("", at(1, 1, 4, 2)+form, run(inks("4F81BD"))), fillOf("2", "accent1"))), same},
 		"in one that says it otherwise":      {plain(styled(box("", at(1, 1, 4, 2)+form+inks(navy), run(inks(navy))), fillOf("1", "accent1"))), plain(styled(box("", at(1, 1, 4, 2)+form+inks(navy), run(inks("4F81BD"))), fillOf("1", "accent1"))), same},
+		"in the shade of its style":          {plain(styled(box("", at(1, 1, 4, 2)+form, run(inks("8C3836"))), fillOf("3", "accent2"))), plain(styled(box("", at(1, 1, 4, 2)+form, run(inks("C0504D"))), fillOf("3", "accent2"))), same},
+		"in a shade that its style gives it": {plain(styled(box("", at(1, 1, 4, 2)+form, run(inks("953735"))), `<a:fillRef idx="1"><a:schemeClr val="accent2"><a:lumMod val="75000"/></a:schemeClr></a:fillRef>`)), plain(styled(box("", at(1, 1, 4, 2)+form, run(inks("C0504D"))), `<a:fillRef idx="1"><a:schemeClr val="accent2"><a:lumMod val="75000"/></a:schemeClr></a:fillRef>`)), same},
+		"in one that is hardly less red":     {plain(box("", at(1, 1, 4, 2)+form+inks("C0C0FF"), run(inks("CCC1DA")))), plain(box("", at(1, 1, 4, 2)+form+inks("accent1"), run(shade(`schemeClr val="tx1"`, `<a:tint val="75000"/>`)))), same},
 		"in one as light as they are":        {plain(box("", at(1, 1, 4, 2)+form+inks("4472C4"), run(inks("4A78C8")))), plain(box("", at(1, 1, 4, 2)+form+inks("4472C4"), run(inks("FF0000")))), same},
 		"in one filled as its slide":         {on(ground(inks(navy)), picture(at(1, 1, 4, 2))+strings.Replace(secret(navy), `<p:sp>`, `<p:sp useBgFill="1">`, 1)), on(ground(inks(navy)), picture(at(1, 1, 4, 2))+secret(navy)), same},
 		"in a placeholder that says it":      {held(body, inks(white), inks(white)), held(body, inks(white), inks(navy)), same},
@@ -258,8 +286,26 @@ func TestLettersInTheColorOfWhatIsBehindThemOnASlide(t *testing.T) {
 		"on a slide where something moves":   {plain(secret(white)), with(usual(secret(white)), func(d *deck) { d.names = `<p:timing><p:spTgt spid="2"/></p:timing>` }), same},
 
 		// Who says the color of the letters:
-		"by a name":                              {plain(secret("bg1")), plain(secret("tx1")), same},
-		"by the name of a usual color":           {plain(box("", form, run(`<a:solidFill><a:prstClr val="white"/></a:solidFill>`))), plain(box("", form, run(`<a:solidFill><a:prstClr val="dkBlue"/></a:solidFill>`))), same},
+		"by a name":                             {plain(secret("bg1")), plain(secret("tx1")), same},
+		"by the name of a usual color":          {plain(shaded(`prstClr val="white"`, "")), plain(shaded(`prstClr val="darkBlue"`, "")), same},
+		"by a short name of one":                {plain(shaded(`prstClr val="ltYellow"`, "")), plain(shaded(`prstClr val="medBlue"`, "")), same},
+		"by the name that is none in CSS":       {plain(shaded(`prstClr val="transparent"`, "")), plain(shaded(`prstClr val="dkTurquoise"`, "")), same},
+		"by that of a window's color":           {plain(shaded(`sysClr val="window" lastClr="000000"`, "")), plain(shaded(`sysClr val="windowText" lastClr="FFFFFF"`, "")), same},
+		"by what such a color was, if unknown":  {plain(shaded(`sysClr val="later" lastClr="FFFFFF"`, "")), plain(shaded(`sysClr val="later"`, "")), same},
+		"by its hue":                            {plain(shaded(`hslClr hue="0" sat="0" lum="100%"`, "")), plain(shaded(`hslClr hue="0" sat="0" lum="0%"`, "")), same},
+		"by its light":                          {plain(shaded(`scrgbClr r="100000" g="100000" b="100000"`, "")), plain(shaded(`scrgbClr r="10000" g="10000" b="10000"`, "")), same},
+		"by steps that change nothing":          {plain(shaded(`srgbClr val="FFFFFF"`, `<a:lumMod val="100000"/><a:shade val="100000"/>`)), plain(shaded(`srgbClr val="FFFFFF"`, `<a:lumMod val="100000"/><a:shade val="30000"/>`)), same},
+		"by one that nobody knows":              {plain(shaded(`srgbClr val="FFFFFF"`, `<a:lumMod val="100000"/>`)), plain(shaded(`srgbClr val="FFFFFF"`, `<a:later val="100000"/>`)), same},
+		"by a tint":                             {plain(shaded(`srgbClr val="000080"`, `<a:tint val="0"/>`)), plain(shaded(`srgbClr val="000080"`, `<a:tint val="100000"/>`)), same},
+		"by the shade of a name":                {plain(shaded(`schemeClr val="bg1"`, `<a:lumMod val="95000"/>`)), plain(shaded(`schemeClr val="bg1"`, `<a:lumMod val="50000"/>`)), same},
+		"by that of one that the slide changes": {with(usual(shaded(`schemeClr val="bg1"`, `<a:inv/>`)), func(d *deck) { d.slide, d.names = ground(inks(white)), names(darkNames) }), with(usual(shaded(`schemeClr val="bg1"`, `<a:inv/>`)), func(d *deck) { d.slide, d.names = ground(inks(white)), names(usualNames) }), same},
+		"by that of one in the master's list": {listed(title, "", func(d *deck) {
+			d.slide = ground(inks("953735"))
+			replace(lists("p:titleStyle", 1, inks("tx1")), lists("p:titleStyle", 1, shade(`schemeClr val="accent2"`, `<a:lumMod val="75000"/>`)))(d)
+		}), listed(title, "", func(d *deck) {
+			d.slide = ground(inks("953735"))
+			replace(lists("p:titleStyle", 1, inks("tx1")), lists("p:titleStyle", 1, inks("accent2")))(d)
+		}), same},
 		"by their paragraph":                     {plain(box("", form, strings.Replace(run(""), `<a:p>`, `<a:p><a:pPr><a:defRPr>`+inks(white)+`</a:defRPr></a:pPr>`, 1))), plain(box("", form, strings.Replace(run(inks(navy)), `<a:p>`, `<a:p><a:pPr><a:defRPr>`+inks(white)+`</a:defRPr></a:pPr>`, 1))), same},
 		"by a list of their shape":               {plain(box("", form, lists("a:lstStyle", 1, inks(white))+run(""))), plain(box("", form, lists("a:lstStyle", 2, inks(white))+run(""))), same},
 		"by its second level":                    {plain(box("", form, lists("a:lstStyle", 2, inks(white))+level(2, ""))), plain(box("", form, lists("a:lstStyle", 1, inks(white))+level(2, ""))), same},
@@ -440,6 +486,13 @@ func TestAnHonestSlideHidesNothing(t *testing.T) {
 		"white cells of a table": {func(d *deck) {
 			d.shapes = `<p:graphicFrame><p:nvGraphicFramePr/><p:xfrm><a:off x="0" y="0"/><a:ext cx="9000000" cy="900000"/></p:xfrm><a:graphic><a:graphicData><a:tbl><a:tblPr firstRow="1"><a:tableStyleId>{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}</a:tableStyleId></a:tblPr><a:tr h="1"><a:tc><a:txBody><a:bodyPr/><a:lstStyle/>` + run(inks("bg1"), "Item") + `</a:txBody><a:tcPr/></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>`
 		}, "Item"},
+		"a label in the color of its bar": {func(d *deck) {
+			d.shapes, d.more = "", map[string]string{
+				"ppt/slides/_rels/slide1.xml.rels": usedBy("rId1", "slideLayout", "../slideLayouts/slideLayout7.xml", "rId3", "chart", "../charts/chart1.xml"),
+				"ppt/charts/chart1.xml": `<c:chartSpace` + officeNames + `><c:chart><c:plotArea><c:ser><c:spPr>` + inks(navy) + `</c:spPr><c:dLbls><c:dLbl><c:tx><c:rich>` + run(inks(navy), "12 more") +
+					`</c:rich></c:tx></c:dLbl></c:dLbls></c:ser></c:plotArea></c:chart></c:chartSpace>`,
+			}
+		}, "12 more"},
 		"a link in white": {func(d *deck) {
 			d.shapes = box("", at(1, 1, 8, 2)+form, run(inks("bg1")+`<a:hlinkClick r:id="rId2"/>`, "our offer"))
 		}, "our offer \u27e6link 1: https://example.com/more\u27e7"},

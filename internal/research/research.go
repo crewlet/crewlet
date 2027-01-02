@@ -22,10 +22,11 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/net/html"
-	"golang.org/x/net/html/charset"
 
 	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/pagecharset"
+	"github.com/crewlet/crewlet/internal/pagetokens"
 )
 
 var log = logging.Get("research")
@@ -249,12 +250,12 @@ func (r *Reader) fetch(ctx context.Context, key string) (cached, error) {
 	media, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	switch {
 	case media == "text/html", media == "application/xhtml+xml":
-		page := decoded(body, resp.Header.Get("Content-Type"))
+		page := decoded(body, resp.Header.Get("Content-Type"), true)
 		title, text := Text(page)
 		return cached{title: title, text: text, links: Links(page, resp.Request.URL)}, nil
 	case strings.HasPrefix(media, "text/"), slices.Contains(written, media),
 		strings.HasSuffix(media, "+json"), strings.HasSuffix(media, "+xml"):
-		return cached{text: decoded(body, resp.Header.Get("Content-Type"))}, nil
+		return cached{text: decoded(body, resp.Header.Get("Content-Type"), false)}, nil
 	}
 	return cached{}, fmt.Errorf("%w: %s is %s", ErrNotPage, key, kindOf(media))
 }
@@ -262,18 +263,21 @@ func (r *Reader) fetch(ctx context.Context, key string) (cached, error) {
 // mark is the byte order mark a text may open with, no part of its words.
 const mark = "\ufeff"
 
-// decoded is body as UTF-8, from the encoding its content type or a byte order
-// mark names. One that reads as UTF-8 is that, whatever its markup says or a
-// browser would guess from its first KiB: a text about HTML may quote another
-// page's. Any other is read as its markup says, or by that guess.
-func decoded(body []byte, contentType string) string {
-	from, _, stated := charset.DetermineEncoding(body, contentType)
-	if stated || !utf8.Valid(body) {
-		if text, err := from.NewDecoder().Bytes(body); err == nil {
-			body = text
-		}
+// decoded is body as UTF-8, from the character set that browsers read it in ([pagecharset.Find]).
+// But where its header names none, letters beyond ASCII that read as UTF-8 are UTF-8, whatever the
+// page says: those of another set do by chance alone, and an agent is here for its words.
+func decoded(body []byte, contentType string, isPage bool) string {
+	_, says, _ := mime.ParseMediaType(contentType)
+	header := says["charset"]
+	set := pagecharset.FindText(header, body)
+	if isPage {
+		set = pagecharset.Find(header, body).Set
 	}
-	return strings.TrimPrefix(strings.ToValidUTF8(string(body), ""), mark)
+	isBeyond := func(c byte) bool { return c >= utf8.RuneSelf }
+	if pagecharset.Known(header) == "" && utf8.Valid(body) && slices.ContainsFunc(body, isBeyond) {
+		set = "utf-8"
+	}
+	return strings.TrimPrefix(pagecharset.Decode(set, body), mark)
 }
 
 // failure is a read that reached no page: what a model is told of it, and the
@@ -323,7 +327,7 @@ func kindOf(media string) string {
 // Links are a page's links as absolute public https addresses, each once, at
 // most [MaxLinks], resolved against base, the address the page was read at.
 func Links(page string, base *url.URL) []string {
-	z := html.NewTokenizer(strings.NewReader(page))
+	z := pagetokens.New([]byte(page))
 	var out []string
 	for len(out) < MaxLinks {
 		switch z.Next() {
@@ -391,7 +395,7 @@ var block = map[string]bool{"p": true, "div": true, "br": true, "li": true, "tr"
 
 // Text is an HTML page's title and its readable text, a line per block.
 func Text(page string) (string, string) {
-	z := html.NewTokenizer(strings.NewReader(page))
+	z := pagetokens.New([]byte(page))
 	var title, b strings.Builder
 	depth, pre, inTitle := 0, 0, false
 	unbreak := strings.NewReplacer("\n", " ", "\r", " ", "\t", " ")

@@ -18,12 +18,9 @@ type reader struct {
 	unpacked  int // and the bytes of them
 	hidden    int // the bytes of hidden text that the copy has
 
-	// What may still be read of its pages and texts:
-	page  int // bytes
-	tags  int // tags and texts between them
-	steps int // comparisons of an element with a rule of a style sheet
-	work  int // of its documents ([maxWork]),
-	room  int // and the bytes of text that the copy may have of them
+	allowance     // what may still be read of its pages and texts,
+	work      int // of its documents ([maxWork]),
+	room      int // and the bytes of text that the copy may have of them
 
 	files []File
 	about []string // what the copy says about each
@@ -38,10 +35,18 @@ type reader struct {
 	left     int       // how many bytes of text were not read
 }
 
+// allowance is what may still be read of the pages and texts of a message, all of them together.
+type allowance struct {
+	page  int // bytes
+	tags  int // tags and texts between them
+	steps int // comparisons of an element with a rule of a style sheet
+}
+
 func newReader() *reader {
 	return &reader{
 		signs: map[SignKind]*Sign{}, places: map[string]int{},
-		page: maxPage, tags: maxTags, steps: maxSteps, work: maxWork, room: MaxText,
+		allowance: allowance{page: maxPage, tags: maxTags, steps: maxSteps},
+		work:      maxWork, room: MaxText,
 	}
 }
 
