@@ -33,16 +33,15 @@ const codexHooksRoom = 96 << 10
 // hj): hs is the setting that trusts them, hr `1` where one of somebody else's can keep something
 // from the model, for which alone hj is declared. WHERE CODEX DOES NOT SAY within wait, an answer,
 // the run goes on with the hooks its configuration trusts by itself, as the skip log says.
-func codexHooksAsk(skipped string, wait time.Duration) string {
+func codexHooksAsk(skipped string, wait time.Duration, paths Paths) string {
 	raw, _ := json.Marshal(map[string]int{"wait_seconds": waitSeconds(wait), "room": codexHooksRoom}) // ints cannot fail to encode
 	return fmt.Sprintf(`hs= hr=; printf '%%s\n' %s > "$rr/codex-hooks.json" || exit 1
-"$rh" -adapter codex-hooks -config "$rr/codex-hooks.json" -- codex app-server "$@" ${hk:+-c "$hp"} ${hj:+-c "$hj"} \
-  < /dev/null > "$rr/codex-hooks" &
 %sif wait "$cpid"; then { IFS= read -r hs; IFS= read -r hr; } < "$rr/codex-hooks"
 else hk=; printf 'crewlet: Codex did not say which hooks it has (above), so it runs only those its configuration trusts %%s\n' \
   'by itself, and not the one that hands a checkout cloned during the run its instructions and skills' >> %s; fi
 [ -n "$hr" ] || hj=
-`, shellword.Quote(string(raw)), awaited("endbefore"), shellword.Quote(skipped))
+`, shellword.Quote(string(raw)), awaited(`"$rh" -adapter codex-hooks -config "$rr/codex-hooks.json" -- codex app-server "$@" `+
+		`${hk:+-c "$hp"} ${hj:+-c "$hj"} < /dev/null > "$rr/codex-hooks"`, "endbefore", paths), shellword.Quote(skipped))
 }
 
 // codexJoinWait bounds how long a new thread waits for the note helper ([codexJoinHook]): the ten
