@@ -1346,6 +1346,7 @@ func New(opts Options) (*App, error) {
 	mountBridge(mux, opts.Bridge)
 	mountFleetLink(mux, opts.FleetLinks)
 	a.mountNodeJoin(mux)
+	a.mountJoinPrograms(mux)
 	// The config surface, every route on a grant, reads included:
 	// reading it exposes the whole company document and writing it
 	// changes the company.

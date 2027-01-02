@@ -66,6 +66,8 @@ var adminRoutes = []struct{ method, path string }{
 	{http.MethodPost, "/backup"},
 	{http.MethodGet, "/fleet/link"},
 	{http.MethodPost, "/fleet/join/000g40r4"},
+	{http.MethodGet, "/join.sh"},
+	{http.MethodGet, "/fleet/join/000g40r4/programs/abc"},
 }
 
 // listenerApp is a configured, authenticated node with every optional surface

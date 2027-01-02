@@ -238,6 +238,11 @@ export interface NodeJoinStarted {
   join: NodeJoin;
   /** The line to run there: it asks at `address` with `code`. In no other answer. */
   command: string;
+  /**
+   * The processor of the Linux machines that the line installs Crewlet on, as `uname -m` says it.
+   * Without one the line is for a machine that has it.
+   */
+  installs?: string;
   address: string;
   code: string;
   /** What would keep a server from joining, or from its work then, a sentence each. */

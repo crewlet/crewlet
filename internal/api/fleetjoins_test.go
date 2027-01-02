@@ -28,6 +28,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/nodejoin"
+	"github.com/crewlet/crewlet/internal/nodeprogram"
 	"github.com/crewlet/crewlet/internal/notice"
 	"github.com/crewlet/crewlet/internal/provenance"
 )
@@ -41,6 +42,9 @@ type fakeNodeJoins struct {
 	asked  []string
 	heard  []engine.NodeJoinAsk
 	refuse error
+	// program is what a machine with [joinCode] gets for the sum "abc", and sending, where there is one, is told of each that is about to be.
+	program string
+	sending chan<- struct{}
 }
 
 // waiting is a server that waits to be let in.
@@ -88,6 +92,27 @@ func (f *fakeNodeJoins) Hear(_ context.Context, ask engine.NodeJoinAsk) (engine.
 	}
 	out.Answer = nodejoin.Answer{Step: nodejoin.Given, Node: "box-1", Sealed: []byte("sealed")}
 	return out, nil
+}
+
+func (f *fakeNodeJoins) Script() (string, error) { return "#!/bin/sh\n", f.refuse }
+
+func (f *fakeNodeJoins) Program(ctx context.Context, id, sum string) (io.Reader, int64, error) {
+	switch {
+	case f.refuse != nil:
+		return nil, 0, f.refuse
+	case id != joinCode.ID():
+		return nil, 0, engine.ErrNoJoin
+	case sum != "abc":
+		return nil, 0, nodeprogram.ErrNone
+	}
+	if f.sending != nil {
+		select {
+		case f.sending <- struct{}{}:
+			<-ctx.Done()
+		case <-ctx.Done():
+		}
+	}
+	return strings.NewReader(f.program), int64(len(f.program)), nil
 }
 
 // WHAT A MACHINE THAT ASKS TO JOIN CALLS ITSELF IS AN OUTSIDER'S WORD TO ASK CREWLET: whoever got hold of the line can ask with it, under any
@@ -243,6 +268,8 @@ func TestEveryRefusalOfAJoinIsAnsweredAndRecordedAsItIs(t *testing.T) {
 		{engine.ErrJoinKeysInVault, http.StatusConflict, "join_keys_in_vault", types.AuditRefused, ""},
 		{&engine.NoJoinSettings{Why: errors.New("stream.url names this machine alone")}, http.StatusConflict, "join_no_settings", types.AuditRefused,
 			"No settings can be made for another server here: stream.url names this machine alone."},
+		{&engine.JoinMemoryShort{Has: 4<<30 - 1, Needs: 7<<30 + 1}, http.StatusConflict, "join_memory_short", types.AuditRefused,
+			"This company's agents need 7.1 GiB of memory on a server, and this one has 3.9 GiB."},
 		{engine.ErrJoinTooMany, http.StatusConflict, "join_too_many", types.AuditRefused, ""},
 		{fmt.Errorf("%w: %w", engine.ErrJoinUnanswered, errors.New("no leader")), http.StatusServiceUnavailable, "unavailable", types.AuditUnknown,
 			"The store gave no answer to it, so it may have been kept all the same."},

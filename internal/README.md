@@ -346,6 +346,7 @@ Read these first, in this order: `org`, `config`, `events`, `queue`, `coord`, `s
 | `named` | What a sentence the engine writes NAMES (a work item, a change, a commit, a page, a turn), carried beside its words as typed refs, each a kind, an id and the words that spell it, built by one builder so the two cannot drift. |
 | `nodejoin` | What a server says to become a node and what it is told, over one request that it repeats: the code that signs both, the key its settings are sealed to, and the steps in between. |
 | `nodelog` | The copy each node keeps of its own log, beside its store, and the reading of it by time, level and words |
+| `nodeprogram` | What a server that joins is given to run: the program that the node which answers it runs, the note helpers beside it, and the script that installs them. |
 | `nodestart` | What one start of a node leaves for the next, in files beside its store (its engine id, that it has ever started), and the lock of the one process that keeps the node |
 | `nodetls` | What a node proves itself with to another of its company over TLS: a certificate made from each key in its file, trust in those the same keys made, and a pass that tells it from a stranger. |
 | `notify` | The backend-neutral notification spine: conversation keys, digest coalescing, party resolution, the rate valve, wake-body fencing, and thread reads and status writes across chat surfaces. |

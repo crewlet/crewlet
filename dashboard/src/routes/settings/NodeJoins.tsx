@@ -34,6 +34,7 @@ import type { FleetAnswer } from "~/protocol/index.ts";
 import { OrderRefusal, refusedBy, type Refused } from "./NodeOrders.tsx";
 
 const GUIDE = docsHref("docs/guides/adding-a-server.md");
+const INSTALLATION = docsHref("docs/getting-started/installation.md");
 const CHANGE_KEYS = docsHref("docs/concepts/secret-store.md#where-somebody-else-may-have-a-key");
 
 /** What to do where no answer came: the list under it says what became of it. */
@@ -141,15 +142,22 @@ function AddServerDialog({ onTold, onClose }: { onTold: () => void; onClose: () 
             </Callout>
           ))}
           <Text as="p" variant="body">
+            {made.installs ? (
+              `It’s for Linux on ${made.installs}, and installs Crewlet there.`
+            ) : (
+              <>
+                It’s for a server that <Docs href={INSTALLATION}>Crewlet is installed on</Docs>.
+              </>
+            )}{" "}
             The server shows eight characters then, and waits. It’s listed on this page with the
             same ones, where you let it in.
           </Text>
         </>
       ) : (
         <Text as="p" variant="body">
-          You get a line to run there, as an ordinary user, once{" "}
-          <Docs href={GUIDE}>Crewlet is installed on it</Docs>. The server then asks to join, and
-          you let it in on this page.
+          You get a line to run there, as an ordinary user or in the script that a cloud provider
+          starts a server with. The server then asks to join, and you let it in on this page.{" "}
+          <Docs href={GUIDE}>What it needs</Docs>
         </Text>
       )}
     </Modal>

@@ -23,7 +23,7 @@ Every route is served on `api.port`, unless the node's Tier A sets `api.public.p
 | `/git/*`, `/gitlet/*` | A person's git client, with their own token; the CLI | `api.port` | `api.port` only, never published: the credential is a person's own token ([Gitlet](#gitlet-git-and-gitlet)) |
 | `/operate/*` | Whatever runs the engine, with the operate grant ([`/operate/*`](#operate-the-operate-grant)) | `api.port` | `api.port` only, never published |
 | `/fleet/link` | Another of the company's servers, for [its link to the broker](#another-servers-link) | `api.port` | `api.port` only |
-| `/fleet/join/*` | A machine that [joins the fleet with a code](#a-server-that-joins) | `api.port` | `api.port` only |
+| `/fleet/join/*`, `/join.sh` | A machine that [joins the fleet with a code](#a-server-that-joins) | `api.port` | `api.port` only |
 | Everything else: `/health`, `/ready`, `/`, `/dashboard`, `/favicon.ico`, `/static/*`, `/artifact/*`, `/trips/*`, `/auth/*`, `/iam/*`, `/ws/stream`, `/ws/dictation`, `/query/*`, every REST read, `/config`, `/secrets`, `/setup`, `/operator/*`, `/backup`, the `/worklet/*` and `/fleet/*` gestures | People, the dashboard, the CLI, orchestrators | `api.port` | `api.port` only |
 
 A public route asked of `api.port` answers `404` `no_route` with a `hint` naming `api.public` (the caller is on the operator's own network, likely a vendor with the wrong port). Every other route asked of the public listener answers exactly what an unserved path answers (the same `404 no_route`, the same generic hint), so the published socket reveals nothing of the admin routes. It decides before the guard runs and asks for no credential, so a guarded route there is that `404` whatever credential is sent. The probes are deliberately **not** public (`/health` describes the node to whoever runs it): point every health check at `api.port`. A node without `ingress` serves the network only its [probes](#probes-on-a-node-without-ingress) on `api.port`, on either listener, plus the routes its own boxes dial on its host's loopback; with `api.port` `0` it serves nothing. See [Deployment → Exposing webhooks without the admin API](../guides/deployment.md#exposing-webhooks-without-the-admin-api).
@@ -306,6 +306,8 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `POST` | `/fleet/joins/{id}/approve` | Let the server in that asked with a code, as the node that the body names. **Takes `admin`** and a recent proof |
 | `DELETE` | `/fleet/joins/{id}` | End a join wherever it stands: a code that nobody used, a server that waits, or one that was let in. **Takes `admin`** and a recent proof |
 | `POST` | `/fleet/join/{id}` | What the server itself asks, signed with its code. Takes no sign-in (see [What the server asks](#what-the-server-asks)) |
+| `GET` | `/join.sh` | The script that installs Crewlet on a new server and asks to join. Takes no sign-in (see [What the line gets](#what-the-line-gets)) |
+| `GET` | `/fleet/join/{id}/programs/{sum}` | A program that the script installs, for who has a code. Takes no sign-in |
 | `GET` | `/fleet/settings` | Every setting a node's file can hold, what each takes, and how far the streams and the company's files are with those that the whole fleet has one value of. `?q=` finds some of them, and `?class=` those of one class. **Takes `admin`** (see [The settings there are](#the-settings-there-are)) |
 | `PATCH` | `/fleet/settings` | Change what the whole fleet has one value of, with no restart. `?dry_run=true` judges the change and does nothing. **Takes `admin`** and a recent proof (see [Changing the whole fleet's settings](#changing-the-whole-fleets-settings)) |
 | `POST` | `/objects/give-up` | Have the company's files go on without an object store that is gone for good. `?store=` names it and `?confirm=` repeats it; `?dry_run=true` says what becomes of them and does nothing. **Takes `admin`** and a recent proof (see [`POST /objects/give-up`](#post-objectsgive-up)) |
@@ -10001,14 +10003,15 @@ DELETE /fleet/joins/{id}
     "operator_id": "session:0192f0aa-61c2-7d1e-9b40-3c5d7e8f9a01",
     "at": "2026-09-23T08:02:11Z", "until": "2026-09-23T09:02:11Z"
   },
-  "command": "crewlet join https://crewlet.example.com 7k3m9qxv-…",
+  "command": "curl -fsS https://crewlet.example.com/join.sh | sh -s -- 7k3m9qxv-…",
+  "installs": "x86_64",
   "address": "https://crewlet.example.com",
   "code": "7k3m9qxv-…",
   "warnings": []
 }
 ```
 
-`join` is its entry in [`GET /fleet`](#get-fleet)'s `joins`, which says how far it is. `command` is the line to run on the server, which asks with `code` at `address`: that is `api.external_url`. **The code is in no other answer**, and the company keeps no copy. `warnings` are sentences on what would keep a server from joining with it, or from its work once it has, such as a `${VAR}` of the company's that only this server's own environment holds.
+`join` is its entry in [`GET /fleet`](#get-fleet)'s `joins`, which says how far it is. `command` is the line to run on the server, which asks with `code` at `address`: that is `api.external_url`. `installs` is the processor of the Linux machines that the line installs Crewlet on, as `uname -m` says it. It is left out where the node has no program to give, and `command` is then a [`crewlet join`](cli.md#crewlet-join) for a machine that has Crewlet. **The code is in no other answer**, and the company keeps no copy. `warnings` are sentences on what would keep a server from joining with it, or from its work once it has, such as a `${VAR}` of the company's that only this server's own environment holds.
 
 **`POST /fleet/joins/{id}/approve`** lets the server in that asked with the code, as the node that the body names, and answers `200` with the entry. The server is then given its settings file with the company's keys in it, sealed so that no other machine can open it. Asked again with the same name, it changes nothing.
 
@@ -10045,7 +10048,25 @@ Crewlet on the new server makes this request every 5 seconds, until it is given 
 | `404` | `join_unknown` | As above. No code of the company's signed the request where the answer isn't signed either |
 | `409` | `join_code_used` | Another machine asked with that code first |
 | `409` | `join_no_settings` | No settings can be written for what it asked |
+| `409` | `join_memory_short` | The machine has less memory than the company's agents need of a node ([Memory lines](memory.md)), and `detail` says how much that is. Nobody was asked to let it in, and the code is still good |
 | `503` | `unavailable` | The store gave no answer, or no record could be made of the settings going out. It asks again |
+
+#### What the line gets
+
+```
+GET /join.sh
+GET /fleet/join/{id}/programs/{sum}
+```
+
+Neither takes a credential, since the new server has none. **The script** holds no secret: where the dashboard is opened, and the SHA-256 of each program that it gets. **A program** is given for the `id` of a code that isn't over, `gzip`ped where the request accepts that: the `crewlet` that this node runs, and the note helpers beside it. At most four are sent at once.
+
+| Status | `error` | When |
+|---|---|---|
+| `404` | `join_no_program` | This node has no program with that sum, as one of another release hasn't, or none at all for another server |
+| `404` | `join_unknown` | Nobody made that code, or its time is over |
+| `503` | `join_programs_busy` | Four are being sent. `Retry-After` says when to ask again |
+| `503` | `unavailable` | The store gave no answer |
+| `500` | `join_failed` | Anything else |
 
 ### The settings there are
 

@@ -102,6 +102,9 @@ type Answer struct {
 	Sealed []byte `json:"sealed,omitempty"`
 }
 
+// SettingsMark is the first line of every [Settings.File], by which the file of a node that joined is told from any other.
+const SettingsMark = "# What Crewlet goes by on this server, as the company gave it when the server joined."
+
 // Settings is what makes a machine a node.
 type Settings struct {
 	// File is the text of its settings file.

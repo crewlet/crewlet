@@ -20,7 +20,7 @@ import (
 // out, and so is what the fleet has one value of, since a file that says nothing of it asks for no other (ADR-3988).
 
 // settingsHead is what whoever opens the file reads first.
-const settingsHead = `# What Crewlet goes by on this server, as the company gave it when the server joined.
+const settingsHead = nodejoin.SettingsMark + `
 # THE COMPANY'S KEYS ARE IN HERE: only the user that runs Crewlet may read it.
 `
 

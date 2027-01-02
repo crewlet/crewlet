@@ -213,13 +213,14 @@ of its reads are answers no question on the socket gives.
 | `/executors` | The executors, what each says as it runs, and a person's hold on an agent's browser. |
 | `/feed` | What the company did, newest first. |
 | `/feeds` | The wake feeds' dead letters. |
-| `/fleet` | The nodes: their settings, logs and machines, and starting, stopping and removing them. The broker's membership, and another server's link to it. |
+| `/fleet` | The nodes: their settings, logs and machines, and adding, starting, stopping and removing them. The broker's membership, and another server's link to it. |
 | `/gitlet` | [Gitlet](gitlet.md)'s reads (repositories, changes, reviews, pushes), a repository's verification, and the repair of damaged copies. |
 | `/growth` | What agents asked an administrator for at a module's app. |
 | `/home` | A person's own Home board. |
 | `/iam` | The identity directory: people, their credentials and sessions, and its audit. |
 | `/inbox` | A person's inbox, every domain's notices in one list. |
 | `/integrations` | Every connected app: how it is wired, and what has arrived through it. |
+| `/join.sh` | The script that installs Crewlet on [a new server](../guides/adding-a-server.md). |
 | `/knowledge` | What `crewlet knowledge` publishes to the knowledge base, and the tool skills there. |
 | `/link-hosts` | Where the company's apps live in a browser, so that a link to one is recognised. |
 | `/llm` | The company's models (Settings › Models & Fleets): a credential tested and sealed, a check, a retry, a device sign-in. |

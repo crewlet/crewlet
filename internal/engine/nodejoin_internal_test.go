@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/nodejoin"
+	"github.com/crewlet/crewlet/internal/nodeprogram"
 	"github.com/crewlet/crewlet/internal/queue"
 	queuememory "github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/runtoken"
@@ -94,6 +95,7 @@ func joiningFleet(t *testing.T) *joining {
 	b.API.Port, b.API.ExternalURL = config.DefaultAPIPort, "https://crewlet.example.com"
 	e.boot, e.backends.Fleet = &b, f.store
 	f.usesKeys(t, runtoken.OneKey("k1", "the company's first key"))
+	f.joinPrograms = func() (*nodeprogram.Programs, error) { return nil, errors.New("this node has none to give") }
 	return f
 }
 
@@ -108,10 +110,11 @@ func (f *joining) usesKeys(t *testing.T, ring runtoken.Material) {
 
 // newcomer is a machine that asks with a code.
 type newcomer struct {
-	of   *joining
-	code nodejoin.Code
-	key  nodejoin.Key
-	name string
+	of     *joining
+	code   nodejoin.Code
+	key    nodejoin.Key
+	name   string
+	memory uint64
 }
 
 // joins is a machine with the name that has a code of its own.
@@ -134,7 +137,7 @@ func (f *joining) with(t *testing.T, code nodejoin.Code, name string) *newcomer 
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &newcomer{of: f, code: code, key: key, name: name}
+	return &newcomer{of: f, code: code, key: key, name: name, memory: 32 << 30}
 }
 
 // handedOver is each time that the nodes put on record that a server was given its settings.
@@ -152,7 +155,7 @@ func (f *joining) handedOver(t *testing.T) (out []types.NodeJoinActed) {
 func (m *newcomer) says(t *testing.T) NodeJoinAsk {
 	t.Helper()
 	body, err := json.Marshal(nodejoin.Ask{Key: m.key.Public(), Nonce: nodejoin.NewNonce(),
-		Machine: nodejoin.Machine{Name: m.name, System: "linux", Arch: "amd64", Cores: 8, Memory: 32 << 30, Version: "v0.2.0"},
+		Machine: nodejoin.Machine{Name: m.name, System: "linux", Arch: "amd64", Cores: 8, Memory: m.memory, Version: "v0.2.0"},
 		Wants:   nodejoin.Wants{Address: "https://crewlet.example.com", Dir: "/home/ada/.crewlet", Port: 8001}})
 	if err != nil {
 		t.Fatal(err)
@@ -669,7 +672,7 @@ func TestACodeIsMadeWhereAServerCanJoin(t *testing.T) {
 	joins, boot := f.NodeJoins(), f.boot
 	made, err := joins.Start(t.Context(), ada)
 	if err != nil || len(made.Warnings) != 0 || made.Address != boot.API.ExternalURL || !strings.HasPrefix(made.Code, made.Join.ID+"-") ||
-		made.Command != "crewlet join "+boot.API.ExternalURL+" "+made.Code {
+		made.Command != "crewlet join "+boot.API.ExternalURL+" "+made.Code || made.Installs != "" {
 		t.Fatalf("a code is %+v, %v", made, err)
 	}
 	if raw, err := json.Marshal(made.Join); err != nil || bytes.Contains(raw, []byte(strings.TrimPrefix(made.Code, made.Join.ID+"-"))) {

@@ -214,8 +214,11 @@ type NodeJoinStarted struct {
 	Join NodeJoinView `json:"join"`
 	// Command is the line to run on that machine. It asks at Address with Code, which is the whole of it: NOBODY CAN READ EITHER AGAIN.
 	Command string `json:"command"`
-	Address string `json:"address"`
-	Code    string `json:"code"`
+	// Installs is the processor of the Linux machines that Command installs Crewlet on, as `uname -m` says it. Without one, Command is for a
+	// machine that has Crewlet.
+	Installs string `json:"installs,omitempty"`
+	Address  string `json:"address"`
+	Code     string `json:"code"`
 	// Warnings are sentences on what keeps a machine from joining with it.
 	Warnings []string `json:"warnings"`
 }
@@ -253,9 +256,15 @@ func (j *NodeJoins) Start(ctx context.Context, by iam.Actor) (NodeJoinStarted, e
 		case ok:
 			log.InfoContext(ctx, "node_join_code_made", "join", kept.ID, "by", kept.By, "by_kind", string(kept.ByKind), "operator_id",
 				kept.OperatorID)
-			return NodeJoinStarted{Join: viewOfJoin(kept), Code: code.Text(), Address: boot.API.ExternalURL,
+			made := NodeJoinStarted{Join: viewOfJoin(kept), Code: code.Text(), Address: boot.API.ExternalURL,
 				Command:  "crewlet join " + shellword.Word(boot.API.ExternalURL) + " " + code.Text(),
-				Warnings: joinWarnings(j.e.backends.Over(boot), here, j.e.everyAgentPinned())}, nil
+				Warnings: joinWarnings(j.e.backends.Over(boot), here, j.e.everyAgentPinned())}
+			if programs, err := j.e.joinPrograms(); err != nil {
+				log.InfoContext(ctx, "node_join_gives_no_program", "join", kept.ID, "error", err)
+			} else {
+				made.Command, made.Installs = programs.Line(made.Address, made.Code), programs.Machine
+			}
+			return made, nil
 		}
 	}
 	return NodeJoinStarted{}, fmt.Errorf("%w: no id was free for the code", ErrJoinUnanswered)
@@ -549,9 +558,14 @@ func (j *NodeJoins) signedWith(ask NodeJoinAsk) (nodejoin.Code, bool) {
 }
 
 // asks keeps the machine that said so as the one that the code is for from now on. What its settings are to be written for is judged now,
-// by writing them: a person would let in a machine that can't be given any.
+// by writing them, and its memory by what a node with them keeps: a person would let in a machine that can't be given any, or can't run
+// with them.
 func (j *NodeJoins) asks(ctx context.Context, is coord.NodeJoin, said nodejoin.Ask, from string) (coord.NodeJoin, error) {
-	if _, err := settingsFor("server", j.e.boot, said.Wants); err != nil {
+	settings, err := settingsFor("server", j.e.boot, said.Wants)
+	if err == nil {
+		err = j.e.holdsCompany(settings, said.Machine)
+	}
+	if err != nil {
 		return is, err
 	}
 	clock := j.e.FleetTime().Pinned()
