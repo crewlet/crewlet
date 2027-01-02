@@ -696,7 +696,7 @@ The waits themselves have no limit of the engine's, so a grace sized to the long
 
 - **Interactive:** a second Ctrl+C tells us you're done waiting (the first, on a drain the node started itself).
 - **Kubernetes:** `terminationGracePeriodSeconds` (default 30 s), after which the kubelet sends SIGKILL. The default is never enough: set it by the rule below, plus any `preStop` sleep.
-- **systemd:** `TimeoutStopSec` (default 90 s), same SIGKILL fallback. Too short for a node that runs seats, whatever its turns, and for a mail server: raise it by the rule below.
+- **systemd:** `TimeoutStopSec` (default 90 s), same SIGKILL fallback. Too short for a node that runs seats, whatever its turns, and for a mail server: raise it by the rule below. Set `KillMode=mixed` as well, so that only `crewlet run` is told to stop: by default systemd tells every program of the unit, and a harness that ends takes its turn with it.
 - **Docker / Compose:** `docker stop -t`, `docker run --stop-timeout`, or Compose's `stop_grace_period` (default 10 s), same SIGKILL fallback, too short for any turn: set it by the rule below.
 
 The rule: at least the longer of your longest turn and 30 s, on a mail server 60 s, plus 150 s (a multi-tool executor → reviewer turn can take 2-5 minutes). The drain needs the longest turn, or the 30 s its session saves take where longer, and what follows its waits is held to 150 s (above, and [Probes](../guides/deployment.md#probes)).
