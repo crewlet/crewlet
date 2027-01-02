@@ -755,8 +755,8 @@ func (f *trio) movesOn(n *trioNode) {
 // keepsLast fails the case where n, which was just let go, starts copies again by itself that may be the last whole ones and
 // that nobody forced it past, or stays down with such and whoever starts it isn't told.
 //
-// BY WHAT ITS ENGINE LAST SAW, not by what n is like now. Once the others let n go for its engine, its broker steps aside
-// without asking them again ([brokerleave.Member.Ask]), at that same instant where it waited to ask: its copies stop then
+// BY WHAT ITS ENGINE LAST SAW, not by what n is like now. Once the others let n go for its engine, its broker may ask them
+// too ([brokerleave.Member.Ask]) and step aside at that same instant, if they can spare it: its copies stop then
 // that were written each time the engine looked. That look is no older than a step of the nodes, which the askings fit in.
 func (f *trio) keepsLast(n *trioNode, stays bool) {
 	f.t.Helper()
