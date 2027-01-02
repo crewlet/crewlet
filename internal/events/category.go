@@ -186,6 +186,9 @@ var categories = map[string]placement{
 	"code_repair_requested": {"lifecycle", RateAuthenticated},
 	// A node a person told to restart, to drain or to start.
 	"node_ordered": {"lifecycle", RateAuthenticated},
+	// A server that joins: its code, whoever lets it in or ends that, and its settings given to it, which only one that was let in asks
+	// for. NOT FED: see [unfed].
+	"node_join_acted": {"lifecycle", RateAuthenticated},
 	// What the whole fleet has one value of, its settings and the key that it encrypts under, changed by a person or by the
 	// engine. NOT FED: see [unfed].
 	"fleet_settings_changed": {"lifecycle", RateAuthenticated},
@@ -580,6 +583,9 @@ var unfed = map[string]string{
 	"node_changed": "AN AUDIT, NOT ACTIVITY: a node's release, a setting of its own " +
 		"file or a harness's release that is not what it was. The feed reaches every " +
 		"member, and what a node's file says is for whoever runs the deployment",
+	"node_join_acted": "AN AUDIT, NOT ACTIVITY: who let which machine into the fleet, and " +
+		"when it was given the company's keys, for whoever runs the deployment. What a machine " +
+		"calls itself is nobody's word but its own, and the feed reaches every member",
 	"fleet_settings_changed": "AN AUDIT, NOT ACTIVITY: how many copies the logs are kept " +
 		"in and how long events are, for whoever runs the deployment, as what a node's " +
 		"file says is",

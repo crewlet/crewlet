@@ -18,8 +18,16 @@ const AskPath = "/fleet/join/"
 // AskEvery is how long a machine waits before it asks again, as the device sign-ins of RFC 8628 do.
 const AskEvery = 5 * time.Second
 
-// MaxAskBytes is the most that a request's body may take.
-const MaxAskBytes = 8 << 10
+// MaxAskBytes is the most that a request's body may take, and MaxAnswerBytes an answer's, which leaves room for
+// [MaxBesideBytes] in base64, twice: in the settings, and around them once they are sealed.
+const (
+	MaxAskBytes    = 8 << 10
+	MaxAnswerBytes = 2 << 20
+)
+
+// MaxBesideBytes is the most that [Settings.Beside] may hold together. All the public authorities that a system trusts
+// take a quarter of it.
+const MaxBesideBytes = 1 << 20
 
 // Step is how far a join has come.
 type Step string
@@ -64,9 +72,9 @@ type Machine struct {
 	System string `json:"system" untrusted:"name"`
 	Arch   string `json:"arch" untrusted:"name"`
 
-	// Cores and Memory are what it has of each, in bytes, and zero where it couldn't tell.
-	Cores  int    `json:"cores,omitempty"`
-	Memory uint64 `json:"memory,omitempty"`
+	// Cores is how many processors it may use and Memory how many bytes of memory, each zero where it couldn't tell.
+	Cores  int    `json:"cores"`
+	Memory uint64 `json:"memory"`
 
 	// Version is that of Crewlet there.
 	Version string `json:"version" untrusted:"name"`
@@ -99,8 +107,8 @@ type Settings struct {
 	// File is the text of its settings file.
 	File string `json:"file"`
 
-	// Beside is the files that it names, by name, which are kept in the same directory.
-	Beside map[string]string `json:"beside,omitempty"`
+	// Beside is what the files hold that it names, by their name in the same directory.
+	Beside map[string][]byte `json:"beside,omitempty"`
 }
 
 // NewNonce makes an [Ask.Nonce].

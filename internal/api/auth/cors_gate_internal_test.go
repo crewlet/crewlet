@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/nodejoin"
 	"github.com/crewlet/crewlet/internal/sourcetree"
 )
 
@@ -117,6 +118,8 @@ var withheldRequest = map[string]string{
 	"Crewlet-Call-Request": "the tool bridge's own: its front marks each POST it " +
 		"serves with it, to see whether the box dropped the request, and drops any " +
 		"a client sent; no page of any origin calls the bridge",
+	nodejoin.Header: "a server's that joins: `crewlet join` signs what it asks with " +
+		"the secret of its code, and no page of any origin asks for a machine",
 	"X-Crewlet-Frame": "the tool bridge's browser routes': a box's relay names a " +
 		"frame's metadata by it, and no page of any origin calls the bridge",
 }

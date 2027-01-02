@@ -89,6 +89,8 @@ func catalogue() []events.Payload {
 		CodeRepairRequested{},
 		// nodeordered.go
 		NodeOrdered{},
+		// nodejoinacted.go
+		NodeJoinActed{},
 		// fleetsettingschanged.go
 		FleetSettingsChanged{},
 		// objectstoregivenup.go
@@ -141,6 +143,7 @@ var wireTypes = []string{
 	"backup_requested",
 	"code_repair_requested",
 	"node_ordered",
+	"node_join_acted",
 	"fleet_settings_changed",
 	"object_store_given_up",
 	"fleet_key_acted",
@@ -406,6 +409,8 @@ var wireTags = map[string][]string{
 	"code_repair_requested":     {"actor", "actor_kind", "copies", "failed", "operator_id", "outcome", "refusal"},
 	"node_ordered": {"action", "actor", "actor_kind", "failed", "force", "now", "operator_id", "ordered_node",
 		"outcome", "refusal", "remote", "settings", "without_copies", "without_roles"},
+	"node_join_acted": {"action", "actor", "actor_kind", "failed", "join", "machine", "operator_id", "ordered_node", "outcome", "refusal",
+		"remote", "was"},
 	"fleet_settings_changed": {"actor", "actor_kind", "failed", "operator_id", "outcome", "refusal", "remote", "settings"},
 	"object_store_given_up":  {"actor", "actor_kind", "failed", "operator_id", "outcome", "refusal", "remote", "store"},
 	"fleet_key_acted":        {"action", "actor", "actor_kind", "failed", "key_id", "operator_id", "outcome", "refusal", "remote"},

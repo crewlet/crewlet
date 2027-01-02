@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { AwayNode } from "~/contract/fleet.ts";
 import { underWay } from "~/lib/nodeAway.ts";
+import { comesSoon } from "~/lib/nodeJoin.ts";
 import { goesOn } from "~/lib/nodeRemoval.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import type { FleetAnswer } from "~/protocol/index.ts";
@@ -15,9 +16,10 @@ import type { FleetAnswer } from "~/protocol/index.ts";
 export const FLEET_POLL_MS = 15_000;
 
 /**
- * And how often while a node restarts, drains or stops, or is removed and waits for nobody: a
- * restart is over in seconds, so the ordinary poll would show one step of it. The command
- * line's `-wait` asks as often.
+ * And how often while a node restarts, drains or stops, or is removed and waits for nobody, or a
+ * new server is about to ask: a restart is over in seconds, so the ordinary poll would show one step
+ * of it, and whoever has just run a line looks for its server here. The command line's `-wait` asks
+ * as often.
  */
 export const UNDER_WAY_POLL_MS = 2_000;
 
@@ -45,7 +47,9 @@ export function useFleet(enabled = true) {
     [read.data, said],
   );
   const some =
-    data !== undefined && data !== null && (data.away.some(underWay) || data.removals.some(goesOn));
+    data !== undefined &&
+    data !== null &&
+    (data.away.some(underWay) || data.removals.some(goesOn) || data.joins.some(comesSoon));
   useEffect(() => setMoving(some), [some]);
   const told = (by?: AwayNode) => {
     if (read.data && by) setSaid({ over: read.data, by });

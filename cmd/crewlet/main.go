@@ -220,6 +220,8 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 			return runCaretaker(rest, os.Stdin, stderr, bindTCP, parent, fileReadAgain)
 		}
 		return runEngine(rest, stderr, bindTCP, parent)
+	case "join":
+		return runJoin(rest, stdout, stderr)
 	case "validate":
 		return validateConfigs(rest, stdout, stderr)
 	case "schema":
@@ -304,6 +306,10 @@ Usage:
   crewlet engine [flags]      The engine that "crewlet run" starts and stays beside. Run
                               it alone, with run's flags, only where something else
                               starts it again whenever it ends, as Kubernetes does
+  crewlet join <address> <code>  Make this machine a server of the company whose dashboard
+                              is opened at that address, with the code that it shows
+                              for one under Settings › Nodes. Waits until somebody has
+                              let it in, and writes its settings file into -dir
   crewlet validate [flags]    Check both config tiers, or one document (a repository's
                               .crewlet/checks.yaml among them), without starting anything
   crewlet schema [tier]       Print a tier's JSON Schema (company by default),
@@ -2314,6 +2320,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		FleetLinks:    e.Backends().FleetLinks(),
 		FleetNodes:    e.FleetNodes(),
 		NodeRemovals:  e.NodeRemovals(),
+		NodeJoins:     e.NodeJoins(),
 		FleetSettings: e.FleetSettings(),
 		// The wake feeds' dead letters, listed and discarded through the
 		// engine's one ledger over its queue, so a discard takes the claim

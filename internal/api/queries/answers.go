@@ -352,6 +352,9 @@ type Sources struct {
 	// `removals` out of the answer.
 	NodeRemovals RemovalLister
 
+	// NodeJoins is the servers that join the fleet, and how far each is, for the fleet view. Nil leaves `joins` out of the answer.
+	NodeJoins JoinLister
+
 	// NodeLooks is what goes on inside each node. Nil leaves `node_log`, `node_programs` and `node_profile` unregistered.
 	NodeLooks NodeLooks
 
