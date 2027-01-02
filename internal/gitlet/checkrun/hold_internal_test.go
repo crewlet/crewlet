@@ -91,13 +91,14 @@ func heldAttempt(t *testing.T, cell *fullCell, estate Estate, company *config.Co
 	r, err := New(Options{Clock: fleettime.New(nil, nil), NodeID: "node-1", Estate: estate, Order: unused{}, Tokens: unused{},
 		Boxes:   func() (Boxes, bool) { return cell, true },
 		Company: func() (Company, bool) { return Company{Config: company}, true },
-		GitBase: "https://git.example.com/box/git", CodeBase: "https://read.example.com/box/gitlet", Slots: 2})
+		Bases:   func(sandbox.Placement) (Bases, error) { return Bases{}, nil }, Slots: 2})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	cell.r = r
 	def := gitlet.CheckDef{Name: "unit", Run: "make unit", TimeoutSeconds: 60}
-	return r, &attempt{r: r, claimed: r.now(), c: gitlet.RunnableCheck{Repo: "web", Def: &def,
+	bases := Bases{Git: "https://git.example.com/box/git", Code: "https://read.example.com/box/gitlet"}
+	return r, &attempt{r: r, bases: bases, claimed: r.now(), c: gitlet.RunnableCheck{Repo: "web", Def: &def,
 		CheckKey: gitlet.CheckKey{RepoID: "01a24a52-b23e-7617-a5f8-f9a5e8924b11", OID: strings.Repeat("a", 40),
 			Target: "refs/heads/main", Name: "unit", Attempt: 1}}}
 }

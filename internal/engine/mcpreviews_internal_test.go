@@ -560,7 +560,9 @@ mcp_servers:
 `)
 	e, _ := reviewingEngine(t, company)
 	conds := []statelog.MCPServerCondition{{Server: "tracker"}, {Server: "docs"}}
-	e.changedConditions(ctx, company, conds)
+	if e.changedConditions(ctx, company, conds) {
+		t.Error("before the listings are read they are said to be")
+	}
 	if !conds[0].ChangesUnread || !conds[1].ChangesUnread {
 		t.Fatalf("before the listings are read the conditions are %+v, want both unread", conds)
 	}
@@ -578,11 +580,49 @@ mcp_servers:
 		coord.MCPListingKey("tracker", "node-a"): fakeListing("tracker", "node-a", 1, "close_items").listing}
 	e.listings.mu.Unlock()
 	conds = []statelog.MCPServerCondition{{Server: "tracker"}, {Server: "docs"}}
-	e.changedConditions(ctx, company, conds)
+	if !e.changedConditions(ctx, company, conds) {
+		t.Error("once the listings are read they are said not to be")
+	}
 	if conds[0].ChangesUnread || conds[0].Changes != 0 {
 		t.Errorf("a listed server as accepted is %+v, want judged with no change", conds[0])
 	}
 	if !conds[1].ChangesUnread {
 		t.Errorf("a server no live node lists is %+v, want unread", conds[1])
+	}
+}
+
+// A SERVER THAT NO AGENT GETS ANY MORE HAS NO CHANGE TO REVIEW: it runs for each agent by itself, so with the last one gone no
+// node ever lists it, and what stood about it ends. One that an agent gets, and one that all share, may come back.
+//
+// Mutation: call every server that no node lists unread.
+func TestAServerNoAgentGetsHasNoChange(t *testing.T) {
+	t.Parallel()
+	for agents, unread := range map[string]bool{"": false, "\n    roles:\n      - {name: Dev, handle: dev}": true} {
+		company := specCompany(t, `
+name: Acme
+mcp_servers:
+  - {name: tracker, command: tracker-mcp, shared: false, access: {units: [eng]}}
+  - {name: docs, command: docs-mcp}
+units:
+  - name: Ops
+    id: ops
+    roles:
+      - {name: PM, handle: pm}
+  - name: Eng
+    id: eng`+agents+"\n")
+		e, _ := reviewingEngine(t, company)
+		e.listings.mu.Lock()
+		e.listings.answered, e.listings.presenceRead = true, true
+		e.listings.mu.Unlock()
+		e.baselineMCPTools(t.Context(), map[string]nodeListing{"docs": fakeListing("docs", "node-a", 1, "read")}, time.Now())
+		waitFor(t, "the accepted tools to be read", func() bool { _, answered := e.reviewIndex(); return answered })
+		conds := []statelog.MCPServerCondition{{Server: "tracker"}, {Server: "docs"}}
+		if !e.changedConditions(t.Context(), company, conds) {
+			t.Error("premise: the listings are read")
+		}
+		if conds[0].ChangesUnread != unread || !conds[1].ChangesUnread {
+			t.Errorf("with the agents %q the server of their own is unread %v and the shared one %v, want %v and true", agents,
+				conds[0].ChangesUnread, conds[1].ChangesUnread, unread)
+		}
 	}
 }

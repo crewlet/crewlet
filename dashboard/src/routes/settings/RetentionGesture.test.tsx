@@ -485,6 +485,30 @@ test("where the node asked couldn't tell which nodes still run, none reads not l
   expect(rowText("node-4")).not.toContain("live");
 });
 
+// WHAT THE NODE COULDN'T READ IS SAID, so that an alarm that isn't shown isn't taken for over.
+test("what the node couldn't read is named, and an unmeasured store has no size", () => {
+  query.data = {
+    ...report([node()], everyLog()),
+    unread: [
+      { source: "backup_points", kept: false, alarms: ["backup_age"] },
+      { source: "trim_floors", kept: false, alarms: [] },
+    ],
+    replica: {
+      store_bytes: 0,
+      projected_join_seconds: 0,
+      rejoin_window_seconds: 0,
+      store_unmeasured: "input/output error",
+    },
+  };
+  render(
+    <Router>
+      <Panels />
+    </Router>,
+  );
+  expect(screen.getByText(/Couldn’t read backup points, trim floors/)).toBeTruthy();
+  expect(screen.getAllByText("Unknown").length).toBe(2);
+});
+
 // A LOG'S OWN PAGE NAMES THE SAME NODES, and says the same of one that is away, whether or not
 // it ever published a position there.
 test("a log's page says what a node that is only away does", () => {

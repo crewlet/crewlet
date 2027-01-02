@@ -72,8 +72,12 @@ type Report struct {
 	Alarms []Alarm `json:"alarms"`
 
 	// Unjudged is the instances this evaluation could not judge ([Unjudged],
-	// [ReportInputs.unheard]), which the node's tracker keeps standing.
+	// [ReportInputs.unheard]), which the node's tracker keeps standing, and has Alarms
+	// list while they do ([Tracker.Hold]).
 	Unjudged []AlarmRef `json:"-"`
+
+	// Unread is every source that alarms are judged by and that didn't answer this report.
+	Unread []UnreadReport `json:"unread,omitempty"`
 
 	// SetAside is the old blocks of stream copies that this node's embedded broker took
 	// anew, and Uncompared its own copies, once it started after a crash, that nobody could
@@ -612,12 +616,16 @@ type ReplicaReport struct {
 	// for that; seconds, not durations, since a dashboard reads this too.
 	ProjectedJoinSeconds float64 `json:"projected_join_seconds"`
 	RejoinWindowSeconds  float64 `json:"rejoin_window_seconds"`
+
+	// StoreUnmeasured is why the file couldn't be measured, empty where it was: StoreBytes and
+	// ProjectedJoinSeconds say nothing then.
+	StoreUnmeasured string `json:"store_unmeasured,omitempty"`
 }
 
 // WithinWindow reports whether a join fits the operator's budget; a method,
 // not a stored bool that could disagree with the two fields.
 func (r ReplicaReport) WithinWindow() bool {
-	return r.RejoinWindowSeconds > 0 && r.ProjectedJoinSeconds <= r.RejoinWindowSeconds
+	return r.StoreUnmeasured == "" && r.RejoinWindowSeconds > 0 && r.ProjectedJoinSeconds <= r.RejoinWindowSeconds
 }
 
 // DomainInputs is one domain's contribution to the report.
@@ -854,7 +862,12 @@ func NewReport(in ReportInputs) Report {
 	rep.Nodes = nonNil(in.nodes())
 	rep.Snapshots = nonNil(in.snapshots())
 	rep.Alarms = nonNil(in.alarms(rep.Domains))
-	rep.Unjudged = append(Unjudged(in.Reading), in.unheard()...)
+	// Each log's floor is a key of its own, so one that is unread leaves only its log unjudged ([ReportInputs.unheard]).
+	node := in.Reading
+	node.Unread = maps.Clone(node.Unread)
+	delete(node.Unread, SourceFloors)
+	rep.Unjudged = append(Unjudged(node), in.unheard()...)
+	rep.Unread = UnreadOf(in.Reading)
 	// The level comes from this node's own lag, not the fleet's: an
 	// unreadable peer row says nothing about whether THIS answer can claim
 	// an age.
@@ -1264,6 +1277,7 @@ func (in ReportInputs) alarms(domains []DomainReport) []Alarm {
 	for i, d := range domains {
 		held := in.Domains[i]
 		perDomain := Reading{
+			Unread:           in.unreadOf(d, held),
 			HeadroomFraction: d.HeadroomFraction,
 			TrimBlockedBy:    string(d.BlockedBy),
 			TrimPastWindow:   pastWindow(d, held.OldestAge, in.ReplayWindow),
@@ -1308,7 +1322,7 @@ func (in ReportInputs) alarms(domains []DomainReport) []Alarm {
 			entry := AlarmDomain{Domains: []string{d.Domain}, Detail: a.Detail}
 			switch a.Kind {
 			case KindTrimBlocked:
-				if heldByBackup {
+				if heldByBackup || !stuck && in.backupUntold(d) {
 					continue
 				}
 				if !stuck {
@@ -1344,10 +1358,33 @@ func (in ReportInputs) alarms(domains []DomainReport) []Alarm {
 	return out
 }
 
-// unheard is what stood on a log whose stream nobody could read, by the kinds that are judged from
-// it: a log without a leader is no emptier than it was, nor is its trim any further.
+// unreadOf is the sources that didn't answer for d's log: the node's, and the floors where this log's own, a key of its
+// own, couldn't be read. But a trim that this node saw stop is stuck whatever that floor says.
+func (in ReportInputs) unreadOf(d DomainReport, held DomainInputs) map[Source]Unread {
+	out := maps.Clone(in.Reading.Unread)
+	delete(out, SourceFloors)
+	if _, stuck := held.TrimStuck.said(); !stuck && d.TrimFloorState == TrimFloorUnreadable {
+		if out == nil {
+			out = map[Source]Unread{}
+		}
+		out[SourceFloors] = Unread{}
+	}
+	return out
+}
+
+// backupUntold is that d's trim waits for a backup and nobody could say which there are: whether its log's own `backup_age`
+// says so already, which then takes the place of `trim_blocked`, can't be told either.
+func (in ReportInputs) backupUntold(d DomainReport) bool {
+	return in.Reading.misses(SourceBackups) && d.BlockedBy == TermBackupFloor
+}
+
+// unheard is what stood on a log of which nobody could read what it is judged from: its stream, as a log without a leader is
+// no emptier than it was, its trim's floor, or the backups its trim waits for.
 func (in ReportInputs) unheard() (out []AlarmRef) {
 	for _, d := range in.Domains {
+		if d.FloorState == TrimFloorUnreadable || in.Reading.misses(SourceBackups) && d.Decision.BlockedBy == TermBackupFloor {
+			out = append(out, AlarmRef{Kind: KindTrimBlocked, Domain: d.Domain})
+		}
 		if d.StreamReadable {
 			continue
 		}

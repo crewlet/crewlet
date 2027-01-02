@@ -48,10 +48,10 @@
 // does not know.
 // What one harness alone does is its runner's suite's, but for this: what a run
 // goes by of its harness's own state, Claude Code's approval of imports from outside the
-// run's directory; that the folder of Claude Code, of Codex, of Qwen Code and of OpenCode,
-// which is the seat's, holds nothing after a run but what the run wrote there, that the next
-// run loads that in another box, an MCP server the harness's own command added among it, and
-// that the harness says itself which setting of it it can't read, or which setting, plugin or
+// run's directory; that the folder of Claude Code, of Codex, of Qwen Code, of OpenCode and of
+// Copilot CLI, which is the seat's, holds nothing after a run but what the run wrote there, that
+// the next run loads that in another box, an MCP server the harness's own command added among it,
+// and that the harness says itself which setting of it it can't read, or which setting, plugin or
 // agent file would stop a run; that a hook which refuses a run of Codex or of Copilot CLI its
 // brief or a note is named; that a plugin a run of Claude Code or of Codex installed is there from
 // the first request of the seat's next run, in another box, by its settings alone, an extension one of

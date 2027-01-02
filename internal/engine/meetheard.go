@@ -112,9 +112,9 @@ func (s *runSteers) unreadMeets(run sandbox.PendingRun) []uuid.UUID {
 // the run would start again for nothing, its answer in the meet unheard; nor twice for mail
 // no job of it takes ([carriedMail]). It answers the parked run that the mail waits behind,
 // if there is one: one carried on already too, by the router or a node that had the seat,
-// or the mail would start a turn beside it. An error is a record that did not answer: the mail is
-// undecided, and is to be read again, since nobody reads what waits aside. ONE READER OF A SEAT AT A
-// TIME, under its [seatRoute]'s lock.
+// or the mail would start a turn beside it. An error is a run's record that did not answer
+// ([uncarriedError]): the mail is undecided, and is to be read again, since nobody reads what
+// waits aside. ONE READER OF A SEAT AT A TIME, under its [seatRoute]'s lock.
 func (e *Engine) mailCarriesOn(ctx context.Context, handle string, listed []sandbox.PendingRun,
 	conversation string, evs []*events.Event, work map[string]runWork) (sandbox.PendingRun, bool, error) {
 
@@ -141,7 +141,10 @@ func (e *Engine) mailCarriesOn(ctx context.Context, handle string, listed []sand
 			return
 		}
 		went, err := e.wentOn(ctx, run)
-		if unread = errors.Join(unread, err); went {
+		if err != nil {
+			unread = errors.Join(unread, &uncarriedError{meet: run.MeetWait.Meet, err: err})
+		}
+		if went {
 			behind = run
 		}
 	}
@@ -187,7 +190,7 @@ func (e *Engine) mailCarriesOn(ctx context.Context, handle string, listed []sand
 		outcome, err := e.hearInMeet(ctx, handle, run,
 			sandbox.Hearing{Launch: run.LaunchID, Meet: run.MeetWait.Meet})
 		if err != nil {
-			unread = errors.Join(unread, err)
+			unread = errors.Join(unread, &uncarriedError{meet: run.MeetWait.Meet, err: err})
 			log.WarnContext(ctx, "seat_meet_mail_unheard", "seat", handle, "turn_id", run.TurnID,
 				"meet_id", run.MeetWait.Meet.String(), "error", err.Error(),
 				"detail", "the run parked in a meet was not carried on by the mail that came for it")
@@ -205,6 +208,17 @@ func (e *Engine) mailCarriesOn(ctx context.Context, handle string, listed []sand
 	}
 	return behind, behind.TurnID != "", unread
 }
+
+// uncarriedError is mail left undecided by the record of the run it is for, parked in meet, which
+// did not answer. THAT RUN'S ALONE: the seat's runs were read, so its other mail is none of theirs.
+type uncarriedError struct {
+	meet uuid.UUID
+	err  error
+}
+
+func (u *uncarriedError) Error() string { return u.err.Error() }
+
+func (u *uncarriedError) Unwrap() error { return u.err }
 
 // wentOn reports whether run, listed as it waited in a meet, has gone on since, as its record
 // says now: carried on, its next job open, or parked again after that one. What mail it is for

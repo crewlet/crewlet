@@ -185,30 +185,39 @@ func sameCondition(a, b statelog.NodeCondition) bool {
 
 // NOBODY IS JUDGED BY A PART OF WHAT IS KEPT: where the register, the leases and the record, whom one
 // log has evicted, or whom somebody removed can't be read, the reading says that it gathered nobody,
-// and what stood stands.
+// and what stood stands. WHOM A LOG HAS EVICTED IS NAMED BY ITSELF: this node's copy of the log says it, not the store that
+// the rest comes from, where somebody would look in vain.
 //
-// Mutation: judge by what was read, or say of a failed read that it found nobody.
+// Mutation: judge by what was read, or say of a failed read that it found nobody; name the nodes as unread over an eviction.
 func TestNobodyIsJudgedByAPart(t *testing.T) {
 	t.Parallel()
 	now := time.Now()
 	whole := nodesRead{self: "node-b", rows: []coord.NodePositions{onEveryLog("node-b", 0), onEveryLog("node-a", time.Hour)},
 		rowsRead: true, where: &fleetWhere{}, evicted: evictedOn(0), removalsRead: true, now: clockHere(), ttl: awayTTL}
 	for name, tc := range map[string]struct {
-		spoil func(*nodesRead)
-		read  bool
+		spoil  func(*nodesRead)
+		unread []statelog.Source
 	}{
-		"everything is read":         {func(*nodesRead) {}, true},
-		"the register isn't":         {func(n *nodesRead) { n.rows, n.rowsRead = nil, false }, false},
-		"where the nodes are isn't":  {func(n *nodesRead) { n.where = nil }, false},
-		"whom one log evicted isn't": {func(n *nodesRead) { n.evicted = evictedOn(0); delete(n.evicted, "iam") }, false},
-		"who was removed isn't":      {func(n *nodesRead) { n.removalsRead = false }, false},
+		"everything is read":         {func(*nodesRead) {}, nil},
+		"the register isn't":         {func(n *nodesRead) { n.rows, n.rowsRead = nil, false }, []statelog.Source{statelog.SourceNodes}},
+		"where the nodes are isn't":  {func(n *nodesRead) { n.where = nil }, []statelog.Source{statelog.SourceNodes}},
+		"whom one log evicted isn't": {func(n *nodesRead) { n.evicted = evictedOn(0); delete(n.evicted, "iam") }, []statelog.Source{statelog.SourceEvictions}},
+		"who was removed isn't":      {func(n *nodesRead) { n.removalsRead = false }, []statelog.Source{statelog.SourceNodes, statelog.SourceRemovals}},
 	} {
 		n := whole
 		tc.spoil(&n)
 		var out statelog.Reading
 		n.reading(now, &out)
-		if read := !out.NodesAt.IsZero(); read != tc.read || len(out.Nodes) != map[bool]int{true: 1}[tc.read] {
-			t.Errorf("%s: the reading holds %+v as of %v, want them judged: %v", name, out.Nodes, out.NodesAt, tc.read)
+		judged := len(tc.unread) == 0
+		if read := !out.NodesAt.IsZero(); read != judged || len(out.Nodes) != map[bool]int{true: 1}[judged] {
+			t.Errorf("%s: the reading holds %+v as of %v, want them judged: %v", name, out.Nodes, out.NodesAt, judged)
+		}
+		var unread []statelog.Source
+		for _, u := range statelog.UnreadOf(out) {
+			unread = append(unread, u.Source)
+		}
+		if !slices.Equal(unread, tc.unread) {
+			t.Errorf("%s: the reading names as unread %v, want %v", name, unread, tc.unread)
 		}
 	}
 }

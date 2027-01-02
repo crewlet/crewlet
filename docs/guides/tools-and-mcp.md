@@ -1737,7 +1737,8 @@ asks a person before each call until somebody looks at the change.
 - **A change that holds a tool raises `mcp_tools_changed`** on its server at
   once ([A server's alarms](#a-servers-alarms)), naming the tool and whether it
   now claims less risk. A removal, or a change to a tool that asks anyway,
-  raises nothing. Every review is audited as an `mcp_server_acted`, action
+  raises nothing, and a server that runs for each agent has no change left once
+  no agent gets it. Every review is audited as an `mcp_server_acted`, action
   `review_changes`, naming the tools accepted and kept blocked. Accepting every
   change at once is one review naming each change by its digest, written and
   audited exactly as accepting each alone would be.

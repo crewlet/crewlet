@@ -72,8 +72,9 @@ func (e *Engine) startRunnerProbe(ctx context.Context) {
 			// is not heard yet.
 			if c := e.Company(); ticks%int(runnerProbeInterval/lacksInterval) == 0 || c != of || e.lacksProbed() {
 				of = c
-				p.latest.Store(probe(loopCtx))
+				e.keepRunners(probe(loopCtx))
 				e.lacks.path = nil
+				e.reportBridgeGaps(loopCtx, of)
 			}
 			e.readLacks(loopCtx, of)
 			select {
@@ -85,6 +86,27 @@ func (e *Engine) startRunnerProbe(ctx context.Context) {
 			}
 		}
 	}()
+}
+
+// keepRunners keeps what a probe found, and has the node's status record say so now where the last one found
+// something else: no page then calls a cell not ready that is, as at each start, when the first probe comes
+// before this node's API serves.
+func (e *Engine) keepRunners(is *coord.RunnerStatus) {
+	if was := e.runners.latest.Swap(is); !sameRunners(was, is) {
+		e.statusRowsMoved()
+	}
+}
+
+// sameRunners is whether two probes found the same, whenever each was.
+func sameRunners(a, b *coord.RunnerStatus) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	found := func(s coord.RunnerStatus) coord.RunnerStatus {
+		s.Direct.CheckedAt, s.Container.CheckedAt, s.Kubernetes.CheckedAt = time.Time{}, time.Time{}, time.Time{}
+		return s
+	}
+	return found(*a) == found(*b)
 }
 
 // stopRunnerProbe ends the loop and waits for it.
@@ -115,10 +137,13 @@ func (p *runnerProbe) kicks() chan struct{} {
 // runnerStatus is the latest probe, nil before the first.
 func (e *Engine) runnerStatus() *coord.RunnerStatus { return e.runners.latest.Load() }
 
-// probeRunners probes every cell of the active revision's providers.sandbox.
+// probeRunners probes every cell of the active revision's providers.sandbox. It asks for
+// the fleet's own address ([Engine.askFleet]) where the boxes of one that is ready would go
+// by it, so a node whose runs all reach it beside them dials no address of the network's.
 func (e *Engine) probeRunners(ctx context.Context) *coord.RunnerStatus {
 	var spec *config.SandboxProvider
-	if c := e.Company(); c != nil && c.Config != nil {
+	c := e.Company()
+	if c != nil && c.Config != nil {
 		spec = c.Config.Providers.Sandbox
 	}
 	var container, kube sandbox.Provider
@@ -126,15 +151,27 @@ func (e *Engine) probeRunners(ctx context.Context) *coord.RunnerStatus {
 		container, _ = m.Provider(sandbox.Container)
 		kube, _ = m.Provider(sandbox.Kubernetes)
 	}
-	return probeCells(ctx, spec, e.resolver(), container, kube, e.boxOwner.host.id, time.Now().UTC())
+	asked := false
+	unreached := func(cell config.Placement) (fix string, why error) {
+		if !asked && e.goesByTheFleet(cell) {
+			asked = true
+			e.askFleet(ctx)
+		}
+		if cell == config.PlacementContainer { // One can be made here, as its probe just said.
+			e.tryFromContainer(ctx, c)
+		}
+		return e.toolsOutOfReach(cell)
+	}
+	return probeCells(ctx, spec, e.resolver(), container, kube, e.boxOwner.host.id, unreached, time.Now().UTC())
 }
 
 // probeCells probes each cell when spec configures boxes, and says every cell
 // is unconfigured when it does not. env resolves what spec declares, container and
-// kube are those cells' backends, nil where none is built, and engine this engine's
-// id on its host.
+// kube are those cells' backends, nil where none is built, engine this engine's
+// id on its host, and unreached what keeps a cell's boxes from their agents' tools.
 func probeCells(ctx context.Context, spec *config.SandboxProvider, env *config.Resolver,
-	container, kube sandbox.Provider, engine sandbox.EngineID, now time.Time) *coord.RunnerStatus {
+	container, kube sandbox.Provider, engine sandbox.EngineID,
+	unreached func(config.Placement) (fix string, why error), now time.Time) *coord.RunnerStatus {
 	cell := func(p config.Placement, probe func() sandbox.CellProbe) coord.RunnerCell {
 		if !slices.Contains(spec.Cells(), p) {
 			block := "local"
@@ -151,9 +188,15 @@ func probeCells(ctx context.Context, spec *config.SandboxProvider, env *config.R
 		}
 		got := probe()
 		out := coord.RunnerCell{State: coord.RunnerNotReady, Detail: got.Detail, Fix: got.Fix, CheckedAt: now}
-		if got.Ready {
-			out.State, out.Fix = coord.RunnerReady, ""
+		if !got.Ready {
+			return out
 		}
+		// A BOX THAT STARTS AND REACHES NO TOOLS RUNS NOTHING: each launch is refused.
+		if fix, why := unreached(p); why != nil {
+			out.Detail, out.Fix = why.Error(), fix
+			return out
+		}
+		out.State, out.Fix = coord.RunnerReady, ""
 		return out
 	}
 	var local config.LocalSandbox

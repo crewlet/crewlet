@@ -126,6 +126,21 @@ type Worker interface {
 	Work(ctx context.Context, repoID string, floor statelog.Position) error
 }
 
+// Placed is a [Worker] that remembers the repositories its turns asked it
+// about, and so hears what else a pass found of them: which it lists are
+// another node's, and that it could not tell, or not list them.
+type Placed interface {
+	Elsewhere(repos []string)
+	Unplaced()
+}
+
+// unplaced tells w, where it listens.
+func unplaced(w Worker) {
+	if p, ok := w.(Placed); ok {
+		p.Unplaced()
+	}
+}
+
 // Options builds a [Loop]. Every field but Metrics, Logger and Now is
 // required, and New refuses a missing one by name.
 type Options struct {
@@ -524,6 +539,7 @@ func (l *Loop) Poll(ctx context.Context, floor statelog.Position) (PollReport, e
 		ids, err := listing(ctx, w, floor)
 		if err != nil {
 			failed = append(failed, fmt.Errorf("home: list the repositories %s work is due in: %w", w.Name(), err))
+			unplaced(w)
 			continue
 		}
 		listed[i] = ids
@@ -540,14 +556,23 @@ func (l *Loop) Poll(ctx context.Context, floor statelog.Position) (PollReport, e
 		if err != nil {
 			failed = append(failed, fmt.Errorf("home: who serves git could not be read, so this pass schedules "+
 				"nothing: %w", err))
+			for _, w := range workers {
+				unplaced(w)
+			}
 			return report, errors.Join(failed...)
 		}
 		for i, ids := range listed {
+			var elsewhere []string
 			for _, id := range ids {
 				if homes[id] {
 					l.schedule(i, id, floor)
 					report.Scheduled++
+				} else {
+					elsewhere = append(elsewhere, id)
 				}
+			}
+			if p, ok := workers[i].(Placed); ok && len(elsewhere) > 0 {
+				p.Elsewhere(elsewhere)
 			}
 		}
 	}

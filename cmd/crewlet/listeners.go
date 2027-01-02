@@ -104,7 +104,7 @@ func (l *apiListener) addr() string {
 // cell) reaches the tool bridge and the telemetry receiver: this node's
 // listener serving them, as this host dials it ([engine.Options.BoxHostURL]).
 // Empty where the node runs no seat, or binds no listener a box reaches
-// (api.port 0): such boxes dial CREWLET_MCP_BRIDGE_URL like any other. THE
+// (api.port 0): such boxes dial the fleet's address like any other. THE
 // LISTENER THEY ARE SERVED ON. An ingress node serves them on api.public where
 // it binds one, else api.port, dialled at the address it bound ([loopbackURL]).
 // A node without the role serves them on api.port to this host's loopback ALONE

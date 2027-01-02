@@ -14,9 +14,9 @@ import (
 // THE ONE WAY: an executor's launch and a check's both take their step from
 // [CloneRecipe], so what a box's git is asked to do, and the floor it is held
 // to ([GitVersionStep]), are written once. Each is an ordinary [SetupStep] run
-// with the launch's environment (the box's shell expands "$CREWLET_GIT_URL"),
-// so a failure fails the launch naming the step rather than leaving the
-// harness to find a missing checkout.
+// with the launch's environment (the box's shell expands [GitURLVar] in it), so a
+// failure fails the launch naming the step rather than leaving the harness to
+// find a missing checkout.
 //
 // THE CHECKOUT IS IN THE BOX'S WORKSPACE, wherever the command runs: a harness
 // may start in a checkout, so each recipe enters "$CREWLET_WORKSPACE"
@@ -167,6 +167,10 @@ type cloneWords struct {
 	dir, url, branch, ref, base, cone string
 }
 
+// noGitWords is what a clone says in a box whose launch gave it no git, plain
+// words that a shell takes as they stand.
+const noGitWords = "this run started with no access to Gitlet, and a new one has it"
+
 // fetchBase is the command that fetches w's base BY ITS ID, at depth when set.
 //
 // ALWAYS, not only where the clone lacks it: with the clone's refs negotiated,
@@ -200,7 +204,8 @@ func (w cloneWords) sparseCone() string {
 
 // wordsOf quotes r's values for a recipe, each through [shellword.Quote]. The
 // remote is the one unquoted expansion, the launch environment's base URL,
-// itself in double quotes so whatever it holds is one word.
+// itself in double quotes so whatever it holds is one word. A run whose launch
+// gave it none, where its node knew no address of Gitlet's yet, is told so.
 func wordsOf(r RunRepo) cloneWords {
 	cone := make([]string, len(r.Paths))
 	for i, p := range r.Paths {
@@ -208,7 +213,7 @@ func wordsOf(r RunRepo) cloneWords {
 	}
 	return cloneWords{
 		dir:    shellword.Quote(r.Repo),
-		url:    `"$` + GitURLVar + `"/` + shellword.Quote(r.Repo+".git"),
+		url:    `"${` + GitURLVar + `:?` + noGitWords + `}"/` + shellword.Quote(r.Repo+".git"),
 		branch: shellword.Quote(r.Branch),
 		ref:    shellword.Quote("refs/heads/" + r.Branch),
 		base:   shellword.Quote(r.Base),

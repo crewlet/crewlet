@@ -708,6 +708,70 @@ func TestANudgeOnlyShortensTheWait(t *testing.T) {
 	}
 }
 
+// placeless is a worker whose one repository is due, that hears of each pass
+// that could not tell whose it is.
+type placeless struct {
+	unlisted  error
+	heard     int
+	elsewhere []string
+}
+
+func (*placeless) Name() string { return "placeless" }
+
+func (w *placeless) Due(context.Context, statelog.Position, string) ([]string, string, error) {
+	return []string{repoA}, "", w.unlisted
+}
+
+func (*placeless) Work(context.Context, string, statelog.Position) error { return nil }
+
+func (w *placeless) Unplaced() { w.heard++ }
+
+func (w *placeless) Elsewhere(repos []string) { w.elsewhere = append(w.elsewhere, repos...) }
+
+// A WORKER HEARS THAT A PASS COULD NOT TELL WHOSE ITS REPOSITORIES ARE, or not
+// list them, and from one that could which are another node's: each schedules
+// nothing.
+//
+// Mutations: tell nobody of an unreadable placement; of a listing that failed;
+// of another node's repository; tell a worker at every pass.
+func TestAWorkerHearsThatAPassCouldNotTellWhoseItsRepositoriesAre(t *testing.T) {
+	t.Parallel()
+	p := &placement{homes: map[string]string{repoA: "node-b"}}
+	l, err := home.New(home.Options{Chart: noChart, Estate: newEstate(), Placement: asNode{placement: p, node: "node-a"},
+		Nudges: newNudges(), Cache: unmerged{t: t}, Git: unmerged{t: t}, Chains: unqueued{t: t}, Tasks: unqueued{t: t},
+		NodeID: "node-a", Share: units(2)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &placeless{}
+	if err := l.Register(w); err != nil {
+		t.Fatal(err)
+	}
+	silent := errors.New("the presence listing is too old")
+	for _, pass := range []struct {
+		name               string
+		unplaced, unlisted error
+		heard              int
+	}{
+		{"another node's", nil, nil, 0},
+		{"placement unread", silent, nil, 1},
+		{"its listing failed", nil, silent, 1},
+		{"another node's again", nil, nil, 0},
+	} {
+		p.mu.Lock()
+		p.err = pass.unplaced
+		p.mu.Unlock()
+		w.unlisted, w.heard, w.elsewhere = pass.unlisted, 0, nil
+		_, err := l.Poll(t.Context(), statelog.Position{})
+		if w.heard != pass.heard || (err != nil) != (pass.heard > 0) {
+			t.Errorf("%s: the worker heard of it %d times, and the pass answered %v; want %d", pass.name, w.heard, err, pass.heard)
+		}
+		if told := slices.Equal(w.elsewhere, []string{repoA}); told != (pass.heard == 0) {
+			t.Errorf("%s: the worker heard that %q are another node's", pass.name, w.elsewhere)
+		}
+	}
+}
+
 // A REVISION'S FACTS SCHEDULE ITS CHECKS' DISPATCH: a head's facts land on the
 // change's subject, which no watch sees, and its checks dispatch only once the
 // facts are recorded, so the home schedules the repository's check work at the

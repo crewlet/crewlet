@@ -1683,7 +1683,7 @@ const noSeatInbox queue.Attachment = 0
 // A SEAT IS TOLD HOW ITS CHAIN'S HARNESSES KEEP ITS MEMORY, from the chain
 // rather than the member a launch picks: which keep it, once each in chain
 // order and in their cells; whether another keeps none; the keepers' notes;
-// and where a vendor keeps its own (Copilot's) for a member whose run is
+// and where a vendor keeps a memory too (Copilot's) for a member whose run is
 // offered it. Each is judged on the run's model and env as the launch lays and
 // resolves them, the seat's env and setup steps over the entry's: a provider
 // or TMPDIR named by a reference to nothing is not in the box. Mutations, each
@@ -1709,6 +1709,13 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 	if copilotNote == "" {
 		t.Fatal("GitHub Copilot CLI's memory row carries no note on who sees and deletes GitHub's copy")
 	}
+	copilot := prompts.SeatMemory{Keepers: []string{"GitHub Copilot CLI"},
+		Note: executor.MemoryNotes([]executor.MemoryMember{{Runner: executor.CopilotName}})}
+	if copilot.Note == "" {
+		t.Fatal("GitHub Copilot CLI's memory row carries no note on what of a run the seat keeps")
+	}
+	onGitHub := copilot
+	onGitHub.Elsewhere = copilotNote
 	cop := chainMember{key: "cop", agent: executor.CopilotName, model: "gpt-5.2"}
 	byok := chainMember{key: "byok", agent: executor.CopilotName, model: "gpt-4.1",
 		env: map[string]string{"COPILOT_PROVIDER_BASE_URL": "http://127.0.0.1:1/v1", "COPILOT_PROVIDER_API_KEY": "k"}}
@@ -1729,20 +1736,18 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 		want    prompts.SeatMemory
 		home    string
 	}{
-		"copilot on github, the seat's env naming a provider": {members: []chainMember{cop}, sandbox: ownURL,
-			want: prompts.SeatMemory{Unkept: true}},
+		"copilot on github, the seat's env naming a provider": {members: []chainMember{cop}, sandbox: ownURL, want: copilot},
 		"copilot on github, a seat step naming a provider by a reference that resolves": {members: []chainMember{cop},
-			sandbox: stepURL, want: prompts.SeatMemory{Unkept: true}},
+			sandbox: stepURL, want: copilot},
 		"copilot on github, a seat step naming a provider by a reference to nothing": {members: []chainMember{cop},
-			sandbox: unsetURL, want: prompts.SeatMemory{Unkept: true, Elsewhere: copilotNote}},
+			sandbox: unsetURL, want: onGitHub},
 		"copilot on a providers file's model": {members: []chainMember{{key: "file", agent: executor.CopilotName,
-			model: "standin/gpt-4.1"}}, want: prompts.SeatMemory{Unkept: true, Elsewhere: copilotNote}},
+			model: "standin/gpt-4.1"}}, want: onGitHub},
 		"copilot on no model, the seat's env naming a providers file": {members: []chainMember{{key: "env",
 			agent: executor.CopilotName}}, sandbox: &org.RoleSandbox{Env: map[string]string{"COPILOT_PROVIDERS_CONFIG": "/p.json"}},
-			want: prompts.SeatMemory{Unkept: true}},
+			want: copilot},
 		"copilot on a github model over the seat's env": {members: []chainMember{cop},
-			sandbox: &org.RoleSandbox{Env: map[string]string{"COPILOT_MODEL": "standin/gpt-4.1"}},
-			want:    prompts.SeatMemory{Unkept: true, Elsewhere: copilotNote}},
+			sandbox: &org.RoleSandbox{Env: map[string]string{"COPILOT_MODEL": "standin/gpt-4.1"}}, want: onGitHub},
 		"antigravity alone": {members: []chainMember{agy},
 			want: prompts.SeatMemory{Keepers: []string{"Antigravity CLI"}, Note: agyNote}},
 		"antigravity twice": {members: []chainMember{agy, agyAgain},
@@ -1754,14 +1759,13 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 				[]executor.MemoryMember{{Runner: executor.ClaudeCodeName}, {Runner: executor.AntigravityCLIName}})}},
 		"claude code, then pi": {members: []chainMember{claude, pi},
 			want: prompts.SeatMemory{Keepers: []string{"Claude Code"}, Note: ccNote, Unkept: true}},
-		"pi alone": {members: []chainMember{pi}, want: prompts.SeatMemory{Unkept: true}},
-		"copilot alone": {members: []chainMember{cop},
-			want: prompts.SeatMemory{Unkept: true, Elsewhere: copilotNote}},
+		"pi alone":      {members: []chainMember{pi}, want: prompts.SeatMemory{Unkept: true}},
+		"copilot alone": {members: []chainMember{cop}, want: onGitHub},
 		"claude code, then copilot": {members: []chainMember{claude, cop},
-			want: prompts.SeatMemory{Keepers: []string{"Claude Code"}, Note: ccNote, Unkept: true, Elsewhere: copilotNote}},
-		"copilot on a provider of its own": {members: []chainMember{byok}, want: prompts.SeatMemory{Unkept: true}},
-		"copilot on a provider, then on github": {members: []chainMember{byok, cop},
-			want: prompts.SeatMemory{Unkept: true, Elsewhere: copilotNote}},
+			want: prompts.SeatMemory{Keepers: []string{"Claude Code", "GitHub Copilot CLI"}, Elsewhere: copilotNote,
+				Note: executor.MemoryNotes([]executor.MemoryMember{{Runner: executor.ClaudeCodeName}, {Runner: executor.CopilotName}})}},
+		"copilot on a provider of its own":      {members: []chainMember{byok}, want: copilot},
+		"copilot on a provider, then on github": {members: []chainMember{byok, cop}, want: onGitHub},
 		// A CELL WHOSE BOX HOMES ARE TEMPORARY keeps no Grok memory, by the
 		// TMPDIR the run gets, whichever layer sets it.
 		"grok in a container's home": {members: []chainMember{grok},

@@ -144,8 +144,8 @@ func TestAgentsThatNoNodeCanRunAreSaidWithWhatIsMissing(t *testing.T) {
 		"one a second short of it": {waits(statelog.UnservedGrace-time.Second, []string{"dev"}, one), "", true},
 		"one that has waited so long": {waits(statelog.UnservedGrace, []string{"dev"}, one), "no node can run \"dev\" on codex: " +
 			"the engine doesn't find `codex` on \"n1\"", false},
-		"several, for two things": {waits(time.Hour, []string{"dev", "qa"}, statelog.ModelLack{Said: "no container starts on",
-			Nodes: []string{"n1", "n2", "n3", "n4"}}, one), "no node can run \"dev\" and \"qa\" on codex: no container starts on " +
+		"several, for two things": {waits(time.Hour, []string{"dev", "qa"}, statelog.ModelLack{Said: "no run starts in a container on",
+			Nodes: []string{"n1", "n2", "n3", "n4"}}, one), "no node can run \"dev\" and \"qa\" on codex: no run starts in a container on " +
 			"\"n1\", \"n2\", \"n3\" and 1 more; the engine doesn't find `codex` on \"n1\"", false},
 	} {
 		t.Run(name, func(t *testing.T) {

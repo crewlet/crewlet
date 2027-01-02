@@ -167,7 +167,9 @@ func (m nodeMeasures) space(out *statelog.Reading, now time.Time) {
 	var files []storedFile
 	var unmeasured []string
 	for _, db := range storeFiles(m.db) {
-		if wal, err := fileBytes(db.Path() + walSuffix); err == nil && wal > out.WALBytes {
+		if wal, err := fileBytes(db.Path() + walSuffix); err != nil {
+			out.Misses(statelog.SourceStoreFile, false)
+		} else if wal > out.WALBytes {
 			// The largest, not the sum: the alarm is about ONE
 			// checkpoint not happening. Named with the copy holding
 			// it, if any, whose end folds it back in.

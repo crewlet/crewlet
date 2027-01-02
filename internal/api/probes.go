@@ -22,7 +22,7 @@ import (
 // bridge and OTLP receiver (`/otlp/`) are served to THIS HOST'S LOOPBACK ALONE
 // ([mcpbridge.FromLoopback], never a header), absent to anybody else: a
 // `direct` box dials them here (cmd/crewlet's boxHostURL), as a seat pool may
-// have no route to the fleet's address (CREWLET_MCP_BRIDGE_URL).
+// have no route to the fleet's address.
 //
 // /health is liveness through a drain ([ProbeHealth]). /ready means DOING ITS
 // WORK: broker link up, presence lease held, and where seats publish, the

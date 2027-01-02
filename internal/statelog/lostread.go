@@ -486,7 +486,7 @@ func ReadTo(ctx context.Context, db NodeEstate) (map[string]KnownRead, error) {
 }
 
 // ErrRowsMoved is a judgement about rows that this runner no longer holds, or has read its checkpoint of again since, as
-// each start of its loop does. It changed nothing, and whoever made it judges once more.
+// each start of its loop does. It changed nothing, and whoever made it holds the rows to the log once more before it judges again.
 var ErrRowsMoved = errors.New("statelog: the applier has read its checkpoint again since this was judged, so nothing was " +
 	"taken from it")
 

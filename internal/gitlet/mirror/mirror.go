@@ -228,7 +228,8 @@ type mirrorKey struct {
 
 // health is THE HOME'S FAILURE STATE of one mirror (M6-D16): when it was last
 // brought level (or first asked for here, if never), when a turn last asked
-// for it whatever the ask became ([Mirrors.claim]), and its repository's name.
+// for it whatever the ask became ([Mirrors.claim]) or a pass could not tell
+// whose it is ([Mirrors.Unplaced]), and its repository's name.
 // In memory alone (package doc, "The push mirror follows green").
 type health struct {
 	name  string
@@ -551,6 +552,32 @@ func (m *Mirrors) claim(key mirrorKey, l listed, now time.Time) {
 	m.health[key] = h
 }
 
+// Elsewhere is the home loop's word that another node is home to repos
+// (home.Placed): how their mirrors fare is that node's to say from now on.
+func (m *Mirrors) Elsewhere(repos []string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, repo := range repos {
+		delete(m.health, mirrorKey{repo: repo})
+		delete(m.health, mirrorKey{repo: repo, out: true})
+	}
+}
+
+// Unplaced is the home loop's word that a pass could not tell whose the
+// repositories are (home.Placed): a mirror that was this node's until now
+// stays so, and code_mirror_failing with it.
+func (m *Mirrors) Unplaced() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.now()
+	for key, h := range m.health {
+		if now.Sub(h.asked) <= failingPromise {
+			h.asked = now
+			m.health[key] = h
+		}
+	}
+}
+
 // startQueued starts queued attempts while fewer than [MaxAttempts] run, each
 // time the one THIS NODE ATTEMPTED LONGEST AGO (never attempted first), ties
 // to the one queued first. Never listing order: a failing mirror keeps its
@@ -652,6 +679,10 @@ func (m *Mirrors) forget(key mirrorKey) {
 	delete(m.levels, key)
 }
 
+// failingPromise is how long a mirror may go without being brought level, or
+// asked for by a turn while it is this node's.
+const failingPromise = gitlet.MirrorInterval + AttemptDeadline
+
 // AlarmReading fills the reading's mirror half at the worker's clock: how many
 // mirrors (syncs and pushes) this node is home to have not been brought level
 // for longer than their promise, gitlet.MirrorInterval plus [AttemptDeadline]
@@ -666,13 +697,13 @@ func (m *Mirrors) forget(key mirrorKey) {
 func (m *Mirrors) AlarmReading(out *statelog.Reading) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	now, promise := m.now(), gitlet.MirrorInterval+AttemptDeadline
+	now := m.now()
 	var (
 		failing int
 		worst   health
 	)
 	for _, h := range m.health {
-		if now.Sub(h.asked) > promise || now.Sub(h.level) <= promise {
+		if now.Sub(h.asked) > failingPromise || now.Sub(h.level) <= failingPromise {
 			continue
 		}
 		failing++

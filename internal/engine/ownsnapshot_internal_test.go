@@ -2,9 +2,11 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -366,51 +368,58 @@ func TestAHealthyNodeDoesNotGoBack(t *testing.T) {
 	}
 }
 
-// NO BEAT TAKES THE QUESTION BACK BEFORE THE LOOP HAS READ WHICH RECORD THE ROWS END WITH: put back whole, they can hold
-// all that was read, and until then nothing has said that their log ends below them.
-func TestNoBeatAnswersForRowsTheLoopHasNotRead(t *testing.T) {
+// NO BEAT THAT A SWAP OVERTAKES TAKES THE QUESTION BACK: what it held to the log is the rows before. The new ones can hold all that was
+// read and still lie past their log's end, which the next beat finds first. That one is asked for at once.
+//
+// Mutations: judge again within the same beat; judge by where the rows stand by then, not as the beat began; ask for no other beat.
+func TestABeatThatASwapOvertakesTakesNoQuestionBack(t *testing.T) {
 	t.Parallel()
 	n := readsPastACopy(t)
 	n.brokerBack(t)
 	n.drops(t, true)
 	SeedStore(t, &n.node)
-	e, _ := bootNode(t, &n.node, n.cfg)
+	e, _ := bootNodeWith(t, &n.node, n.cfg, func(back *Backends) { back.Fleet = readBetween{back.Fleet} })
 	s, stream := e.core.Load().log, worklet.Domain{}.Stream().Name
 	running := s.Domain(worklet.Domain{}.Name())
-	lost := running.runner.LostRead()
-	if lost == nil || lost.By != statelog.WitnessSnapshot {
-		t.Fatalf("the node started with %+v, want the question by its snapshot", lost)
-	}
 	waitUntil(t, 20*time.Second, "the loop to read the log to its end", running.runner.Drained)
 	_, created, err := e.OwnSnapshotStatus(t.Context(), stream)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = e.AdoptOwnSnapshot(t.Context(), OwnSnapshotRequest{Stream: stream, By: reanchorOperator,
-		Confirm: statelog.ConfirmationOf(created)}); err != nil {
-		t.Fatal(err)
+	over := make(chan struct{})
+	t.Cleanup(func() { <-over }) // once the heartbeat is let go, which the swap waits for at its end
+	standsStill(t, s)
+	run, ended := context.WithCancel(s.run)
+	ended()
+	s.run = run // which every loop that is launched from here on ends by, before it reads anything
+	inPlace, was := make(chan struct{}), s.replaced
+	s.replaced = func() { was(); close(inPlace) }
+	swaps := sync.OnceFunc(func() {
+		go func() {
+			defer close(over)
+			_, swapErr := e.AdoptOwnSnapshot(context.WithoutCancel(t.Context()), OwnSnapshotRequest{Stream: stream, By: reanchorOperator,
+				Confirm: statelog.ConfirmationOf(created)})
+			if swapErr != nil {
+				t.Errorf("the swap: %v", swapErr)
+			}
+		}()
+		<-inPlace
+	})
+	look := looksAt(t.Context(), []*runningLog{running}, nil)[0]
+	if look.err != nil {
+		t.Fatal(look.err)
 	}
-	refusesTheTracker(t, e)
-
-	s.haltAppliers()
-	cp, held, err := statelog.CheckpointOf(t.Context(), s.estate().Reader(), stream)
-	if err != nil || !held || cp.At.Seq < lost.Read.Seq { // past it by the barriers of reads, which no question names
-		t.Fatalf("the rows stand at %+v (%v), want all that was read, up to %d", cp, err, lost.Read.Seq)
-	}
-	elsewhere := cp.At
-	elsewhere.Seq++
-	for _, at := range []statelog.Position{elsewhere, cp.At} {
-		if err = running.runner.Rejoined(at, cp.KeyedTo, created); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, _, err := running.runner.ObserveRead(running.runner.Stance(), lost); err != nil {
-		t.Fatal(err)
-	}
-	s.publishing.Lock()
-	s.judgesReadAgain(t.Context(), running)
-	s.publishing.Unlock()
+	s.judgesReadAgain(onRead(t.Context(), swaps), running, look.stance)
+	swaps()
 	if running.runner.LostRead() == nil {
-		t.Fatal("a beat took the question back, and nothing had held the rows to the log")
+		t.Errorf("a beat took the question back, and nothing had held the new rows to the log: it refuses with %v", running.runner.StreamIdentity())
+	}
+	if len(s.heartbeatNudge) != 1 {
+		t.Error("no beat is asked for, so the question stands to the next tick")
+	}
+	// And a beat that looked at the log before the swap and comes to the question after it.
+	s.beatOn(t.Context(), running, look, beatReading{at: time.Now(), rowsErr: errors.New("not asked for here")})
+	if running.runner.LostRead() == nil {
+		t.Error("a beat that had looked at the log before the swap took the question back")
 	}
 }

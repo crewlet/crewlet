@@ -2181,6 +2181,41 @@ func TestAnEvictionTheRowsHaveNotReadAsksNothing(t *testing.T) {
 	}
 }
 
+// ROWS WHOSE CHECKPOINT NAMES NO RECORD, as a reanchor leaves them where the log held none there, are judged as any: a question over them
+// would otherwise stand for good, also once the log is whole again.
+//
+// Mutation: judge no rows whose checkpoint names none.
+func TestAQuestionOverACheckpointThatNamesNoRecordIsJudged(t *testing.T) {
+	t.Parallel()
+	n := beforeACopy(t)
+	e, _ := bootNode(t, &n.node, n.cfg)
+	s := e.core.Load().log
+	tracker := s.Domain(worklet.Domain{}.Name())
+	waitApplied(t, tracker)
+	s.publishPositions(t.Context()) // after which it knows what it had read
+	s.haltAppliers()
+	at, keyed := tracker.runner.Committed(), tracker.runner.KeyedTo()
+	elsewhere := at
+	elsewhere.Seq++
+	for _, to := range []statelog.Position{elsewhere, at} {
+		if err := tracker.runner.Rejoined(to, keyed, keyed); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.publishing.Lock()
+	stance := tracker.runner.Stance()
+	_, _, err := tracker.runner.ObserveRead(stance, &statelog.LostRead{By: statelog.WitnessNode,
+		Read: statelog.HeldRecord{Generation: at.Generation, Seq: at.Seq + 9, StoredAt: time.Now()}})
+	s.publishing.Unlock()
+	if err != nil || stance.At.Seq == 0 || !stance.StoredAt.IsZero() {
+		t.Fatalf("it stands at %+v (%v), want a checkpoint that names no record", stance, err)
+	}
+	s.publishPositions(t.Context())
+	if lost := tracker.runner.LostRead(); lost != nil {
+		t.Errorf("with rows and a log that hold all it had read, it still asks about %+v", lost)
+	}
+}
+
 // WHAT AN EVICTED NODE HAD READ stands in nobody's way, in whatever generation its rows were left.
 //
 // Mutation: look up the eviction only of a peer whose rows are in this node's generation or a later one.

@@ -356,3 +356,38 @@ func TestAnUnreadServerIsUnjudgedNotClear(t *testing.T) {
 		t.Errorf("an unread server raised %s on %v", changes, got)
 	}
 }
+
+// A SERVER THAT IS DOWN IS SAID WHATEVER THE SIGN-INS ARE, unless it uses one: whether that one needs a person or a repair
+// isn't known while nobody could read how its sign-in stands. One that is up is neither.
+//
+// Mutations: silence every server over the grants; judge one with a sign-in by a grant nobody read; hold one that serves again.
+func TestUnreadSignInsSilenceOnlyTheServersThatUseOne(t *testing.T) {
+	t.Parallel()
+	down := func(name string, started int, in *statelog.MCPSignInCondition) statelog.MCPServerCondition {
+		return statelog.MCPServerCondition{Server: name, Started: started, Failed: 1, DownSince: mcpAt.Add(-time.Hour), SignIn: in}
+	}
+	r := servers(down("docs", 0, nil), down("desk", 1, nil), down("crm", 0, &statelog.MCPSignInCondition{Unread: true}),
+		down("mail", 1, &statelog.MCPSignInCondition{Unread: true}),
+		statelog.MCPServerCondition{Server: "wiki", Started: 2, SignIn: &statelog.MCPSignInCondition{Unread: true}})
+	r.Misses(statelog.SourceGrants, false)
+	got := mcpKinds(r)
+	if !slices.Equal(got[statelog.KindMCPServerFailing], []string{"docs"}) || !slices.Equal(got[statelog.KindMCPServerPartial], []string{"desk"}) ||
+		len(got[statelog.KindMCPOAuthNeedsSignIn]) > 0 {
+		t.Errorf("with the sign-ins unread it raises %v, want docs down, desk down in part, and nobody asked to sign in", got)
+	}
+	unjudged := statelog.Unjudged(r)
+	for _, want := range []statelog.AlarmRef{{Kind: statelog.KindMCPServerFailing, Entry: "crm"}, {Kind: statelog.KindMCPServerPartial, Entry: "mail"},
+		{Kind: statelog.KindMCPOAuthNeedsSignIn}} {
+		if !slices.Contains(unjudged, want) {
+			t.Errorf("%+v is not among the unjudged %+v", want, unjudged)
+		}
+	}
+	if slices.Contains(unjudged, statelog.AlarmRef{Kind: statelog.KindMCPServerFailing, Entry: "docs"}) {
+		t.Error("a server without a sign-in waits for the sign-ins to be read")
+	}
+	for _, kind := range []statelog.Kind{statelog.KindMCPServerFailing, statelog.KindMCPServerPartial} {
+		if slices.Contains(unjudged, statelog.AlarmRef{Kind: kind, Entry: "wiki"}) {
+			t.Errorf("a server that is up waits for its sign-in to be read before %s is over", kind)
+		}
+	}
+}

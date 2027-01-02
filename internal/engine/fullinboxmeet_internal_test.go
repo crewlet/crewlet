@@ -456,7 +456,7 @@ func TestAMeetsMessageReadTwiceAtOnceCarriesTheRunOnOnce(t *testing.T) {
 			var got queue.Result
 			both.Go(func() {
 				<-start
-				r.e.routeMeets(ctx, "swe", listed, evs)
+				r.e.routeMeets(ctx, "swe", listed, evs, newRouteMemo())
 			})
 			both.Go(func() {
 				<-start

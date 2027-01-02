@@ -2629,6 +2629,46 @@ func TestARegisterVerdictNothingStatesAnyMoreGoes(t *testing.T) {
 	}
 }
 
+// WHAT AN ASK FOR A SNAPSHOT COMES TO WHILE A BEAT JUDGES THE VERDICT AGAIN takes nothing from that beat's answer, which would leave the
+// node refusing until the next one, and isn't lost by it either. A later generation shown meanwhile is another verdict, and stays.
+//
+// Mutations: go by the verdict's pointer; go by there being one; keep what the asks had come to before.
+func TestAnAskThatEndsWhileAVerdictIsJudgedAgainKeepsNothingBack(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		fleet           uint32 // in the register by now
+		during          func(*statelog.Runner)
+		changed, lifted bool
+		says            string
+		waits           statelog.StopCause
+	}{
+		"no row states it any more": {during: func(r *statelog.Runner) { r.SnapshotAsked(statelog.StopNoDonor) }, changed: true, lifted: true},
+		"a row states a lower one": {fleet: 2, during: func(r *statelog.Runner) { r.SnapshotAsked(statelog.StopNoDonor) }, changed: true,
+			says: "generation 2", waits: statelog.StopNoDonor},
+		"a later one is shown": {during: func(r *statelog.Runner) { r.ObserveFleetGeneration(4) }, says: "generation 4"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := appliedThrough(t, 1)
+			if !h.runner.ObserveFleetGeneration(3) {
+				t.Fatal("a later generation in the register is no verdict")
+			}
+			changed, lifted, err := h.runner.RecheckPassed(t.Context(), statelog.GenerationHolders{Fleet: tc.fleet, Runs: everyNodeRuns,
+				Openers: func(context.Context, uint32) (map[uint32]string, error) { tc.during(h.runner); return nil, nil }})
+			if err != nil || changed != tc.changed || lifted != tc.lifted {
+				t.Errorf("RecheckPassed = changed %v, lifted %v (%v), want %v and %v", changed, lifted, err, tc.changed, tc.lifted)
+			}
+			verdict := h.runner.StreamIdentity()
+			if (verdict == nil) != tc.lifted || verdict != nil && !strings.Contains(verdict.Error(), tc.says) {
+				t.Errorf("the verdict left is %v, want %q in it", verdict, tc.says)
+			}
+			if halt, _ := h.runner.Halted(time.Now()); halt.Cause != tc.waits {
+				t.Errorf("it waits over %q, want %q", halt.Cause, tc.waits)
+			}
+		})
+	}
+}
+
 // A STOP OVER A RECORD IS LIFTED WITH ITS VERDICT, where a restore took the record and no
 // row says it: started again, the loop applies what the log holds instead.
 //

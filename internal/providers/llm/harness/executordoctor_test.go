@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -44,8 +45,8 @@ func doctorEntry(t *testing.T, agent string) *Provider {
 
 // AN EXECUTOR NEEDS A BRIDGE THE BOX CAN DIAL, AND THE FAILURE HAS NO EARLIER
 // SYMPTOM. A container box has a network of its own and does not share the
-// node's loopback, so it dials the variable alone: without it every launch
-// there is refused, and a harness with none of
+// node's loopback, so it dials an address of the fleet's: where none is known
+// every launch there is refused, and a harness with none of
 // the seat's tools could not answer anybody or submit its work even if one
 // started. `doctor` is what a deploy script gates on, so it is the last place
 // to catch it before an agent is waiting.
@@ -59,14 +60,59 @@ func TestDoctorFaultsAnExecutorEntryWithNoBridge(t *testing.T) {
 		Cell: "container",
 	})
 	joined := strings.Join(d.Problems, "\n")
-	if !strings.Contains(joined, bridgeURLVar) || !strings.Contains(joined, "container") {
-		t.Fatalf("the report does not name the variable and the cell:\n%s", joined)
+	for _, want := range []string{bridgeURLVar, "api.external_url", "container"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("the report does not name %s:\n%s", want, joined)
+		}
 	}
 	if !strings.Contains(joined, "providers.llm.sub") {
 		t.Errorf("the problem does not name the entry it refuses launches on:\n%s", joined)
 	}
 	if !strings.Contains(strings.Join(d.Executor, "\n"), "tool bridge: unset") {
 		t.Errorf("the executor lines do not report the gap: %v", d.Executor)
+	}
+}
+
+// WHAT A RUNNING NODE KNOWS OF ITS BOXES' REACH IS THE REPORT, whatever the
+// addresses say: the entry's launches are refused there, in the words of the
+// refusal, a direct box's too, whose general line would say that it dials the
+// node's own listener.
+//
+// Mutation: judge the gap after the direct cell, or leave it a line and no problem.
+func TestDoctorReportsWhyARunningNodeRefusesTheEntrysLaunches(t *testing.T) {
+	t.Parallel()
+	const gap = "nothing answers at https://crewlet.example.com. Have that address lead to the fleet from here"
+	for _, cell := range []string{"direct", "container"} {
+		d := doctorEntry(t, "claude-code").Diagnose(t.Context(), DiagnoseOptions{
+			ExecutorSeats: []string{"swe"}, ExecutorHarnesses: []string{"claude-code"},
+			Cell: cell, BridgeURL: "https://crewlet.example.com", BridgeOwn: true, BridgeGap: gap,
+		})
+		if !strings.Contains(strings.Join(d.Executor, "\n"), "tool bridge: none") || d.Healthy() {
+			t.Errorf("%s: the executor lines are %q and the entry reads as healthy: %v, want no bridge and a problem",
+				cell, d.Executor, d.Healthy())
+		}
+		if joined := strings.Join(d.Problems, "\n"); !strings.Contains(joined, gap) || !strings.Contains(joined, "providers.llm.sub") {
+			t.Errorf("%s: no problem says why the launches on providers.llm.sub are refused:\n%s", cell, joined)
+		}
+	}
+}
+
+// THE FLEET'S OWN ADDRESS IS SAID TO BE THAT, beside a value the variable names:
+// whoever reads the report knows which setting to change where a box doesn't
+// reach it.
+//
+// Mutation: print the address alone.
+func TestDoctorSaysThatABoxDialsTheFleetsOwnAddress(t *testing.T) {
+	t.Parallel()
+	for own, want := range map[bool]string{true: "tool bridge: https://crewlet.example.com, the fleet's own address",
+		false: "tool bridge: https://crewlet.example.com"} {
+		d := doctorEntry(t, "claude-code").Diagnose(t.Context(), DiagnoseOptions{
+			ExecutorSeats: []string{"swe"}, ExecutorHarnesses: []string{"claude-code"},
+			Cell: "container", BridgeURL: "https://crewlet.example.com", BridgeOwn: own,
+		})
+		if !slices.Contains(d.Executor, want) {
+			t.Errorf("the executor lines are %q, want %q among them", d.Executor, want)
+		}
 	}
 }
 
