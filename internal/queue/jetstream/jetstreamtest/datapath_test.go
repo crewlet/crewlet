@@ -26,7 +26,7 @@ func TestTheDataPathOfALeafOnACutOffMemberIsRefused(t *testing.T) {
 	t.Parallel()
 	c := withFreshPorts(t.Context(), t, "partitionable cluster with leaf listeners",
 		func(ctx context.Context, name string) (*Cluster, error) {
-			return startPartitionable(ctx, t, 3, js.Config{}, name, true)
+			return startPartitionable(ctx, t, 3, js.Config{}, name, ways{leaves: true})
 		})
 	const cutOff = 0
 	leaf, err := js.StartServer(t.Context(), js.Config{ServerName: "leaf",
@@ -91,7 +91,7 @@ func TestALeaseLinkOnACutOffMemberIsMoved(t *testing.T) {
 	t.Parallel()
 	c := withFreshPorts(t.Context(), t, "partitionable cluster with leaf listeners",
 		func(ctx context.Context, name string) (*Cluster, error) {
-			return startPartitionable(ctx, t, 3, js.Config{}, name, true)
+			return startPartitionable(ctx, t, 3, js.Config{}, name, ways{leaves: true})
 		})
 	const cutOff = 0
 	leaf, err := js.StartServer(t.Context(), js.Config{ServerName: "leaf",

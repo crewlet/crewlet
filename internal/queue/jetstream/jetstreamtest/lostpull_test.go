@@ -27,7 +27,7 @@ import (
 // Mutation: never ask whether a read was lost, and the seat hears nothing for a third of
 // its ack window, ten minutes.
 func TestASeatHearsItsMailAfterItsLeaderDiesWithAReadOnTheWire(t *testing.T) {
-	c := StartPartitionableCluster(t, 3, js.Config{})
+	c := StartReadCluster(t, 3, js.Config{})
 	q, ctx := c.Client(t, 0), t.Context()
 	seat := uuid.New() // Only a seat's own inbox carries a lane.
 	topic, group := topics.AgentInbox(seat), topics.AgentInboxGroup(seat)
@@ -181,7 +181,7 @@ func TestASeatHearsItsMailAfterItsLeaderWasCutOff(t *testing.T) {
 // Mutation: never count the answers that name no pull, and the seat hears nothing for a
 // third of its ack window, ten minutes.
 func TestASeatHearsItsMailAfterALinkBreaksWithItsRead(t *testing.T) {
-	c := StartPartitionableCluster(t, 3, js.Config{})
+	c := StartReadCluster(t, 3, js.Config{})
 	q, ctx := c.Client(t, 0), t.Context()
 	seat := uuid.New() // Only a seat's own inbox carries a lane.
 	topic, group := topics.AgentInbox(seat), topics.AgentInboxGroup(seat)
@@ -284,7 +284,7 @@ func TestFailedMailComesBackAfterALinkBreaksWithItsReturn(t *testing.T) {
 // comesBackAfterItsReturn breaks the link at what breaks names, given the subject of the
 // seat's reads: a text and which time the seat's member sends it after the failed turn.
 func comesBackAfterItsReturn(t *testing.T, breaks func(read string) (mark string, nth int)) {
-	c := StartPartitionableCluster(t, 3, js.Config{})
+	c := StartReadCluster(t, 3, js.Config{})
 	q, ctx := c.Client(t, 0), t.Context()
 	seat := uuid.New() // Only a seat's own inbox has one reader.
 	topic, group := topics.AgentInbox(seat), topics.AgentInboxGroup(seat)
@@ -345,7 +345,7 @@ func TestMailLostOnItsFirstWayComesBackAfterALinkBreaks(t *testing.T) {
 }
 
 func comesBackAfterItsFirstWay(t *testing.T, priority bool) {
-	c := StartPartitionableCluster(t, 3, js.Config{})
+	c := StartReadCluster(t, 3, js.Config{})
 	q, ctx := c.Client(t, 0), t.Context()
 	seat := uuid.New() // Only a seat's own inbox carries a lane, and has one reader.
 	topic, group := topics.AgentInbox(seat), topics.AgentInboxGroup(seat)

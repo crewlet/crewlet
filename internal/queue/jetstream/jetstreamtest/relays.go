@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"testing"
+
+	"github.com/crewlet/crewlet/internal/runtoken"
 )
 
 // Relays is a partitionable route MESH with no servers in it: the addressing
@@ -133,6 +135,21 @@ func StartDirectMesh(ctx context.Context, t *testing.T, n int) *Relays {
 		t.Fatalf("StartDirectMesh(%d): use one member's own config for a solo node", n)
 	}
 	return &Relays{name: newClusterName(), ports: freePorts(ctx, t, n), direct: true}
+}
+
+// ReadWith has the relays read what they carry between members that hold ring, for what [StartReadCluster] names. Called
+// before any member starts: a route that is there already stays closed to them.
+func (r *Relays) ReadWith(t *testing.T, ring runtoken.Material) {
+	t.Helper()
+	if r.direct {
+		t.Fatal("a mesh without relays has none that could read a route: start it with StartRelays")
+	}
+	keys := keysOf(t, ring)
+	for _, f := range r.c.forwarders {
+		f.mu.Lock()
+		f.keys = keys
+		f.mu.Unlock()
+	}
 }
 
 // Stop releases everything this mesh holds — the relay listeners, and with

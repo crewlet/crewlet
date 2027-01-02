@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/nodetls"
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/runtoken"
@@ -353,23 +354,44 @@ func StartPartitionableCluster(t *testing.T, n int, base js.Config) *Cluster {
 	}
 
 	return withFreshPorts(t.Context(), t, "partitionable cluster", func(ctx context.Context, name string) (*Cluster, error) {
-		return startPartitionable(ctx, t, n, base, name, false)
+		return startPartitionable(ctx, t, n, base, name, ways{})
 	})
+}
+
+// StartReadCluster is [StartPartitionableCluster] for a case that goes by what crosses between the
+// members, or changes it: [Cluster.LoseFrom], [Cluster.HoldFrom], [Cluster.Misdirect], and what a
+// [Cluster.Lose] lost. Its relays hold the members' key, so each takes the encryption of a route off
+// and puts it on again ([opened]).
+func StartReadCluster(t *testing.T, n int, base js.Config) *Cluster {
+	t.Helper()
+	return withFreshPorts(t.Context(), t, "cluster whose routes are read", func(ctx context.Context, name string) (*Cluster, error) {
+		return startPartitionable(ctx, t, n, base, name, ways{read: true})
+	})
+}
+
+// ways is what a cluster with relays has beside them.
+type ways struct {
+	// leaves is a leaf listener on every member, and read relays that read the routes.
+	leaves, read bool
 }
 
 // startPartitionable is [StartPartitionableCluster]'s attempt, optionally with
 // a LEAF LISTENER on every member, as [startCluster]'s: a partition cuts the
 // routes alone, so a leaf of a member cut off keeps its links to it.
 func startPartitionable(ctx context.Context, t *testing.T, n int, base js.Config, name string,
-	leafListeners bool) (*Cluster, error) {
+	with ways) (*Cluster, error) {
 	t.Helper()
 	// Three port sets, reserved together for the reason [startCluster] gives:
 	// the members' real route ports, one relay port per ordered pair, and
 	// one dead port per member for the address it advertises; and a fourth
 	// for the leaf listeners, where there are any.
 	leafPorts := 0
-	if leafListeners {
+	if with.leaves {
 		leafPorts = n
+	}
+	var keys *nodetls.Identity
+	if with.read {
+		keys = keysOf(t, harnessRing)
 	}
 	ports := freePorts(ctx, t, n+n*(n-1)+n+leafPorts)
 	routePorts, relays, dead := ports[:n], ports[n:n+n*(n-1)], ports[n+n*(n-1):n+n*(n-1)+n]
@@ -385,6 +407,7 @@ func startPartitionable(ctx context.Context, t *testing.T, n int, base js.Config
 				from: i, to: j,
 				target: hostPort(routePorts[j]),
 				port:   relays[len(c.forwarders)],
+				keys:   keys,
 			})
 		}
 	}
@@ -424,7 +447,7 @@ func startPartitionable(ctx context.Context, t *testing.T, n int, base js.Config
 		// from outside the harness on a port a partition does not cut.
 		cfg.ClusterHost = "127.0.0.1"
 		cfg.ClusterAdvertise = hostPort(dead[i])
-		if leafListeners {
+		if with.leaves {
 			cfg.LeafHost, cfg.LeafPort = "127.0.0.1", leaves[i]
 		}
 		if err := c.start(ctx, t, cfg, i); err != nil {

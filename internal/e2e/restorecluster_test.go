@@ -579,9 +579,14 @@ func TestARestoreThatHearsNothingOfItsReadersIsDoneAgain(t *testing.T) {
 	noParallel(t)
 	r := newRestoreRig(t, jetstreamtest.StartRelays, func(n *node) { moreReaders(t, n) })
 	const question = "$JS.API.CONSUMER.INFO.CREWLET_AGENT."
+	ring, err := r.boots[0].Secrets.BrokerMaterial()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.relays.ReadWith(t, ring)
 	toSecond, toThird := r.relays.Misdirect(t, 0, 1, question), r.relays.Misdirect(t, 0, 2, question)
 	second, third := serves(t, r.boots[1], nil), serves(t, r.boots[2], nil)
-	err := restores(t, r.boots[0], r.dir, false, nil).end(t)
+	err = restores(t, r.boots[0], r.dir, false, nil).end(t)
 	if toSecond()+toThird() == 0 {
 		t.Fatalf("the premise: no question for a reader got lost, and the restore ended with %v", err)
 	}
