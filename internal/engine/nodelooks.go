@@ -23,21 +23,24 @@ const (
 	nodeSaysLog      NodeOp = "log"
 	nodeSaysPrograms NodeOp = "programs"
 	nodeSaysProfile  NodeOp = "profile"
+	// nodeSaysFleetGrowth asks what a node is to a company that grows onto it (fleetgrow.go).
+	nodeSaysFleetGrowth NodeOp = "growth"
 )
 
 // ErrNoEngine is a node that is asked what its engine is busy with while that is down.
 var ErrNoEngine = errors.New("engine: the node's engine isn't running")
 
-// nodeLooks is how a process of a node answers them. profile is nil for one that runs no engine.
+// nodeLooks is how a process of a node answers them. profile and growth are nil for one that runs no engine.
 type nodeLooks struct {
 	log      func(ctx context.Context, q nodelog.Query) (nodelog.Answer, error)
 	programs func(ctx context.Context) (machine.Programs, error)
 	profile  func(ctx context.Context) (selfprofile.Profile, error)
+	growth   func(ctx context.Context, asked growAsked) (growSays, error)
 }
 
 // looks is how this node's engine does.
 func (e *Engine) looks() nodeLooks {
-	return nodeLooks{log: e.nodeLog.Read, programs: e.ownPrograms, profile: e.ownProfile}
+	return nodeLooks{log: e.nodeLog.Read, programs: e.ownPrograms, profile: e.ownProfile, growth: e.ownFleetGrowth}
 }
 
 // answer is the answer to req, false where it is no such question.
@@ -59,6 +62,16 @@ func (l nodeLooks) answer(ctx context.Context, req nodeRequest) (reply nodeReply
 		}
 		says, err := l.profile(ctx)
 		return nodeReply{Profile: &says}, true, err
+	case nodeSaysFleetGrowth:
+		if l.growth == nil {
+			return nodeReply{}, true, ErrNoEngine
+		}
+		var asked growAsked
+		if req.Growth != nil {
+			asked = *req.Growth
+		}
+		says, err := l.growth(ctx, asked)
+		return nodeReply{Growth: &says}, true, err
 	}
 	return nodeReply{}, false, nil
 }

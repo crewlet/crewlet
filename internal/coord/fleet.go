@@ -1788,6 +1788,7 @@ type Fleet interface {
 	RestoresOver
 	NodesAwayRecords
 	FleetSettingsRecords
+	FleetGrowths
 	FleetKeyRecords
 	StorageCounts
 	UsageTotalsRecords

@@ -40,6 +40,13 @@
 // A COPY of the old text, not a second name for the old file. Not every file system has those, and
 // an editor that still had the old file open would write into what is to be put back.
 //
+// # What a node is in the middle of
+//
+// A node whose data moves goes by its file until the data has moved, and by another one from then on (internal/engine's
+// fleetgrowcarry.go). What it is to know of that at any start lies beside the file too ([File.Moving]), since that alone stays where it
+// is: the store doesn't. And then the file is replaced for good ([File.Become]), with nothing to put back: what it held before names
+// a store that the company has left.
+//
 // # What it doesn't see
 //
 // A node that reads the file and doesn't run now; and one on another machine, where a network

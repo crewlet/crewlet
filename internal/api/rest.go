@@ -96,6 +96,8 @@ var namedRoutes = []struct {
 	// it asks a member for the metadata group, which the lease table the
 	// fleet view is read from cannot say.
 	{method: "GET", pattern: "/fleet/broker", what: "fleet_broker"},
+	// WHAT IT TAKES FOR THREE NODES TO KEEP THE COMPANY'S DATA in place of one: looked at on all three, and nothing changed.
+	{method: "GET", pattern: "/fleet/growth", what: "fleet_growth"},
 	// WHAT EACH NODE'S MACHINE DID, a node that is gone included: which have a
 	// history, and one's, as `window=` that ends at `until=`.
 	{method: "GET", pattern: "/fleet/history", what: "machine_histories"},

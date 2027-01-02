@@ -200,6 +200,7 @@ describe("whether a node runs the fleet's revision", () => {
     away: [],
     removals: [],
     joins: [],
+    growth: null,
     this_node: nodes[0]?.id ?? "",
     target_epoch: active?.epoch ?? 0,
     activation: active,
@@ -436,6 +437,7 @@ describe("a node's posture", () => {
       away: [],
       removals: [],
       joins: [],
+      growth: null,
       this_node: nodes[0]!.id,
       target_epoch: 3,
     };
@@ -619,6 +621,7 @@ describe("the lease tables", () => {
       away: [],
       removals: [],
       joins: [],
+      growth: null,
       this_node: "harness-0",
       target_epoch: 3,
     };
@@ -669,6 +672,7 @@ describe("the lease tables", () => {
     away: [],
     removals: [],
     joins: [],
+    growth: null,
     this_node: "harness-0",
     target_epoch: 3,
   };
@@ -833,6 +837,7 @@ describe("the Nodes table", () => {
     away: [],
     removals: [],
     joins: [],
+    growth: null,
     this_node: "harness-0",
     target_epoch: 3,
   };

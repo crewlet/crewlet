@@ -353,12 +353,18 @@ func (f *File) note(node string, c *record) error {
 	if err != nil {
 		return err
 	}
+	return f.put(node, recordSuffix, stagedSuffix, raw)
+}
+
+// put keeps raw beside the file under suffix, by way of a file under staging, in the place of what lay there. Only the process's own user
+// reads it.
+func (f *File) put(node, suffix, staging string, raw []byte) error {
 	dir, err := os.OpenRoot(filepath.Dir(f.target))
 	if err != nil {
 		return err
 	}
 	defer func() { _ = dir.Close() }()
-	name, staged := filepath.Base(f.beside(node, recordSuffix)), filepath.Base(f.beside(node, stagedSuffix))
+	name, staged := filepath.Base(f.beside(node, suffix)), filepath.Base(f.beside(node, staging))
 	// What a process left there that was killed as it wrote.
 	if err = dir.Remove(staged); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err

@@ -121,6 +121,24 @@ func TestTheDashboardKnowsHowFarAServerThatJoinsIs(t *testing.T) {
 	heldBothWays(t, "NodeJoinStarted", reflect.TypeFor[engine.NodeJoinStarted](), 5)
 }
 
+// AND WHAT IT SAYS OF THE COMPANY'S DATA ON ITS WAY ONTO THREE: a step that this list lacks has no words, and one it has alone is never said.
+// Its dialog waits past what a look may take, in which three servers try each other.
+func TestTheDashboardKnowsHowFarTheCompanysGrowthIs(t *testing.T) {
+	t.Parallel()
+	var steps []string
+	for _, s := range coord.FleetGrowthSteps {
+		steps = append(steps, string(s))
+	}
+	holdStrings(t, clientsource.Tree(t), "FLEET_GROWTH_STEPS", steps, "step of the company's growth")
+	heldBothWays(t, "FleetGrowthServer", reflect.TypeFor[coord.FleetGrowthServer](), 2)
+	heldBothWays(t, "FleetGrowth", reflect.TypeFor[engine.FleetGrowthView](), 13)
+	heldBothWays(t, "FleetGrowthSaid", reflect.TypeFor[engine.FleetGrowthSaid](), 7)
+	heldBothWays(t, "FleetGrowthStarted", reflect.TypeFor[engine.FleetGrowthStarted](), 4)
+	if wait := clientMillis(t, clientsource.Tree(t), "FLEET_GROWTH_TIMEOUT_MS"); wait <= engine.FleetGrowthLookWait() {
+		t.Errorf("the dashboard waits %s for a look the node spends up to %s on", wait, engine.FleetGrowthLookWait())
+	}
+}
+
 // clientMillis is a wait the dashboard's source names in milliseconds. The tree is the
 // caller's, as [holdStrings]' is.
 func clientMillis(t *testing.T, tree *clientsource.Source, name string) time.Duration {

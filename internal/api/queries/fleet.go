@@ -56,6 +56,14 @@ func (s Sources) fleet(ctx context.Context, _ Params) (any, error) {
 			return nil, err
 		}
 	}
+	// AND WHETHER THE COMPANY'S DATA MOVES ONTO THREE OF THEM, or what became of that.
+	var growth *engine.FleetGrowthView
+	if s.FleetGrowth != nil {
+		var err error
+		if growth, err = s.FleetGrowth.Last(ctx); err != nil {
+			return nil, err
+		}
+	}
 	// The listings through ONE error path. Written out, they were
 	// three identical checks of which a test could only ever exercise the
 	// first — and three copies of "the lease table IS the fleet, so an
@@ -292,6 +300,9 @@ func (s Sources) fleet(ctx context.Context, _ Params) (any, error) {
 	}
 	if s.NodeJoins != nil {
 		out["joins"] = joins
+	}
+	if s.FleetGrowth != nil {
+		out["growth"] = growth
 	}
 	// WHICH MODELS AND TOOL SERVERS SOMETHING IS WRONG WITH, each once, whichever nodes say
 	// so. ABSENT where none has judged them, as a node's own list is.

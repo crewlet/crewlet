@@ -11,6 +11,8 @@
 // which has to cost nothing. And NOT IN THE STORE: a node that holds no data deletes that at
 // each start, and one brought back from another's backup would be the other.
 //
+// BOTH GO WITH THE NODE where it is to have another store ([Files.Take]): it is the same one, and its boxes are its own.
+//
 // WHO KEEPS THE NODE: its engine or, while that can't start, its caretaker, one process at
 // a time. The store's own lock doesn't say so: a command that works offline takes that one
 // too, for the moment it needs it, and has to be able to beside a caretaker.
@@ -114,6 +116,40 @@ func (f Files) EngineID() (id uuid.UUID, drawn bool, err error) {
 		return uuid.Nil, drawn, fmt.Errorf("nodestart: keep %s: %w", path, err)
 	}
 	return id, drawn, nil
+}
+
+// Take has the node go on beside f with what it left beside from, which stays there: that it has run, and its engine's id, whatever
+// was drawn beside f already. Nothing of it is the store's.
+func (f Files) Take(from Files) error {
+	if f.nowhere() || from.nowhere() || f == from {
+		return nil
+	}
+	id, _, err := from.EngineID()
+	if err != nil {
+		return err
+	}
+	if err = hostbox.ReplaceFile(f.store+engineSuffix, strings.NewReader(id.String()+"\n")); err != nil {
+		return fmt.Errorf("nodestart: keep this engine's id beside its next store: %w", err)
+	}
+	ran, err := from.HasRun()
+	if err != nil || !ran {
+		return err
+	}
+	return f.Started()
+}
+
+// Remove removes what a node left here, once it has gone on beside another store ([Files.Take]).
+func (f Files) Remove() error {
+	if f.nowhere() {
+		return nil
+	}
+	var errs []error
+	for _, suffix := range []string{startedSuffix, engineSuffix, keeperSuffix, holderSuffix} {
+		if err := os.Remove(f.store + suffix); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, fmt.Errorf("nodestart: remove what the node left beside its last store: %w", err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // ErrKept reports that another process keeps the node.

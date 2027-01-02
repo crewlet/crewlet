@@ -370,7 +370,7 @@ var unasked = map[string][]string{
 		"token_series", "tokens", "turn_outcomes"},
 	"the company's settings, its people and its machines' state": {
 		"assistant_instructions", "backups", "brand", "GET /brand", "GET /brand/", "changes", "colleague", "config", "config_",
-		"GET /config", "GET /config/", "containers", "email_status", "GET /feeds/", "fleet", "fleet_broker", "GET /fleet/",
+		"GET /config", "GET /config/", "containers", "email_status", "GET /feeds/", "fleet", "fleet_broker", "fleet_growth", "GET /fleet/",
 		"go_live_review", "GET /iam/", "integrations", "limits", "link_hosts", "llm_", "machine_", "GET /mcp-",
 		"GET /modules", "GET /modules/", "node_profile", "node_programs", "operator_notices", "GET /org", "retention", "GET /secrets",
 		"GET /secrets/", "settings", "GET /setup/", "sign_in_policy", "GET /tools", "viewer"},

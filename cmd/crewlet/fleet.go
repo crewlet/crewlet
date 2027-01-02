@@ -49,6 +49,10 @@ func runFleet(environ config.Source, args []string, stdout, stderr io.Writer) er
 		return fleetReadmit(environ, rest, stdout, stderr)
 	case "removals":
 		return fleetRemovals(environ, rest, stdout, stderr)
+	case "grow":
+		return fleetGrow(environ, rest, stdout, stderr)
+	case "growth":
+		return fleetGrowth(environ, rest, stdout, stderr)
 	case "settings":
 		return fleetSettings(environ, rest, stdout, stderr)
 	case "set":
@@ -64,6 +68,7 @@ func runFleet(environ config.Source, args []string, stdout, stderr io.Writer) er
 	case "", "help":
 		fmt.Fprintln(stderr, fleetNodesUsage)
 		fmt.Fprintln(stderr, fleetRemovalsUsage)
+		fmt.Fprintln(stderr, fleetGrowUsage)
 		fmt.Fprintln(stderr, fleetSettingsUsage)
 		fmt.Fprintln(stderr, fleetSetUsage)
 		fmt.Fprintln(stderr, fleetLogUsage)

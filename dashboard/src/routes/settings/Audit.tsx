@@ -273,6 +273,12 @@ const WHERE_LABEL = {
 } as const;
 type Where = keyof typeof WHERE_LABEL;
 
+/** What a node was told, or what somebody decided about it, as the kind of a row. */
+function orderKind(action?: string): string {
+  if (action === "grow" || action === "stay_alone") return "company’s data";
+  return action ? `node ${action}` : "node";
+}
+
 /** The part of the product a runtime audit row was made in ([WHERE_LABEL]). */
 export function runtimeWhere(row: Pick<FeedRow, "type" | "tags">): Where {
   switch (row.type) {
@@ -379,8 +385,9 @@ const RUNTIME_ROW: Record<
   }),
   // AN ORDER TO A NODE NAMES THE NODE THAT WAS TOLD, linked to its own page; the
   // row's node is the one that took the request, and what it was told is the detail.
+  // Where the company's data goes onto three, that is the one that had it.
   node_ordered: (row) => ({
-    kind: row.tags?.action ? `node ${row.tags.action}` : "node",
+    kind: orderKind(row.tags?.action),
     subject: row.tags?.ordered_node ?? "",
     path: row.tags?.ordered_node
       ? ["settings", "nodes", row.tags.ordered_node]

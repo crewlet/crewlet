@@ -64,6 +64,7 @@ const fleet = (nodes: FleetNode[]): FleetAnswer =>
     away: [],
     removals: [],
     joins: [],
+    growth: null,
     this_node: "a",
     target_epoch: 1,
   }) as FleetAnswer;

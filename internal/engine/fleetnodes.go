@@ -118,6 +118,12 @@ type nodeRequest struct {
 	// Log is what is asked, for [nodeSaysLog].
 	Log *nodelog.Query `json:"log,omitempty"`
 
+	// Growth is what is asked, for [nodeSaysFleetGrowth].
+	Growth *growAsked `json:"growth,omitempty"`
+
+	// Plan is what to take part in, for [nodeGrows].
+	Plan *growPlan `json:"plan,omitempty"`
+
 	// By, ByKind and OperatorID are who asked ([NodeOrder.By]), and From the node
 	// that took the request, for the asked one's log.
 	By         string        `json:"by"`
@@ -152,10 +158,12 @@ type nodeReply struct {
 	Settings *NodeSettings        `json:"settings,omitempty"`
 	Changed  *settingsOutcome     `json:"changed,omitempty"`
 	Kept     *settingsfile.Change `json:"kept,omitempty"`
-	// Log is the answer to [nodeSaysLog], Programs that to [nodeSaysPrograms], and Profile that to [nodeSaysProfile].
+	// Log is the answer to [nodeSaysLog], Programs that to [nodeSaysPrograms], Profile that to [nodeSaysProfile], and Growth that to
+	// [nodeSaysFleetGrowth].
 	Log      *nodelog.Answer      `json:"log,omitempty"`
 	Programs *machine.Programs    `json:"programs,omitempty"`
 	Profile  *selfprofile.Profile `json:"profile,omitempty"`
+	Growth   *growSays            `json:"growth,omitempty"`
 
 	Code   nodeOrderCode `json:"code,omitempty"`
 	Detail string        `json:"detail,omitempty"`
@@ -384,6 +392,9 @@ type nodeOrderDesk struct {
 	settings func(ctx context.Context) (NodeSettings, error)
 	change   func(ctx context.Context, c SettingsChange, from string) (settingsOutcome, error)
 	keep     func(ctx context.Context, keep SettingsKeep, from string) (*settingsfile.Change, error)
+	// grow has the node take part in a growth, nil for what stands in for an engine: one that is down has no agents' work to finish,
+	// and somebody has to see to it first.
+	grow func(ctx context.Context, plan growPlan, order NodeOrder, from string) (coord.NodeAway, error)
 	// looks answer what goes on inside the node.
 	looks nodeLooks
 }
@@ -403,6 +414,12 @@ func (d nodeOrderDesk) does(ctx context.Context, req nodeRequest) (nodeReply, er
 	case nodeKeepsSettings:
 		kept, err := d.keep(ctx, SettingsKeep{Trusted: req.Trusted, By: req.order().By}, req.From)
 		return nodeReply{Kept: kept}, err
+	case nodeGrows:
+		if d.grow == nil || req.Plan == nil {
+			return nodeReply{}, ErrNoEngine
+		}
+		entry, err := d.grow(ctx, *req.Plan, req.order(), req.From)
+		return nodeReply{Entry: &entry}, err
 	}
 	entry, err := d.take(ctx, req.order(), req.From)
 	return nodeReply{Entry: &entry}, err
@@ -432,7 +449,7 @@ func (d nodeOrderDesk) serve(ctx context.Context, broker nodeOrderServer) (queue
 func (e *Engine) serveNodeOrders(ctx context.Context) (err error) {
 	e.stopNodeOrders, err = nodeOrderDesk{node: e.id, process: e.incarnation, wire: e.nodeWire,
 		held: idsHeld(e.metrics), take: e.orderSelf, settings: e.ownSettings, change: e.changeSettings,
-		keep: e.keepSettings, looks: e.looks()}.serve(ctx, e.backends.Queue)
+		keep: e.keepSettings, grow: e.takesFleetGrowth, looks: e.looks()}.serve(ctx, e.backends.Queue)
 	return err
 }
 

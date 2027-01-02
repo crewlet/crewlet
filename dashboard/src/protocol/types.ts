@@ -58,6 +58,7 @@ import type { GrowthChangesAnswer } from "../contract/growth.ts";
 import type {
   AwayFailure,
   AwayNode,
+  FleetGrowth,
   MACHINE_HOLDINGS,
   MACHINE_WINDOWS,
   MachineCPU,
@@ -3353,6 +3354,8 @@ export interface FleetAnswer {
   removals: NodeRemoval[];
   /** The servers that join, in the order their codes were made. */
   joins: NodeJoin[];
+  /** The last growth from one server to three that somebody asked for, null where nobody did. */
+  growth: FleetGrowth | null;
   this_node: string;
   /**
    * The epoch every node is meant to converge on. A number, not an id: which

@@ -356,6 +356,10 @@ Usage:
                               -confirm repeats the node (-wait to follow it)
   crewlet fleet readmit <node>  Have a node back that was removed, or is being
   crewlet fleet removals      Which nodes were removed, and how far each has come
+  crewlet fleet grow <node> <node>  Have two more nodes keep the company's data
+                              beside the one that does; without -confirm, only
+                              what that takes and what is in the way is said
+  crewlet fleet growth        How far that has come; -stop calls it off
   crewlet fleet settings <node>  What a node runs with, what gives each value, and
                               whether something keeps its file from being changed;
                               without a node, what the whole fleet has one value of
@@ -1240,6 +1244,10 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 			listeners.close(context.WithoutCancel(ctx), log)
 		}
 	}()
+	// A SERVER IN THE MIDDLE OF A GROWTH does its part before anything opens by its old settings. The listeners say so meanwhile.
+	if again, growErr := start.grows(ctx, read, nodeID, seed, stored, kept, listeners, log); again || growErr != nil {
+		return growErr
+	}
 	// One recorder for the process, handed to both halves: the engine writes
 	// into it and tracing's MeterProvider reads it, so a collector and
 	// `crewlet retention status` cannot disagree about one event.
@@ -2321,6 +2329,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		FleetNodes:    e.FleetNodes(),
 		NodeRemovals:  e.NodeRemovals(),
 		NodeJoins:     e.NodeJoins(),
+		FleetGrowth:   e.FleetGrowing(),
 		FleetSettings: e.FleetSettings(),
 		// The wake feeds' dead letters, listed and discarded through the
 		// engine's one ledger over its queue, so a discard takes the claim
