@@ -554,8 +554,54 @@ func TestALaterMessageGoesOnHoweverTheWaitBeforeItEnds(t *testing.T) {
 	}
 }
 
+// A SEAT WITH A SLOT FREE LEAVES NO MEET "AT CAPACITY", whoever reads the message first: its router,
+// there for the run that holds the other slot and is in the meet no more, leaves it to the
+// dispatcher, which starts the turn.
+//
+// Mutation: answer for a seat below its cap as for one at it, and the seat is out of the meet.
+func TestARouterLeavesNoMeetForASeatWithASlotFree(t *testing.T) {
+	t.Parallel()
+	for _, full := range []bool{false, true} {
+		t.Run("at the cap "+strconv.FormatBool(full), func(t *testing.T) {
+			t.Parallel()
+			q := newMutedRig(t, unreadQueues["memory"](t))
+			q.nodeHoldsSwe(t)
+			m := q.in[0]
+			ran := subscribeBeside(t, q.routerRig, q.routes)
+			if _, ok, err := q.store.DecideEnding(t.Context(), "run-1", sandbox.Decision{
+				License: sandbox.License{WhileIn: sandbox.Active, Launch: sandbox.EveryLaunch}}); err != nil || !ok {
+				t.Fatalf("DecideEnding = %v, %v", ok, err)
+			}
+			if full {
+				q.startRun(t, "run-2", "chat:C7")
+				q.recount(t, "run-2")
+			}
+			at := q.holdsInbox(t)
+			said := q.says(t, m, 1, "look at the canary")
+			read := q.e.routeSeat(t.Context(), "swe", q.subject, q.group, q.e.seatRoute("swe"))
+			now, err := q.e.meets.Get(t.Context(), m.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p, _ := now.Participant("swe"); read.failed || (p.State == meet.StateLeft) != full ||
+				full && p.Reason != meet.ReasonAtCapacity {
+				t.Fatalf("after the router's read (failed %t) swe is %+v, want it to have left at capacity: %t",
+					read.failed, p, full)
+			}
+			if err := q.q.ResumeTopic(t.Context(), q.subject, q.group, at, "the case's"); err != nil {
+				t.Fatal(err)
+			}
+			if !full {
+				waitFor(t, "a turn on the message", func() bool {
+					return slices.Equal(slices.Concat(ran()...), []string{said.ID.String()})
+				})
+			}
+		})
+	}
+}
+
 // holdsInbox holds swe's inbox, as its cap does: its router alone reads it then.
-func (q *mutedRig) holdsInbox(t *testing.T) {
+func (q *mutedRig) holdsInbox(t *testing.T) queue.Attachment {
 	t.Helper()
 	at, err := q.q.Attachment(t.Context(), q.subject, q.group)
 	if err == nil {
@@ -564,6 +610,7 @@ func (q *mutedRig) holdsInbox(t *testing.T) {
 	if err != nil {
 		t.Fatalf("holding the inbox: %v", err)
 	}
+	return at
 }
 
 // answersLate is a queue whose next backlog is answered once then has run, that refuses so many

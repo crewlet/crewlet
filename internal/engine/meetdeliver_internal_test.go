@@ -245,6 +245,10 @@ func TestAMeetMessageNeverWaitsOnAHeldInbox(t *testing.T) {
 	r := newMeetRig(t)
 	m := r.meetWithSwe(t)
 	r.launchSwe(t, "swe-other", "chatlet:c9")
+	r.launchSwe(t, "swe-third", "chatlet:c10")
+	if r.recount(t, "swe"); r.e.startsBeside("swe") {
+		t.Fatal("premise: the seat has a slot free")
+	}
 	ev := events.New(meetFor("swe", m.Message(2, "lead", "lead-turn", nil, "ping", false, "")),
 		tracing.TraceOf(t.Context()))
 	mail := events.New(types.TaskAssigned{TaskID: "t-1", Agent: "swe"}, tracing.TraceOf(t.Context()))

@@ -388,12 +388,12 @@ func (e *Engine) meetSeatOf(ctx context.Context, handle, key string, msg *types.
 		mayCarryOn: func(run sandbox.PendingRun) meet.Reason { return e.meetMayCarryOn(ctx, run) }}
 }
 
-// routeMeets decides every meet message of mail for seat handle, held at its
-// run cap ([Engine.routeSeat]), and answers the rest: no meet message is left
-// to routing. listed is the seat's WHOLE listing. A held seat has no room for
-// a turn, so what no run takes leaves the meet at capacity (rule 6). answered is false
-// where the record of a meet, or of the run a message is for, did not answer: that
-// message is undecided, and the next read decides it.
+// routeMeets decides every meet message of mail for seat handle, a run of which holds it
+// ([Engine.routeSeat]), and answers the rest: no meet message is left to routing. listed is
+// the seat's WHOLE listing. A seat at its cap has no room for a turn, so what no run takes
+// leaves the meet at capacity (rule 6); with a slot free the dispatcher starts the turn, and it
+// is undecided here. answered is false where the record of a meet, or of the run a message is
+// for, did not answer: that message is undecided, and the next read decides it.
 //
 // WHERE NO RUN HOLDS THE SEAT it may well have the room, and the dispatcher reads its inbox:
 // a message that carries a run parked in its meet on is decided here, and no other.
@@ -436,6 +436,9 @@ func (e *Engine) routeMeets(ctx context.Context, handle string, listed []sandbox
 		s := e.meetSeatOf(ctx, handle, key, msg, listed, e.conditionsFor(nil)(handle))
 		s.hear, s.hearsOnly = e.meetHearing(ctx, handle, key, ev, msg, listed), !holdsSeat(listed)
 		v := decideMeet(m, s, msg.From, func() meetVerdict {
+			if e.startsBeside(handle) {
+				return meetVerdict{act: meetUndecided}
+			}
 			return meetVerdict{act: meetLeave, why: meet.ReasonAtCapacity}
 		})
 		if e.actOnMeet(ctx, s, ev, msg, m, v) == meetSilent {
