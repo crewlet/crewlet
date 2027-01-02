@@ -135,6 +135,13 @@ func (a *aside) short() Short {
 		Refill: "being refilled since " + a.At.Format(time.RFC3339) + "; its old blocks are in " + a.dir}
 }
 
+// asked is what it says until the group has let the old copy go.
+func (a *aside) asked() Short {
+	s := a.short()
+	s.Refill = "the stream's group is asked to let this node's copy go, to make it anew; its blocks are in " + a.dir + " too"
+	return s
+}
+
 // refusal is why a stream whose old blocks are in kept isn't taken anew again: one
 // that lost messages after a new copy was whole loses files. Where the new copy
 // came out short itself, that says nothing of the volume, and it is tried once more.

@@ -959,7 +959,7 @@ type acts struct{ drop, stop, unreadable, grow func() }
 
 // WHAT THE LAST TWO LOOKS FIND DECIDES, once the old blocks have their second names. Where the
 // group can't do without the copy any more nobody is asked for anything, the alarm says why,
-// those names go, and it is no failed try: the next look tries again. Each look needs every
+// those names go, and it is no failed try: the next look tries again. Nor does it say before that the copy is being refilled. Each look needs every
 // other member's own answer: one from before doesn't count, nor does what this node finds as it
 // stops itself. Where the server has let the copy go by then, on somebody else's word, the
 // names are all that is left of it, and stay. They stay too where it can't be told whether it
@@ -1046,6 +1046,9 @@ func TestTheLastLooksDecideWhetherACopyGoes(t *testing.T) {
 			defer stop()
 			call := -1 // The one that let the copy be set aside is before the last two looks, of two each.
 			w.stopped = func() ([]stoppedwrites.Stop, error) {
+				if says := w.Short(); !asked.Load() && (len(says) != 1 || strings.Contains(says[0].Refill, "being refilled")) {
+					t.Errorf("before the group is asked for anything the alarm says %+v", says)
+				}
 				if call++; call > 0 && call%2 == 0 && c.atLook != nil {
 					c.atLook(call/2, counts, acts{drop, stop, unreadable, grow})
 				}
@@ -1076,7 +1079,11 @@ func TestTheLastLooksDecideWhetherACopyGoes(t *testing.T) {
 			m := newMender(w)
 			m.ends = before(250)
 			r.differs[pair{"S", idOf("b")}] = difference{since: now.Add(-lookEvery), last: now, missing: 69}
+			r.known["S"], r.met["S"] = known{Stream: "S", Since: now.Add(-time.Hour)}, true
 			m.takeNext(ctx, own, nil, nil, now)
+			if _, knows := r.known["S"]; !c.kept && (!knows || !r.met["S"] || r.mustMeet["S"]) {
+				t.Errorf("a try that was given up took what was known of the copy: from the last run %t, that it met the others %t", knows, r.met["S"])
+			}
 			if got := w.Short(); len(got) != 1 || !strings.HasPrefix(got[0].Refill, c.want) {
 				t.Errorf("reported %+v, want the refill %q", got, c.want)
 			}

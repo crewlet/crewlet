@@ -748,13 +748,14 @@ func (m *mender) takeAnew(ctx context.Context, s Short, own map[string]streamCop
 	gone := false
 	a, err := setAside(m.w.storeDir, k, time.Now())
 	if err == nil {
-		// The alarm stands from here on, whatever becomes of either copy.
-		m.w.fills(a)
 		why, err = m.refill(ctx, a)
 		// Somebody else may have had it let go meanwhile: these blocks are all that is left
 		// then, and may be where the copy can't be looked at.
 		used, unread := a.inUse(m.w.storeDir)
 		gone = unread == nil && !used
+		if gone && (why != "" || err != nil) {
+			m.w.fills(a)
+		}
 		if why != "" && used {
 			err = a.discard(m.w.storeDir)
 		} else if why != "" {
@@ -764,9 +765,7 @@ func (m *mender) takeAnew(ctx context.Context, s Short, own map[string]streamCop
 	m.w.mu.Lock()
 	defer m.w.mu.Unlock()
 	if why != "" && !gone && err == nil {
-		// Nothing was asked of the group, so it was no try.
-		delete(m.w.record.filling, s.Stream)
-		return why
+		return why // Nothing was asked of the group, so it was no try.
 	}
 	if err != nil && !gone {
 		delete(m.w.record.filling, s.Stream)
@@ -786,7 +785,8 @@ func (m *mender) takeAnew(ctx context.Context, s Short, own map[string]streamCop
 	return ""
 }
 
-// fills notes that a's stream is being refilled, for [Watch.Short].
+// fills notes that a's stream is being refilled, for [Watch.Short]: ONCE ITS GROUP LET THE OLD COPY GO, for a try that is given up before
+// takes nothing from that one, and what was known of it still holds.
 func (w *Watch) fills(a *aside) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -869,9 +869,14 @@ func (m *mender) refill(ctx context.Context, a *aside) (why string, err error) {
 	if why = w.lacksRoom(leader); why != "" {
 		return why, nil
 	}
+	// The alarm stands from here on, whatever becomes of either copy.
+	w.mu.Lock()
+	w.record.filling[stream] = a.asked()
+	w.mu.Unlock()
 	if err := w.giveAway(ctx, a); err != nil {
 		return "", err
 	}
+	w.fills(a)
 	if also := letGo(others, w.others(ctx, stream)); len(also) > 0 {
 		w.mu.Lock()
 		members := make([]string, len(also))
