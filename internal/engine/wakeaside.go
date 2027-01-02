@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -79,6 +80,10 @@ func (d *Dispatcher) waitBeside(ctx context.Context, handle string, evs []*event
 		reason = "the seat's boxes are asked which of them made its commit"
 	case sandbox.UnreadKey:
 		reason = unreadReason
+	default:
+		if sandbox.IsUnreadKey(at.Key) {
+			reason = "the run it is for, parked in a meet, could not be carried on yet"
+		}
 	}
 	return d.waitAside(ctx, handle, evs, at, reason), true, false
 }
@@ -153,6 +158,10 @@ func (e *Engine) runsRead(ctx context.Context, handle string) {
 // beside is [Dispatcher.Beside]: [Engine.besideRuns], and where what it reads did not answer,
 // the seat's mail waits until it does ([sandbox.Coordinator.AwaitRuns]). A delivery that
 // arrives meanwhile waits too, and asks nothing.
+//
+// MAIL FOR A RUN PARKED IN A MEET THAT COULD NOT BE CARRIED ON WAITS WITH THE MEET'S MESSAGES,
+// the inbox flowing ([uncarriedError]): held for that one record, all of the seat's mail would
+// stop for as long as it is refused. The run's next job reads its mail in order all the same.
 func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event) (besideAnswer, error) {
 	rt := e.sandbox.Load()
 	if rt == nil {
@@ -162,6 +171,10 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 		return waitsUnread, nil
 	}
 	at, err := e.besideRuns(ctx, rt, handle, evs)
+	if u, ok := errors.AsType[*uncarriedError](err); ok && rt.coordinator.AwaitMeet(ctx, handle, u.meet,
+		func(ctx context.Context) error { return e.meetAnswers(ctx, handle, u.meet) }, err) {
+		return besideAnswer{Key: sandbox.UnreadMeetKey(u.meet), Again: true}, nil
+	}
 	if err != nil && rt.coordinator.AwaitRuns(ctx, handle, err) {
 		return waitsUnread, nil
 	}
@@ -283,6 +296,7 @@ func (e *Engine) besideRuns(ctx context.Context, rt *sandboxRuntime, handle stri
 			return besideAnswer{}, fmt.Errorf("engine: carrying %s's run on with its mail: %w", handle, err)
 		}
 		if carried {
+			rt.coordinator.MeetRead(ctx, handle, run.MeetWait.Meet)
 			behind = append(behind, run)
 		}
 	}

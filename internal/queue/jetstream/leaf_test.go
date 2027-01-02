@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats-server/v2/server"
+
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -281,6 +283,8 @@ func TestALeafWithNoMemberToReachNamesTheLink(t *testing.T) {
 		t.Fatalf("start the leaf: %v", err)
 	}
 	t.Cleanup(e.shutdown)
+	// On a busy machine its first ask takes longer than the wait below.
+	until(t, "the leaf to be turned away", func() bool { return e.tunnel.refusals(server.DEFAULT_GLOBAL_ACCOUNT) != "" })
 	e.ready = readiness{timeout: 300 * time.Millisecond, poll: 10 * time.Millisecond,
 		ask: 100 * time.Millisecond}
 

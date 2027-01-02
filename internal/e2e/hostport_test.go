@@ -30,7 +30,30 @@ type hostPort struct {
 // holdHostPort binds a loopback port for the case, held until it ends.
 func holdHostPort(t *testing.T) *hostPort {
 	t.Helper()
-	ln, err := listenForBridge()
+	return holdPortAt(t, "127.0.0.1")
+}
+
+// machinesAddress is an address of this machine's own that is not loopback, as
+// the fleet's own address is (engine.FleetBoxURL).
+func machinesAddress(t *testing.T) string {
+	t.Helper()
+	found, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, addr := range found {
+		if n, ok := addr.(*net.IPNet); ok && n.IP.To4() != nil && n.IP.IsGlobalUnicast() {
+			return n.IP.String()
+		}
+	}
+	t.Fatalf("this machine has no IPv4 address but loopback (%v), and the fleet's own is never that", found)
+	return ""
+}
+
+// holdPortAt is [holdHostPort] at host, an address of this machine's.
+func holdPortAt(t *testing.T, host string) *hostPort {
+	t.Helper()
+	ln, err := net.Listen("tcp", net.JoinHostPort(host, "0"))
 	if err != nil {
 		t.Fatal(err)
 	}

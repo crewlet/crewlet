@@ -1786,18 +1786,15 @@ engine left goes at its node's first walk after the home has swept its attempt
 (above). A walk judges at most four boxes, each at most once every fifteen
 seconds.
 
-**A node without `CREWLET_BOX_GIT_URL` runs no check**: a check's box clones
-its commit from Gitlet at that address, and reads it without a clone at its
-`/box/gitlet` sibling, so the address is the public listener with `/box/git`
-on the end; a loopback one reaches the container under its runtime's name for
-the engine host ([Local sandboxes](code-sandbox.md#local-sandboxes)). A pod
-dials it as written, so where checks run in the `kubernetes` cell it names an
-address the pods route to: a node whose address names its loopback, or whose
-catalogue lacks the checks' cell, claims no check and says so once, as
-`code_checks_cell_unconfigured`. Such a
-node says so once, as `code_checks_not_run`, and leaves the fleet's checks to
-its other Gitlet nodes; a fleet where none runs them raises
-`code_checks_backlog`.
+**A node whose boxes don't reach Gitlet runs no check**: a check's box clones
+its commit at the address that a run's box does, `CREWLET_BOX_GIT_URL` or [the
+fleet's own](code-sandbox.md#local-sandboxes), and reads it without a clone at
+that one's `/box/gitlet` sibling. A pod dials it as written, so where checks run
+in the `kubernetes` cell it is one the pods route to, never a loopback one. A
+node that knows no such address, or whose catalogue lacks the checks' cell,
+claims no check, says so once (`code_checks_cell_unconfigured`, with why) and
+leaves the fleet's checks to its other Gitlet nodes; a fleet where none runs them
+raises `code_checks_backlog`.
 
 ### What a check costs
 
@@ -2663,17 +2660,17 @@ a token another minted, since each of them has
 
 **A run checks its repositories out, and the engine gives the box the rest.**
 Every launch on a node serving Gitlet hands the run, in its environment alone,
-the token and Gitlet's address: the node's `CREWLET_BOX_GIT_URL`, a Gitlet
-node's public `/box/git` or a balancer over the Gitlet nodes, as the box dials
-it (a loopback one under a container's [name for the engine
-host](code-sandbox.md#local-sandboxes)). The box's git presents the token for
+the token and Gitlet's address as the box dials it: `/box/git` at [the fleet's
+own address](code-sandbox.md#local-sandboxes), or what the node's
+`CREWLET_BOX_GIT_URL` names, a Gitlet node's public `/box/git` or a balancer over
+the Gitlet nodes. The box's git presents the token for
 that address only, and the token reaches nothing yet: the run's row grants no
 repository. Each `code_checkout` the agent calls through its
 tool bridge resolves one repository into a grant at the seat's level (and its
 requester's, in a turn somebody woke), writes it on the run's row before the
 call answers, and answers the commands that clone it ([Code Sandbox →
-Repositories on Gitlet](code-sandbox.md#repositories-on-gitlet)). A node without
-`CREWLET_BOX_GIT_URL` refuses every checkout.
+Repositories on Gitlet](code-sandbox.md#repositories-on-gitlet)). A node that knows no
+address its boxes reach Gitlet at refuses every checkout.
 
 **The token is a backstop, the run's row the authority.** A token is valid
 seven days (`host.RunTokenTTL`), since an executor has no wall-clock limit of its

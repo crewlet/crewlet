@@ -208,45 +208,12 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 			"seat %q's executor runs in a box, and this node has no sandbox runtime for "+
 				"this company: configure providers.sandbox", handle))
 	}
-	// NO BRIDGE IS A REFUSAL, not a degraded run. A harness with none
-	// of the seat's tools cannot answer anybody, cannot touch a ticket and
-	// cannot submit its work — it would burn a subscription producing prose
-	// nothing collects, and the turn would be rescued as incomplete with no
-	// sign of why. Refused HERE, before the launch opens a job, as every
-	// case Open refuses is: the session is opened from inside the launch,
-	// and a refusal there costs a row opened and abandoned.
-	//
-	// AND CLASSED AS CONFIGURATION ([sandbox.WhyConfiguration]), as each
-	// refusal of a bridge below is and a node with no sandbox runtime above
-	// is: what clears it is a setting of the node, the variable or api.port,
-	// which an operator changes and no wait does.
-	if e.bridge == nil {
-		return runner.Launched{}, sandbox.Because(sandbox.WhyConfiguration, fmt.Errorf(
-			"an executor needs a tool bridge its box can dial, and this node has none: set %s "+
-				"to the fleet's address a box can reach (any node serving the API, or a load "+
-				"balancer in front of them); a direct box reaches this node's own listener on "+
-				"loopback without it wherever the node binds api.port on every interface or "+
-				"on loopback",
-			mcpbridge.BaseURLVar))
-	}
-	// A BRIDGE NOTHING REACHES IS REFUSED BY NAME, because the settings it
-	// takes are different fixes: an unset base URL is one variable, and a
-	// node that serves the API with no listener (api.port 0) is a second one
-	// the first message would send an operator past.
-	if !e.bridge.Reachable() {
-		return runner.Launched{}, sandbox.Because(sandbox.WhyConfiguration, fmt.Errorf(
-			"an executor needs a node serving its tool bridge, and nothing here reaches it: "+
-				"this node serves the API with api.port 0, so it binds no listener for the "+
-				"bridge's route; set api.port, and point %s at the nodes that serve the API "+
-				"as a sandbox reaches them",
-			mcpbridge.BaseURLVar))
-	}
-	// A SURFACE BOUND TO NO SEAT IS REFUSED BY NAME, before the launch, for
-	// the reason the two refusals above are: Open refuses it too — every
-	// bridged call acts as the surface's seat, and the token names it, so a
-	// surface with none could decide nothing — and its empty answer would
-	// otherwise be reported as a missing bridge URL, sending an operator to
-	// a variable that is set.
+	// A SURFACE BOUND TO NO SEAT IS REFUSED BY NAME, before the launch opens a
+	// job: Open refuses it too — every bridged call acts as the surface's seat,
+	// and the token names it, so a surface with none could decide nothing — but
+	// the session is opened from inside the launch, where a refusal costs a row
+	// opened and abandoned, and its empty answer would be reported as a missing
+	// bridge URL.
 	if _, err = mcpbridge.SeatOf(req.Surface); err != nil {
 		return runner.Launched{}, fmt.Errorf("the executor's tool surface is bound to no " +
 			"seat, so a bridged call would have nobody to act as; this is an assembly " +
@@ -303,17 +270,17 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 		req.OnFleetPick(pick)
 	}
 
-	// A CELL THAT CANNOT DIAL THE BRIDGE IS REFUSED BY NAME, before the launch
-	// opens a job, for the reason the refusals above are. A direct box is a
-	// process of this host and dials this node's own listener on loopback,
-	// where the node serves the bridge's route; a box in any other cell is
-	// not on this host's loopback, and reaches the fleet only at the
-	// address the variable gives.
-	if e.bridge.Reaches(cell == sandbox.Direct) == "" {
+	// A RUN THAT WOULD REACH NO TOOLS IS REFUSED, not degraded: its harness could
+	// answer nobody, touch no ticket and submit nothing, and would burn a
+	// subscription producing prose nothing collects. Before the launch opens a
+	// job, for the reason the refusal above is, and by what is wrong and its fix
+	// ([toolsOutOfReach]). CLASSED AS CONFIGURATION ([sandbox.WhyConfiguration]),
+	// as a node with no sandbox runtime is: an operator clears it, and no wait
+	// does.
+	if fix, why := e.toolsOutOfReach(config.Placement(cell)); why != nil {
 		return runner.Launched{}, sandbox.Because(sandbox.WhyConfiguration, fmt.Errorf(
-			"an executor needs a tool bridge its box can dial, and a box in the %s cell "+
-				"cannot reach this node on its loopback: set %s to the fleet's address that "+
-				"box can reach", cell, mcpbridge.BaseURLVar))
+			"a run in the %s cell would reach none of its agent's tools from this node, so none starts: %w. %s",
+			cell, why, fix))
 	}
 	if refused := e.offHostRefusal(cell); refused != nil {
 		return runner.Launched{}, refused
@@ -439,7 +406,7 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 	// grants a repository on the row, which Gitlet's box admission
 	// reads on every request. Its environment is the launch's own, over the
 	// run environment just assembled, never the spec's or the row's.
-	boxGit := e.launchBoxGit(l.seat, l.turn.RunID)
+	boxGit := e.launchBoxGit(ctx, l.seat, l.turn.RunID, cell)
 
 	// AND WHOSE WORDS COUNT where its harness is to review its steps ([sandbox.AutoMode]).
 	autoMode := e.launchAutoMode(run.autoMode, company.Org, l.seat, l.turn)

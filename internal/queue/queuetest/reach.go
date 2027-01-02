@@ -157,6 +157,7 @@ func (s *suite) runReachability(t *testing.T) {
 			verbResult{"PauseTopic", q.PauseTopic(ctx, "reach.t", "g", at, holdReason)},
 			verbResult{"ResumeTopic", q.ResumeTopic(ctx, "reach.t", "g", at, holdReason)},
 			verbResult{"Readmit", countErr(q.Readmit(ctx, "reach.t", "g", "reach"))},
+			verbResult{"TakesNew", takesErr(q.TakesNew(ctx, "reach.t", "g"))},
 			verbResult{"Unquiesce", second(q.Unquiesce(ctx, "reach.t", "g"))},
 		)
 		// AND A RESUME HANDS OUT NOTHING the broker cannot deliver: the

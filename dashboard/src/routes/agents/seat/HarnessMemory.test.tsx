@@ -43,7 +43,7 @@ vi.mock("./HarnessMemoryDelete.tsx", () => ({
 afterEach(cleanup);
 
 const NOW = Date.parse("2026-12-14T10:00:00Z");
-const KEPT = "GitHub Copilot CLI keeps its memory on GitHub, not here.";
+const KEPT = "What GitHub Copilot CLI saves with its memory tool is on GitHub, not here.";
 const TURN = "0193f0c2-6a1e-7c55-9d1a-3b6f0e2a4c11";
 
 function file(over: Partial<HarnessMemoryFile> = {}): HarnessMemoryFile {

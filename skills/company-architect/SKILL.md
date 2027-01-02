@@ -484,13 +484,14 @@ or give it to a run whose work it is part of) and `browser`. See
 Where the company hosts its code on Gitlet, the engine's own git host (`code.backend: gitlet`),
 a seat's executors clone and push the company's repositories themselves:
 each run checks out what it needs with `code_checkout`, and each box reaches them at
-`/box/git/` with its run's own credential. That takes one line of every
-seat node's environment, not the company file: `CREWLET_BOX_GIT_URL`, the
-base a box dials, `/box/git` included, on a Gitlet node's public listener
-(its `api.public` port where Tier A sets one) or a balancer over the Gitlet
-nodes — `https://` wherever the URL leaves the box's host, since each
-request carries the run's token. Without it a launch naming a
-repository is refused (`sandbox_git_url_unset`). Tell them so when they
+`/box/git/` with its run's own credential, at the address the fleet is known
+by. Where that is `http://localhost:…`, or some node that serves the API isn't a
+Gitlet node, it takes one line of every seat node's environment, not the company
+file: `CREWLET_BOX_GIT_URL`, the base a box dials, `/box/git` included, on a
+Gitlet node's public listener (its `api.public` port where Tier A sets one) or a
+balancer over the Gitlet nodes — `https://` wherever the URL leaves the box's
+host, since each request carries the run's token. Without it a launch naming a
+repository is refused there (`sandbox_git_url_unset`). Tell them so when they
 turn on both, and see
 [Repositories on Gitlet](https://docs.crewlet.com/engine/latest/concepts/code-sandbox/#repositories-on-gitlet).
 
