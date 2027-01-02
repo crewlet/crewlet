@@ -368,7 +368,8 @@ providers:
                                      #   kind of caller; executor runs are not counted: a node
                                      #   starts one where it has room
 
-      env:                           # extra child environment, ${VAR}-resolved
+      env:                           # extra child environment, ${VAR}-resolved: give a
+                                     #   secret as a ${VAR}, never written out
         OPENROUTER_API_KEY: "${OPENROUTER_API_KEY}"
 
       auth:

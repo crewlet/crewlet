@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -328,6 +329,33 @@ func TestWhatABoxSignsInWithIsNotRepeated(t *testing.T) {
 				t.Errorf("nothing says that something was taken out:\n%s", &said)
 			}
 		})
+	}
+}
+
+// WHAT THE ENTRY'S ENV TAKES FROM A REFERENCE IS NOT REPEATED EITHER, whatever its
+// variable is named, a part of a value as that part; and a value too short to be a
+// secret stays, as what the entry's env writes out does.
+//
+// Mutation: leave the references out of what the box was handed, or take every length.
+func TestAClosedBoxWithholdsWhatItsEntryReferences(t *testing.T) {
+	t.Parallel()
+	p := fakeClaude(t, fakeScript{}, func(c *Config) {
+		maps.Copy(c.Env, map[string]string{"DEPLOY_PLACE": "made-up-place", "GREETING": "hello made-up-name!",
+			"AWS_REGION": "eu-central-1", "DEBUG": "true", "WRITTEN": "written-out"})
+		c.EnvReferences = map[string][]string{"DEPLOY_PLACE": {"made-up-place"}, "GREETING": {"made-up-name"},
+			"AWS_REGION": {"eu-central-1"}, "DEBUG": {"true"}}
+	})
+	b := inBox(t, p, &boxFiles{}, func(ctx context.Context, job boxrun.Job) (*boxrun.Outcome, error) {
+		res, err := harnessIn(ctx, job, fakeScript{Responses: []fakeResponse{
+			{Text: "made-up-place, hello made-up-name!, eu-central-1, true, written-out"}}})
+		return &boxrun.Outcome{Result: res}, err
+	})
+	comp, err := b.Complete(t.Context(), phase(newTestHost(t)))
+	if err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	if want := "[withheld], hello [withheld]!, [withheld], true, written-out"; comp.Content != want {
+		t.Errorf("it answered %q, want %q", comp.Content, want)
 	}
 }
 
