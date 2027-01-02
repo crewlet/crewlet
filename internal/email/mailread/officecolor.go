@@ -184,6 +184,30 @@ func (o *officeFile) readColor(x *officeXML, e *officeTag) (c color, by []colorS
 	return c, by
 }
 
+// painted is what the fill of a theme with a number looks like where a shape gives it the color fill, on a slide or, where s
+// is nil, on none. It can have a color that it has whichever that is. One that is more than one color is not known.
+func (o *officeFile) painted(t *officeTheme, s *slideLook, fill *color, number int) *color {
+	own, ok := t.fills[number]
+	switch {
+	case number == 0:
+		return s.named(fill)
+	case !ok:
+		return &pattern
+	case !own.isGiven:
+		fill = &own.color
+	}
+	return new(o.changed(*s.named(fill), own.by))
+}
+
+// areOne is whether nobody can tell two colors apart, whatever lies behind them. On a slide each name can turn out to be
+// any color.
+func (o *officeFile) areOne(a, b *color) bool {
+	if o.shades != nil && (a.name != 0 || b.name != 0) {
+		return a.name == b.name && slices.Equal(o.shades[a.shade], o.shades[b.shade])
+	}
+	return !a.on(&white).isSeenOn(*b.on(&white)) && !a.on(&black).isSeenOn(*b.on(&black))
+}
+
 // longNames makes the names of colors those that CSS has for the same ones. What Office calls
 // transparent is white there (Microsoft's notes on section 20.1.10.48).
 var longNames = strings.NewReplacer("dk", "dark", "lt", "light", "med", "medium", "transparent", "white")
@@ -219,6 +243,7 @@ func (o *officeFile) themed(name string) *color {
 // sixDigits is the color that an office file says in digits, of which it has six. The three of a page
 // say none here.
 func sixDigits(digits string) color {
+	digits = strings.TrimSpace(digits)
 	if c, ok := hexColor(digits); ok && len(digits) == 6 {
 		return c
 	}
@@ -242,7 +267,7 @@ func (o *officeFile) inked(e *officeTag, digits, theme string) *color {
 	tint, shade := e.attr(strings.TrimSuffix(theme, "Color")+"Tint"), e.attr(strings.TrimSuffix(theme, "Color")+"Shade")
 	by, kept := 0.0, cmp.Or(tint, shade)
 	if kept != "" {
-		share, err := strconv.ParseUint(kept, 16, 8)
+		share, err := strconv.ParseUint(strings.TrimSpace(kept), 16, 8)
 		if err != nil {
 			return &pattern
 		}

@@ -180,7 +180,7 @@ func (p *Provider) searchRun() *Provider {
 // entry, on its workspace, its sign-in and that sign-in's record.
 func (p *Provider) over(profile harnessprofile.Profile, slots chan struct{}) *Provider {
 	return &Provider{key: p.key, model: p.model, effort: p.effort, harness: p.harness,
-		profile: profile, ws: p.ws, env: p.env, auth: p.auth, bundle: p.bundle,
+		profile: profile, ws: p.ws, env: p.env, envReferences: p.envReferences, auth: p.auth, bundle: p.bundle,
 		bundleConfigured: p.bundleConfigured, timeout: p.timeout, termGrace: p.termGrace,
 		slots: slots, plans: p.plans, zone: p.zone, toldUnread: p.toldUnread,
 		hooks: p.hooks, now: p.now}

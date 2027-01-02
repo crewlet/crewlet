@@ -873,7 +873,7 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 		// WHAT THE EXTENSION IMPORTS, for every run: an import that names no
 		// file has Copilot load no extension at all.
 		for name, source := range map[string][]byte{"copilot_hold.mjs": copilotHoldScript, holdClientFile: holdClient,
-			copilotServersFile: copilotServersScript} {
+			copilotServersFile: copilotServersScript, copilotHooksFile: copilotHooksScript} {
 			if err := box.WriteFile(ctx, paths.CopilotExtension()+"/"+name, source); err != nil {
 				return "", fmt.Errorf("executor: writing what the Copilot run's extension imports: %w", err)
 			}
@@ -883,6 +883,7 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 		settings := copilotExtensionSettings{Cap: req.Limits.MaxTurns, Bridges: bridges,
 			State: paths.CopilotNotesState(), Run: uuid.NewString(), Attempt: paths.CopilotAttempt(),
 			Ending: paths.CopilotEnding(), GraceMs: sandbox.JobStopGrace.Milliseconds(),
+			HookMs: copilotHookWait.Milliseconds(), SettleMs: copilotHookSettle.Milliseconds(),
 			Record: paths.SessionRecord(), Unheld: paths.CopilotUnheld(), Hold: copilotHoldOf(req.Hold, paths),
 			Name: path.Base(paths.CopilotExtension())}
 		if extended {

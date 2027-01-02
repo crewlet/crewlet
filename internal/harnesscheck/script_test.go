@@ -61,6 +61,7 @@ const (
 	homesServer  = "bittern-the-homes-server"
 
 	extensionWord = "wryneck-in-its-own-extension"
+	hungExtension = "dunnock-never-answers" // its name
 
 	besideEntry  = ".claude-plugin"
 	checkedName  = "checked"
@@ -90,6 +91,7 @@ const (
 	leaveAnswer  = "check-answer-leave"
 	leftBrief    = "check-brief-left: work beside your caller until you are stopped"
 	barredBrief  = "check-brief-barred: call each tool you are to be refused, then answer"
+	hungBrief    = "check-brief-hung: call your seat's tool twice, then answer"
 	wokenAnswer  = "check-answer-woken"
 	hostBrief    = "check-brief-host: answer at once"
 	hostAnswer   = "check-answer-host"
@@ -257,6 +259,11 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 		}
 		return answered(firstAnswer)
 	case r.Prompted(learnBrief):
+		return answered(firstAnswer)
+	case r.Prompted(hungBrief):
+		if call, ok := s.seatTool(r, checkToolName, map[string]any{"why": "the check asks"}); ok && len(r.Results) < 2 {
+			return called(call)
+		}
 		return answered(firstAnswer)
 	case ofItsLeft(r):
 		shell, ok := r.Shell()

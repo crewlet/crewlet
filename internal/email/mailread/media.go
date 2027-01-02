@@ -56,7 +56,7 @@ func condition(css, joints string, depth int, one func(name, inside string) answ
 	holds, ok = operand(t)
 	joint := ""
 	for t = s.solid(); ok && t.kind != tokenEnd; t = s.solid() {
-		if joint == "" && strings.Contains(joints, " "+lowered(t.text)+" ") {
+		if joint == "" && isAmong(lowered(t.text), joints) {
 			joint = lowered(t.text)
 		}
 		if joint == "" || !t.is(joint) {

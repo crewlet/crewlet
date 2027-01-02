@@ -151,8 +151,9 @@ type runningLog struct {
 	verifier *recordseal.Verifier
 	signer   *recordseal.Signer
 
-	// unverified is that this node started with nobody who leads the log, or with rows of no known place, and no
-	// beat has held them, and what it had read, against it since ([stateLog.beatOn]). MEANWHILE NOTHING IS SERVED OF
+	// unverified is that this node started with nobody who leads the log, or with rows of no known place or that nothing
+	// was there to compare ([statelog.ErrUncompared]), and no beat has held them, and what it had read, against it since ([stateLog.beatOn]), or heard from its leader that it
+	// can't ([unansweredAtCheckpoint]). MEANWHILE NOTHING IS SERVED OF
 	// THEM ([readEnds]), and no write decided from them ([heldIdentity]): the broker may have come back
 	// from an older copy, and rows it never held would pass for the log's. NOR DOES ANYTHING CHANGE THEM,
 	// neither its applier, which waits for heldAgainst, nor a snapshot or a reanchor ([runningLog.unheld]):
@@ -1003,19 +1004,30 @@ type memberStats interface {
 }
 
 // unheldAtCheckpoint has a start hold v's rows against the log on at their checkpoint, and answers whether nobody did: the
-// log lost its leader meanwhile, or nobody answered, over a connection found down too. err is ctx's end alone.
-//
-// AN ERROR THAT THE LEADER ANSWERED HOLDS NOTHING BACK: a record whose file it can't read ([jsapi.ErrUnread], which may
-// carry the deadline it was asked again until) is answered so at every beat too, and the log would never be served again.
-// Nor does a pass that broke off ([jsapi.ErrPassLost]), which its leader may refuse every time.
-// The loop still applies nothing past the checkpoint before it is verified.
+// log lost its leader meanwhile, or nobody answered ([unansweredAtCheckpoint]). err is ctx's end alone.
 func (s *stateLog) unheldAtCheckpoint(ctx context.Context, domain string, on memberStats, v checkpointVerifier) (unheld bool, err error) {
 	unheld, err = whileLed(ctx, on, func(asking context.Context) error { return s.verifyCheckpoint(asking, domain, v) })
 	if ctx.Err() != nil {
 		return true, ctx.Err()
 	}
-	unanswered := jsprovision.Unanswered(ctx, err) || jsprovision.Reconnecting(err)
-	return unheld || unanswered && !errors.Is(err, jsapi.ErrUnread), nil
+	return unheld || unansweredAtCheckpoint(ctx, err), nil
+}
+
+// unansweredAtCheckpoint is whether err, which a verification of a checkpoint under ctx ended with, says that no leader
+// answered it: there is none, or silence, ctx's own end, a connection found down, or what else the
+// comparison takes couldn't be read ([statelog.ErrUncompared]). Then the rows stay unserved, at a start and after a beat alike.
+//
+// AN ERROR THAT THE LEADER ANSWERED HOLDS NOTHING BACK: a record whose file it can't read ([jsapi.ErrUnread], which may
+// carry the deadline it was asked again until) is answered so every time, and the log would never be served again.
+// A PASS OVER THE LOG THAT NEVER CAME TO ITS END IS NO ANSWER ([jsapi.ErrPassLost]), refused every time too: it says
+// nothing of the record.
+// The loop still applies nothing past the checkpoint before it is verified.
+func unansweredAtCheckpoint(ctx context.Context, err error) bool {
+	uncompared := errors.Is(err, statelog.ErrUncompared) // also where a record of the trim's own store is the one unread
+	if err == nil || errors.Is(err, jsapi.ErrUnread) && !uncompared {
+		return false
+	}
+	return ctx.Err() != nil || uncompared || jsprovision.Leaderless(err) || jsprovision.Unanswered(ctx, err) || jsprovision.Reconnecting(err)
 }
 
 // startLog builds one domain's log on the stream [stateLog.provision] opened
@@ -1147,7 +1159,8 @@ func (d *runningLog) unheld() error {
 		return nil
 	}
 	return refused("this node hasn't held its rows of %s against the log since it started, so it can't say yet "+
-		"what it had read that the log lost. It does so within seconds of a leader: run this again then", d.spec.Name)
+		"what it had read that the log lost. It does so within seconds of the log having a leader and "+
+		"this node's own database answering: run this again then", d.spec.Name)
 }
 
 // haltApplier ends one domain's loop and waits for it, reporting whether it was
@@ -2381,8 +2394,9 @@ func (s *stateLog) verifyCheckpoint(ctx context.Context, domain string, v checkp
 			"detail", "the record at this node's checkpoint could not be read, "+
 				"or, where a trim removed it, what the trim's row says of it, "+
 				"or a divergence found there could not be recorded in this "+
-				"node's database; the applier asks again before it applies "+
-				"past the checkpoint, and so does every heartbeat")
+				"node's database, or read from it before the log was asked; "+
+				"the applier asks again before it applies past the checkpoint, "+
+				"and so does every heartbeat")
 	}
 	return err
 }

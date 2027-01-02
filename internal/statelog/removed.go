@@ -109,7 +109,7 @@ func removedUnseen(ctx context.Context, log LogReader, trim TrimWord, cp Checkpo
 	gone, err := trim.Of(ctx, cp.KeyedTo, ends.Last)
 	if err != nil {
 		return time.Time{}, false, fmt.Errorf("statelog: read what the trim removed of %s to verify the "+
-			"checkpoint %s: %w", cp.At.Stream, cp.At, err)
+			"checkpoint %s: %w: %w", cp.At.Stream, cp.At, ErrUncompared, err)
 	}
 	if !trim.Exact {
 		return gone.NewestAt, gone.missedBy(cp.At.Seq, cp.NewestAt), nil

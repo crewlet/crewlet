@@ -150,6 +150,10 @@ type Config struct {
 	MaxConcurrent int
 	// Env is extra child environment, already ${VAR}-resolved.
 	Env map[string]string
+	// EnvReferences is, by Env's variable, what each ${VAR} of its value resolved
+	// to: a secret whatever the variable is named ([Provider.EnvReferences]). Read
+	// where Env is, since a later reading could find another value.
+	EnvReferences map[string][]string
 	// Auth is the resolved credential material and the mode that decides
 	// which of it reaches the child.
 	Auth Auth
@@ -187,8 +191,10 @@ type Provider struct {
 	profile   harnessprofile.Profile
 	ws        *Workspace
 	env       map[string]string
-	auth      Auth
-	timeout   time.Duration
+	// envReferences is [Config.EnvReferences].
+	envReferences map[string][]string
+	auth          Auth
+	timeout       time.Duration
 
 	// routes is the env's routes, read once by [New] ([readRoutes]): what
 	// [Provider.EntryID] is built from.
@@ -316,6 +322,7 @@ func New(cfg Config) (*Provider, error) {
 		profile:          profile,
 		ws:               ws,
 		env:              cfg.Env,
+		envReferences:    cfg.EnvReferences,
 		routes:           routes,
 		auth:             cfg.Auth,
 		timeout:          cfg.Timeout,

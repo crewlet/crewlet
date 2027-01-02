@@ -27,10 +27,6 @@ func (w *officeText) readTitles(part string, behind *color) map[int64]*color {
 	usual := "bg1"
 	w.o.read(part, func(x *officeXML) {
 		w.x = x
-		filled := func() (fill *color) {
-			x.each(func(e *officeTag) { fill = cmp.Or(w.fillOf(e), fill) })
-			return fill
-		}
 		var look func(e *officeTag)
 		look = func(e *officeTag) {
 			switch e.name {
@@ -39,7 +35,7 @@ func (w *officeText) readTitles(part string, behind *color) map[int64]*color {
 				x.each(func(e *officeTag) {
 					switch e.name {
 					case "spPr":
-						own = cmp.Or(filled(), own)
+						own = cmp.Or(w.fillIn(), own)
 					case "overlay":
 						isMoved = isMoved || isOn(e.attr("val"))
 					case "layout": // which has something in it where somebody chose the place
@@ -69,7 +65,7 @@ func (w *officeText) readTitles(part string, behind *color) map[int64]*color {
 						usual = "lt1"
 					}
 				case "spPr":
-					fill = filled()
+					fill = w.fillIn()
 				case "chart":
 					x.each(look)
 				}
