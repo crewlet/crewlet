@@ -110,7 +110,7 @@ func TestTheNoteHelperIsReadFromTheFirstDirectoryHoldingIt(t *testing.T) {
 		}
 	}
 	for i, dir := range search.dirs {
-		got, err := findNoteHelper(linuxBuild("amd64"), search)
+		_, got, err := findNoteHelper(linuxBuild("amd64"), search)
 		if err != nil || string(got) != string(stamped(i)) {
 			t.Fatalf("with directories %d on holding the build, read %q, %v; want directory %d's", i, got, err, i)
 		}
@@ -138,7 +138,7 @@ func TestAHelperBuiltFromOtherSourceIsRefusedNamingBoth(t *testing.T) {
 		if err := os.WriteFile(path, []byte(build), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		_, err := findNoteHelper(linuxBuild("amd64"), search)
+		_, _, err := findNoteHelper(linuxBuild("amd64"), search)
 		if err == nil || errors.Is(err, errNoHelperBuild) {
 			t.Fatalf("a helper built from %s answered %v, want a refusal", names, err)
 		}
@@ -276,7 +276,7 @@ func TestAMissingNoteHelperRefusesNamingWhereItLookedAndHowToGetIt(t *testing.T)
 			"CREWLET_NOTE_HELPER_DIR names, and while it is set the engine looks nowhere else", "unset " +
 			"CREWLET_NOTE_HELPER_DIR for the engine to look beside itself, then in /usr/local/share/crewlet"}},
 	} {
-		_, err := findNoteHelper(linuxBuild("arm64"), tc.search)
+		_, _, err := findNoteHelper(linuxBuild("arm64"), tc.search)
 		if err == nil {
 			t.Fatal("no build anywhere answered a note helper")
 		}

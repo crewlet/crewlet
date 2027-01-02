@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"runtime/debug"
 	"slices"
 	"sync"
@@ -66,12 +67,28 @@ func noteHelperBinary(p helperbuild.Platform) ([]byte, error) {
 		return nil, fmt.Errorf("executor: no note helper is built for a %s box; the builds are %s: %w; %s",
 			p, words.And(platformNames()), errNoHelperBuild, noHelperBuildFix)
 	}
-	return findNoteHelper(p, noteHelperSearch())
+	_, helper, err := findNoteHelper(p, noteHelperSearch())
+	return helper, err
+}
+
+// NoteHelpers is the path of every build of the note helper that an engine on this
+// host needs beside it, each of this engine's own source: what another server of the
+// fleet is given with the engine.
+func NoteHelpers() ([]string, error) {
+	var paths []string
+	for _, p := range helperbuild.ForHost(runtime.GOOS, runtime.GOARCH) {
+		path, _, err := findNoteHelper(p, noteHelperSearch())
+		if err != nil {
+			return nil, err
+		}
+		paths = append(paths, path)
+	}
+	return paths, nil
 }
 
 // findNoteHelper reads p's build from the first of search's directories
-// holding it.
-func findNoteHelper(p helperbuild.Platform, search helperSearch) ([]byte, error) {
+// holding it, and says where it is.
+func findNoteHelper(p helperbuild.Platform, search helperSearch) (string, []byte, error) {
 	name := helperbuild.File(p)
 	for _, dir := range search.dirs {
 		if dir == "" {
@@ -81,15 +98,15 @@ func findNoteHelper(p helperbuild.Platform, search helperSearch) ([]byte, error)
 		helper, err := os.ReadFile(path) //nolint:gosec // the engine's own install directories
 		if err == nil {
 			if err = sameSource(path, helper); err != nil {
-				return nil, err
+				return "", nil, err
 			}
-			return helper, nil
+			return path, helper, nil
 		}
 		if !errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("executor: reading the note helper %s: %w", path, err)
+			return "", nil, fmt.Errorf("executor: reading the note helper %s: %w", path, err)
 		}
 	}
-	return nil, fmt.Errorf("executor: no note helper for a %s box: %s is not %s. %s",
+	return "", nil, fmt.Errorf("executor: no note helper for a %s box: %s is not %s. %s",
 		p, name, search.looked, search.fix)
 }
 

@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"sync"
 
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/browser/control"
@@ -130,6 +131,7 @@ func (e *Engine) buildSigners(keys fleetKeys, opts Options, boxes BoxURLs, clock
 	if e.joinCodes, err = codesOf(tokens); err != nil {
 		return err
 	}
+	e.joinPrograms = sync.OnceValues(programsOfThisNode)
 	return nil
 }
 
