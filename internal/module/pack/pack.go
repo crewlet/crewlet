@@ -114,7 +114,7 @@ var parts = []part{
 	{name: Program, max: 64 << 20, optional: true, check: program, held: func(f *Files) *[]byte { return &f.Program }},
 	{name: Logo, max: 256 << 10, check: drawing, held: func(f *Files) *[]byte { return &f.Logo }},
 	{name: Readme, max: 512 << 10, check: text, held: func(f *Files) *[]byte { return &f.Readme }},
-	{name: Licence, max: 256 << 10, check: text, held: func(f *Files) *[]byte { return &f.Licence }},
+	{name: Licence, max: 256 << 10, check: licence, held: func(f *Files) *[]byte { return &f.Licence }},
 }
 
 // Digest is the archive's name: `sha256:` and the hash of its bytes, as a
@@ -365,6 +365,17 @@ func tooLarge(what string, size, most int64) error {
 func text(body []byte) string {
 	if !utf8.Valid(body) || strings.ContainsRune(string(body), 0) {
 		return "is not UTF-8 text"
+	}
+	return ""
+}
+
+// licence accepts text that names itself, which a store's list shows of every module.
+func licence(body []byte) string {
+	if wrong := text(body); wrong != "" {
+		return wrong
+	}
+	if (Files{Licence: body}).LicenceName() == "" {
+		return "has no words in its first line"
 	}
 	return ""
 }

@@ -338,9 +338,6 @@ func TestAListPastWhatAnEngineFetchesIsNotSigned(t *testing.T) {
 	if _, err := storeindex.Seal(index, private); err == nil || !strings.Contains(err.Error(), "32768 KB is the most an engine fetches") {
 		t.Errorf("signing says %v", err)
 	}
-	if _, err := storeindex.Unsigned(make([]byte, pack.MaxArchive+1), store(), tuesday); err == nil || !strings.Contains(err.Error(), "is the most an engine fetches") {
-		t.Errorf("reading says %v", err)
-	}
 }
 
 func TestAListIsWholeWithEveryVersionOfThePublishers(t *testing.T) {

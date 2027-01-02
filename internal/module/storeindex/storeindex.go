@@ -177,13 +177,9 @@ func Seal(index *Index, key ed25519.PrivateKey) ([]byte, error) {
 	file := append([]byte(heading+" "+signature+"\n"), list...)
 	// Published, it would stand in place of a list that engines can read.
 	if len(file) > pack.MaxArchive {
-		return nil, tooLong(len(file))
+		return nil, fmt.Errorf("the list is %d KB, and %d KB is the most an engine fetches", len(file)>>10, pack.MaxArchive>>10)
 	}
 	return file, nil
-}
-
-func tooLong(size int) error {
-	return fmt.Errorf("the list is %d KB, and %d KB is the most an engine fetches", size>>10, pack.MaxArchive>>10)
 }
 
 // digestShape is compiled at its first use, never in every start of the binary.

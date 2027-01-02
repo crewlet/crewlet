@@ -284,7 +284,11 @@ func TestAStoreIsPublishedOnlyWithItsKey(t *testing.T) {
 	if err := store(); err != nil {
 		t.Errorf("an empty store: %v", err)
 	}
-	if err := store("registry.example.com/acme/store"); err == nil || !strings.Contains(err.Error(), storeKeyEnv) {
+	list := filepath.Join(t.TempDir(), "list.json")
+	if err := os.WriteFile(list, []byte(`{"format": 1, "modules": []}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store("registry.example.com/acme/store", "-list", list); err == nil || !strings.Contains(err.Error(), storeKeyEnv) {
 		t.Errorf("without the key: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "tracker.yaml"), []byte("publisher: Acme\n"), 0o600); err != nil {
@@ -390,14 +394,15 @@ func TestAListIsMadeAndSignedApart(t *testing.T) {
 func TestAStoresFlagsThatDoNotGoTogetherAreRefused(t *testing.T) {
 	t.Parallel()
 	for args, says := range map[string]string{
-		"":                                 "name the folder",
-		"dir example.com/a/b -unsigned":    "-unsigned writes the list and publishes nothing",
-		"dir -since example.com/a/b":       "-since goes with -unsigned",
-		"dir -list list.json":              "-list goes with the address",
-		"dir example.com/a/b -all-of Acme": "-all-of goes with",
-		"dir -list x example.com/a/b":      `"example.com/a/b" is one too many`,
-		"dir example.com/a/b -list=":       "-list has an empty value",
-		"dir -unsigned -all-of=":           "-all-of has an empty value",
+		"":                              "name the folder",
+		"dir example.com/a/b -unsigned": "-unsigned writes the list and publishes nothing",
+		"dir -since example.com/a/b":    "-since goes with -unsigned",
+		"dir -list list.json":           "an address and -list go together",
+		"dir example.com/a/b":           "an address and -list go together",
+		"dir -all-of Acme":              "-all-of goes with",
+		"dir -list x example.com/a/b":   `"example.com/a/b" is one too many`,
+		"dir example.com/a/b -list=":    "-list has an empty value",
+		"dir -unsigned -all-of=":        "-all-of has an empty value",
 	} {
 		if err := runStore(config.MapSource{}, strings.Fields(args), io.Discard, io.Discard, &storeShelf{}); err == nil || !strings.Contains(err.Error(), says) {
 			t.Errorf("store %s says %v", args, err)
