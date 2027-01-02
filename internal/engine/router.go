@@ -353,6 +353,29 @@ func (e *Engine) copyOutForEviction(ctx context.Context, domain string) bool {
 	return !verdict.shut && verdict.domains[domain].wrong && verdict.domains[domain].why == statelog.RefuseEvicted
 }
 
+// copyAtRecord is the record that this node can't get past on domain's log ([statelog.Runner.StandsAt]), where nothing else is wrong with
+// its copy.
+func (e *Engine) copyAtRecord(ctx context.Context, domain string) (at statelog.Position, stands bool) {
+	if e == nil || e.local == nil {
+		return statelog.Position{}, false
+	}
+	c := e.core.Load()
+	if c == nil || c.log == nil {
+		return statelog.Position{}, false
+	}
+	running := c.log.Domain(domain)
+	if running == nil {
+		return statelog.Position{}, false
+	}
+	bad, stands := running.runner.StandsAt()
+	if !stands {
+		return statelog.Position{}, false
+	}
+	verdict := e.local.verdict(ctx, c)
+	is := verdict.domains[domain]
+	return bad.At, !verdict.shut && (!is.wrong || is.why == statelog.RefuseStalled)
+}
+
 // verdict is the copy's verdict, read again once older than [servingRecheck].
 //
 // NEVER ON A REQUEST'S PATH, NEVER UNDER THE LOCK: a broker read can take its

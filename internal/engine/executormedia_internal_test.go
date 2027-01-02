@@ -955,7 +955,7 @@ func evictsUnseen(t *testing.T, e *Engine, away string) {
 		t.Fatalf("evict %s: %v (%+v)", away, err, res)
 	}
 	waitUntil(t, 20*time.Second, "the executor log to hold the tombstone", func() bool {
-		tombs, _ := logTombstones(t.Context(), e.backends.Store, executordomain.Domain{}, nil, 0, nil)
+		tombs := logTombstones(t.Context(), e.backends.Store, executordomain.Domain{}, nil, 0, nil).Tombstones
 		return slices.ContainsFunc(tombs, func(tomb statelog.Tombstone) bool { return tomb.NodeID == away })
 	})
 }

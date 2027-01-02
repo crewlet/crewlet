@@ -68,16 +68,16 @@ func (e *Engine) evictedElsewhere(ctx context.Context) []string {
 }
 
 // evictedHere is whom the log has evicted as this node reads it ([logTombstones]), the last one first, and read false
-// where that couldn't be read.
+// where that couldn't be read. One of whom nobody can tell it isn't among them: its box is waited for, as one that wasn't evicted.
 func (e *Engine) evictedHere(ctx context.Context) (nodes []string, read bool) {
-	tombs, read := logTombstones(ctx, e.backends.Store, executordomain.Domain{}, e.runningOf(executordomain.Domain{}), 0, nil)
-	slices.SortFunc(tombs, func(a, b statelog.Tombstone) int {
+	on := logTombstones(ctx, e.backends.Store, executordomain.Domain{}, e.runningOf(executordomain.Domain{}), 0, nil)
+	slices.SortFunc(on.Tombstones, func(a, b statelog.Tombstone) int {
 		return cmp.Or(b.At.Compare(a.At), cmp.Compare(a.NodeID, b.NodeID))
 	})
-	for _, tomb := range tombs {
+	for _, tomb := range on.Tombstones {
 		nodes = append(nodes, tomb.NodeID)
 	}
-	return nodes, read
+	return nodes, on.Read
 }
 
 // answersEvicted is that for a node that holds no rows ([estate.ExecutorHalf]). Rows that couldn't be read

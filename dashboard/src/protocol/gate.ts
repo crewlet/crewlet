@@ -20,8 +20,14 @@ export type GateAction = (typeof GATE_ACTIONS)[number];
 
 /** Whether, once the operator has done `action`, the gesture is finished under
  *  its own operation id ([GATE_ACTIONS_KEEPING_OPERATION]). */
-export function keepsOperation(action: string): boolean {
+function keepsOperation(action: string): boolean {
   return (GATE_ACTIONS_KEEPING_OPERATION as readonly string[]).includes(action);
+}
+
+/** Whether a log that offers `actions` is finished under the gesture's own operation id: `new_gesture` beside
+ *  another action is that one under a fresh id. */
+export function keepsGesture(actions: readonly string[]): boolean {
+  return !actions.includes("new_gesture") && actions.some(keepsOperation);
 }
 
 /** The widest segment of an operation id — its name, or one step — written as

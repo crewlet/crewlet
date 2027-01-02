@@ -207,9 +207,9 @@ func (s *Standings) EvictedAt(ctx context.Context, node string) (time.Time, erro
 }
 
 // InForce is the evictions in force on the log, where rows are what this node's hold: rows
-// themselves but where [Standings.word] takes the log's word over them, as of a gate they have yet to read. unread is
-// what hides where a node stands: it is in none of them, and counts.
-func (s *Standings) InForce(ctx context.Context, rows []EvictionRow) (in []EvictionRow, unread UnreadGates, err error) {
+// themselves but where [Standings.word] takes the log's word over them, as of a gate they have yet to read. hides is
+// why nobody can tell where a node stands, by node: it is in none of them, and counts.
+func (s *Standings) InForce(ctx context.Context, rows []EvictionRow) (in []EvictionRow, hides map[string]Hides, err error) {
 	if !s.gated {
 		return rows, nil, nil
 	}
@@ -236,8 +236,11 @@ func (s *Standings) InForce(ctx context.Context, rows []EvictionRow) (in []Evict
 		nodes[node] = true
 	}
 	for _, node := range slices.Sorted(maps.Keys(nodes)) {
-		if hide := gates.hides[node]; len(hide) > 0 {
-			unread = append(unread, hide...)
+		if by := gates.hides[node]; len(by) > 0 {
+			if hides == nil {
+				hides = map[string]Hides{}
+			}
+			hides[node] = Hides{By: by}
 			continue
 		}
 		word, found, err := s.word(ctx, node)
@@ -252,7 +255,7 @@ func (s *Standings) InForce(ctx context.Context, rows []EvictionRow) (in []Evict
 			in = append(in, row)
 		}
 	}
-	return in, unread.inOrder(), nil
+	return in, hides, nil
 }
 
 // Rebuilt is what a log says of the generations opened on it and of the gates it
@@ -368,7 +371,7 @@ func (s *Standings) folded(ctx context.Context) (*foldedGates, error) {
 func (s *Standings) about(ctx context.Context, node string) (*foldedGates, error) {
 	gates, err := s.known(ctx)
 	if err == nil && len(gates.hides[node]) > 0 {
-		return nil, gates.hides[node].inOrder()
+		return nil, gates.hides[node].InOrder()
 	}
 	return gates, err
 }

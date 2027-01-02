@@ -37,7 +37,7 @@ func evictedOn(n int) logEvictions {
 		if len(evicted) < n {
 			tombs = []statelog.Tombstone{{NodeID: "node-a"}}
 		}
-		evicted.landed(domain.Name(), tombs)
+		evicted.landed(domain.Name(), statelog.LogEvictions{Tombstones: tombs, Read: true})
 	}
 	return evicted
 }

@@ -125,6 +125,10 @@ type Result struct {
 	// StandsAt is the record this node stands at for good where a `pending` node gate lies above it: on the log, and never
 	// applied here by catching up ([BadRecord.PendingAt]). Nil beside any other outcome.
 	StandsAt *BadRecord
+
+	// Hidden is why nobody can tell where the node of a `pending` node gate stands, though that gate is on the log: it goes on being
+	// counted there ([Hides.CountsOn]). Nil beside any other outcome.
+	Hidden *Hides
 }
 
 // Wrote reports whether this result speaks for a record a caller has to
@@ -550,8 +554,16 @@ type Unavailable struct {
 	Position Position
 	OpID     string
 
-	// Name is each record a [ReasonNameRecord] asks somebody to name.
+	// Name is each record a [ReasonNameRecord] asks somebody to name, or that has to be named on the other node where an unread one
+	// is about this one ([ReasonEvictionUnknown] over [UnreadGates]).
 	Name []Position
+
+	// MayHold is that one of them is asked for because the node to evict may be the only one that gets the log past it.
+	MayHold bool
+
+	// Uncounted is that the log holds this operation's record already, and nobody here can tell whether it counts: a repeat writes
+	// nothing more, so what it asks for takes a fresh operation id.
+	Uncounted bool
 
 	// RetryAfter is how long to wait before bringing the same operation
 	// back, set only where waiting clears a refusal its reason alone says it

@@ -209,6 +209,12 @@ type DomainReport struct {
 	// taking that for a readmission releases an eviction and re-dates it.
 	EvictionsUnreadable bool `json:"evictions_unreadable,omitempty"`
 
+	// EvictionsUntold is the nodes of which nobody can tell whether this log
+	// has evicted them, in order: a record about each can't be read
+	// ([LogEvictions.Hides]). Each counts, and shows as not evicted in the node
+	// block, which is no answer for it, as above. Absent where there are none.
+	EvictionsUntold []string `json:"evictions_untold,omitempty"`
+
 	// BackupAt is when the backup this log's trim counts was taken: the
 	// newest verified point the backup policy trusts that covers this log's
 	// stream (a node's copy under `engine`, the operator's acknowledgement
@@ -672,6 +678,9 @@ type DomainInputs struct {
 	// evictions failed — see [DomainReport.EvictionsUnreadable].
 	EvictionsUnreadable bool
 
+	// EvictionsUntold is [DomainReport.EvictionsUntold].
+	EvictionsUntold []string
+
 	// BackupAt is when the backup this log's trim counts was taken — see
 	// [DomainReport.BackupAt] — and zero where none covers the log. Shown,
 	// never judged: BackupAge is its age.
@@ -935,6 +944,7 @@ func (in ReportInputs) domain(d DomainInputs) DomainReport {
 		LostRecords:         in.lostRecords(d),
 		LeftOut:             d.LeftOut,
 		EvictionsUnreadable: d.EvictionsUnreadable,
+		EvictionsUntold:     d.EvictionsUntold,
 		BackupAt:            d.BackupAt.UTC(),
 		// Never null, though a domain with no conclusion has no terms
 		// ([DomainReport.Terms]).

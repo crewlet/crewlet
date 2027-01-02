@@ -400,6 +400,7 @@ func TestRetentionStatusNamesARefusedDomainAndAStalePeer(t *testing.T) {
 	// AND A LOG WHOSE EVICTIONS IT COULD NOT READ, whose EVICTED column is
 	// then not an answer — which the node block alone cannot say.
 	report.Domains[0].EvictionsUnreadable = true
+	report.Domains[0].EvictionsUntold = []string{"node-7"}
 	node.report = report
 
 	stdout, _, err := cli(t, "retention", "status", bootstrapForURL(t, node.server.URL))
@@ -414,6 +415,7 @@ func TestRetentionStatusNamesARefusedDomainAndAStalePeer(t *testing.T) {
 	for _, want := range []string{
 		"WRITES REFUSED tracker: log_truncated: peer node-4",
 		"could not read tracker's evictions",
+		`Nobody can tell whether tracker has evicted "node-7"`,
 		"left gen 0",
 		"LOG DIVERGED",
 		"CAN'T SAY how far its rows have this log",
@@ -931,27 +933,43 @@ func TestAGateThatWaitsForAReanchorIsNotSaidToFinishByItself(t *testing.T) {
 	}
 }
 
-// A LOG THAT ASKS FOR A RECORD TO BE NAMED SAYS THE WHOLE COMMAND, which keeps what was named before, and the flag reaches the
-// node.
+// A LOG THAT ASKS FOR A RECORD TO BE NAMED SAYS THE WHOLE COMMAND, which keeps what was named before, each record once, and the flag
+// reaches the node. So does one that another node has to finish. WHERE THE LOG HOLDS THE OPERATION'S RECORD ALREADY neither keeps the
+// operation: a repeat ends as done, and the node goes on being counted.
 //
-// Mutation: leave -past out of the advice, or of the request.
+// Mutations: leave -past out of either advice, or of the request; say what was named before twice; give this operation's id for a new one.
 func TestALogThatAsksForARecordSaysTheFlagThatNamesIt(t *testing.T) {
 	t.Parallel()
 	node := newFakeRetentionNode(t)
 	base := bootstrapForURL(t, node.server.URL)
 	at := func(seq uint64) statelog.Position { return statelog.Position{Stream: "CREWLET_PAGES_LOG", Seq: seq} }
-	node.gateResult = &engine.GateResult{Domains: []engine.DomainGate{{Domain: "pages", Stream: "CREWLET_PAGES_LOG",
-		Err: &statelog.Unavailable{Reason: statelog.ReasonNameRecord, Detail: "it can't be read", Name: []statelog.Position{at(8), at(9)}}}}}
-	stdout, _, err := cli(t, "retention", "evict", "node-4", base, "-confirm", "node-4", "-past", "CREWLET_PAGES_LOG@0:7")
-	if err == nil {
-		t.Fatal("an eviction that a log refused exited zero")
-	}
-	if want := " -past CREWLET_PAGES_LOG@0:7 -past CREWLET_PAGES_LOG@0:8 -past CREWLET_PAGES_LOG@0:9"; !strings.Contains(stdout, want) ||
-		!strings.Contains(stdout, "run this again with -op-id ") {
-		t.Errorf("the line under the log doesn't say %q:\n%s", want, stdout)
-	}
-	if got := node.lastGate()["past"]; !slices.Equal(got, []string{at(7).String()}) {
-		t.Errorf("the node was told of %v, want %v", got, at(7))
+	names := []statelog.Position{at(7), at(8), at(9)}
+	const past = " -past CREWLET_PAGES_LOG@0:7 -past CREWLET_PAGES_LOG@0:8 -past CREWLET_PAGES_LOG@0:9\n"
+	about := statelog.UnreadGates{{At: at(9), Node: "node-1", Err: statelog.ErrRecordUnverified}}
+	for want, refused := range map[string]*statelog.Unavailable{
+		"    to go past it, run this again with -op-id %s" + past: {Reason: statelog.ReasonNameRecord, Name: names},
+		"    run it through another node the fleet still counts: -api <that node> -op-id %s" + past: {Reason: statelog.ReasonEvictionUnknown,
+			Name: names, Cause: about},
+		"    run it again without -op-id, so it takes a fresh one, and with" + past: {Reason: statelog.ReasonNameRecord, Name: names, Uncounted: true},
+		"    run it through another node the fleet still counts, without -op-id, so it takes a fresh one: -api <that node>" + past: {
+			Reason: statelog.ReasonEvictionUnknown, Name: names, Cause: about, Uncounted: true},
+	} {
+		refused.Detail = "it can't be read"
+		node.gateResult = &engine.GateResult{Domains: []engine.DomainGate{{Domain: "pages", Stream: "CREWLET_PAGES_LOG", Err: refused}}}
+		stdout, _, err := cli(t, "retention", "evict", "node-4", base, "-confirm", "node-4", "-past", "CREWLET_PAGES_LOG@0:7")
+		if err == nil {
+			t.Fatal("an eviction that a log refused exited zero")
+		}
+		op := node.lastGate().Get("op_id")
+		if want = strings.ReplaceAll(want, "%s", op); !strings.Contains(stdout, want) {
+			t.Errorf("the line under the log doesn't say %q:\n%s", want, stdout)
+		}
+		if refused.Uncounted && strings.Contains(stdout+err.Error(), "-op-id "+op) {
+			t.Errorf("it gives the operation whose record nobody can count again: %v\n%s", err, stdout)
+		}
+		if got := node.lastGate()["past"]; !slices.Equal(got, []string{at(7).String()}) {
+			t.Errorf("the node was told of %v, want %v", got, at(7))
+		}
 	}
 	if _, _, err := cli(t, "retention", "evict", "node-4", base, "-confirm", "node-4", "-past", "7"); err == nil {
 		t.Error("-past took a bare number")

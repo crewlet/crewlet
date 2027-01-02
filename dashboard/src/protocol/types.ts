@@ -2954,6 +2954,12 @@ export interface RetentionDomain {
    */
   evictions_unreadable?: boolean;
   /**
+   * The nodes of which nobody can tell whether this log has evicted them,
+   * since a record about each can't be read. Each is counted and reads as NOT
+   * evicted there, which is no answer for it. ABSENT where there are none.
+   */
+  evictions_untold?: string[];
+  /**
    * When the backup this log's trim counts was taken: the newest verified
    * point the `backup_floor` policy counts that covers this log's stream — a
    * node's copy, or the operator's acknowledgement of this log. ABSENT where
@@ -3231,7 +3237,8 @@ export interface RetentionGateDomain {
    */
   actions?: string[];
   hint?: string;
-  /** Beside the action `name_record`, each record to name to go past it. */
+  /** Beside the action `name_record`, each record to name to go past it. Beside `other_node`, each to name there.
+   *  Beside `new_gesture`, each to name in the new one. */
   past?: string[];
 }
 

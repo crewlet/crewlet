@@ -106,6 +106,10 @@ const logRow = (domain: string, over: Partial<RetentionDomain> = {}): RetentionD
 /** Every log a gate gesture writes, each read. */
 const everyLog = (): RetentionDomain[] => gateLogs.map((l) => logRow(l.domain));
 
+/** That with one log that can't tell whether it has evicted node. */
+const untoldOf = (node: string): RetentionDomain[] =>
+  gateLogs.map((l, i) => logRow(l.domain, i === 0 ? { evictions_untold: [node] } : {}));
+
 /**
  * What a report of every log says when one of them is missing from what the
  * serving node could read: each log unread in turn, and a log the gesture wrote
@@ -121,6 +125,7 @@ const unreadLogs = (): (readonly [string, RetentionDomain[]])[] => [
         ),
       ] as const,
   ),
+  ["nobody can tell it of the node", untoldOf("node-4")] as const,
   ["no row for a log the gesture wrote", everyLog().slice(0, -1)] as const,
 ];
 
@@ -402,6 +407,27 @@ test("a log whose evictions could not be read says so above the node block", () 
     "Couldn’t read pages’s evictions, so evicted nodes may not show.",
   );
   expect(screen.getAllByText(/evicted nodes may not show/).length).toBe(1);
+});
+
+// A RECORD NOBODY CAN READ STANDS FOR AS LONG AS NOBODY SEES TO IT, and hides its own node alone:
+// another node's gesture held for it would read "sent…" for the rest of the page's life.
+//
+// Mutation: hold every node's gesture where a log can't tell it of one.
+test("a log that can't tell of one node names it, and holds no other node's gesture", () => {
+  const gestures = {
+    "node-4:evict": { opId: "op", force: false, answer: golden.answers["applied"] },
+  };
+  const past = servingNode(pastEvery);
+  expect(held(gestures, [node(), past], "node-1", untoldOf("node-9"))).toEqual({});
+  query.data = report([node()], [logRow("tracker", { evictions_untold: ["node-4"] })]);
+  render(
+    <Router>
+      <Panels />
+    </Router>,
+  );
+  expect(screen.getByText(/a record about it can’t be read/).textContent).toBe(
+    "Can’t tell whether tracker evicted node-4, because a record about it can’t be read. It’s counted there.",
+  );
 });
 
 /** What the row naming one node says. */

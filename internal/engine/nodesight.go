@@ -38,7 +38,8 @@ type fleetSight struct {
 	unread map[string]bool
 	last   []coord.NodePositions
 	// counted and evicted are by how many of the state logs each is counted and evicted, once whoever sees to a removal asked for that
-	// ([Engine.countedByLogs]).
+	// ([Engine.countedByLogs]). A LOG OF WHICH NOBODY CAN TELL IT IS IN BOTH: a node is gone only once none counts it, and back only once
+	// none may have it evicted.
 	counted, evicted map[string]int
 	// needs is in how many copies each node that runs has to have the streams kept.
 	needs copiesNeeded
@@ -53,9 +54,6 @@ type fleetSight struct {
 	more map[string]readMore
 	// declines is why the node that looks leaves the removals to another ([Engine.declinesRemovals]), where whoever looks asked.
 	declines declineReason
-	// standAt is the records that this node stands at for good ([statelog.Runner.StandsAt]) on the logs that count ([logsThatCount]), where
-	// whoever looks asked.
-	standAt []string
 }
 
 // fleetSight reads it, but for the streams, the data and whom the logs count: a node without the company's data goes by this too, and has
@@ -97,15 +95,17 @@ func (e *Engine) fleetSight(ctx context.Context) (*fleetSight, error) {
 }
 
 // countedByLogs has fleet hold whom the state logs count, and whom they evicted, as this node's own copies of them say, or a log itself
-// where the copy falls short of it ([statelog.RowsFallShort]).
+// where the copy falls short of it ([statelog.RowsFallShort]). EVICTED GOES BY THE LOGS ALONE: a node without a row is no less evicted.
 func (e *Engine) countedByLogs(ctx context.Context, fleet *fleetSight) (err error) {
 	logs := e.readEvictions(ctx)
 	if fleet.counted, _, err = logs.waitingFor(fleet.rows); err != nil {
 		return err
 	}
 	fleet.evicted = map[string]int{}
-	for _, row := range fleet.rows {
-		fleet.evicted[row.NodeID] = logs.on(row.NodeID)
+	for _, log := range logs {
+		for _, node := range slices.Concat(slices.Collect(maps.Keys(log.evicted)), slices.Collect(maps.Keys(log.hides))) {
+			fleet.evicted[node] = logs.on(node) + logs.untold(node)
+		}
 	}
 	return nil
 }
@@ -431,20 +431,22 @@ func (n *nodeSight) asking(went map[string]bool) (nodes []words.Said) {
 	return nodes
 }
 
+// mayHoldRemovals is whether a node that runs as p may hold the duty of the removals.
+func mayHoldRemovals(p placement.NodeProfile) bool { return p.RunsWorkers() && p.HoldsData() }
+
 // carriers is the nodes beside this one whose engine may see to the removals, by id: whether one leaves them to another now only that one
 // knows ([Engine.declinesRemovals]). ONE THAT TAKES NO WORK TOO, drained or to go itself, since it goes on with that until it is down; and
 // one that doesn't say what it does may be one.
 func (n *nodeSight) carriers() (nodes []string) {
-	carries := func(p placement.NodeProfile) bool { return p.RunsWorkers() && p.HoldsData() }
 	for id, at := range n.where.nodes {
 		if _, runs := at.engine(); !runs || id == n.id || id == n.self.ID {
 			continue
 		}
-		if profile, said := at.profile(id); !said || carries(profile) {
+		if profile, said := at.profile(id); !said || mayHoldRemovals(profile) {
 			nodes = append(nodes, id)
 		}
 	}
-	if n.id != n.self.ID && carries(n.self) { // Whether or not its presence has landed.
+	if n.id != n.self.ID && mayHoldRemovals(n.self) { // Whether or not its presence has landed.
 		nodes = append(nodes, n.self.ID)
 	}
 	slices.Sort(nodes)
@@ -461,7 +463,7 @@ func (n *nodeSight) unseen(went map[string]bool) string {
 	asking, may := n.asking(went), n.carriers()
 	asks := func(node string) bool { return slices.Contains(asking, words.Said(node)) }
 	open := slices.DeleteFunc(slices.Clone(may), asks)
-	here := slices.Contains(open, n.self.ID) && n.declines.key != ""
+	here := slices.Contains(open, n.self.ID) && n.declines.key != "" && !n.declines.lastResort
 	switch {
 	case len(may) == 0:
 		return ""

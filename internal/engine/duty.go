@@ -136,11 +136,25 @@ type claimedDuty struct {
 // holds reports whether the duty is this node's, by a claim of now or of the
 // last every.
 func (d *claimedDuty) holds(ctx context.Context) (bool, error) {
-	if d.declines != nil && d.declined.record(ctx, d.of, d.declines(ctx)) {
+	var why declineReason
+	if d.declines != nil {
+		why = d.declines(ctx)
+	}
+	return d.holdsUnless(ctx, why)
+}
+
+// holdsUnless is [claimedDuty.holds] of a node that leaves the duty to another where why says so.
+func (d *claimedDuty) holdsUnless(ctx context.Context, why declineReason) (bool, error) {
+	if d.declined.record(ctx, d.of, why) {
 		d.declined.giveBack(ctx, d.of, d.giveBack)
 		d.claimed = time.Time{}
 		return false, nil
 	}
+	return d.claims(ctx)
+}
+
+// claims has this node claim the duty, where its last claim is older than every, and reports whether it has it.
+func (d *claimedDuty) claims(ctx context.Context) (bool, error) {
 	if d.claim == nil || !d.claimed.IsZero() && time.Since(d.claimed) < d.every {
 		return true, nil
 	}

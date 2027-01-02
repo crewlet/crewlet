@@ -1193,9 +1193,12 @@ be re-anchored on them. A node sees to removals only while its own copy of every
 says who counts is in service and up to date, and leaves them to another otherwise. Where
 every node left does that, nobody has taken the removal on: it says so within a few
 minutes, names one of them and why, and goes on once one of them is back in order. The
-answer to your request says it at once, where the node you ask can tell. Where the logs can't be read
-past a record, [evict the node by hand](retention.md#evicting-from-a-node-that-stands-at-a-record)
-meanwhile, so that they stop keeping each change for it. After half an hour without a step forward,
+answer to your request says it at once, where the node you ask can tell. Where every data
+node stands at a record of a log that it can't get past, one of them takes the removal on
+after a minute and a half. It may ask for
+[that record to be looked at](retention.md#evicting-from-a-node-that-stands-at-a-record) first,
+with the command to run, and goes on by itself once somebody has run it. Where the record opened a
+generation and can't be read, no command helps, and the removal says so. After half an hour without a step forward,
 [`node_removal_waits`](../reference/alarms.md#every-alarm) is raised. A node that hangs gives its
 copies away as long as its broker runs, and then has to be ended on its machine.
 

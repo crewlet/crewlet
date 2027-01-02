@@ -152,14 +152,18 @@ func (g gateReader) fold(ctx context.Context) (foldedGates, error) {
 	if err != nil {
 		return foldedGates{}, err
 	}
-	var hide UnreadGates
-	for _, gates := range f.hides {
-		hide = append(hide, gates...)
-	}
-	if len(hide) > 0 {
-		return foldedGates{}, hide.inOrder()
+	if hide := f.hiding(); len(hide) > 0 {
+		return foldedGates{}, hide
 	}
 	return f, nil
+}
+
+// hiding is every unread gate that still hides a node.
+func (f foldedGates) hiding() (out UnreadGates) {
+	for _, gates := range f.hides {
+		out = append(out, gates...)
+	}
+	return out.InOrder()
 }
 
 // foldRead is [gateReader.fold] for a question about one node: of whom the gates it can't read hide, f.hides says so. seed is

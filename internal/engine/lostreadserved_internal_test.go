@@ -1101,7 +1101,7 @@ func TestAnEvictionNamesOnlyWhatTheLogLost(t *testing.T) {
 		if c.gone {
 			want = []words.Said{words.Said(fmt.Sprintf("%s up to record %d of generation 0", tracker.spec.Name, c.stood.Seq))}
 		}
-		gone := logEvictions{tracker.domain.Name(): {"node-gone": true}}
+		gone := logEvictions{tracker.domain.Name(): {evicted: map[string]bool{"node-gone": true}}}
 		if more := s.ReadMore(t.Context(), rows, logEvictions{}, []string{"node-gone"}); len(more) != 1 || !slices.Equal(more["node-gone"].logs, want) ||
 			more["node-gone"].unread != nil {
 			t.Errorf("where %s its removal is told %+v, want %v", name, more, want)

@@ -1,6 +1,7 @@
 package chatlet_test
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -318,6 +319,9 @@ type fleetNode struct {
 	db     *store.DB
 	estate store.ReplicatedHandle
 
+	// holds is the keys n has, nil for the world's.
+	holds *recordseal.Verifier
+
 	// evicts is whom a question of n takes as evicted already ([fleetNode.onceEvicted]).
 	evicts []string
 
@@ -542,6 +546,9 @@ func (w *fleetWorld) must(err error) {
 	}
 }
 
+// verifier opens what n can read.
+func (n *fleetNode) verifier() *recordseal.Verifier { return cmp.Or(n.holds, n.w.verifier) }
+
 // build is the node started again on its rows.
 func (n *fleetNode) build() {
 	w, ctx := n.w, n.w.t.Context()
@@ -551,7 +558,7 @@ func (n *fleetNode) build() {
 	w.must(err)
 	created, _ := w.log.CreatedAt(ctx)
 	n.runner, err = statelog.NewRunner(statelog.RunnerDeps{
-		Domain: chatlet.Domain{}, Spec: spec, Verifier: w.verifier, Applier: &fleetApplier{Applier: chatlet.NewApplier(n.id, nil), n: n},
+		Domain: chatlet.Domain{}, Spec: spec, Verifier: n.verifier(), Applier: &fleetApplier{Applier: chatlet.NewApplier(n.id, nil), n: n},
 		Fetch: &fleetFetch{l: w.log, empty: n.atHole}, Log: w.log, Node: n.db, DB: n.estate, Checkpoint: cp.At,
 		CheckpointKeyedTo: cp.KeyedTo, CheckpointStoredAt: cp.StoredAt, NewestStoredAt: cp.NewestAt,
 		CheckpointOpener: cp.Opener, StreamCreatedAt: created, NodeID: n.id,
@@ -594,7 +601,7 @@ func (n *fleetNode) build() {
 	w.must(err)
 	n.pub, err = statelog.NewPublisher(statelog.Deps{
 		Domain: chatlet.Domain{}, Spec: spec, Log: w.log, Standings: w.log, Peers: w.standsOn,
-		Records: statelog.VerifiedLog{Log: w.log, Verifier: w.verifier}, Rows: rows, Fence: fence, Signer: w.signer,
+		Records: statelog.VerifiedLog{Log: w.log, Verifier: n.verifier()}, Rows: rows, Fence: fence, Signer: w.signer,
 		Gates: chatlet.NewGates(n.estate.Reader()), Waiter: fleetWaiter{n}, Voids: n.runner, Identity: n.runner,
 		NodeID: n.id, Admission: reserve, Generation: func() uint32 { return n.runner.Committed().Generation },
 		ResolveBudget: 300 * time.Millisecond,
@@ -1735,7 +1742,7 @@ func (n *fleetNode) onceEvicted(ctx context.Context, nodes []string) (statelog.V
 
 // standing is the log as n asks it, with whom a question takes as evicted already.
 func (n *fleetNode) standing() statelog.StandingLog {
-	return statelog.Evicting(n.w.standing(), n.evicts)
+	return statelog.Evicting(statelog.StandingOf(n.w.log, n.verifier()), n.evicts)
 }
 
 func (n *fleetNode) peerGone(ctx context.Context, node string, over uint32, below uint64) (bool, error) {
@@ -1768,7 +1775,7 @@ func (n *fleetNode) would(force bool) (fleetRecord, bool) {
 }
 
 func (n *fleetNode) stream() fleetStream {
-	return fleetStream{statelog.VerifiedLog{Log: n.w.log, Verifier: n.w.verifier}, n.w.log, n.w.signer}
+	return fleetStream{statelog.VerifiedLog{Log: n.w.log, Verifier: n.verifier()}, n.w.log, n.w.signer}
 }
 
 func fleetGuard(in statelog.ReanchorInputs, force bool) statelog.ReanchorGuard {

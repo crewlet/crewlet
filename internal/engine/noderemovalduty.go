@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // nodeRemovalsDutyName is the fleet singleton that sees to the removals, on the `worker:{duty}` lease ([Engine.workerDuty]). It may be
@@ -64,6 +66,8 @@ type nodeRemovalsDuty struct {
 	// long this node saw nobody hold it while it left the removals to another.
 	holder func(context.Context) (string, error)
 	free   seenFree
+	// alone is how it has the duty where it left it to another and nobody took it.
+	alone lastResort
 
 	// tells is told of each change of a removal: what a server leaves of the streams' copies is another duty's to see to. And hears
 	// is given every removal at each look, which every node takes, whoever has the duty. Nil tells nobody.
@@ -129,8 +133,19 @@ func logsThatCount() (domains []string) {
 // its own copies of them (ADR-0079) and writes to them itself, so it has to have all that they say, and be counted by them. A COPY
 // THAT IS WRONG FOR ANOTHER REASON COMES FIRST, since the eviction it holds may be none. One that is out of service for its eviction alone
 // ([statelog.RefuseEvicted]) is told as that: to look after the copy helps nobody.
+//
+// ONE THAT STANDS AT A RECORD IT CAN'T GET PAST comes last, and only leaves them to another while one takes them ([lastResort]): what its
+// rows don't say, the log does ([statelog.RowsFallShort]).
 func (e *Engine) declinesRemovals(ctx context.Context) declineReason {
 	carry := logsThatCount()
+	var at []statelog.Position
+	carry = slices.DeleteFunc(carry, func(domain string) bool {
+		record, stands := e.copyAtRecord(ctx, domain)
+		if stands {
+			at = append(at, record)
+		}
+		return stands
+	})
 	others := slices.DeleteFunc(slices.Clone(carry), func(domain string) bool { return e.copyOutForEviction(ctx, domain) })
 	if out := copyDeclineReason(ctx, nodeRemovalsDecline, e.copyOutOfService, others); out.key != "" {
 		return out
@@ -138,10 +153,16 @@ func (e *Engine) declinesRemovals(ctx context.Context) declineReason {
 	if out := unansweredDeclineReason(ctx, nodeRemovalsDecline, e.copyUnanswered, others); out.key != "" {
 		return out
 	}
+	// Where nobody can tell that of this node it stands at a record as well, so it is no more than the last resort, and the log asks for
+	// its eviction to be run on another.
 	if out := evictedDeclineReason(nodeRemovalsDecline, e.readEvictions(ctx).on(e.id)); out.key != "" {
 		return out
 	}
-	return copyDeclineReason(ctx, nodeRemovalsDecline, e.copyOutOfService, carry) // out for an eviction that its rows don't hold any more
+	out := copyDeclineReason(ctx, nodeRemovalsDecline, e.copyOutOfService, carry) // for an eviction that its rows don't hold any more
+	if out.key == "" && len(at) > 0 {
+		return standsDeclineReason(nodeRemovalsDecline, at[0])
+	}
+	return out
 }
 
 // stopNodeRemovals ends it, waiting out a look in flight. Nil-safe.
@@ -179,12 +200,17 @@ func (d *nodeRemovalsDuty) look(ctx context.Context) (time.Duration, error) {
 	if d.hears != nil {
 		d.hears(all)
 	}
-	held := false
+	held, free := false, time.Duration(0)
 	if len(all) > 0 {
-		held, err = d.holds(ctx)
+		held, free, err = d.holds(ctx)
+	} else {
+		d.alone = lastResort{}
+	}
+	if free > 0 { // It goes on from what it knows once that is over.
+		return min(free, nodeRemovalsLook), err
 	}
 	if err != nil || !held {
-		d.seen, d.told, d.quiet = nil, nil, 0
+		d.forget()
 		if err == nil {
 			err = d.saysNobodyDoes(ctx, all)
 		}
@@ -214,17 +240,16 @@ const nobodyTook = "nobody has taken it on: "
 // duty since stands.
 func (d *nodeRemovalsDuty) saysNobodyDoes(ctx context.Context, all []coord.NodeRemoval) error {
 	why := d.declined.now()
+	if len(all) > 0 && why.lastResort { // It takes them on itself then.
+		return nil
+	}
 	if len(all) == 0 || why.key == "" { // Nobody asks for the duty then, or another one holds it.
 		d.free = seenFree{}
 		return nil
 	}
-	by := ""
-	if d.holder != nil {
-		var err error
-		if by, err = d.holder(ctx); err != nil {
-			d.free.last = time.Time{}
-			return err
-		}
+	by, err := d.heldBy(ctx)
+	if err != nil {
+		return err
 	}
 	if !d.free.longEnough(by) {
 		return nil
@@ -502,17 +527,37 @@ func (d *nodeRemovalsDuty) gate(ctx context.Context, is coord.NodeRemoval, evict
 		return removalSays(err), is.OpID, false
 	}
 	var past []statelog.Position
+	last := ""                     // the log that its database may be the last to get past a record
+	about := map[words.Said]bool{} // the nodes that no such record lets run the command
 	for _, on := range result.Domains {
-		if refused, is := errors.AsType[*statelog.Unavailable](on.Err); is {
-			past = append(past, refused.Name...)
+		refused, _ := errors.AsType[*statelog.Unavailable](on.Err)
+		if on.done() && on.Hidden != nil && !on.Hidden.Everybody || refused != nil && refused.Uncounted {
+			return "", newRemovalOp(d.now()), true // its record is on that log and ends nothing, and a repeat writes no other
+		}
+		if refused == nil {
+			continue
+		}
+		past = append(past, refused.Name...)
+		if refused.MayHold {
+			last = cmp.Or(last, on.Domain)
+		}
+		for _, gate := range unreadOf(refused) {
+			if gate.Node != "" && (gate.Node != is.Node || !evict) { // one to be evicted is down
+				about[words.Said(gate.Node)] = true
+			}
+		}
+		if refused.Reason == statelog.ReasonEvictionUnknown && len(unreadOf(refused)) > 0 { // one of them is about this node
+			about[words.Said(d.node)] = true
 		}
 	}
 	for _, on := range result.Domains {
+		refused, _ := errors.AsType[*statelog.Unavailable](on.Err)
 		switch remedy := on.Remedy(); {
+		case on.done() && on.Hidden != nil: // it goes on counting the node, so this isn't over
+			why = cmp.Or(why, fmt.Sprintf("the %s log has the record. %s", on.Domain, on.Hidden.CountsOn()))
 		case remedy.IsZero(), on.done() && on.StandsAt != nil: // that log holds the record, which counts from there on
-		case remedy.Offers(statelog.GateNameRecord):
-			why = cmp.Or(why, fmt.Sprintf("the %s log asks for a record to be looked at first. To go past it, run %s on a data node: the "+
-				"removal ends once a data node that isn't stuck there sees to it. %s", on.Domain, pastByHand(is, evict, past), remedy.Detail))
+		case remedy.Offers(statelog.GateNameRecord), len(unreadOf(refused)) > 0:
+			why = cmp.Or(why, asksForRecord(is, evict, on.Domain, last, past, about)+" "+remedy.Detail)
 		case remedy.Offers(statelog.GateNewGesture):
 			return "", newRemovalOp(d.now()), true
 		default:
@@ -522,26 +567,59 @@ func (d *nodeRemovalsDuty) gate(ctx context.Context, is coord.NodeRemoval, evict
 	return why, is.OpID, true
 }
 
-// mostByHand is how long a command in what a removal waits for may be, so that the words around it are on the record too.
-const mostByHand = coord.MaxRemovalWaitsBytes * 2 / 3
+// unreadOf is the records about who is evicted that refused is over, none for another refusal.
+func unreadOf(refused *statelog.Unavailable) statelog.UnreadGates {
+	if refused == nil {
+		return nil
+	}
+	unread, _ := errors.AsType[statelog.UnreadGates](refused.Cause)
+	return unread
+}
+
+// asksForRecord is that somebody has to look at a record of log, with the command that goes past it. WHAT THAT COSTS STANDS BEFORE THE
+// COMMAND, since the record of a removal takes only so much and is cut at its end: last is the log that the node's own database may be the
+// only one to get past a record, "" for none. It says to have the node back, never to start it: by now it stays out, whoever starts it.
+//
+// NOT ON A NODE OF about, which an unread record may have evicted: what such a one writes counts for nobody ([statelog.Hides]).
+//
+// Where the names don't fit, the command without them comes first, AS THE QUESTION IT IS: a log that asks writes nothing until they are named.
+func asksForRecord(is coord.NodeRemoval, evict bool, log, last string, past []statelog.Position,
+	about map[words.Said]bool) string {
+
+	before := "the " + log + " log asks for a record to be looked at first. To go past it, run "
+	if last != "" {
+		before = "its database may be the only one that gets the " + last + " log past a record, and no node takes that once it is evicted. " +
+			"Keep it, or have the node back with `crewlet fleet readmit " + is.Node + "`. To evict it all the same, run "
+	}
+	on := " on a data node"
+	if nodes := slices.Sorted(maps.Keys(about)); len(nodes) > 2 {
+		on += " that none of those records is about"
+	} else if len(nodes) > 0 {
+		on += " other than " + words.Or(nodes)
+	}
+	after := ", and its return goes on by itself."
+	if evict {
+		after = ", and the removal goes on by itself."
+	}
+	const lists = ": it writes nothing to such a log and lists what to name. Run it again with each as `-past`."
+	if whole := before + pastByHand(is, evict, past) + on + after; coord.TextBytes(whole) <= coord.MaxRemovalWaitsBytes {
+		return whole
+	}
+	return before + pastByHand(is, evict, nil) + on + lists
+}
 
 // pastByHand is the command that writes what the removal is asked about, with each of past named. A PERSON NAMES THEM, never the removal:
-// whoever went past one record didn't go past the next. Under its own operation, so that no log that is done is written again. Where the
-// names don't fit it is the same without them, which lists them.
+// whoever went past one record didn't go past the next. Under its own operation, so that no log that is done is written again.
 func pastByHand(is coord.NodeRemoval, evict bool, past []statelog.Position) string {
 	verb := "readmit"
 	if evict {
 		verb = "evict"
 	}
 	command := fmt.Sprintf("crewlet retention %s %s -confirm %s -op-id %s", verb, is.Node, is.Node, is.OpID)
-	named := command
 	for _, at := range past {
-		named += " -past " + at.String()
+		command += " -past " + at.String()
 	}
-	if len(named) > mostByHand {
-		named = command
-	}
-	return "`" + named + "`"
+	return "`" + command + "`"
 }
 
 // newRemovalOp is the operation that a removal's evictions, or the readmissions after it, are.
