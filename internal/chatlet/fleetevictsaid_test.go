@@ -1,6 +1,7 @@
 package chatlet_test
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -279,6 +280,75 @@ func TestOneEvictedBeforeTheLossHasntGivenItUp(t *testing.T) {
 			if !slices.ContainsFunc(in.GoesWith("b"), func(l statelog.GoesToo) bool { return strings.Contains(l.May, `"c"`) }) {
 				w.fails("evicting b is said to cost %+v, want that c may still hold what the log lost", in.GoesWith("b"))
 			}
+		})
+	}
+}
+
+// NOBODY SAYS FOR SURE WHAT GOES WHERE THE REGISTER LACKS A NODE THAT THE LOG SHOWS, the evicted one too: a copy it was restored from can
+// lack others as well, one of which the log never showed. One that had no row as it was evicted before says nothing of the others.
+//
+// Mutations: go by those who stay alone; by the evicted one alone; count one that was evicted before.
+func TestARegisterThatLacksANodeTheLogShowsGivesNothingUpForSure(t *testing.T) {
+	t.Parallel()
+	const unsure = ", which the log lost and with no row of %q in the positions register, nobody can say who still holds"
+	for name, tc := range map[string]struct {
+		plays func(w *fleetWorld, b, d *fleetNode)
+		lacks []string
+		of    string // whose row is missed, "" where it's said for sure
+	}{
+		"the evicted one, and one the log never showed holds it": {func(*fleetWorld, *fleetNode, *fleetNode) {}, []string{"b", "c"}, "b"},
+		"one that stays and wrote there": {func(w *fleetWorld, _, d *fleetNode) {
+			d.adoptsFrom("b")
+			d.opensRoom(6)
+			d.sync()
+		}, []string{"c", "d"}, "d"},
+		"one that was evicted before, without a row": {func(w *fleetWorld, b, d *fleetNode) {
+			d.adoptsFrom("b")
+			d.opensRoom(6)
+			d.sync()
+			w.onlyRuns("b")
+			b.sync()
+			delete(w.register, "d")
+			delete(w.register, "c")
+			b.takes("d", false)
+			b.takes("c", false)
+		}, []string{"c", "d"}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w, a, b, c := fleetOf(t, "d")
+			a.opensRoom(1)
+			for _, n := range w.nodes {
+				n.sync()
+			}
+			keep := len(w.log.recs)
+			b.opensRoom(2)
+			b.sync()
+			c.sync()
+			w.restored(keep)
+			w.onlyRuns("b", "d")
+			for _, n := range w.nodes[1:] {
+				n.build()
+			}
+			if said, _, done := b.goesOnAnyhow(); !done {
+				w.fails("b doesn't open generation 1: %s", said)
+			}
+			tc.plays(w, b, w.nodes[3])
+			w.onlyRuns("a")
+			a.build()
+			for _, node := range tc.lacks {
+				delete(w.register, node)
+			}
+			in, err := a.inputs(t.Context())
+			w.must(err)
+			said, want := statelog.SayGoesToo(in.GoesWith("b")), "which the log lost and no node that stays holds"
+			if tc.of != "" {
+				want = fmt.Sprintf(unsure, tc.of)
+			}
+			if !strings.Contains(said, want) || tc.of != "" && !strings.HasPrefix(said, "may give up") {
+				w.fails("evicting b is said to cost %q, want %q in it", said, want)
+			}
+			a.takes("b", false)
 		})
 	}
 }

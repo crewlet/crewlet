@@ -131,13 +131,22 @@ func WhoHolds(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 	}
 	register = lines.caughtUp(register, in.ReanchoredPeers)
 	in.Others = register
+	onLog := func(ctx context.Context, held HeldRecord) (bool, error) {
+		return HoldsRecord(ctx, log, held.Seq, held.StoredAt)
+	}
+	lost, err := lines.of[newest].lost(ctx, newest, in.StreamCreatedAt, onLog)
+	if err != nil {
+		return err
+	}
+	if loses := len(lost) > 0 || in.Followed != nil && len(in.Followed.Lost) > 0; loses && !in.unlisted() {
+		if in.Rowless, err = lines.rowless(ctx, in.Node, register, gone); err != nil {
+			return err
+		}
+	}
 	// ONE READING OF THE EVICTIONS for all that is named, and none where no holder is evicted: it goes over every one that the log holds.
 	standings := sync.OnceValues(func() (*Standings, error) { return NewStandings(ctx, d, spec, log, db) })
 	if in.ReadOn, err = in.readOn(ctx, places); err != nil {
 		return err
-	}
-	onLog := func(ctx context.Context, held HeldRecord) (bool, error) {
-		return HoldsRecord(ctx, log, held.Seq, held.StoredAt)
 	}
 	count := &lostCount{d: d, spec: spec, db: db, log: log, in: in}
 	if f := in.Followed; f != nil && len(f.Lost) > 0 {
@@ -193,9 +202,8 @@ func WhoHolds(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 			}
 		}
 	}
-	lost, err := lines.of[newest].lost(ctx, newest, in.StreamCreatedAt, onLog)
-	if err != nil || len(lost) == 0 {
-		return err
+	if len(lost) == 0 {
+		return nil
 	}
 	if in.Kept, err = lostRecords(ctx, lost, append(slices.Clip(register), own), lines, onLog); err != nil {
 		return err
@@ -220,10 +228,7 @@ func WhoHolds(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 	if in.Voids, err = in.voids(ctx, mine, read, lines.of[newest].rows); err != nil || in.unlisted() {
 		return err
 	}
-	for _, row := range lines.seen() {
-		if row.Node == in.Node || slices.ContainsFunc(in.Others, func(other RegisterRow) bool { return other.Node == row.Node }) {
-			continue // it knows its own rows, and the others' are weighed already
-		}
+	for _, row := range in.Rowless {
 		for i, r := range in.Voids {
 			keeps, keepsErr := row.keeps(ctx, ReanchoredRows{Held: r.Held}, lines, onLog)
 			if keepsErr != nil {
@@ -232,12 +237,8 @@ func WhoHolds(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 			if keeps == keepsNot || r.heldBy(row.Node) {
 				continue
 			}
-			said := row
-			if said.Rowless = true; !said.Evicted {
-				if said.Evicted, err = gone(ctx, row.Node); err != nil {
-					return err
-				}
-			}
+			said := row // of which the log alone speaks
+			said.Rowless = true
 			in.Voids[i].Holders = append(slices.Clip(r.Holders), LostHolder{RegisterRow: said, Proven: keeps == keepsIt})
 		}
 	}
@@ -285,6 +286,23 @@ func (lines openedLines) seen() (rows []RegisterRow) {
 		}
 	}
 	return rows
+}
+
+// rowless is whom the log shows ([openedLines.seen]) besides node, who knows its own rows, and register has no row of, each with what it
+// had there and whether it stands evicted.
+func (lines openedLines) rowless(ctx context.Context, node string, register []RegisterRow,
+	gone func(ctx context.Context, node string) (bool, error)) (rows []RegisterRow, err error) {
+
+	for _, row := range lines.seen() {
+		if row.Node == node || slices.ContainsFunc(register, func(other RegisterRow) bool { return other.Node == row.Node }) {
+			continue
+		}
+		if row.Evicted, err = gone(ctx, row.Node); err != nil {
+			return nil, err
+		}
+		rows = append(rows, row)
+	}
+	return rows, nil
 }
 
 // caughtUp is register with the newest generation that each node is seen in ([openedLines.seen]) where its row is from before that, by the

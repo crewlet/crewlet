@@ -275,6 +275,10 @@ type ReanchorInputs struct {
 	// the newest first. WHO TOOK THE ROWS IT WAS OPENED OVER HAS IT, and loses it with these ones. Not what [Followed.Held] names.
 	Voids []LostRecord
 
+	// Rowless is each other node that the log shows and the register has no row of, where something is lost ([WhoHolds]): a register
+	// restored from a copy may lack others too, so nobody can say of a record that no node holds it ([ReanchorInputs.goWith]).
+	Rowless []RegisterRow
+
 	// OwnTail is the last record of these rows where the log doesn't hold it, and who else may ([WhoHolds]), nil where it does.
 	OwnTail *LostRecord
 
