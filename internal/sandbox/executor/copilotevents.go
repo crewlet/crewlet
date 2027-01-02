@@ -194,15 +194,17 @@ const (
 )
 
 // copilotPromptBlocked is the warningType of a prompt a hook refused, its message the
-// hook's reason. COPILOT EXITS 1 FOR ONE, whatever its agent answered before it and
-// its own word on ended work included (measured on 1.0.129).
+// hook's reason; Copilot names neither the hook nor the prompt. COPILOT EXITS 1 FOR ONE,
+// whatever its agent answered before it and its own word on ended work included (measured
+// on 1.0.129).
 const copilotPromptBlocked = "policy_blocked"
 
-// copilotTurnedAway is whether message is the run's own refusal of a prompt
-// (copilot_steer.js), never another hook's.
-func copilotTurnedAway(message string) bool {
-	return message == copilotSpentMessage || message == copilotShortMessage || message == copilotEndingMessage
-}
+// The words of a run whose brief a hook refused: before what the hook said, and after it.
+const (
+	copilotBriefKeptWords = "Copilot asked its model nothing, so nothing worked on the brief, which a hook kept from it: "
+	copilotHookUnnamed    = ". Copilot does not say which hook: look in the box's ~/.copilot, at its hooks, its " +
+		"settings.json, its extensions and its plugins, and in the repositories the seat trusts"
+)
 
 // decodeCopilotEvent decodes one line, false where it is no JSON object of a
 // type.
@@ -248,10 +250,16 @@ type copilotEvents struct {
 	// last line of a rate limit or a spent quota ([limitReporter]).
 	failure, failureLine, failureType string
 	// recovered is whether the main agent replied after its last one, and
-	// turnedAway whether the extension refused it a prompt ([copilotTurnedAway]):
-	// neither says how the run ended, and Copilot exits 1 for both.
+	// turnedAway whether a hook, the run's own or a person's, refused it a prompt after
+	// its brief ([copilotEvents.promptKept]): neither says how the run ended, and Copilot
+	// exits 1 for both.
 	recovered, turnedAway bool
-	limit                 string
+	// briefed is whether the main agent was given a turn, briefKept what a hook that refused
+	// it the prompt before said, and notesKept what each that refused a person's note said.
+	briefed   bool
+	briefKept string
+	notesKept []string
+	limit     string
 
 	// aborted is an `abort` line of the main agent's, idleAborted an
 	// `assistant.idle` whose turn was aborted, and capped the extension's line saying
@@ -416,7 +424,7 @@ func (d *copilotEvents) Line(line []byte) {
 		d.exit = int(looseInt(ev.ExitCode))
 	case "assistant.turn_start":
 		if root {
-			d.idled, d.stopped = false, false
+			d.briefed, d.idled, d.stopped = true, false, false
 		} else if !d.subagentAtWork(ev.AgentID) {
 			// GIVEN MORE WORK after it ended: it starts and ends again with its
 			// own turns, and no `subagent` line says so (measured on 1.0.129).
@@ -541,7 +549,10 @@ func (d *copilotEvents) Line(line []byte) {
 		if data.WarningType == copilotStaticBlocked {
 			d.blocked, d.blockedLate = true, d.answered
 		}
-		d.turnedAway = d.turnedAway || data.WarningType == copilotPromptBlocked && copilotTurnedAway(data.Message)
+		if data.WarningType == copilotPromptBlocked && root {
+			d.promptKept(data.Message)
+			return
+		}
 		switch {
 		case strings.HasPrefix(data.Message, copilotCapMessage):
 			d.capped = strings.TrimPrefix(data.Message, "crewlet: ")
@@ -549,8 +560,11 @@ func (d *copilotEvents) Line(line []byte) {
 			d.armed = true
 		case data.Message == copilotUnkeptMessage:
 			d.unkept = strings.TrimPrefix(data.Message, "crewlet: ")
-		case strings.HasPrefix(data.Message, copilotWaitedMessage):
+		case strings.HasPrefix(data.Message, copilotWaitedMessage), strings.HasPrefix(data.Message, copilotKeptMessage):
 			d.transcript.add(activityline.Words(activityline.TagNote, strings.TrimPrefix(data.Message, "crewlet: ")))
+			if by, ok := strings.CutPrefix(data.Message, copilotKeptMessage+copilotNoteKept); ok {
+				d.notesKept = append(d.notesKept, by)
+			}
 		}
 	case copilotCapMark:
 		d.capTurns = data.Turns
@@ -603,6 +617,18 @@ func (d *copilotEvents) Line(line []byte) {
 	}
 }
 
+// promptKept takes Copilot's word that a hook refused the main agent a prompt, and why. THE
+// FIRST PROMPT IS THE BRIEF: refused, nothing ran. One refused later says nothing of how the
+// run ended, the hook being a person's own, and the run's extension says which it was
+// ([copilotKeptMessage]).
+func (d *copilotEvents) promptKept(reason string) {
+	if d.briefed || strings.HasPrefix(reason, "crewlet: ") {
+		d.turnedAway = true
+		return
+	}
+	d.briefKept = "it said " + strconv.Quote(reason)
+}
+
 // charge adds one request's or one compaction's usage to the run's spend.
 func (d *copilotEvents) charge(u copilotUsageRecord) {
 	d.spent.InputTokens += u.InputTokens
@@ -616,6 +642,7 @@ func (d *copilotEvents) charge(u copilotUsageRecord) {
 func (d *copilotEvents) nextAttempt() {
 	d.answer, d.result, d.exit = "", false, 0
 	d.failure, d.failureLine, d.failureType, d.limit, d.recovered, d.turnedAway = "", "", "", "", false, false
+	d.briefed, d.briefKept, d.notesKept = false, "", nil
 	d.aborted, d.idleAborted, d.capped, d.unkept, d.armed, d.denied, d.capDenied = false, false, "", "", false, "", ""
 	d.idled, d.stopped = false, false
 	d.blocked, d.blockedLate, d.answered = false, false, false
@@ -964,6 +991,7 @@ func (d *copilotEvents) Result() sandbox.Result {
 	text := strings.TrimSpace(d.answer)
 	res := sandbox.Result{Text: text, SessionID: d.sessionID, DeliveredRefs: deliveredRefs(text), Turns: d.Requests()}
 	d.transcript.hand(&res)
+	res.NotesKept, res.NotesKeptMore = sandbox.BoundShells(d.notesKept)
 	if spent, stated := d.runSpend(); stated {
 		res = spent.on(res)
 	}
@@ -975,6 +1003,8 @@ func (d *copilotEvents) Result() sandbox.Result {
 		res.Error = d.refused
 	case d.blocked && !d.blockedLate:
 		res.Error = copilotLaunchRefused
+	case d.briefKept != "":
+		res.Error, res.NoLimitExit = copilotBriefKeptWords+d.briefKept+copilotHookUnnamed, true
 	case d.unheld() != "":
 		// FAILED CLOSED: the run went on with nothing holding it to its cap.
 		res.Error = d.unheld()

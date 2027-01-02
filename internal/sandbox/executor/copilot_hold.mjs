@@ -121,10 +121,10 @@ export function jobsOf(own, turnAt = () => undefined) {
 
 // holding holds a run open from its main agent's first stop with work running
 // until the engine says it ends. hold is the run's settings (copilotsteer.go,
-// copilotHold), session answers the session joined, stepsLeft what the turn cap
-// leaves (undefined for none), warn says a line on the run's stream, and ending
-// is called once the run takes no more notes at rest.
-export function holding({ hold, session, stepsLeft, warn, ending }) {
+// copilotHold), session answers the session joined, send gives it a prompt under a
+// clientTurnId, stepsLeft is what the turn cap leaves (undefined for none), warn says a
+// line on the run's stream, and ending is called once the run takes no more notes at rest.
+export function holding({ hold, session, send, stepsLeft, warn, ending }) {
   let task = null // the client task holding the run, {id, sequence}
   let client = null
   let timer = null
@@ -168,7 +168,7 @@ export function holding({ hold, session, stepsLeft, warn, ending }) {
   const give = async (id, prompt) => {
     sent.set(id, 0)
     try {
-      await session().send({ prompt, mode: "immediate", clientTurnId: id })
+      await send(id, prompt)
       return true
     } catch {
       sent.delete(id)
