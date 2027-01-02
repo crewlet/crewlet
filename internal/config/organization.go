@@ -36,6 +36,7 @@ func (c *Company) organization() (*org.Organization, *identityIndex) {
 		Vision:         c.Vision,
 		Policies:       append([]string(nil), c.Policies...),
 		TokenBudget:    c.TokenBudget.Ceilings(),
+		Limits:         c.Limits.limits(),
 		KnowledgeScope: append([]string(nil), c.Knowledge.KnowledgeScope...),
 		PeopleApps:     c.peopleApps(),
 	}

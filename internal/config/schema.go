@@ -370,6 +370,11 @@ var structRules = map[reflect.Type]map[string]any{
 			map[string]any{"required": []any{"token_sha256"}, "not": map[string]any{"required": []any{"token"}}},
 		}},
 	},
+	// The ceilings, or the one word in their place ([TeamTokenBudget]).
+	reflect.TypeFor[TeamTokenBudget](): {
+		"type":    []any{"object", "string", "null"},
+		"pattern": "^" + NoLimit + "$",
+	},
 }
 
 // ref registers a named struct in $defs and returns a reference to it —

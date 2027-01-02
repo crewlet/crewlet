@@ -153,6 +153,11 @@ type Company struct {
 	// it stops that turn. See [TokenBudget].
 	TokenBudget TokenBudget `yaml:"token_budget,omitempty" json:"token_budget,omitzero" desc:"Org-wide token ceilings across all seats, per calendar window on the company clock: day, week and month, each optional. Absent = uncapped."`
 
+	// Limits is what each team may use, as an administrator sets it. Charged
+	// with the company's and the agent's own, all of which must have room. See
+	// [Limits].
+	Limits Limits `yaml:"limits,omitempty" json:"limits,omitzero" desc:"What each team may use: a default for every team at the top of the org chart, one for people's own teams, and the teams that differ. Written by administrators only."`
+
 	// NotificationRateLimit caps how many INBOUND notifications may wake one
 	// seat per second; 0, the default, is unlimited.
 	//
@@ -342,7 +347,7 @@ func (c *Company) validateAdmission(o *org.Organization) error {
 		c.validateRunOptionalKeys(), c.validateReservedSandboxEnv(), c.validateBoxEnvNames(), c.validateUnitRooms(),
 		c.validateFileRules(), c.validateMCPNames(), c.validateAssistant(), c.validateAdvisor(), c.validateSeatAccess(),
 		c.validateMCPRegistry(), c.validateMCPAccess(o), c.validateMCPRequiredKeys(o), c.validateBoxToolLevels(),
-		c.validateMCPLimits(o), c.Code.validateAdmission(field("code")), c.validateSSHApprovers(),
+		c.validateMCPLimits(o), c.validateTeamLimits(), c.validateTeamLimitsHeld(), c.Code.validateAdmission(field("code")), c.validateSSHApprovers(),
 		c.validateDelegatedDecisions(o), c.validateGrowth(), c.validateReplacedServers(),
 		c.validatePublicHosts(), c.validateModuleNames(), c.validateConnections(o),
 		c.validateEmail())
@@ -560,6 +565,7 @@ func (c *Company) validateRunnable(o *org.Organization) error {
 	}
 
 	p.wrap(c.TokenBudget.validate(field("token_budget")))
+	p.wrap(c.validateTeamCeilings())
 	p.within(field("notification_rate_limit"), float64(c.NotificationRateLimit), "")
 	if w := c.NotificationCoalesceWindowSeconds; w < 0 || w > coalesceWindowMax {
 		p.add(field("notification_coalesce_window_seconds"), ErrOutOfRange,

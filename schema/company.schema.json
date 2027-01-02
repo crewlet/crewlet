@@ -2309,6 +2309,33 @@
         "null"
       ]
     },
+    "Limits": {
+      "additionalProperties": false,
+      "properties": {
+        "differ": {
+          "additionalProperties": {
+            "$ref": "#/$defs/TeamLimit"
+          },
+          "description": "The teams at the top of the org chart whose limit is another one, keyed by the team's id. A key written here replaces that key of teams whole.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "own_teams": {
+          "$ref": "#/$defs/OwnTeamsLimit",
+          "description": "The limit of every team that is a person's own."
+        },
+        "teams": {
+          "$ref": "#/$defs/TeamsLimit",
+          "description": "The limit of every team at the top of the org chart that differ does not name."
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
     "LocalSandbox": {
       "additionalProperties": false,
       "properties": {
@@ -2925,6 +2952,19 @@
         "version",
         "digest"
       ],
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "OwnTeamsLimit": {
+      "additionalProperties": false,
+      "properties": {
+        "token_budget": {
+          "$ref": "#/$defs/TokenBudget",
+          "description": "Token ceilings for each person's own team, per calendar window on the company clock: day, week and month, each optional. What it uses counts for the team its person is in as well. Absent = no ceiling."
+        }
+      },
       "type": [
         "object",
         "null"
@@ -4589,6 +4629,71 @@
         "null"
       ]
     },
+    "TeamLimit": {
+      "additionalProperties": false,
+      "properties": {
+        "token_budget": {
+          "$ref": "#/$defs/TeamTokenBudget",
+          "description": "This team's token ceilings in place of the default's, whole: per calendar window on the company clock, day, week and month, each optional; or none, for no ceiling. Absent = the default holds."
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "TeamTokenBudget": {
+      "additionalProperties": false,
+      "pattern": "^none$",
+      "properties": {
+        "day": {
+          "description": "Most tokens one day may spend, local midnight to midnight on the company clock. Absent = no daily ceiling; 0 is refused.",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "month": {
+          "description": "Most tokens one calendar month (on the company clock) may spend. Absent = no monthly ceiling; 0 is refused.",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "week": {
+          "description": "Most tokens one ISO week (from Monday, on the company clock) may spend. Absent = no weekly ceiling; 0 is refused.",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": [
+        "object",
+        "string",
+        "null"
+      ]
+    },
+    "TeamsLimit": {
+      "additionalProperties": false,
+      "properties": {
+        "token_budget": {
+          "$ref": "#/$defs/TokenBudget",
+          "description": "Token ceilings for each team as a whole, per calendar window on the company clock: day, week and month, each optional. Absent = no ceiling. Not together with token_budget_per_person."
+        },
+        "token_budget_per_person": {
+          "$ref": "#/$defs/TokenBudgetPerPerson",
+          "description": "Token ceilings for each person in the team and in the teams below it, per calendar window on the company clock: day, week and month, each optional. A team's ceiling is this amount times its people, at least one. Absent = no ceiling. Not together with token_budget."
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
     "TokenBudget": {
       "additionalProperties": false,
       "properties": {
@@ -4610,6 +4715,39 @@
         },
         "week": {
           "description": "Most tokens one ISO week (from Monday, on the company clock) may spend. Absent = no weekly ceiling; 0 is refused.",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "TokenBudgetPerPerson": {
+      "additionalProperties": false,
+      "properties": {
+        "day": {
+          "description": "Most tokens one day may spend for each person, local midnight to midnight on the company clock. Absent = no daily ceiling; 0 is refused.",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "month": {
+          "description": "Most tokens one calendar month (on the company clock) may spend for each person. Absent = no monthly ceiling; 0 is refused.",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "week": {
+          "description": "Most tokens one ISO week (from Monday, on the company clock) may spend for each person. Absent = no weekly ceiling; 0 is refused.",
           "minimum": 1,
           "type": [
             "integer",
@@ -4850,6 +4988,10 @@
             "null"
           ]
         },
+        "token_budget": {
+          "$ref": "#/$defs/TokenBudget",
+          "description": "Token ceilings for this team and the teams inside it, per calendar window on the company clock: day, week and month, each optional. Only on a team inside another, written by whoever leads the team above or by an administrator; a team at the top of the chart has its limit in limits. Absent = no ceiling of its own."
+        },
         "type": {
           "description": "Informational label: team (default), department, squad, ...",
           "type": [
@@ -4940,6 +5082,10 @@
     },
     "knowledge": {
       "$ref": "#/$defs/Knowledge"
+    },
+    "limits": {
+      "$ref": "#/$defs/Limits",
+      "description": "What each team may use: a default for every team at the top of the org chart, one for people's own teams, and the teams that differ. Written by administrators only."
     },
     "mcp_registry": {
       "$ref": "#/$defs/MCPRegistry",

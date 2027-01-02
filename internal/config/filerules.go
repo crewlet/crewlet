@@ -607,7 +607,11 @@ const (
 //
 // AN ITERATOR rather than a callback, so a caller looking for ONE unit can
 // stop at it.
-func (c *Company) EachUnit() iter.Seq2[*Unit, Path] {
+func (c *Company) EachUnit() iter.Seq2[*Unit, Path] { return eachUnitIn(c.Units, field("units")) }
+
+// eachUnitIn is every unit of units, which stand at path, and every unit
+// inside one of them, parents first.
+func eachUnitIn(units []Unit, path Path) iter.Seq2[*Unit, Path] {
 	return func(yield func(*Unit, Path) bool) {
 		var walk func(units []Unit, path Path) bool
 		walk = func(units []Unit, path Path) bool {
@@ -623,6 +627,6 @@ func (c *Company) EachUnit() iter.Seq2[*Unit, Path] {
 			}
 			return true
 		}
-		walk(c.Units, field("units"))
+		walk(units, path)
 	}
 }

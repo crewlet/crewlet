@@ -238,6 +238,13 @@ func everyRule(t *testing.T) []config.Warning {
 		out = append(out, c.Warnings()...)
 	}
 
+	// The teams' limits: a default above the company's, a team inside above the
+	// one it is in, an agent above its team, and a name that is no team. Read
+	// and not parsed whole: a team's limit is refused while nothing holds it.
+	out = append(out, limited(t, "token_budget: {week: 4000000}\nlimits:\n"+
+		"  teams: {token_budget: {week: 5000000}}\n  differ: {suport: {token_budget: none}}",
+		", token_budget: {day: 6000000}", "token_budget: {week: 6000000}", "").Warnings()...)
+
 	// The transitions a write answers with: the clock, and each sign-in value
 	// it weakens.
 	prior := parsed(t, "name: Acme\n")

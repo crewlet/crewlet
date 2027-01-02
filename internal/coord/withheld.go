@@ -25,8 +25,9 @@ const (
 	// delegation off, the rules are kept, and a write may only remove rules,
 	// kinds or escalation people, or turn delegation off.
 	FeatureApprovals Feature = "approvals"
-	// FeatureTeamBudgets is the seat and per-person token ceilings, beneath
-	// the company's own: a seat's `token_budget` and `assistant.token_budget`.
+	// FeatureTeamBudgets is the token ceilings beneath the company's own: a
+	// team's (`limits`, and a unit's `token_budget`), a seat's `token_budget`
+	// and each person's (`assistant.token_budget`).
 	// Withheld, one already set still holds, and none is added or changed.
 	FeatureTeamBudgets Feature = "team_budgets"
 	// FeatureAuditLog is the identity trail and the company trail of every

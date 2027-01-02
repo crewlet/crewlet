@@ -144,11 +144,12 @@ type OrgTouch struct {
 	// the top of the company sits in and a reference naming nothing reaches.
 	Unit string
 	// Why is what about the change reaches it: `place`, `self`, `lead`,
-	// `manages`, `named` for another object's reference that already states
+	// `manages`, `limit` for how much a unit may use of what the one above it
+	// may ([limiting]), `named` for another object's reference that already states
 	// the id an added object takes, or `duplicate` for two objects on one id.
 	Why string
-	// Value is the reference or the id, as the change stated it; empty for
-	// `place` and `self`.
+	// Value is the reference or the id, as the change stated it, or a limit's
+	// field; empty for `place` and `self`.
 	Value string
 }
 
@@ -180,6 +181,7 @@ func (w OrgWidening) Field() string {
 //   - where it sits among the siblings both documents hold there: order decides
 //     [org.Organization.Manager] (the first manager in document order), so a
 //     reorder reaches the unit the objects sit in, never the top level;
+//   - the unit above, when a unit's limit changes ([limiting]);
 //   - a unit itself, when its fields change: handing it to another `lead:`
 //     fails the AFTER side unless they also lead the unit above.
 func DiffOrg(before, after *Company) OrgDiff {
@@ -263,6 +265,13 @@ func diffObject(kind OrgKind, id string, b, a *surveyed) (OrgChange, bool) {
 				OrgTouch{Side: OrgBefore, Unit: id, Why: "self"},
 				OrgTouch{Side: OrgAfter, Unit: id, Why: "self"})
 		}
+		for _, field := range change.Fields {
+			if slices.Contains(limiting[kind], field) {
+				change.Touches = append(change.Touches,
+					OrgTouch{Side: OrgBefore, Unit: was.place, Why: "limit", Value: field},
+					OrgTouch{Side: OrgAfter, Unit: is.place, Why: "limit", Value: field})
+			}
+		}
 	}
 
 	change.Credentials = credentialsChanged(was.credentials, is.credentials)
@@ -309,6 +318,15 @@ var keyed = map[OrgKind][]string{
 // servers. A removal takes it along: the seat added again is a new one.
 var granting = map[OrgKind][]string{
 	OrgSeat: {"email_budget", "health_tools"},
+}
+
+// limiting is every field, by JSON name, that says how much an object of each
+// kind may use of what the unit it is in may: a changed one reaches the place of
+// THAT unit, whose lead shares it out, so nobody raises their own team. An
+// agent's own is not one: it sits in its team, whose lead writes it already.
+// An addition is placed in the unit above as it is, its limit with it.
+var limiting = map[OrgKind][]string{
+	OrgUnit: {"token_budget"},
 }
 
 // surveyed is one document, read for a diff.

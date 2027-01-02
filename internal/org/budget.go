@@ -3,6 +3,7 @@ package org
 import (
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 
@@ -132,4 +133,73 @@ func adjective(p period.Period) string {
 		return "monthly"
 	}
 	return strconv.Quote(string(p))
+}
+
+// Limits is what teams may use, as an administrator set it: the default of
+// every team at the top of the chart, as an amount for each team or for each
+// person in it, the limit of each person's own team, and the teams at the top
+// that differ.
+type Limits struct {
+	Teams, TeamsPerPerson TokenCeilings
+	OwnTeams              TokenCeilings
+
+	// Differ is keyed by the unit's key. A team that is in it is held to what
+	// stands there and to nothing of the default: nil ceilings lift it.
+	Differ map[string]TokenCeilings
+}
+
+// TeamLimit is what one team may use.
+type TeamLimit struct {
+	Team *Unit
+
+	// Tokens is the team's ceilings, nil where it has none.
+	Tokens TokenCeilings
+
+	// Default is a limit the team has because nobody set one for it, and
+	// PerPerson one that counts its people.
+	Default, PerPerson bool
+}
+
+// LimitsOn is the limits that hold work the unit with this key pays for: its
+// team at the top of the chart first, then each team down to the unit itself,
+// which is the last. A team with no limit is in it with none, since its use is
+// counted all the same. Nothing where no unit has the key.
+//
+// people says how many people a team and the teams below it have: who belongs
+// to a team is no fact of the chart alone. It is asked only where an amount for
+// each person holds, and a team counts at least one, since an amount of nothing
+// would stop agents nobody is beside yet.
+func (o *Organization) LimitsOn(unit string, people func(*Unit) int) []TeamLimit {
+	chain := o.UnitChainTo(unit)
+	out := make([]TeamLimit, 0, len(chain))
+	for i, team := range chain {
+		if i > 0 {
+			out = append(out, TeamLimit{Team: team, Tokens: team.TokenBudget})
+			continue
+		}
+		out = append(out, o.topLimit(team, people))
+	}
+	return out
+}
+
+// topLimit is what a team at the top of the chart may use.
+func (o *Organization) topLimit(team *Unit, people func(*Unit) int) TeamLimit {
+	if own, differs := o.Limits.Differ[team.Key()]; differs {
+		return TeamLimit{Team: team, Tokens: own}
+	}
+	if len(o.Limits.TeamsPerPerson) == 0 {
+		return TeamLimit{Team: team, Tokens: o.Limits.Teams, Default: true}
+	}
+	n := max(people(team), 1)
+	tokens := make(TokenCeilings, len(o.Limits.TeamsPerPerson))
+	for window, each := range o.Limits.TeamsPerPerson {
+		// Divided rather than multiplied first, so an amount near the int
+		// range stays the largest ceiling there is and never turns negative.
+		if each > math.MaxInt/n {
+			tokens[window] = math.MaxInt
+			continue
+		}
+		tokens[window] = each * n
+	}
+	return TeamLimit{Team: team, Tokens: tokens, Default: true, PerPerson: true}
 }

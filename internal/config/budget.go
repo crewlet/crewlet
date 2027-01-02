@@ -430,8 +430,11 @@ func (i IdleCeiling) AssistantSentence() string {
 
 // idleWords is what an idle ceiling's sentence says of the budget it is in.
 type idleWords struct {
-	// key is the budget as an author writes it, and company the company's own.
+	// key is the budget as an author writes it, and company the key of the one
+	// that is reached first, a token budget's where it is empty.
 	key, company string
+	// over is whose budget that is, the company where it is empty.
+	over string
 	// refused is what the ceiling would refuse, counted why the company's counts
 	// it too, and held who a lower ceiling holds to a share.
 	refused, counted, held string
@@ -441,17 +444,18 @@ type idleWords struct {
 
 // sentence is the one wording of an idle ceiling.
 func (i IdleCeiling) sentence(w idleWords) string {
-	reason := fmt.Sprintf("the company's (%d)", i.Limit)
+	over := cmp.Or(w.over, "the company") + "'s"
+	reason := fmt.Sprintf("%s (%d)", over, i.Limit)
 	if i.Over != i.Window {
-		reason = fmt.Sprintf("the company's %s.%s (%d), and a %s lies inside one %s",
-			w.company, i.Over, i.Limit, i.Window, i.Over)
+		reason = fmt.Sprintf("%s %s.%s (%d), and a %s lies inside one %s", over,
+			cmp.Or(w.company, countsTokens.Key), i.Over, i.Limit, i.Window, i.Over)
 	}
 	return fmt.Sprintf(
-		"%s.%s (%d) is at or above %s, so it can never refuse %s: %s, so the "+
-			"company's ceiling is reached first. %s below %d "+
-			"to hold %s to a share of the company's",
-		w.key, i.Window, i.Ceiling, reason, w.refused, w.counted,
-		cmp.Or(w.lower, "Remove it, or lower it"), i.Limit, w.held)
+		"%s.%s (%d) is at or above %s, so it can never refuse %s: %s, so "+
+			"%s ceiling is reached first. %s below %d "+
+			"to hold %s to a share of %s",
+		w.key, i.Window, i.Ceiling, reason, w.refused, w.counted, over,
+		cmp.Or(w.lower, "Remove it, or lower it"), i.Limit, w.held, over)
 }
 
 // budgetWarnings is every ceiling in the company that can never refuse a
@@ -508,7 +512,7 @@ var (
 
 // validateExecutorFloor refuses a token ceiling below the room an executor
 // launch needs (turn_engine.executor_min_budget_tokens), on a seat's own
-// `token_budget` and the company's.
+// `token_budget`, on each team's and on the company's.
 //
 // RUNNABLE, because such a seat never runs: a launch is refused while a
 // window has less than the floor left, so it parks as starved at its first
@@ -573,6 +577,26 @@ func (c *Company) validateExecutorFloor() error {
 				"or lower turn_engine.executor_min_budget_tokens to at most %d (0 turns the "+
 				"floor off for a launch whose session context is unknown)",
 			window, ceiling, floor, who, floor, ceiling)
+	}
+	// EVERY TEAM'S, whoever is in it: a team pays for what its people ask of
+	// any team's agent. An amount for each person is held to the floor as one
+	// person's, since a team counts at least one.
+	for _, team := range c.teamCeilings() {
+		ceilings := team.budget.ceilings()
+		for _, window := range period.Periods {
+			ceiling, capped := ceilings[window]
+			if !capped || ceiling < 1 || ceiling >= floor {
+				continue
+			}
+			p.add(at(team.path, string(window)), ErrConflict,
+				"%s: %s.%s (%d) is below turn_engine.executor_min_budget_tokens (%d), the room an "+
+					"executor launch needs: a launch is refused while a window has less than the "+
+					"floor left, which this one always has, so no agent would ever start work "+
+					"this budget pays for. Raise this ceiling to at least %d, or lower "+
+					"turn_engine.executor_min_budget_tokens to at most %d (0 turns the floor off "+
+					"for a launch whose session context is unknown)",
+				team.whose, team.of.Key, window, ceiling, floor, floor, ceiling)
+		}
 	}
 	return p.err()
 }

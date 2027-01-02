@@ -554,6 +554,12 @@ export function refusedSentence(entry: Record<string, unknown>): string {
       return `${subject}: ${text(entry.detail) || `${value} would be raised`}. Turning an integration on for an agent, or raising what it may do there, ${grant}, on the integration's Agents tab.`;
     case "self":
       return `${subject}'s own lead and place decide who may change it, so changing them ${grant}.`;
+    // HOW MUCH A TEAM MAY USE is shared out by whoever leads the team above it,
+    // so its own lead is refused though the team is theirs.
+    case "limit":
+      return place
+        ? `${subject}: ${value} is set by whoever leads ${place}, the team it is in, or with Admin access.`
+        : `${subject}: what a team at the top of the chart may use ${grant}.`;
     // A REFERENCE AT THE ROOT names a root seat or nothing at all: the engine
     // places both there, so neither is said to be a seat.
     case "lead":
