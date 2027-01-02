@@ -1652,7 +1652,7 @@ dictation:                # optional: voice dictation, on with no setup. See
   idle_seconds: 15        # ends one that sends no audio (1..300)
 
 modules:                  # optional: the list of integrations to offer
-  store: ghcr.io/crewlet/integrations/store   # the default. Your own copy of
+  store: ghcr.io/crewlet/hublet/store   # the default. Your own copy of
                           #   the signed list, or none to offer none; an
                           #   installed module never needs it
 

@@ -1315,6 +1315,8 @@ jobs:
       - *go-caches
       - *gomod-restore
       - *lintbuild-restore
+      # The Hub's script that writes the list runs in node.
+      - *setup-node
       - run: make listed-modules
 
   # THE LINT IN HALVES, side by side, each package linted in one of them:
