@@ -9052,6 +9052,9 @@ a.decision-key:hover,
 .node-join-line > :first-child {
   flex: 1 1 auto;
 }
+.node-join-line > :last-child {
+  flex: none;
+}
 @container page (width < 640px) {
   .node-join-line {
     flex-direction: column;

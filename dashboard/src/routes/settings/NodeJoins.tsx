@@ -307,7 +307,15 @@ function Joining({ join, now, onTold }: { join: NodeJoin; now: number; onTold: (
         <span className="col" style={{ gap: 4 }}>
           <span>{joinName(join)}</span>
           {join.machine && <span className="t-caption">{machineWords(join.machine)}</span>}
-          <span className="t-caption">{joinSentence(join, now)}</span>
+          <span className="t-caption">
+            {joinSentence(join, now)}
+            {waitsForSomebody(join) && (
+              <>
+                {" Its own screen shows "}
+                <span className="nowrap">{join.characters}</span>.
+              </>
+            )}
+          </span>
           {!waitsForSomebody(join) && (
             <span className="t-caption">
               {isUnused(join) ? "Made" : "Let in"} by {who}.
