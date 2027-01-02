@@ -1,6 +1,7 @@
 package sandboxtest
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -362,6 +363,43 @@ func testAnEndingWaitsForItsPassesInFinishing(t *testing.T, s sandbox.PendingSto
 	if won, err := s.MoveToFinishing(ctx, "t1", ending); err != nil || won {
 		t.Fatalf("a move after the collection = %v, %v, want refused", won, err)
 	}
+}
+
+// AN ENDING WITH ITS TURN'S END ALONE LEFT WAITS FOR IT IN FINISHING: once that end is owed and its box
+// is done with, and not before, since a box still to keep takes the run's slot.
+func testAnEndingWaitsForItsEndsRecordInFinishing(t *testing.T, s sandbox.PendingStore) {
+	ctx := t.Context()
+	moves := func(want bool, when string) {
+		t.Helper()
+		if won, err := s.MoveToFinishing(ctx, "t1", mustGet(t, s, "t1").Ending.ID); err != nil || won != want {
+			t.Fatalf("MoveToFinishing %s = %v, %v, want %v", when, won, err, want)
+		}
+	}
+	mustBeginLaunch(t, s, run("t1"))
+	if err := s.AttachSandbox(ctx, "t1", sandbox.BoxRef{SandboxID: "box-1"}, sandbox.Fence{}); err != nil {
+		t.Fatalf("AttachSandbox: %v", err)
+	}
+	decided, ok, err := s.DecideEnding(ctx, "t1", sandbox.Decision{
+		License: everyJob(sandbox.Fence{}, sandbox.Active), Reclaim: true})
+	if err != nil || !ok {
+		t.Fatalf("DecideEnding = %v, %v", ok, err)
+	}
+	moves(false, "with no end owed")
+	if _, ok, err := s.OweEnd(ctx, "t1", json.RawMessage(`{"outcome":"completed"}`), sandbox.EndFacts{}); err != nil || !ok {
+		t.Fatalf("OweEnd = %v, %v", ok, err)
+	}
+	if !mustGet(t, s, "t1").KeepingBox() {
+		t.Fatal("the premise: the run has no box to keep")
+	}
+	moves(false, "with its box to keep")
+	if ok, err := s.MarkBoxDone(ctx, "t1", decided.Ending.ID, ""); err != nil || !ok {
+		t.Fatalf("MarkBoxDone = %v, %v", ok, err)
+	}
+	moves(true, "with its end alone left")
+	if got := mustGet(t, s, "t1"); got.Status != sandbox.StatusFinishing {
+		t.Fatalf("the moved run reads %q, want %q", got.Status, sandbox.StatusFinishing)
+	}
+	moves(false, "a second time")
 }
 
 // ONE COLLECTION CLAIMS A JOB'S PASSES AT A TIME, before it reads the box, so

@@ -100,7 +100,7 @@ export function RunStatus({
    */
   hold: RunHold | null | undefined;
 }) {
-  if (status === "finishing") {
+  if (status === "finishing" && !ending?.recording_end) {
     // ITS TURN IS OVER, its ending waiting on the harness's own passes after
     // it (ADR-2865): still at work in its box, so not drawn as ending.
     return (

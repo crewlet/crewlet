@@ -187,9 +187,10 @@ const keepTimeout = keepScanTimeout + 2*discardGrace
 // opening, so that an exec nobody opened is told as that ([errKubeUnopened]), not cut.
 const keepReadyTimeout = discardGrace + kubeCallBudget
 
-// keepUnlookedFor is how long an ending goes on trying a box its cell cannot look at, from
-// the first look that got no answer ([Coordinator.unlookedSince]), as long as a take asks an
-// API server that is away: past it the box goes, its conversation's mail held no longer.
+// keepUnlookedFor is how long an ending goes on trying a keep that gets no answer, over tries in a
+// row that got none of whom they asked ([keepSilences]), as long as a take asks an API
+// server that is away: past it the keep is decided without, its run's slot and conversation
+// held no longer.
 const keepUnlookedFor = kubeClaimTakeWait
 
 // errKeepUnlooked is a keep whose cell did not answer ([WhyProviderUnavailable]): a cluster
@@ -199,15 +200,62 @@ const keepUnlookedFor = kubeClaimTakeWait
 var errKeepUnlooked = errors.New("sandbox: the box could not be looked at, so it is not decided yet whether it is kept")
 
 // errKeepUndecided is a keep the coordination store or the executor log did not answer, which
-// says nothing of the box either. ASKED FOR AS LONG AS THEY ARE SILENT, no [keepUnlookedFor]:
-// the ending needs both to finish and the conversation's next turn to start, so a box given up
-// meanwhile would buy nobody anything. One past its age goes ([Coordinator.keepable]).
+// says nothing of the box either. Past [keepUnlookedFor] the box goes ONCE THE RUN'S ROW TAKES
+// THAT IT DID ([Coordinator.notKept]): a store that is silent altogether finishes no ending, so a
+// box given up meanwhile would free nothing.
 var errKeepUndecided = errors.New("sandbox: what decides whether the box is kept could not be read")
 
-// errHeadUnread is one the executor log left undecided. FOR A SEAT HELD ELSEWHERE IT IS BOUNDED, by
-// [keepUnlookedFor]: the ending is its holder's to finish, which may well reach the log this node does
-// not. The runs store's silence stays unbounded there too: this node couldn't say the box went.
+// errHeadUnread is one the executor log left undecided. Past [keepUnlookedFor] the box is KEPT:
+// the head only spares the node a box that nobody continues, which its age or the budget ends.
 var errHeadUnread = fmt.Errorf("%w: its conversation's head", errKeepUndecided)
+
+// keepSilences is since when each of those a run's keep asks has given it no answer, zero for one
+// that met none at its last try: the box's cell and its records, the runs store, and the executor
+// log for the conversation's head. EACH ITS OWN COUNT: on one, a moment's silence of the store would
+// cost the box what the cell had been silent for before. OVER TRIES IN A ROW: one that doesn't meet a
+// silence ends its count, or two moments of it, far apart, would cost the box.
+//
+// FROM THIS PROCESS'S OWN TRIES, never from the decision: a node that was off, or up before its
+// container runtime, would have spent the time it asks in before it asked once.
+type keepSilences struct{ cell, runs, head time.Time }
+
+// headless is what a try that went on without the conversation's head then failed at: it met two
+// silences, where that is one too.
+type headless struct{ error }
+
+func (h headless) Unwrap() error { return h.error }
+
+// of is the count that err, a keep's without an answer, is one of, nil for any other.
+func (s *keepSilences) of(err error) *time.Time {
+	switch {
+	case errors.Is(err, errHeadUnread):
+		return &s.head
+	case errors.Is(err, errKeepUndecided):
+		return &s.runs
+	case errors.Is(err, errKeepUnlooked):
+		return &s.cell
+	}
+	return nil
+}
+
+// tried counts the silences err, what a try came to at now, says it met, and ends the others'. One
+// that asked nobody (nil, or [errKeepWaits]) met none: the time it waited was no silence.
+func (s *keepSilences) tried(err error, now time.Time) {
+	var met keepSilences
+	count := func(err error) {
+		if since, at := s.of(err), met.of(err); since != nil {
+			if *at = *since; at.IsZero() {
+				*at = now
+			}
+		}
+	}
+	count(err)
+	var without headless
+	if errors.As(err, &without) {
+		count(errHeadUnread)
+	}
+	*s = met
+}
 
 // errKeepWaits is a keep that found a read of the job at work in the box: it has not begun, and is
 // made once that has ended.
@@ -719,7 +767,7 @@ type keptScan struct {
 }
 
 // decideBox is [Coordinator.keepBox]'s one attempt.
-func (c *Coordinator) decideBox(ctx context.Context, run PendingRun) (bool, error) {
+func (c *Coordinator) decideBox(ctx context.Context, run PendingRun) (kept bool, err error) {
 	began := c.now()
 	whole, end := detach(context.WithValue(ctx, stopBoundKey{}, c.lastCalls))
 	defer end()
@@ -734,7 +782,6 @@ func (c *Coordinator) decideBox(ctx context.Context, run PendingRun) (bool, erro
 	var records []KeptBox
 	if store != nil && c.mayBeKept(run) {
 		// ANOTHER BOX'S RECORD THAT DOES NOT READ says nothing of this one.
-		var err error
 		if records, err = store.List(ctx); unreadOf(err, run.SandboxID) != nil {
 			return false, c.recordless(whole, m, run, fmt.Errorf("the kept boxes could not be read: %w", err))
 		}
@@ -746,9 +793,9 @@ func (c *Coordinator) decideBox(ctx context.Context, run PendingRun) (bool, erro
 	// Asked only for a box nothing else refuses: one no ending keeps waits for no clock.
 	why := c.unkeepable(run)
 	if why == "" {
-		now, err := c.pending.RunsNow(ctx)
-		if err != nil {
-			return false, c.notKept(whole, run, fmt.Errorf("%w: the runs bucket's clock: %w", errKeepUndecided, err))
+		now, unread := c.pending.RunsNow(ctx)
+		if unread != nil {
+			return false, c.notKept(whole, run, fmt.Errorf("%w: the runs bucket's clock: %w", errKeepUndecided, unread))
 		}
 		why = c.keepable(run, now)
 	}
@@ -777,10 +824,24 @@ func (c *Coordinator) decideBox(ctx context.Context, run PendingRun) (bool, erro
 		readThrough = run.Base.ReadThrough
 	}
 	later, err := c.kept.heads.ReadAfter(ctx, run.AgentHandle, run.ConversationKey, readThrough)
-	switch {
-	case err != nil:
-		return false, c.notKept(whole, run, fmt.Errorf("%w: %w", errHeadUnread, err))
-	case later:
+	if err != nil {
+		if err = fmt.Errorf("%w: %w", errHeadUnread, err); whole.Err() != nil || !c.silentTooLong(run, err) {
+			return false, c.notKept(whole, run, err)
+		}
+		log.WarnContext(ctx, "sandbox_box_head_unread", "turn_id", run.TurnID, "sandbox_id", run.SandboxID,
+			"error", err.Error(), "detail", fmt.Sprintf("the executor log has not said for %s whether a later turn "+
+				"heads the conversation, so the box is kept as if none did", keepUnlookedFor))
+		defer func() {
+			if err != nil {
+				err = headless{err}
+			}
+		}()
+		// THEIR TIME WHOLE for the steps in the box: the read may have hung through it.
+		again, steps := context.WithTimeout(whole, keepReadyTimeout)
+		defer steps()
+		ctx = again
+	}
+	if later {
 		log.InfoContext(ctx, "sandbox_box_not_kept", "turn_id", run.TurnID, "sandbox_id", run.SandboxID,
 			"detail", "a turn that read the conversation later has already ended with a session, so this "+
 				"turn's box would be continued by nobody")
@@ -1001,30 +1062,45 @@ func valueLines(values []string) []string {
 	return redact.Lines(apart)
 }
 
+// silentTooLong reports whether the one that err, a keep's without an answer, came from has given
+// this node none for [keepUnlookedFor].
+func (c *Coordinator) silentTooLong(run PendingRun, err error) bool {
+	silences := c.keepSilencesOf(run)
+	since := silences.of(err)
+	return since != nil && !since.IsZero() && c.now().Sub(*since) >= keepUnlookedFor
+}
+
 // notKept says why a box that could be kept is reclaimed instead. The error is a box NOT to
-// reclaim: the stop cut whole, the keep's context, a store did not say what decides on it
-// ([errKeepUndecided]), or nothing could look at it, for a while ([errKeepUnlooked]).
+// reclaim: the stop cut whole, the keep's context, or for a while a store did not say what
+// decides on it ([errKeepUndecided]), or nothing could look at it ([errKeepUnlooked]).
+//
+// A STORE'S SILENCE ENDS A KEEP ONLY WHERE THE ROW TAKES IT, asked last: until then the store
+// would take no end of the run either, and the box would be deleted for nothing.
 func (c *Coordinator) notKept(whole context.Context, run PendingRun, err error) error {
 	if whole.Err() != nil {
 		return fmt.Errorf("the engine stopped before run %s's box was kept, which its next process does: %w",
 			run.TurnID, context.Cause(whole))
 	}
 	ctx := whole
-	undecided, away := errors.Is(err, errKeepUndecided), unasked(ctx, err)
-	if _, held := c.leaseOf(run.AgentHandle); !held && errors.Is(err, errHeadUnread) {
-		undecided, away = false, true
+	undecided := errors.Is(err, errKeepUndecided)
+	silent := undecided || unasked(ctx, err)
+	if silent && !undecided {
+		err = fmt.Errorf("%w: %w", errKeepUnlooked, err)
 	}
-	since := c.unlookedSince(run)
-	if undecided || away && (since.IsZero() || c.now().Sub(since) < keepUnlookedFor) {
+	// A HEAD UNREAD NEVER COSTS THE BOX: past its time the keep goes on without it.
+	waits := silent && (errors.Is(err, errHeadUnread) || !c.silentTooLong(run, err))
+	if undecided && !waits {
+		if _, unsaid := c.sayBoxDone(ctx, run, false); unsaid != nil {
+			waits, err = true, fmt.Errorf("%w (nor did the run's record take that its box is let go: %w)", err, unsaid)
+		}
+	}
+	if waits {
 		log.WarnContext(ctx, "sandbox_box_unlooked", "turn_id", run.TurnID, "sandbox_id", run.SandboxID,
 			"error", err.Error(), "detail", "the box stays as it is and its keep is tried again; its "+
 				"conversation's next message waits")
-		if undecided {
-			return err
-		}
-		return fmt.Errorf("%w: %w", errKeepUnlooked, err)
+		return err
 	}
-	if away {
+	if silent {
 		err = fmt.Errorf("the box could not be looked at, or decided on, for %s: %w", keepUnlookedFor, err)
 	}
 	log.WarnContext(ctx, "sandbox_box_not_kept", "turn_id", run.TurnID, "sandbox_id", run.SandboxID,
@@ -1219,6 +1295,9 @@ func (c *Coordinator) parkedBytes(ctx context.Context, records []KeptBox) (int64
 		keeper := c.diskKeeperOf(Placement(run.Placement))
 		if keeper == nil || run.LaunchNode != c.node || !run.HasBox() {
 			continue
+		}
+		if run.BoxDone {
+			continue // COUNTED BY ITS RECORD where it is kept, however long the run's end takes
 		}
 		if run.Status != StatusAwaiting && run.Status != StatusAnswered && run.Status != StatusFinishing {
 			if !c.heldToKeep(run, records) {

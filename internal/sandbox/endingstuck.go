@@ -83,8 +83,8 @@ func (w hostGraceWait) Unwrap() error { return w.error }
 //   - FAILED counts from the first failure in a row, whatever the try went through before it.
 //   - FINISHED, or ENDED IN A WAIT, ends the row: for the turn's own frame, the box's host
 //     ([hostGraceWait]), its harness's passes, or the keep of its box, where a read of the job is at
-//     work, its cell is away or another node keeps it. All but the last end by themselves, or are
-//     given up within minutes. A keep that a store leaves undecided is no wait: it failed.
+//     work, its cell is away or another node keeps it. Each ends by itself, or is given up. A keep
+//     that a store leaves undecided is no wait: it failed.
 //   - LEFT TO ANOTHER TRY says nothing: that one is judged itself.
 func (c *Coordinator) endingTried(turnID string, cause error) {
 	c.mu.Lock()

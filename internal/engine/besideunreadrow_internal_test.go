@@ -64,8 +64,8 @@ func (f rowUnread) NodeRecords(ctx context.Context, ask coord.NodeRecordsRead) (
 }
 
 // A SILENT NODE WHOSE ROW CAN'T BE READ IS GIVEN UP AS ANY OTHER, late at worst and never early: the time counts from when that row
-// was stored, since no engine ran there later. One whose starts go on failing waits for as long as they do, since each stores a
-// row that can't say it. And another node's row that can't be read changes nothing for this one.
+// was stored, since no engine ran there later: one's whose starts go on failing with no word of it among the nodes away, from the
+// last. And another node's row that can't be read changes nothing for this one.
 //
 // Mutations: decide nothing beside such a row; pass over it, as if the node had none; give the node up at once; go by the row it
 // wrote without `data`, where it has one.
@@ -110,6 +110,43 @@ func TestASilentNodeWhoseRowCantBeReadIsGoneOnceTheHostGraceIsOver(t *testing.T)
 				f.goesBy(t, spell{beat, "b"})
 				if waits, left := f.waits(t); waits {
 					t.Errorf("once the grace is over it is waited for, for %v more", left)
+				}
+			})
+		})
+	}
+}
+
+// A NODE WHOSE STARTS GO ON FAILING IS GIVEN UP THOUGH ITS ROW CAN'T BE READ, on the host grace like any: each start stores a row
+// that can't say when an engine last ran there, and its entry among the nodes away says how long they have been failing. Not for a
+// time in which nobody was heard: a store that was away kept every node from starting.
+//
+// Mutations: go by the row alone; by the entry alone.
+func TestANodeWhoseStartsKeepFailingIsSilentThoughItsRowCantBeRead(t *testing.T) {
+	t.Parallel()
+	const grace, beat = sandbox.DefaultHostGrace, statelog.PositionHeartbeat
+	for name, tc := range map[string]struct {
+		heard, trying time.Duration // how long both were heard before, and its starts failed
+		waits         bool
+	}{
+		"for less than the grace":             {2 * grace, grace - beat, true},
+		"for the grace":                       {2 * grace, grace, false},
+		"for longer than any other was heard": {grace / 2, 8 * time.Hour, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newHeardFleet(t)
+				f.backends.Fleet = rowUnread{f.backends.Fleet, "node-a"}
+				f.goesBy(t, spell{tc.heard, "a b"})
+				failing := isAway("node-a", coord.AwayFailed)
+				failing.Trying = tc.trying
+				writesAway(t.Context(), t, f.backends.Fleet, failing)
+				f.goesBy(t, spell{beat, "a/starts b"})
+				host, err := f.boxHost(t.Context(), "node-a")
+				silent, silentErr := (nodeRoster{f.Engine}).Silent(t.Context(), "node-a")
+				if err != nil || silentErr != nil || (host.Awaited != "") != tc.waits || (silent < grace) != tc.waits {
+					t.Errorf("it has been silent for %v (%v) and the box's host is %+v (%v), want it waited for: %v",
+						silent, silentErr, host, err, tc.waits)
 				}
 			})
 		})

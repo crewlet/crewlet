@@ -952,10 +952,11 @@ func TestAnEndedRunSaysItsBoxIsStillBeingKept(t *testing.T) {
 	if err := store.AttachSandbox(t.Context(), "t1", sandbox.BoxRef{SandboxID: "box-1"}, sandbox.Fence{}); err != nil {
 		t.Fatalf("AttachSandbox: %v", err)
 	}
-	keeping := func() any {
+	says := func(field string) any {
 		ending, _ := askRuns(t, store)[0]["ending"].(map[string]any)
-		return ending["keeping_box"]
+		return ending[field]
 	}
+	keeping := func() any { return says("keeping_box") }
 	decided, ok, err := store.DecideEnding(t.Context(), "t1", sandbox.Decision{
 		License: sandbox.License{WhileIn: sandbox.Active, Launch: sandbox.EveryLaunch}, Reclaim: true})
 	if err != nil || !ok {
@@ -964,10 +965,19 @@ func TestAnEndedRunSaysItsBoxIsStillBeingKept(t *testing.T) {
 	if got := keeping(); got != true {
 		t.Errorf("an ended run whose box is not decided on says keeping_box %v, want true", got)
 	}
+	if _, owed, err := store.OweEnd(t.Context(), "t1", []byte(`{"outcome":"completed"}`), sandbox.EndFacts{}); err != nil || !owed {
+		t.Fatalf("OweEnd = %v, %v", owed, err)
+	}
+	if got := says("recording_end"); got != false {
+		t.Errorf("a run whose box is not decided on says recording_end %v, want false", got)
+	}
 	if marked, err := store.MarkBoxDone(t.Context(), "t1", decided.Ending.ID, ""); err != nil || !marked {
 		t.Fatalf("MarkBoxDone = %v, %v", marked, err)
 	}
 	if got := keeping(); got != false {
 		t.Errorf("a run whose box is kept says keeping_box %v, want false", got)
+	}
+	if got := says("recording_end"); got != true {
+		t.Errorf("a run with nothing left but its turn's end says recording_end %v, want true", got)
 	}
 }

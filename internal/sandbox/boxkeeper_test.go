@@ -206,14 +206,15 @@ func TestABoxIsKeptByItsHostWhenItsSeatHasMoved(t *testing.T) {
 // A HOLDER WAITS FOR AS LONG AS SOMEBODY MAY KEEP THE BOX, AND NO LONGER. Each case is a series of
 // its looks.
 //
-// ONLY TIME IN WHICH IT WAS ANSWERED COUNTS, whichever of its reads failed: a store silent for the
-// holder took no word from the host either.
+// ONLY TIME IN WHICH IT WAS ANSWERED COUNTS FOR THE HOST'S SILENCE, whichever of its reads failed: a
+// store silent for the holder took no word from the host either. That silence ends the wait on a count
+// of its own, as it ends a keep's.
 //
 // Mutations: count from the holder's first look, or go on counting over another process, a silent
 // store or a holder that stood still, and a host that lives loses the box; let the box go at a
 // keeper's old word alone, and the same; take a node that starts again, or one that can't be read,
 // for gone, and the same; take a keeper's word for ever, and a stuck one holds the conversation until
-// the box's age.
+// the box's age, as one that can't be read does where its silence has no count.
 func TestAHolderWaitsForABoxsHostAsLongAsItMayKeepIt(t *testing.T) {
 	t.Parallel()
 	const moment = time.Second
@@ -257,7 +258,15 @@ func TestAHolderWaitsForABoxsHostAsLongAsItMayKeepIt(t *testing.T) {
 			{do: runs(hostBoot), waits: true}, {after: boxKeeperWait - moment, waits: true},
 			{after: moment, do: runs("node-a:2"), waits: true}}, counted...),
 		"a host that can't be read": {
-			{do: unread, waits: true}, {after: 10 * boxKeeperWait, waits: true}, {after: moment, do: gone}},
+			{do: unread, waits: true}, {after: keepUnlookedFor - moment, waits: true}, {after: moment}},
+		"a clock that can't be read": {
+			{do: mute(3), waits: true}, {after: keepUnlookedFor - moment, waits: true}, {after: moment}},
+		"a host read in between": {
+			{do: unread, waits: true}, {after: keepUnlookedFor - moment, waits: true}, {do: starting, waits: true},
+			{do: unread, waits: true}, {after: keepUnlookedFor - moment, waits: true}, {after: moment}},
+		"a host that can't be read, its keeper at work": {
+			{do: says(hostBoot), waits: true}, {do: unread, waits: true}, {after: boxKeeperSilent - moment, waits: true},
+			{do: says(hostBoot), waits: true}, {after: boxKeeperSilent - moment, waits: true}, {after: moment}},
 		"a silence in between": append([]step{
 			{do: runs(hostBoot), waits: true}, {after: 2 * time.Minute, waits: true},
 			{after: 65 * time.Second, do: unread, waits: true}, {after: moment, do: runs(hostBoot), waits: true}}, counted...),
@@ -1045,19 +1054,24 @@ func TestAHostSaysThatItIsAtTheKeep(t *testing.T) {
 }
 
 // A HOST THAT KEEPS NO SUCH BOX SAYS SO AT ONCE, and deletes it: the conversation waits for nothing
-// more. One whose cell doesn't answer tries for as long as for a seat of its own.
+// more. One that gets no answer tries for as long as for a seat of its own, and then decides as there.
 //
 // Mutations: leave the refusal to the holder's count, and the next message waits minutes; count no
-// silence of a hosted keep, and its conversation waits for the box's age.
+// silence of a hosted keep, and its conversation waits for the box's age; let the box go for a head
+// unread.
 func TestAHostThatKeepsNoBoxSaysSoAtOnce(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		refuse func(*movedSeat)
 		after  time.Duration
+		kept   bool
 	}{
 		"a later turn ended": {refuse: func(s *movedSeat) { s.host.kept.heads = headsSpy{later: true} }},
-		"the log silent on what came later": {after: keepUnlookedFor,
+		"the log silent on what came later": {after: keepUnlookedFor, kept: true,
 			refuse: func(s *movedSeat) { s.host.kept.heads = headsSpy{err: errors.New("no answer")} }},
+		"the store silent on its box's values": {after: keepUnlookedFor, refuse: func(s *movedSeat) {
+			s.host.pending = &refusingStore{inner: s.pending, refuse: []string{"JoinHanded"}}
+		}},
 		"its records silent": {after: keepUnlookedFor,
 			refuse: func(s *movedSeat) { s.records.listErr = errors.New("no answer") }},
 	} {
@@ -1069,14 +1083,14 @@ func TestAHostThatKeepsNoBoxSaysSoAtOnce(t *testing.T) {
 				s.pass(t)
 				if tc.after > 0 {
 					if !s.waits() || s.killed() {
-						t.Fatal("the box went on the first silence of its cell, want it tried again")
+						t.Fatal("the box went on the first silence, want it tried again")
 					}
 					s.now = s.now.Add(tc.after)
 					s.pass(t)
 				}
-				if row := s.get("t2"); !row.BoxDone || row.BoxKeptOn != "" || !s.killed() {
-					t.Errorf("the row says done %v, kept on %q, and the box is deleted %v; want it let go",
-						row.BoxDone, row.BoxKeptOn, s.killed())
+				if row := s.get("t2"); !row.BoxDone || (row.BoxKeptOn == "node-a") != tc.kept || s.killed() == tc.kept {
+					t.Errorf("the row says done %v, kept on %q, and the box is deleted %v; want it kept: %v",
+						row.BoxDone, row.BoxKeptOn, s.killed(), tc.kept)
 				}
 			})
 		})

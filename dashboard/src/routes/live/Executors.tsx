@@ -326,8 +326,9 @@ export function DelegateBanner({
  */
 export function doingLine(run: ExecutorRow): string {
   // ITS TURN IS OVER and its ending waits on the harness's own passes after it
-  // (ADR-2865): the box still works, and holds no slot of the seat.
-  if (run.status === "finishing") {
+  // (ADR-2865): the box still works, and holds no slot of the seat. Not one
+  // that waits for the record of its turn's end alone, in the same status.
+  if (run.status === "finishing" && !run.ending?.recording_end) {
     return "Its turn is over; the harness is wrapping up in its box.";
   }
   if (run.ending) return endingLine(run.ending);
@@ -385,6 +386,9 @@ function endingLine(ending: ExecutorEnding): string {
     "the engine is recording how its turn ended, and the seat takes its next work after.";
   if (ending.stopped_by) return `Stopped by ${ending.stopped_by}; ${after}`;
   if (ending.reason) return `The executor was lost; ${after}`;
+  if (ending.recording_end) {
+    return "Its turn is over; the engine is recording how it ended, and its conversation's next message waits until that is done.";
+  }
   if (ending.keeping_box) {
     return "Its turn is over; the engine is keeping this run's files for its conversation's next message, which waits until they are kept.";
   }

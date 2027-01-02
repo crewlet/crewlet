@@ -55,7 +55,8 @@ func (c *Coordinator) passesStep(ctx context.Context, run PendingRun, fence Fenc
 			}
 		}
 		if run.Status != StatusFinishing {
-			if err := c.moveToFinishing(ctx, run); err != nil {
+			if err := c.moveToFinishing(ctx, run, "its harness runs its own passes after the turn in the "+
+				"box, which is kept or reclaimed when they end"); err != nil {
 				return run, err
 			}
 		}
@@ -79,8 +80,8 @@ func (c *Coordinator) passesStep(ctx context.Context, run PendingRun, fence Fenc
 
 // moveToFinishing is [PendingStore.MoveToFinishing] as a counted write: the
 // move puts the run among the seat's waiting runs, which hold no slot
-// (countwrite.go).
-func (c *Coordinator) moveToFinishing(ctx context.Context, run PendingRun) error {
+// (countwrite.go). waits is what the ending waits for.
+func (c *Coordinator) moveToFinishing(ctx context.Context, run PendingRun, waits string) error {
 	write := c.writingCount(run, run.Status, StatusFinishing)
 	defer c.settleWrite(write)
 	callCtx, callDone := c.endingCall(ctx)
@@ -91,14 +92,12 @@ func (c *Coordinator) moveToFinishing(ctx context.Context, run PendingRun) error
 	c.mu.Unlock()
 	settle()
 	if err != nil {
-		return fmt.Errorf("sandbox: ending run %s, which could not be moved to wait for its "+
-			"harness's passes: %w", run.TurnID, err)
+		return fmt.Errorf("sandbox: ending run %s, which could not be moved to wait without a slot: %w",
+			run.TurnID, err)
 	}
 	if moved {
 		log.InfoContext(ctx, "sandbox_run_finishing", "turn_id", run.TurnID, "agent", run.AgentHandle,
-			"launch_id", run.LaunchID, "detail", "the run's turn is over and its harness runs its own "+
-				"passes after it in the box; the run holds no slot, and its box is kept or reclaimed "+
-				"when they end")
+			"launch_id", run.LaunchID, "detail", "the run's turn is over and it holds no slot: "+waits)
 	}
 	return nil
 }

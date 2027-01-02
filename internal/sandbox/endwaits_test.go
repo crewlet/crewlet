@@ -19,28 +19,35 @@ import (
 // it, and the inbox is held only where that slot is the seat's last.
 func (r *coordRig) sharesAlone(when string, holds *holdSpy, turn string, held bool) {
 	r.t.Helper()
+	r.holdsSlots(1, when, holds, turn, held)
+}
+
+// holdsSlots is [coordRig.sharesAlone] of a run that holds so many slots.
+func (r *coordRig) holdsSlots(slots int, when string, holds *holdSpy, turn string, held bool) {
+	r.t.Helper()
 	count := r.coordinator.SeatCount("swe")
 	busy, err := r.coordinator.KeyBusy(r.t.Context(), "swe", RunKey(turn))
 	if err != nil {
 		r.t.Fatalf("KeyBusy: %v", err)
 	}
-	if count.Holding != 1 || !busy || holds.holding("swe") != held {
-		r.t.Errorf("%s the run holds %d slots, its work waits for it: %v, and the inbox is held: %v; want one, "+
-			"true and %v", when, count.Holding, busy, holds.holding("swe"), held)
+	if count.Holding != slots || !busy || holds.holding("swe") != held {
+		r.t.Errorf("%s the run holds %d slots, its work waits for it: %v, and the inbox is held: %v; want %d, "+
+			"true and %v", when, count.Holding, busy, holds.holding("swe"), slots, held)
 	}
 }
 
 // AN END THAT WAITS FOR ITS TURN'S SESSION TO BE SAVED HOLDS ITS RUN'S SHARE OF THE SEAT ALONE: its slot and
 // what is about its work, where the seat's other messages go on beside it. So it is however the run ended,
 // for an ending another frame meets meanwhile, and for the seat's next holder. Once the session is saved the
-// end is recorded and the run gives back what it held. Where the log then refuses the end, the seat owes the
-// ending again and the whole inbox waits. What waited under the run's own key is handed back once as the
-// wait begins, to be asked about again, and as the run goes; nothing of the wait stays in the node's memory.
+// end is recorded and the run gives back what it held. Where the log then refuses the end, the run gives back
+// its slot and the end is asked again until the log takes it. What waited under the run's own key is handed
+// back once as the wait begins, to be asked about again, and as the run goes; nothing of the wait stays in
+// the node's memory.
 //
 // Mutations: owe the ending through the wait, as the frame that decided it hands it on, as the retry comes to
 // it, as a second attempt meets it, as a takeover leaves it, or as the seat taken back finds it; leave the
-// run out of a takeover's count; owe nothing for a step that fails after the wait; keep the turn marked as at
-// a wait; or hand nothing back as the wait begins, or at every look.
+// run out of a takeover's count; owe the seat an end the log refused, or ask for it on the terms of its first
+// decision, which don't hold for the run without its slot; keep the turn marked as at a wait; or hand nothing back as the wait begins, or at every look.
 func TestAnEndThatWaitsForItsSessionHoldsItsRunsShareAlone(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -155,7 +162,14 @@ func TestAnEndThatWaitsForItsSessionHoldsItsRunsShareAlone(t *testing.T) {
 				<-tried
 				rig.awaitKeeps()
 				if tc.refused {
-					rig.sharesAlone("once the log refused the end", holds, "t1", true)
+					rig.holdsSlots(0, "once the log refused the end", holds, "t1", false)
+					rig.fireRetries()
+					rig.holdsSlots(0, "once it refused it again", holds, "t1", false)
+					c.sessions = writes
+					rig.fireRetries()
+					if !rig.gone("t1") {
+						t.Error("the run stands once the log takes its end")
+					}
 					return
 				}
 				rig.fireRetries()

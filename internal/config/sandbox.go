@@ -128,7 +128,7 @@ type SandboxProvider struct {
 	// 900s by default: a restart or rolling deploy of a node comes back well
 	// inside it and keeps its runs, and it is the longest a seat's round waits
 	// on a node that left for good.
-	HostGraceSeconds float64 `yaml:"host_grace_seconds,omitempty" json:"host_grace_seconds,omitempty" js:"min=0" desc:"How long a node that launched boxes may be absent or silent before its runs, once another node holds their agents, are recorded lost or released, and how long a conversation waits for its box on a silent one; also the orphan reaper's cutoff on its box root. Not a run cap. Unset = 900s."`
+	HostGraceSeconds float64 `yaml:"host_grace_seconds,omitempty" json:"host_grace_seconds,omitempty" js:"min=0" desc:"How long a node that launched boxes may be absent or silent before its runs, once another node holds their agents, are recorded lost or released, and how long a conversation waits for its box on a silent one, or a finished run for its box on one that is starting again, whose uncommitted work is lost past it; also the orphan reaper's cutoff on its box root. Not a run cap. Unset = 900s."`
 
 	// DefaultPauseTTLSeconds is how long a sandbox blocked on a human's answer
 	// stays paused before it is reaped and the work re-seeds from the pushed
