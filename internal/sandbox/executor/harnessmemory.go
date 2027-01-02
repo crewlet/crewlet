@@ -995,27 +995,34 @@ var harnessMemory = map[string]memoryStore{
 		Scopes:    openCodeScopes,
 		LaidFirst: true, // its launch asks it what rules and plugins it brings ([openCodeAsked])
 		SkillName: openCodeSkillName, Reserved: openCodeReserved, SkillsByPlace: true,
+		Formats: openCodeOfSettings(executorkeep.OpenCodeSettings.Name()), Layered: openCodeOfSettings(openCodeSettingsFile),
+		// A person's own of one project ([openCodeProjects]): a setting of it is judged by no launch that isn't in that one.
+		Never:  []string{openCodeProjects + "/*/opencode.json", openCodeProjects + "/*/opencode.jsonc"},
 		Faults: openCodeFaults,
 		Unswitched: "2.3.2 and 2.7.0 offer no memory tool (measured, testdata/opencode/2.3.2/plans/measured.txt), but behind " +
-			"2.7.0's flag `home_memory`, which nothing but a person's own document sets",
+			"2.7.0's flag `home_memory`, which nothing but a settings file of a person's or of the seat's sets",
 		Background: backgroundNone,
 		Loader: "AGENTS.md of the global folder, or ~/.claude/CLAUDE.md where there is none, and of the directory a run " +
 			"starts in and of the home above it, or CLAUDE.md where one has none, whole at the start; each skill by its " +
 			"name, its body on demand; agents/*.md as the subagents it may start, build.md over the agent a run is; " +
 			"commands and themes by name; every plugin of plugins/, whose code runs in OpenCode's server from its start; " +
-			"and all of it but the instructions of each of the three folders alike (measured, 2.3.2 and 2.7.0)",
+			"all of it but the instructions of each of the three folders alike; and the settings of each, of the home and of " +
+			"the directory a run starts in, one file over another (measured, 2.3.2 and 2.7.0)",
 		WebMarks: []string{`"tool":"websearch"`, `"tool":"webfetch"`, `"tool":"fetch"`},
 		WebSeen:  Paths.OpenCodeWebUsed, // a subagent's calls are in no line of the stream (measured, both)
 		Told: "What an OpenCode run writes in `~/.config/opencode` or `~/.opencode` is in the seat's later runs too: " +
 			"`AGENTS.md` (the first's), loaded whole into every run, `skills/<name>/SKILL.md` (`~/.agents/skills` and " +
-			"`~/.claude/skills` alike), `agents/*.md`, `commands/*.md` and `plugins/*.ts`. So are, where `~/workspace` is " +
-			"no checkout, its `AGENTS.md` and the same in its `.opencode`. Not an `opencode.json`, or a plugin or an " +
-			"agent file that would stop a run or take its own tools.",
+			"`~/.claude/skills` alike), `agents/*.md`, `commands/*.md`, `plugins/*.ts` and `opencode.json`, a setting at a " +
+			"time. So are, where `~/workspace` is no checkout, its `AGENTS.md` and `opencode.json` and the same in its " +
+			"`.opencode`. Not a setting, a plugin or an agent file that would stop a run, take its own tools or decide how " +
+			"its model is reached.",
 		Why: "the folders: every name OpenCode's program keeps there for itself is left out (read, each path joined to its " +
 			"configuration directories at v2.3.2 and v2.7.0, and what a home held after runs: " +
 			"testdata/opencode/2.7.0/folder), and a new home holding the rest gives the next run each (measured, both). " +
 			"Its skills: a directory with a SKILL.md, at most six deep, by the directory's name, one of a folder read " +
-			"later over an earlier one's. A plugin is loaded by where it lies, its packages not fetched"},
+			"later over an earlier one's. A plugin is loaded by where it lies, its packages not fetched. Of its settings " +
+			"OpenCode drops one it can't read alone, and which would stop a run or take something from it is measured, each " +
+			"by itself beneath a run's own configuration (opencodekeptsettings.go; both)"},
 	PiName: {State: memoryNone,
 		Background: backgroundNone,
 		Why:        "1.6.0 offers read, bash, edit and write only (measured, testdata/pi/1.6.0/plans)"},

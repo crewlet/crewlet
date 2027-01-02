@@ -215,6 +215,129 @@ func TestANewerDeliveryTakesTheOlderOnesPlace(t *testing.T) {
 	}
 }
 
+// WHAT A LATE ANSWER BRINGS WHILE THE ASIDE LIST IS FULL IS HANDED OVER, its delivery
+// unspent, by either loop, which asks the broker for nothing: left in the mailbox it would
+// be delivered again once its window lapsed.
+//
+// Mutation: leave it in the mailbox, or hand it back.
+func TestALateAnswerWhileTheAsideListIsFullIsHandedOver(t *testing.T) {
+	t.Parallel()
+	opts := queue.DefaultBatchOptions()
+	for name, cycle := range map[string]func(a *attachment, h queue.Handler){
+		"a batch": func(a *attachment, h queue.Handler) {
+			a.dispatchBatch(t.Context(), a.drain(t.Context(), opts), func(ctx context.Context, evs []*events.Event) queue.Result {
+				return h(ctx, evs[0])
+			}, func(ev *events.Event) string { return ev.Type }, opts)
+		},
+		"one at a time": func(a *attachment, h queue.Handler) { a.takeOne(t.Context(), h) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			late := deliveredEvent("late", 7)
+			cons := &scriptedConsumer{t: t} // Asked for anything, it fails the case.
+			cons.leave([]mail{late})
+			a := spacingAttachment(t, cons)
+			for range queue.MaxAside + 1 {
+				a.aside = append(a.aside, asideDelivery{key: "k"})
+			}
+			var got []string
+			for range 2 {
+				cycle(a, func(_ context.Context, ev *events.Event) queue.Result {
+					got = append(got, ev.Type)
+					return queue.Ack()
+				})
+			}
+			if !slices.Equal(got, []string{"late"}) || late.acked != 1 || late.naked != 0 || len(late.delays) != 0 {
+				t.Errorf("handed over %v, acknowledged %d times, returned %d and %v; want it once, and no return",
+					got, late.acked, late.naked, late.delays)
+			}
+		})
+	}
+}
+
+// WHAT WAS HANDED BACK COUNTS UNTIL IT HAS RUN: with as many aside as the bound, one kept for
+// the next drain, or still waiting its turn in this one, has neither mailbox asked for more.
+//
+// Mutations, each red: count none that is kept, or none waiting its turn; or read the lane
+// past the bound, before a drain or between two turns.
+func TestWhatIsHandedBackCountsAsideUntilItHasRun(t *testing.T) {
+	t.Parallel()
+	for name, back := range map[string][]string{"kept for the drain": {"a"}, "waiting its turn in it": {"a", "b"}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			// ASKED FOR ANYTHING, either fails the case: neither has an answer.
+			a := spacingAttachment(t, &scriptedConsumer{t: t})
+			a.lane = &scriptedConsumer{t: t}
+			for range queue.MaxAside {
+				a.aside = append(a.aside, asideDelivery{key: "k"})
+			}
+			for i, typ := range back {
+				d, ok := a.toDelivery(deliveredEvent(typ, uint64(7+i)))
+				if !ok {
+					t.Fatalf("%s does not decode", typ)
+				}
+				a.keepForNextDrain([]delivery{d})
+			}
+			opts := queue.DefaultBatchOptions()
+			var ran []string
+			a.dispatchBatch(t.Context(), a.drain(t.Context(), opts), func(_ context.Context, evs []*events.Event) queue.Result {
+				for _, ev := range evs {
+					ran = append(ran, ev.Type)
+				}
+				return queue.Ack()
+			}, func(ev *events.Event) string { return ev.Type }, opts)
+			if !slices.Equal(ran, back) {
+				t.Errorf("ran %v, want %v", ran, back)
+			}
+		})
+	}
+}
+
+// WHAT AN ATTACHMENT HOLDS ASIDE HAS A MOST (the package doc of queue): the bound, the
+// drain in hand as it is passed, and what a late answer brings in each of its two mailboxes,
+// a drain's worth each. The broker is asked for no more.
+//
+// Mutation: take new mail past the bound, and the script runs out of answers.
+func TestTheMostAnAttachmentHoldsAside(t *testing.T) {
+	t.Parallel()
+	for batch, most := range map[int]int{20: 124, 100: 364} {
+		t.Run(fmt.Sprint(batch), func(t *testing.T) {
+			t.Parallel()
+			seq := uint64(0)
+			mails := func(lane bool) []mail {
+				out := make([]mail, batch)
+				for i := range out {
+					seq++
+					name := fmt.Sprint("m", seq)
+					out[i] = conversationMsg(t, name, name, seq, 0, lane)
+				}
+				return out
+			}
+			topic := &scriptedConsumer{t: t, answers: []pullAnswer{{delivered: mails(false)}}}
+			lane := &scriptedConsumer{t: t, answers: []pullAnswer{{}}}
+			a := spacingAttachment(t, topic)
+			a.lane = lane
+			for range queue.MaxAside {
+				a.aside = append(a.aside, asideDelivery{key: "k"})
+			}
+			opts := queue.NewBatchOptions(0, batch)
+			handed := 0
+			for range 4 { // The drain in hand, the one that keeps the late mail, and that in two.
+				a.dispatchBatch(t.Context(), a.drain(t.Context(), opts), func(_ context.Context, evs []*events.Event) queue.Result {
+					if handed++; handed == 1 {
+						topic.leave(mails(false))
+						lane.leave(mails(true))
+					}
+					return queue.Aside("k", "the case sets it aside")
+				}, func(ev *events.Event) string { return ev.Type }, opts)
+			}
+			if got := len(a.aside); got != most || handed != 3*batch {
+				t.Errorf("%d are held aside, %d of them new, want %d and %d", got, handed, most, 3*batch)
+			}
+		})
+	}
+}
+
 // A LOOP TAKING ONE AT A TIME FORGETS THE RETURN IT OWES a message it is handed
 // again, before it sends what it owes: sent, the return would reschedule the
 // delivery its handler runs on.

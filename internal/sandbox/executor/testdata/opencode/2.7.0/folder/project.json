@@ -4,13 +4,13 @@
  "opencodes": [
   ".env",
   ".opencode-copy-0a1b2c3d-4e5f.tmp",
-  "agents/.opencode-copy-0a1b2c3d-4e5f.tmp", "skills/mine/.opencode-copy-0a1b2c3d-4e5f.tmp"
+  "agents/.opencode-copy-0a1b2c3d-4e5f.tmp", "skills/mine/.opencode-copy-0a1b2c3d-4e5f.tmp",
+  "opencode.json.tmp",
+  "opencode.jsonc.tmp"
  ],
  "settings": [
   "opencode.json",
-  "opencode.json.tmp",
-  "opencode.jsonc",
-  "opencode.jsonc.tmp"
+  "opencode.jsonc"
  ],
  "persons": [
   "AGENTS.md",

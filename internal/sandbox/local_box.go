@@ -43,6 +43,8 @@ type hostCommand struct {
 	timeout time.Duration
 	// stdin is what the command reads, nil for nothing ([ExecOptions.Stdin]).
 	stdin io.Reader
+	// missing is why it can't be started, where this host has none of the programs it may be.
+	missing error
 }
 
 // captureLimit bounds one control command's output in memory, for the
@@ -92,7 +94,70 @@ func (c *capture) String() string {
 // with os/exec's default: the engine's environment, keyring and Tier A tokens.
 type containerCLI struct {
 	path     string
+	late     *lateRuntime // where there was none to pick, path then being ""
 	declared map[string]string
+}
+
+// newContainerCLI is the CLI of the runtime that wanted names
+// (providers.sandbox.local.runtime), one this host may not have yet.
+func newContainerCLI(wanted string, declared map[string]string) (containerCLI, error) {
+	cli := containerCLI{declared: declared}
+	path, err := ResolveContainerRuntime(wanted)
+	switch {
+	case err == nil:
+		cli.path = path
+	case errors.Is(err, exec.ErrNotFound):
+		cli.late = &lateRuntime{wanted: wanted}
+	default:
+		return containerCLI{}, err
+	}
+	return cli, nil
+}
+
+// lateRuntime is the runtime of a container cell built on a host that had none: it is
+// looked for until one is there. THAT ONE FROM THEN ON, since a second one installed
+// later holds no box made through the first.
+type lateRuntime struct {
+	wanted string // providers.sandbox.local.runtime
+
+	mu    sync.Mutex
+	found string
+}
+
+// find is the runtime, or the refusal of a host that still has none.
+func (r *lateRuntime) find() (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.found == "" {
+		found, err := ResolveContainerRuntime(r.wanted)
+		if err != nil {
+			return "", err
+		}
+		r.found = found
+	}
+	return r.found, nil
+}
+
+// binary is the runtime's binary, "" for a cell that drives none. On a host that has
+// none yet it is the first name that is looked for.
+func (c containerCLI) binary() string {
+	if c.late == nil {
+		return c.path
+	}
+	found, err := c.late.find()
+	if err != nil {
+		return runtimeNames(c.late.wanted)[0]
+	}
+	return found
+}
+
+// missing is the refusal of a cell whose runtime is not on its host, nil where it is.
+func (c containerCLI) missing() error {
+	if c.late == nil {
+		return nil
+	}
+	_, err := c.late.find()
+	return err
 }
 
 // command is one control command for the runtime's CLI (`run`, `exec`,
@@ -111,26 +176,42 @@ func (c containerCLI) command(timeout time.Duration, args ...string) hostCommand
 	env := hostbox.ContainerRuntime()
 	maps.Copy(env, c.declared)
 	return hostCommand{
-		argv:    append([]string{c.path}, args...),
+		argv:    append([]string{c.binary()}, args...),
 		env:     env,
 		timeout: timeout,
+		missing: c.missing(),
 	}
 }
 
 // podman reports whether the runtime is Podman rather than Docker, told apart
 // by the binary's name ([ResolveContainerRuntime] picks one of the two).
-func (c containerCLI) podman() bool { return filepath.Base(c.path) == "podman" }
+func (c containerCLI) podman() bool { return filepath.Base(c.binary()) == "podman" }
+
+// mayHold reports whether the runtime that holder names, by a box's record, is this
+// one. WHERE NONE IS FOUND IT MAY BE: it is each that this cell would take, and what is
+// asked of the box next fails by what is missing. So a run is not given up while its
+// container works on, for an engine that was started where its runtime isn't on the PATH.
+func (c containerCLI) mayHold(holder string) bool {
+	if c.missing() == nil {
+		return holder == c.holder()
+	}
+	return slices.ContainsFunc(runtimeNames(c.late.wanted), func(name string) bool {
+		return holder == c.holderAs(name)
+	})
+}
 
 // holder tells the container runtimes on this machine apart, "" for a cell that
 // drives none: the binary, and the variables that point it at a daemon other
 // than its own. A digest, since a declared one may come from a secret.
-func (c containerCLI) holder() string {
-	if c.path == "" {
+func (c containerCLI) holder() string { return c.holderAs(c.binary()) }
+
+func (c containerCLI) holderAs(binary string) string {
+	if binary == "" {
 		return ""
 	}
 	env := c.command(0).env
 	sum := sha256.New()
-	_, _ = fmt.Fprintf(sum, "%q", filepath.Base(c.path))
+	_, _ = fmt.Fprintf(sum, "%q", filepath.Base(binary))
 	for _, name := range []string{"DOCKER_HOST", "DOCKER_CONTEXT", "CONTAINER_HOST", "CONTAINER_CONNECTION"} {
 		_, _ = fmt.Fprintf(sum, "%q", env[name])
 	}
@@ -248,6 +329,9 @@ func (b *directBox) childEnv(extra map[string]string) map[string]string {
 	for key, value := range extra {
 		env[key] = value
 	}
+	// What the login shells of a run put behind the PATH that the host's profile
+	// gives them ([shellword.LoginPath]).
+	env[shellword.HostPathVar] = os.Getenv("PATH")
 	// LAST, so no run environment can take it away: it is how a process that
 	// outlived what started it is known to be this box's ([endMarked]).
 	env[BoxMarkVar] = b.layout.id
@@ -1456,7 +1540,7 @@ func (b *containerBox) remove(ctx context.Context) error {
 	}
 	return fmt.Errorf("sandbox: container %s was not removed, so box %s is kept for its next reclaim, "+
 		"which tries again; if the runtime keeps refusing, remove it with `%s rm -f %s`: %w",
-		b.container, b.layout.id, filepath.Base(b.cli.path), b.container, err)
+		b.container, b.layout.id, filepath.Base(b.cli.binary()), b.container, err)
 }
 
 // discard removes a box [Local.Create] will not hand out, or a build's left
@@ -1476,7 +1560,17 @@ func (b *containerBox) discard(ctx context.Context) bool {
 // container runtime
 // ---------------------------------------------------------------------
 
-// ResolveContainerRuntime picks the container CLI to drive.
+// runtimeNames is the commands that a valid providers.sandbox.local.runtime may mean, in
+// the order they are looked for.
+func runtimeNames(preference string) []string {
+	if preference == "" || preference == "auto" {
+		return []string{"docker", "podman"}
+	}
+	return []string{preference}
+}
+
+// ResolveContainerRuntime picks the container CLI to drive: [exec.ErrNotFound] where
+// this host has none.
 //
 // "auto" prefers Docker and falls back to Podman — Docker because it is the
 // overwhelmingly common one, Podman because it is the rootless default on
@@ -1486,12 +1580,12 @@ func ResolveContainerRuntime(preference string) (string, error) {
 	case "docker", "podman":
 		found, err := exec.LookPath(preference)
 		if err != nil {
-			return "", localErrorf("providers.sandbox.local.runtime is %q but that command is "+
+			return "", localCausef(exec.ErrNotFound, "providers.sandbox.local.runtime is %q but that command is "+
 				"not on the engine host's PATH", preference)
 		}
 		return found, nil
 	case "", "auto":
-		for _, candidate := range []string{"docker", "podman"} {
+		for _, candidate := range runtimeNames(preference) {
 			if found, err := exec.LookPath(candidate); err == nil {
 				return found, nil
 			}
@@ -1500,7 +1594,7 @@ func ResolveContainerRuntime(preference string) (string, error) {
 		// PATH, so it could not find what this loop did not. The directory is a
 		// remedy because a service manager may start the engine with a narrower
 		// PATH than its operator's login shell.
-		return "", localErrorf("run_in %q is set but neither "+
+		return "", localCausef(exec.ErrNotFound, "run_in %q is set but neither "+
 			"docker nor podman is on the engine host's PATH. Install one, put the "+
 			"directory that holds it on that PATH, or use run_in %q", Container, Direct)
 	default:

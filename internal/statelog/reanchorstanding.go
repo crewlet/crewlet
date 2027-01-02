@@ -105,7 +105,7 @@ func (in ReanchorInputs) forcedPast(which ReanchorCase, opens, whole bool) bool 
 
 // noneFollows is what is said where nobody can readmit an evicted node and no flag takes its rows on. NOT THAT THEY END THERE: a new
 // node goes on with a snapshot that this one took earlier, where it did.
-const noneFollows = "An empty node can't follow a log without its beginning. Keep a copy of this node's database before anything else"
+const noneFollows = "An empty node can't follow a log without its beginning. Keep a copy of this node's database and of the `-wal` file beside it before anything else"
 
 // flagAlone is what is said where the force flag takes an evicted node's rows on, which asks nobody.
 const flagAlone = "If no node that counts is left to help it, re-run with the force flag"
@@ -373,14 +373,43 @@ const rowsAside = "stop this node, " + MoveAside + " and start it again. That da
 // LOG LOST OF ITS OWN ROWS GOES WITH THAT UNASKED once an eviction or a reanchor gave them up, so it's named here. Where nobody did, the
 // node takes no snapshot without them, and its own answer asks.
 func (in ReanchorInputs) takesOver() string {
-	if !in.ofDeletedLog() {
-		gives := ""
-		if in.OwnTail != nil && in.tailLost() && in.TailGivenUp.Made() {
-			gives = fmt.Sprintf(". That gives up %s, as was decided %s, unless that node's rows hold it too", in.OwnTail, in.TailGivenUp.said())
-		}
-		return ", and let this one take its snapshot" + gives
+	if in.ofDeletedLog() {
+		return ". To take its snapshot then, " + rowsAside
 	}
-	return ". To take its snapshot then, " + rowsAside
+	const takes = ", and let this one take its snapshot"
+	if !in.TailGivenUp.Made() {
+		return takes
+	}
+	if own, sure := in.tailGoes(); own != nil {
+		return takes + ". That " + in.givesTailUp(own, sure)
+	}
+	return takes
+}
+
+// tailGoes is this node's own tail where it goes with the rows that a snapshot replaces, whichever node gives it, nil where every other
+// one that counts is shown to hold it. Sure is that none of them does. NOT where the log begins after it: one that isn't among
+// [LostRecord.Holders] lacks what the log lost, and can have read what a trim took. Nor where nobody has a row of any.
+func (in ReanchorInputs) tailGoes() (own *LostRecord, sure bool) {
+	t := in.OwnTail
+	if t == nil {
+		return nil, false
+	}
+	counts, lack, hold := 0, 0, 0
+	for _, row := range in.Others {
+		if row.Evicted {
+			continue
+		}
+		counts++
+		if !t.heldBy(row.Node) {
+			lack++
+		} else if slices.ContainsFunc(t.Holders, func(h LostHolder) bool { return h.Node == row.Node && h.Proven }) {
+			hold++
+		}
+	}
+	if counts > 0 && hold == counts {
+		return nil, false
+	}
+	return t, counts > 0 && lack == counts && in.tailLost()
 }
 
 // rowsStand refuses a node its own rows hold evicted, with back and alone as [evictedOnLog] has them. A DOMAIN THAT KEEPS NO GATES keeps no

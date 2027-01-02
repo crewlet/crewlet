@@ -984,7 +984,7 @@ func TestNoLaunchIsAnArgument(t *testing.T) {
 				if err != nil {
 					t.Fatalf("Start: %v", err)
 				}
-				want := "sh -lc " + shellword.Quote(". "+shellword.Quote(paths(b).Launch()))
+				want := "sh -lc " + shellword.Quote(shellword.LoginPath+". "+shellword.Quote(paths(b).Launch()))
 				if started := fake.Background(); len(started) != 1 || started[0] != want {
 					t.Errorf("the box was handed %d job(s), %d bytes in all; want one, %q", len(started),
 						len(strings.Join(started, "")), want)

@@ -380,7 +380,7 @@ func TestAMessageWaitingForItsTurnsParkIsNotOfferedToItsRun(t *testing.T) {
 			return turn.Result{}, nil
 		},
 		Beside: r.e.beside, Intake: r.e.intake, Started: r.e.noteStarted, SetAside: r.e.setAside,
-		HoldAside: r.e.holdAside, HoldSandbox: r.e.holdSandboxSeat, Settled: r.e.settleWaiting,
+		HoldSandbox: r.e.holdSandboxSeat, Settled: r.e.settleWaiting,
 		Gone: r.e.deliveryGone}
 	var mu sync.Mutex
 	handed := map[string][]queue.Outcome{}

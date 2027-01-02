@@ -544,13 +544,11 @@ func TestANewerMessageWaitsWithTheOlderOneForTheConversationsBox(t *testing.T) {
 	}
 }
 
-// AN INBOX THAT KEEPS NO MORE ASIDE IS HELD FOR A MESSAGE THAT WAITS FOR ITS BOX, though the
-// seat has no run whose leaving would lift the hold: the one past the bound spends no
-// delivery at each renewal of the seat's lease, and all of them run once the outage is over.
+// ONE PAST WHAT AN INBOX KEEPS ASIDE WAITS FOR ITS BOX AS THE OTHERS DO: each is tried once
+// before its wait is over, and all of them run once the outage is.
 //
-// Mutation: hold the inbox only for a run or for room, and the message past the bound is
-// deferred again at each renewal until its deliveries are spent, so this goes red.
-func TestAnInboxFullOfMessagesWaitingForTheirBoxesIsHeld(t *testing.T) {
+// Mutation: defer the one past the bound, and it is not among what runs.
+func TestMoreThanAnInboxKeepsWaitsForItsBoxes(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		var over atomic.Bool
@@ -565,17 +563,6 @@ func TestAnInboxFullOfMessagesWaitingForTheirBoxesIsHeld(t *testing.T) {
 			posted = append(posted, r.post(t, "lead", fmt.Sprintf("chat:D%d", i), "carry on", uint64(8+i)))
 			synctest.Wait()
 		}
-		// renewed is what a seat's host does as it renews its lease: a deferral stopped the inbox.
-		renewed := func() {
-			if _, err := r.q.Unquiesce(t.Context(), r.subject, r.group); err != nil {
-				t.Fatal(err)
-			}
-			synctest.Wait()
-		}
-		for range 29 { // more than a message has deliveries, before the first wait is over
-			time.Sleep(time.Second)
-			renewed()
-		}
 		first := len(tries.all())
 		if first != len(posted) {
 			t.Fatalf("%d messages were tried %d times before any wait was over, want each once", len(posted), first)
@@ -583,7 +570,7 @@ func TestAnInboxFullOfMessagesWaitingForTheirBoxesIsHeld(t *testing.T) {
 		over.Store(true)
 		for range 10 {
 			time.Sleep(sealedWaitFirst)
-			renewed()
+			synctest.Wait()
 		}
 		var ran []string
 		for _, try := range tries.all()[first:] {
