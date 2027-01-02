@@ -474,3 +474,91 @@ func TestTheTwoThatStayAreComparedWhicheverAnswersFirst(t *testing.T) {
 		}
 	}
 }
+
+// ANOTHER SHORT COPY IS FOUND BESIDE THE LEADER'S WHICHEVER ANSWERS FIRST, or the alarm never says which of two to restart: each was compared
+// for a minute first, over and over, and no stop went on.
+//
+// Mutations: judge it only once it answers itself; at any other member's answer; or judge one that is in no doubt.
+func TestTwoShortCopiesAreToldApartWhicheverAnswersFirst(t *testing.T) {
+	t.Parallel()
+	b, c := idOf("b"), pair{"S", idOf("c")}
+	at := func(member string, msgs, round uint64) streamCopy { // Each asking finds ten letters more, of which all were read.
+		return with(mail(member, msgs), func(c *streamCopy) {
+			c.last += 10 * round
+			c.place.index, c.least, c.most = 2000+40*round, 2000+40*round, 2000+40*round
+			c.term, c.ledBy = 1, b
+		})
+	}
+	for name, tc := range map[string]struct {
+		order   []string
+		lost    uint64
+		late    uint64 // How many entries of the log further the leader was counted.
+		doubted bool
+		want    fullness
+	}{
+		"the leader first":              {[]string{"b", "c"}, 3, 0, true, copyLacking},
+		"the leader last":               {[]string{"c", "b"}, 3, 0, true, copyLacking},
+		"the leader last, always later": {[]string{"c", "b"}, 3, 1, true, copyUnseen},
+		"and the copy is whole":         {[]string{"c", "b"}, 0, 0, true, copyUnseen},
+		"and nobody doubts it":          {[]string{"c", "b"}, 3, 1, false, copyWhole},
+	} {
+		now := time.Now()
+		r, own := threeCopies(at("a", 987, 0), leader(at("b", 990, 0)), at("c", 990-tc.lost, 0), now)
+		w := &Watch{record: r, closer: make(chan struct{}, 1)}
+		r.own, r.groups["S"] = own, own["S"].members
+		r.differs[pair{"S", b}] = difference{since: now, near: spell{since: now.Add(-70 * time.Second), last: now}, missing: 3}
+		if r.full["S"] = map[peerID]fullness{b: copyWhole, c.member: copyWhole}; tc.doubted {
+			delete(r.full["S"], c.member)
+			r.cut[c] = cut{}
+			r.wantsShown(versus{c, b}, own["S"], now)
+		}
+		for round := uint64(1); round <= uint64(closeFor/closeEvery)+1; round++ {
+			now = now.Add(closeEvery)
+			mine := copies(at("a", 987, round), false)
+			for _, member := range tc.order {
+				said := at("c", 990-tc.lost, round)
+				if member == "b" {
+					said = leader(with(at("b", 990, round), func(c *streamCopy) {
+						c.place.index, c.least, c.most = c.place.index+tc.late, c.least+tc.late, c.most+tc.late
+					}))
+				}
+				r.closerAsked[said.member] = question{own: mine}
+				w.answeredCloser(said.member, mine, map[string]streamCopy{"S": said}, now)
+			}
+		}
+		if told := r.told(c); told != tc.want {
+			t.Errorf("%s: the other one is called %q, want %q", name, told, tc.want)
+		}
+	}
+}
+
+// A COPY IS HELD AGAINST THE ONE THAT VOUCHES FOR IT, whoever else answers: beside another that is in doubt too, and holds more than the
+// others, a whole one is found short.
+//
+// Mutation: judge it at any other member's answer.
+func TestAnAnswerJudgesOnlyTheCopiesHeldAgainstIt(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	r, own := threeCopies(mail("a", 990), leader(mail("b", 990)), mail("c", 993), now)
+	r.own, r.groups["S"] = own, own["S"].members
+	b, c := pair{"S", idOf("b")}, pair{"S", idOf("c")}
+	for _, p := range []pair{b, c} {
+		r.runs[p.member] = run{crashed: true}
+	}
+	if beside := r.witness("S", b.member, now); beside != r.self {
+		t.Fatalf("the copy is held against %v's, want this member's own", beside)
+	}
+	for round := uint64(1); round <= uint64(closeFor/closeEvery)+1; round++ {
+		now = now.Add(closeEvery)
+		for member, msgs := range map[string]uint64{"b": 990, "c": 993} {
+			r.counted[idOf(member)] = map[string]lastCount{"S": {with(mail(member, msgs), func(c *streamCopy) {
+				c.place.index, c.least, c.most = 2000+40*round, 2000+40*round, 2000+40*round
+				c.term = 1
+			}), now}}
+		}
+		r.weighsAlong("S", c.member, now)
+	}
+	if told := r.told(b); told == copyLacking {
+		t.Errorf("a whole copy is called %q beside one that holds more than the others", told)
+	}
+}

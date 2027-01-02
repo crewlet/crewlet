@@ -779,7 +779,30 @@ func (w *Watch) answeredCloser(member peerID, own, theirs map[string]streamCopy,
 	regular := r.own
 	r.own = own
 	r.weigh(looked, before, now)
+	for stream := range theirs {
+		r.weighsAlong(stream, member, now)
+	}
 	r.own = regular
 	w.closely(now)
 	return short, hand
+}
+
+// weighsAlong holds the copies of stream that others counted just before against member's, whose answer came now, where they are judged beside
+// that one ([record.witness]). THE ANSWERS TO ONE ASKING COME IN ANY ORDER, and [record.weigh] has only what member said before: under mail
+// the two never stood behind one entry of the log then, so where the leader answered last no other short copy was found.
+func (r *record) weighsAlong(stream string, member peerID, now time.Time) {
+	c, counted := r.counted[member][stream]
+	if !counted || !c.at.Equal(now) {
+		return
+	}
+	for _, other := range r.groups[stream] {
+		p := pair{stream, other}
+		its, said := r.counted[other][stream]
+		if other == r.self || other == member || !said || now.Sub(its.at) > closeGap || r.witness(stream, other, now) != member {
+			continue
+		}
+		if r.inDoubt(versus{p, member}, its.streamCopy) {
+			r.weighs(p, its.streamCopy, c.streamCopy, c.streamCopy, now)
+		}
+	}
 }
