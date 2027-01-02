@@ -693,13 +693,17 @@ var priceForms = []priceForm{
 // docs/reference/dashboard-design.md makes: the design system's sheet model
 // (@crewlethq/ui SheetModel) drawing an artifact sheet's own cells in the
 // format the author declared, and the design system's Money drawing a growth
-// integration's vendor money, the one way the dashboard draws an amount.
+// integration's vendor money, the one way the dashboard draws an amount. Beside
+// them a built file's own name, which no page draws.
 //
 // EACH IS WRITTEN AS THE WHOLE CONSTRUCT, not as a word inside it, so a
 // currency format or a sign anywhere else is still refused, and a rewrite of
 // the sheet model that changes the construct's shape turns the gate red for a
 // reader to look at again rather than passing it.
 var priceExemptions = []*regexp.Regexp{
+	// The hash a built file's name ends in, eight characters of its content's:
+	// three of them may spell a code (`BrandPreview-535f-GBP.js`).
+	regexp.MustCompile(`-[\w-]{8}\.(?:js|css)\b`),
 	// A number column formatted in the currency its schema declares: the code
 	// is the column's own `currency`, chosen by its `numberStyle`.
 	regexp.MustCompile(`\w+\.numberStyle===` + quoted("currency") + `&&\w+\.currency\?` +
@@ -854,6 +858,9 @@ func TestThePriceScanReadsWhatTheMinifierWrites(t *testing.T) {
 		{"a currency format with its own display", "new Intl.NumberFormat(n,{style:`currency`,currency:a,currencyDisplay:`code`})",
 			"asks Intl for its currency style"},
 		{"a display option outside Money's props", "f({micros:e,currencyDisplay:`code`})", "passes Intl a currency option"},
+		// A file's name admits only itself.
+		{"a code beside a file's name", `var c=["assets/BrandPreview-535f-GBP.js","GBP"]`, "names a currency by its code"},
+		{"a code in a name without a hash", `import"./price-GBP.js"`, "names a currency by its code"},
 		{"a short run of codes", "var c=`USD EUR GBP JPY`.split(` `);", "names a currency by its code"},
 	} {
 		t.Run("finds "+tc.name, func(t *testing.T) {
@@ -885,6 +892,8 @@ func TestThePriceScanReadsWhatTheMinifierWrites(t *testing.T) {
 		// carried as data.
 		{"Money's formatter", "s=new Intl.NumberFormat(n,{style:`currency`,currency:a,currencyDisplay:r.currencyDisplay??`symbol`,signDisplay:r.signDisplay??`auto`})"},
 		{"Money's ISO table", "Zt=new Set(`" + strings.Repeat("AED ", 60) + "EUR GBP USD " + strings.Repeat("ZAR ", 60) + "ZWL`.split(` `))"},
+		// A chunk's name, whose hash happened to spell a code.
+		{"a file's hash", `import{t as n}from"./BrandPreview-535f-GBP.js";e(["assets/BrandPreview-535f-GBP.js"])`},
 		{"an account's currency as data", "t.push({account:e.id,currency:e.currency,per_change:n})"},
 	} {
 		t.Run("leaves "+tc.name, func(t *testing.T) {
