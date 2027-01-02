@@ -90,7 +90,8 @@ func TestNoReadmeRowGrowsPastOneLine(t *testing.T) {
 
 // TestEveryReadmeTableIsSorted holds each table of internal/README.md to byte
 // order of the first package a row names, so two branches that each add a row
-// change different lines. A mutation is two rows swapped.
+// change different lines. A mutation is two rows swapped, or a row whose package
+// is not in backticks.
 func TestEveryReadmeTableIsSorted(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile(filepath.Join(sourcetree.Root(t), "internal", "README.md"))
@@ -101,7 +102,15 @@ func TestEveryReadmeTableIsSorted(t *testing.T) {
 	for _, section := range strings.Split(string(raw), "\n## ")[1:] {
 		heading, _, _ := strings.Cut(section, "\n")
 		var names []string
-		for _, m := range rowRE.FindAllStringSubmatch(section, -1) {
+		for line := range strings.Lines(section) {
+			if !strings.HasPrefix(line, "|") || strings.HasPrefix(line, "| Package |") || strings.HasPrefix(line, "|-") {
+				continue
+			}
+			m := rowRE.FindStringSubmatch(strings.TrimSuffix(line, "\n"))
+			if m == nil {
+				t.Errorf("internal/README.md, %q: a row opens with its package in backticks, and this one doesn't: %s", heading, line)
+				continue
+			}
 			name, _, _ := strings.Cut(strings.TrimPrefix(m[2], "`"), "`")
 			names = append(names, name)
 		}

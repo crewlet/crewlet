@@ -67,7 +67,7 @@ func TestTheArchitecturePageNamesEveryRouteANodeServes(t *testing.T) {
 
 // A PATH OF THE REST PLANE IS A ROW OF ITS OWN, AND THE ROWS ARE IN BYTE ORDER,
 // so two branches that each add a path change different lines. Mutation: swap
-// two rows, or name two paths in one.
+// two rows, name two paths in one, or move a path to the table above.
 func TestTheRESTPathsStandInOrderOneARow(t *testing.T) {
 	t.Parallel()
 	var paths []string
@@ -81,6 +81,22 @@ func TestTheRESTPathsStandInOrderOneARow(t *testing.T) {
 	for _, wrong := range sourcetree.Misplaced(paths) {
 		t.Errorf("%s, the REST plane's paths: %s", routesPage, wrong)
 	}
+	for _, row := range routeRows(t, routesLead) {
+		for _, path := range row {
+			first, _, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
+			if !slices.Contains(besideREST, first) {
+				t.Errorf("%s names %s in its first table: give it a row of its own among the REST plane's paths, "+
+					"or, where it is none of them, add %q to besideREST", routesPage, path, first)
+			}
+		}
+	}
+}
+
+// besideREST is how the routes begin that are no part of the REST plane, which
+// share the rows of the page's first table.
+var besideREST = []string{
+	"", "artifact", "box", "dashboard", "favicon.ico", "git", "health", "mcp", "operator", "otlp",
+	"ready", "static", "trips", "webhooks", "ws",
 }
 
 // routesPage is the page whose routes tables are held to the App, and

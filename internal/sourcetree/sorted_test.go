@@ -20,6 +20,9 @@ func TestMisplacedNamesTheEntryToMove(t *testing.T) {
 		"put too late":     {[]string{"b", "c", "d", "a"}, []string{`"a" is out of order: it belongs first`}},
 		"two in two spots": {[]string{"d", "b", "c", "e", "a"}, []string{`"d" is out of order: it belongs after "c"`, `"a" is out of order: it belongs first`}},
 		"named twice":      {[]string{"a", "b", "b", "c"}, []string{`"b" is named twice`}},
+		// The one that stays has its place said, or the list is wrong again
+		// once the other is gone.
+		"named twice, both too late": {[]string{"a", "c", "b", "b"}, []string{`"b" is out of order: it belongs after "a"`, `"b" is named twice`}},
 		// Byte order, not a dictionary's: `-` and `/` stand before letters.
 		"a name and what is beneath it": {[]string{"ab", "ab-c", "ab/c", "abc"}, nil},
 	} {

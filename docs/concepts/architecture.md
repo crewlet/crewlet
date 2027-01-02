@@ -166,7 +166,8 @@ one for good stops the node, and a node holds leases only while its data path
 answers. Every topology opens the same buckets, the leases' among them: [a single
 node is a fleet of one](coordination.md#one-node-has-the-same-store).
 
-**The routes `ingress` terminates.**
+**The routes `ingress` terminates.** A path of the REST plane is a row of the table
+below this one.
 
 | Route | What it is |
 |---|---|
@@ -199,7 +200,7 @@ of its reads are answers no question on the socket gives.
 | `/auth` | Signing in and out, invitations, password resets and second factors. |
 | `/backup` | A backup of a node's store and streams, written on its host. |
 | `/backups` | What the fleet has backed up. |
-| `/brand` | The company's brand: the kit it adopted and the files that serves. |
+| `/brand` | The company's brand: the kit it adopted and the files it serves. |
 | `/budgets` | The token caps, what counts against them, and what they refuse now. |
 | `/chatlet` | [Chatlet](chatlet.md)'s rooms and messages, read and written by people. |
 | `/config` | The configuration, org chart included: read, written, checked and taken back to an earlier revision. |
@@ -209,11 +210,11 @@ of its reads are answers no question on the socket gives.
 | `/doclet/pages` | Doclet's pages, read and written by people. |
 | `/email` | [Agents' email](email.md): how it stands, its stop, what agents got and sent, and an erase. |
 | `/events` | The event log: recent events, one event, and a trace's events. |
-| `/executors` | Every executor the engine holds a record of. |
+| `/executors` | The executors, what each says as it runs, and a person's hold on an agent's browser. |
 | `/feed` | What the company did, newest first. |
 | `/feeds` | The wake feeds' dead letters. |
-| `/fleet` | The nodes and their gestures (restart, drain, stop), the broker's membership, and another server's link to it. |
-| `/gitlet` | [Gitlet](gitlet.md)'s reads (repositories, changes, reviews, pushes), and a repository's verification. |
+| `/fleet` | The nodes: their settings, logs and machines, and starting, stopping and removing them. The broker's membership, and another server's link to it. |
+| `/gitlet` | [Gitlet](gitlet.md)'s reads (repositories, changes, reviews, pushes), a repository's verification, and the repair of damaged copies. |
 | `/growth` | What agents asked an administrator for at a module's app. |
 | `/home` | A person's own Home board. |
 | `/iam` | The identity directory: people, their credentials and sessions, and its audit. |
@@ -231,7 +232,7 @@ of its reads are answers no question on the socket gives.
 | `/modules` | The [installed modules](../getting-started/configuration.md#modules), and the store they come from. |
 | `/objects` | Going on without an object store that is gone for good. |
 | `/operator-notices` | The notices that whatever runs the engine set on the company. |
-| `/org` | The charter, and the org chart in a public shape. |
+| `/org` | The charter, and the org chart as anybody signed in may see it. |
 | `/query` | Any question of the socket, asked over REST. |
 | `/research` | The web pages Ask Crewlet reads from hosts the company lists, and its web searches. |
 | `/schedules` | The schedules, when each runs next, and what became of its last fires. |
@@ -242,7 +243,7 @@ of its reads are answers no question on the socket gives.
 | `/tools` | The registered tools, and where each comes from. |
 | `/turns` | The agents' turns, and what started each. |
 | `/viewer` | Who is asking, and what they may do. |
-| `/worklet` | [Worklet](../guides/worklet.md)'s projects and work items, read and written by people, and its log's retention. |
+| `/worklet` | [Worklet](../guides/worklet.md)'s projects and work items, read and written by people, and the retention of the state logs. |
 
 **`workers` runs the company-wide singletons, each held on its own
 `worker:DUTY` lease.** A `workers` node holds data too, because the duties read

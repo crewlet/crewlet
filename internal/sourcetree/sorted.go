@@ -27,9 +27,9 @@ func Misplaced(entries []string) []string {
 			last = i
 		}
 	}
-	placed := make([]bool, len(entries))
+	placed, named := make([]bool, len(entries)), map[string]bool{}
 	for ; last >= 0; last = from[last] {
-		placed[last] = true
+		placed[last], named[entries[last]] = true, true
 	}
 
 	sorted := slices.Sorted(slices.Values(entries))
@@ -39,13 +39,14 @@ func Misplaced(entries []string) []string {
 			continue
 		}
 		switch at, _ := slices.BinarySearch(sorted, entry); {
-		case at+1 < len(sorted) && sorted[at+1] == entry:
+		case named[entry]:
 			found = append(found, fmt.Sprintf("%q is named twice", entry))
 		case at == 0:
 			found = append(found, fmt.Sprintf("%q is out of order: it belongs first", entry))
 		default:
 			found = append(found, fmt.Sprintf("%q is out of order: it belongs after %q", entry, sorted[at-1]))
 		}
+		named[entry] = true
 	}
 	return found
 }
