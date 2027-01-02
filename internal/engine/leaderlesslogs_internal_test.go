@@ -773,7 +773,7 @@ func TestANodeGoesOnWhileItsLogsHaveNoLeader(t *testing.T) {
 	evicted := e.readEvictions(asks)
 	for _, running := range logs {
 		name := running.domain.Name()
-		if _, read := evicted[name]; asks.Err() != nil || read == passed[name] {
+		if read := evicted[name].read; asks.Err() != nil || read == passed[name] {
 			t.Errorf("asked of all the logs, whom %s evicted is read: %v (%v), want %v within a look", name, read, asks.Err(), !passed[name])
 		}
 	}
