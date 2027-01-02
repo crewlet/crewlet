@@ -181,6 +181,8 @@ func TestAWriteAddingOrChangingASeatsCeilingIsRefusedWhileTeamBudgetsAreWithheld
 		{"a raised seat ceiling", roles(`, "token_budget": {"day": 900000}`), "roles[1].token_budget"},
 		{"a seat's new window", roles(`, "token_budget": {"day": 500000, "month": 9000000}`),
 			"roles[1].token_budget"},
+		{"every team's ceiling", `{"limits": {"teams": {"token_budget": {"week": 9000000}}}}`,
+			"limits.teams.token_budget"},
 		{"each person's ceiling", `{"assistant": {"token_budget": {"day": 100000}}}`, "assistant.token_budget"},
 	} {
 		res := s.do(t, http.MethodPatch, "/config", c.patch, map[string]string{"X-Summary": "Budgets"})

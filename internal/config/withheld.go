@@ -89,22 +89,31 @@ func sameStored(a, b any) bool {
 
 // SubCeilingTakenUp is where next adds or changes a token ceiling beneath the
 // company's own over prior (nil: no document to keep): each person's Ask
-// Crewlet ceiling, or a seat's, matched by handle. A window kept as prior
-// holds it, or removed, takes nothing up; false where none is taken up.
+// Crewlet ceiling, a team's ([Company.teamCeilings]), matched by its key, or a
+// seat's, matched by handle. A window kept as prior holds it, or removed, takes
+// nothing up; false where none is taken up.
 func SubCeilingTakenUp(next, prior *Company) (Path, bool) {
-	var person TokenBudget
-	seats := map[string]TokenBudget{}
+	var person windowCeilings
+	teams, seats := map[string]windowCeilings{}, map[string]windowCeilings{}
 	if prior != nil {
-		person = prior.Assistant.TokenBudget
+		person = windowCeilings(prior.Assistant.TokenBudget)
+		for _, team := range prior.teamCeilings() {
+			teams[team.id] = team.budget
+		}
 		for role := range prior.EachRole() {
-			seats[role.Handle] = role.TokenBudget
+			seats[role.Handle] = windowCeilings(role.TokenBudget)
 		}
 	}
-	if !ceilingsKept(next.Assistant.TokenBudget, person) {
+	if !ceilingsKept(windowCeilings(next.Assistant.TokenBudget), person) {
 		return at(field("assistant"), "token_budget"), true
 	}
+	for _, team := range next.teamCeilings() {
+		if !ceilingsKept(team.budget, teams[team.id]) {
+			return team.path, true
+		}
+	}
 	for role, path := range next.EachRole() {
-		if !ceilingsKept(role.TokenBudget, seats[role.Handle]) {
+		if !ceilingsKept(windowCeilings(role.TokenBudget), seats[role.Handle]) {
 			return at(path, "token_budget"), true
 		}
 	}
@@ -112,7 +121,7 @@ func SubCeilingTakenUp(next, prior *Company) (Path, bool) {
 }
 
 // ceilingsKept reports whether every window next caps, prior caps the same.
-func ceilingsKept(next, prior TokenBudget) bool {
+func ceilingsKept(next, prior windowCeilings) bool {
 	was := prior.byPeriod()
 	for i, ceiling := range next.byPeriod() {
 		if ceiling != nil && (was[i] == nil || *was[i] != *ceiling) {

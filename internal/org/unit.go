@@ -118,6 +118,11 @@ type Unit struct {
 	// ([Role.Limits]).
 	MCPLimits MCPLimits `yaml:"mcp_limits,omitempty" json:"mcp_limits,omitempty"`
 
+	// TokenBudget is what this unit may use of what the unit above it may, as
+	// whoever leads that one shared it out. A unit at the top of the chart has
+	// none of its own: [Organization.LimitsOn] reads [Limits] for it.
+	TokenBudget TokenCeilings `yaml:"token_budget,omitempty" json:"token_budget,omitempty"`
+
 	Roles    []*Role `yaml:"roles,omitempty" json:"roles,omitempty"`
 	Children []*Unit `yaml:"children,omitempty" json:"children,omitempty"`
 

@@ -940,6 +940,9 @@ or unit it is about:
   tool server's `mcp_env` block included. These take `admin`. The builder draws
   the first kind disabled with the reason, asks for no contact identity when a
   lead adds a human seat, and refuses to replace a seat that holds one;
+- the token limit (`token_budget`) of the unit itself, which whoever leads the
+  unit above it sets, or an administrator. The limits of the units inside it are
+  the lead's;
 - an integration turned on for an agent, or its access there raised, which takes
   `admin` on the integration's Agents tab. A seat's **Integrations** tab lists
   what the agent is on at and says so, and the builder refuses to replace an

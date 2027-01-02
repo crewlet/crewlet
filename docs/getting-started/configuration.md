@@ -39,6 +39,7 @@ timezone: Europe/Berlin                 # optional — the company's ONE clock, 
 token_budget:                           # optional — org-wide token ceilings, one per calendar
   day: 3000000                          #   window on the company clock, each optional; an
   month: 40000000                       #   absent window is uncapped. See "Token budgets" below.
+limits: {...}                           # optional — what each team may use (see Team limits)
 diagnostics:                            # optional: what this engine may say about itself outside
   issue_reports:                        #   the company. See Engine Issue Reports.
     enabled: false                      # off by default: an administrator's, and anonymous, typed
@@ -130,8 +131,8 @@ turn_engine:                            # optional — executor/reviewer turn co
   executor_min_budget_tokens: 55000     # refuse an executor launch, and park the seat, below
                                         #   this remaining budget with the launch's brief
                                         #   beside it (0 = no floor for a launch whose
-                                        #   session's context is unknown). A seat's or the
-                                        #   company's token_budget ceiling below it is
+                                        #   session's context is unknown). A seat's, a team's or
+                                        #   the company's token_budget ceiling below it is
                                         #   refused: no launch could ever fit. A relaunch that
                                         #   continues its turn's session needs the larger of
                                         #   that and the session's context with its brief
@@ -232,7 +233,7 @@ Both are part of the company document and change through `/config` (a seat's alo
 
 An **absent key is the only way to leave a window uncapped.** A ceiling of `0` or less is
 refused (`must be at least 1 token … remove token_budget.day for no daily ceiling`): `0` is ambiguous between unlimited and nothing, so it means neither. Stopping a seat on purpose is not a budget's job. A key that is not a window (`year`) is refused too, naming the key to remove. A company file and a `/config` write each refuse all of these, a bare number over JSON as well as YAML. A ceiling below `turn_engine.executor_min_budget_tokens` (above, the
-default unless set) is refused too, on a seat that runs an executor and on the company, since no launch could fit under it. A seat whose window leaves less than that floor, with its launch's brief beside it, waits
+default unless set) is refused too, on a seat that runs an executor, on a team and on the company, since no launch could fit under it. A seat whose window leaves less than that floor, with its launch's brief beside it, waits
 [parked](../concepts/agent-runtime.md#the-budget-park) until the window turns over. A
 launch whose brief takes its floor past the most room a window can leave it (its ceiling less what the launch's own turn already spent there) is held at the floor alone, or at that room where the turn's own spend left less than the floor, and its first request may take the window past its ceiling. A relaunch that continues its turn's session needs [that
 session's own floor](../concepts/code-sandbox.md#what-a-continued-launch-costs);
@@ -251,6 +252,38 @@ Spend is counted per window in the fleet's [coordination store](../concepts/coor
 mail waits on its inbox until the window turns over or the ceiling is raised (see
 [the budget park](../concepts/agent-runtime.md#the-budget-park)). There is **no reset**: allowance returns when the window turns over, and room before then comes from raising the ceiling. See [Deployment § Token Budgets](../guides/deployment.md#token-budgets)
 for how a refusal is recorded and reported.
+
+### Team limits
+
+```yaml
+limits:
+  teams:                                 # every team at the top of the chart
+    token_budget: {week: 20000000}       # for each team; or, instead:
+    # token_budget_per_person: {week: 2000000}
+  own_teams:                             # every team that is a person's own
+    token_budget: {week: 1000000}
+  differ:                                # the teams at the top that differ, by id
+    engineering: {token_budget: {week: 90000000}}
+    support: {token_budget: none}
+
+units:
+  - name: Engineering
+    id: engineering
+    children:
+      - name: Tooling
+        id: tooling
+        token_budget: {week: 5000000}    # only on a team inside another
+```
+
+**No release of the engine counts a team's use yet, so a document holding one of these ceilings is refused**, naming each: a limit that stops nothing is worse than none. What follows is the shape they have and the rules they are checked against.
+
+Each window is a [token budget](#token-budgets)'s, and each limit has one place and one writer:
+
+- **`limits` is an administrator's.** `teams` holds one default for every team at the top of the chart: `token_budget` for each team, or `token_budget_per_person` times the people in it and in the teams below it (at least one). Both together are refused.
+- **`differ` replaces the default for one team**, whole: a team with only a `week` there has no daily ceiling, whatever `teams` says. `none` lifts the default. An empty mapping is refused, and so is a team inside another.
+- **A team inside another carries its own `token_budget`**, written by whoever leads the team **above** it, or by an administrator. Its own lead is refused (`why: limit`), so nobody raises their own team; the lead shares it out over the agents in it with each one's `token_budget`. On a team at the top the key is refused, naming `limits.differ`.
+
+A `differ` key that names no team is a warning, since a team added later with that id would get the limit. So is a ceiling that can never stop anything: a team's at or above the company's or that of a team it is in, and an agent's at or above its top team's. A ceiling of a team below `turn_engine.executor_min_budget_tokens` is refused once the company has a seat that runs an executor, a per-person one counted as one person's.
 
 ### Scheduling
 

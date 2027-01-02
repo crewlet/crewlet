@@ -513,7 +513,7 @@ func TestEveryCredentialFieldIsTagged(t *testing.T) {
 	exempt := map[string]bool{
 		// Numeric caps that merely count tokens (a token budget is a
 		// mapping of them, one per calendar window).
-		"TokenBudget": true, "ExecutorMinBudgetTokens": true,
+		"TokenBudget": true, "TokenBudgetPerPerson": true, "ExecutorMinBudgetTokens": true,
 	}
 	usedNames := map[string]bool{}
 

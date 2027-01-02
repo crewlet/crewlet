@@ -748,6 +748,8 @@ describe("one reading of a /config refusal", () => {
             value: "seller",
           },
           { kind: "unit", id: "platform", side: "after", place: "platform", why: "self" },
+          { kind: "unit", id: "platform", place: "ops", why: "limit", value: "token_budget" },
+          { kind: "unit", id: "sales", why: "limit", value: "token_budget" },
           { kind: "unit", id: "tooling", why: "key", value: "project" },
           { kind: "seat", id: "sre", why: "grant", value: "health_tools" },
           { kind: "seat", id: "sre", why: "grant", value: "email_budget" },
@@ -790,6 +792,18 @@ describe("one reading of a /config refusal", () => {
         undefined,
         "platform",
         "Unit platform's own lead and place decide who may change it, so changing them takes Admin access.",
+      ],
+      [
+        "refused",
+        undefined,
+        "platform",
+        "Unit platform: token_budget is set by whoever leads ops, the team it is in, or with Admin access.",
+      ],
+      [
+        "refused",
+        undefined,
+        "sales",
+        "Unit sales: what a team at the top of the chart may use takes Admin access.",
       ],
       [
         "refused",

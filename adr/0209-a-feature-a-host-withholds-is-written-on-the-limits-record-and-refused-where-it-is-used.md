@@ -30,8 +30,8 @@ closed set (`coord.Feature`), under the names a host's plan page reads from
 `want`:
 
 - `approvals`: delegated decisions;
-- `team_budgets`: the seat and per-person token ceilings, beneath the
-  company's own;
+- `team_budgets`: the team, seat and per-person token ceilings, beneath
+  the company's own;
 - `audit_log`: the identity trail and the company trail of every artifact;
 - `audit_export`: the Audit screen's download.
 

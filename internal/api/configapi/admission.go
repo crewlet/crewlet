@@ -30,6 +30,11 @@ import (
 // credentials, a `${VAR}`, a key another system finds a seat or unit by and a
 // seat role's grants (`health_tools`, `email_budget`) are `config.write`.
 
+// A TEAM'S LIMIT IS WRITTEN FROM ABOVE: a changed `token_budget` on a unit also
+// reaches the unit it is in (`limit`), so its own lead is refused and whoever
+// leads the one above is not. What the teams at the top may use is `limits`, a
+// setting, and so an administrator's.
+
 // WIDENING AN MCP SERVER IS ADMIN'S TOO. A lead writes `mcp_limits` only to
 // hold a server back from their teams: every limit a write lifts or loosens
 // for an agent seat, by editing a block or moving a seat out from under one
@@ -111,7 +116,7 @@ type RefusedChange struct {
 	// company root.
 	Place string `json:"place"`
 	// Why is what about the change reaches it — `place`, `self`, `lead`,
-	// `manages`, `named`, `duplicate` — `credential` for a credential the
+	// `manages`, `limit`, `named`, `duplicate` — `credential` for a credential the
 	// change sets, clears or alters, `key` for a key another system finds
 	// the object by, `grant` for a grant the seat's role carries, `widens` for
 	// an MCP limit the change lifts or loosens for the seat, `raises` for the
@@ -349,7 +354,9 @@ func refuseAdmission(w http.ResponseWriter, err *AdmissionError) {
 			"only, and can hold an MCP server back from them but never give one " +
 			"back. They can turn an integration off for an agent or lower what " +
 			"the agent may do there; turning one on or raising it is an " +
-			"administrator's, on the integration's Agents tab. Settings, " +
+			"administrator's, on the integration's Agents tab. A team's " +
+			"token_budget is set by whoever leads the team above it, or by an " +
+			"administrator. Settings, " +
 			"credentials, ${VAR} references, projects, spaces, channels, " +
 			"addresses, contact ids, a seat's health_tools grant, its email " +
 			"budget and lifting an MCP limit need admin."

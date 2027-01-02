@@ -721,6 +721,12 @@ type Unit struct {
 	// at approve or blocked ([org.MCPLimits]). It never widens one.
 	MCPLimits org.MCPLimits `yaml:"mcp_limits,omitempty" json:"mcp_limits,omitempty" desc:"Narrow the MCP servers granted to every agent seat beneath this unit, at any depth, keyed by server name: off turns one off for them, tools holds a tool at approve or blocked. Never widens: the strictest of this, every enclosing unit's, the seat's own and the server's entry applies."`
 
+	// TokenBudget is what a team INSIDE another may use of what that one may,
+	// shared out by whoever leads the team above: a changed one reaches that
+	// team's place ([limiting]), so nobody raises their own. A team at the top
+	// of the chart has its limit in [Limits].
+	TokenBudget TokenBudget `yaml:"token_budget,omitempty" json:"token_budget,omitzero" desc:"Token ceilings for this team and the teams inside it, per calendar window on the company clock: day, week and month, each optional. Only on a team inside another, written by whoever leads the team above or by an administrator; a team at the top of the chart has its limit in limits. Absent = no ceiling of its own."`
+
 	// Project and Space are the unit's tracker and knowledge IDENTITY: the
 	// project it files work in, and the container it writes pages in.
 	//
@@ -951,6 +957,7 @@ func (u *Unit) Unit() *org.Unit {
 		KnowledgeRefs: append([]string(nil), u.Knowledge...),
 		MCPEnv:        u.MCPEnv.Clone(),
 		MCPLimits:     u.MCPLimits.Clone(),
+		TokenBudget:   u.TokenBudget.Ceilings(),
 		Schedules:     append([]org.Schedule(nil), u.Schedules...),
 	}
 	unit.Project = strings.TrimSpace(u.Project)

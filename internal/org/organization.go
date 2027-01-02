@@ -40,6 +40,11 @@ type Organization struct {
 	// beside the meter that enforces it.
 	TokenBudget TokenCeilings `yaml:"token_budget,omitempty" json:"token_budget,omitempty"`
 
+	// Limits is what teams may use, as an administrator set it
+	// ([Organization.LimitsOn]). Not part of the wire form: the config layer
+	// fills it from the document's `limits`, whose shape is its own.
+	Limits Limits `yaml:"-" json:"-"`
+
 	// KnowledgeScope is the org-wide knowledge READ scope — the only
 	// thing that narrows a knowledge search. Empty means unscoped, bounded
 	// by whatever the backend's own ACLs allow.
