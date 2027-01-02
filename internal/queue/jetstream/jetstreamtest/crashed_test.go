@@ -317,6 +317,11 @@ func twoShort(t *testing.T, back, other int) (m *usedMail, leads func(member int
 		c.StopMember(back) // Its log begins at its own state after that.
 		c.restartServer(t, back)
 		leads(back)
+		// A COPY THAT WAS FILLED AGAIN HAS NOTHING TO GIVE THE LEAD AWAY FOR, and its member would be waited for in vain.
+		if brokertest.HasBlock(t, dir, m.stream, m.lost) {
+			t.Logf("the one that lost a block was filled again: %s", m.held(t))
+			continue
+		}
 		// SO THE TWO ARE BESIDE EACH OTHER FOR NEARLY A MINUTE: else the short one may give the lead away before the wrong rule proves them.
 		m.givesLead(t, 3-back-other)
 		leads(back)
