@@ -975,24 +975,29 @@ playwright-tree-test: ## run the Playwright tree's recipe's own suite (ci: build
 # lists stops it for every company that has it, and the store's own check would
 # say so only after the merge, from main's image. So this has the engine built
 # from this tree fetch, read and compile every listed version, as a node does.
-# It needs the network. The store's checkout is kept in build/ and brought to its
-# main each time. STORE names a folder to check instead, such as one that lists a
-# module of yours.
-STORE_REPO ?= https://github.com/crewlet/integrations
-STORE      ?=
-listed-modules: ## fail if this engine refuses a module version Crewlet's store lists (ci: listed modules)
+# It needs the network. The list is Crewlet Hub's: its checkout is kept in build/
+# and brought to its main each time, and its own script, which needs node and one
+# npm package its lock pins, writes the folder the engine reads and fails where
+# nothing is listed. A version that can't be fetched anymore comes off the list on
+# the Hub, not here. STORE names a folder to check instead, such as one that
+# lists a module of yours.
+HUB_REPO ?= https://github.com/crewlet/hublet
+STORE    ?=
+listed-modules: $(if $(STORE),,require-npm) ## fail if this engine refuses a module version Crewlet's store lists (ci: listed modules)
 	@set -e; store="$(STORE)"; \
 	if [ -z "$$store" ]; then \
 	  export GIT_TERMINAL_PROMPT=0; tries=1; \
-	  until { [ -d build/store/.git ] || git clone -q --depth 1 --sparse "$(STORE_REPO)" build/store; } && \
-	    git -C build/store fetch -q --depth 1 "$(STORE_REPO)" main; do \
-	    [ "$$tries" -lt 4 ] || { echo "NOT CHECKED: no module version was held to this engine, because the store's list could not be fetched from $(STORE_REPO). Run it again with a network." >&2; exit 1; }; \
+	  until { [ -d build/hub/.git ] || git clone -q --depth 1 --sparse "$(HUB_REPO)" build/hub; } && \
+	    git -C build/hub fetch -q --depth 1 "$(HUB_REPO)" main && \
+	    git -C build/hub sparse-checkout set integrations scripts && \
+	    git -C build/hub checkout -q --detach FETCH_HEAD; do \
+	    [ "$$tries" -lt 4 ] || { echo "NOT CHECKED: no module version was held to this engine, because the store's list could not be fetched from $(HUB_REPO). Run it again with a network." >&2; exit 1; }; \
 	    sleep $$((tries * 5)); tries=$$((tries + 1)); \
 	  done; \
-	  git -C build/store sparse-checkout set store; \
-	  git -C build/store checkout -q --detach FETCH_HEAD; \
-	  echo "the store's list at $$(git -C build/store rev-parse HEAD)"; \
-	  store=build/store/store; \
+	  echo "the store's list at $$(git -C build/hub rev-parse HEAD)"; \
+	  (cd build/hub && npm ci --ignore-scripts --no-audit --no-fund --loglevel=error >/dev/null) || { echo "NOT CHECKED: no module version was held to this engine, because npm could not install what the Hub's script needs. Its own error is above." >&2; exit 1; }; \
+	  store=build/listed; rm -rf "$$store"; \
+	  node build/hub/scripts/store.mjs "$$store"; \
 	fi; \
 	$(GO) run ./cmd/crewlet module store "$$store"
 
@@ -1245,10 +1250,11 @@ cross-targets: ## print CROSS_TARGETS as ci.yml's cross matrix, a JSON list of {
 # rather than part way through. node alone is require-node's, below:
 # internal/e2e's client replay and the OpenCode plugin probes run under plain
 # `node` and need no npm.
-require-npm: ## fail unless npm is on PATH (every dashboard target and the suite's Playwright tree need it)
+require-npm: ## fail unless npm is on PATH (every dashboard target, the suite's Playwright tree and the store's list need it)
 	@command -v npm >/dev/null 2>&1 || { \
 	  echo "npm is not on PATH, and the dashboard is built with it and the"; \
-	  echo "  suite's Playwright tree installed with it. Install a current"; \
+	  echo "  suite's Playwright tree and the script that writes the store's"; \
+	  echo "  list are installed with it. Install a current"; \
 	  echo "  node (npm ships with it) and re-run. An engine without its"; \
 	  echo "  dashboard needs neither: go build ./cmd/crewlet"; \
 	  exit 1; \

@@ -26,8 +26,7 @@ import (
 // published once let go, [parkNotices.note]), and once the broker refuses they
 // are held and retried on a backoff, said once per outage. Published once, best
 // effort, a refused notice was lost and a hot path flooded the log. Who has to
-// agree: nobody; a stopping node drops what it held. The package doc's "A
-// provider park's notices" says why.
+// agree: nobody; a stopping node drops what it held.
 
 // The schedule held notices are retried on.
 const (
