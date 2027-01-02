@@ -541,8 +541,9 @@ func (r *record) there(stream string, member peerID, now time.Time) bool {
 
 // outlived ends what was found of a mailbox's copies once nothing of it is left: every copy of the group is there and begins
 // past the last letter that there was at the last look that found one short, so none of that time is held anywhere. NOTHING
-// ELSE ENDS IT WHERE EACH COPY SEEMED SHORT BESIDE ANOTHER, for then none may vouch, however alike they are. What a crash
-// leaves open stays that ([record.doubtOf]), and a copy being filled is that one's to end.
+// ELSE ENDS IT WHERE EACH COPY SEEMED SHORT BESIDE ANOTHER, for then none may vouch, however alike they are. IT DOES END: as soon as
+// the letters of that time are read, and at the latest once the stream's age limit has dropped them. What a crash leaves open
+// stays that ([record.doubtOf]), and a copy being filled is that one's to end.
 func (r *record) outlived(now time.Time) {
 	for stream, mine := range r.own {
 		begins := mine.first
