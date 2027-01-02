@@ -106,8 +106,11 @@ func (f *fakeNodeJoins) Program(ctx context.Context, id, sum string) (io.Reader,
 		return nil, 0, nodeprogram.ErrNone
 	}
 	if f.sending != nil {
-		f.sending <- struct{}{}
-		<-ctx.Done()
+		select {
+		case f.sending <- struct{}{}:
+			<-ctx.Done()
+		case <-ctx.Done():
+		}
 	}
 	return strings.NewReader(f.program), int64(len(f.program)), nil
 }

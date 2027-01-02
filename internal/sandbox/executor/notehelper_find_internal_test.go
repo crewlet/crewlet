@@ -7,7 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"testing"
 
@@ -288,5 +290,27 @@ func TestAMissingNoteHelperRefusesNamingWhereItLookedAndHowToGetIt(t *testing.T)
 				t.Errorf("the refusal %q does not say %q", err, want)
 			}
 		}
+	}
+}
+
+// ANOTHER SERVER IS GIVEN EVERY BUILD THAT A BOX OF IT MAY NEED, and none where one is missing: it would find out with the first run that needs it.
+//
+// Mutations, each red: give this host's own alone; leave out one that is missing.
+func TestAnotherServerIsGivenEveryNoteHelper(t *testing.T) {
+	named := t.TempDir()
+	t.Setenv(helperbuild.DirEnv, named)
+	var want []string
+	for _, p := range helperbuild.ForHost(runtime.GOOS, runtime.GOARCH) {
+		if got, err := NoteHelpers(); err == nil {
+			t.Fatalf("without the one of %s it gives %q", p, got)
+		}
+		path := filepath.Join(named, helperbuild.File(p))
+		if err := os.WriteFile(path, stamped(0), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		want = append(want, path)
+	}
+	if got, err := NoteHelpers(); err != nil || !slices.Equal(got, want) {
+		t.Errorf("it gives %q, %v, want %q", got, err, want)
 	}
 }
