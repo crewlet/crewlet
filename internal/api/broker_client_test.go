@@ -118,7 +118,7 @@ func TestTheDashboardKnowsHowFarAServerThatJoinsIs(t *testing.T) {
 	holdStrings(t, clientsource.Tree(t), "JOIN_STEPS", steps, "step of a server that joins")
 	heldBothWays(t, "JoinMachine", reflect.TypeFor[nodejoin.Machine](), 6)
 	heldBothWays(t, "NodeJoin", reflect.TypeFor[engine.NodeJoinView](), 12)
-	heldBothWays(t, "NodeJoinStarted", reflect.TypeFor[engine.NodeJoinStarted](), 5)
+	heldBothWays(t, "NodeJoinStarted", reflect.TypeFor[engine.NodeJoinStarted](), 6)
 }
 
 // clientMillis is a wait the dashboard's source names in milliseconds. The tree is the
