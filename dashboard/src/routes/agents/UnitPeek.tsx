@@ -1,46 +1,49 @@
 /**
- * One unit's panel, over Structure's Table: what the unit is for, who leads
- * it, its seats and the units under it. A unit has no page of its own; the
- * Table is where its seats are watched and controlled, and this panel is what
- * a link to the unit opens there (`lib/seats.ts`'s `unitPlace`).
+ * One team's panel, over Structure's Table: who leads it, how many people and agents it has, where
+ * its tasks are filed, what it is for, its own members and the teams inside it. A team has no page
+ * of its own; this panel is what a link to one opens (`lib/seats.ts`'s `unitPlace`).
  *
- * It reads the ANONYMOUS org projection this node has APPLIED, so between a
- * builder save and this node applying it, it has not moved.
+ * IT READS THE PUSHED TREE AND ASKS NOTHING: the org arrives whole with the handshake and is
+ * replaced whole when a configuration activates, so a panel opened from a pasted address draws
+ * with nothing else on screen, and between a builder's save and this node applying it, it has not
+ * moved.
  */
 
-import { useMemo, type CSSProperties } from "react";
-import { href } from "~/app/router.tsx";
-import { StateBadge } from "~/components/common.tsx";
-import { Card, EmptyState, Skeleton } from "@crewlethq/ui";
-import { SeatAvatar } from "~/ui/SeatAvatar.tsx";
+import { useMemo } from "react";
 import {
-  NetworkGlyph,
-  ArrowRightGlyph,
-  FolderGlyph,
-  UsersGlyph,
-  TargetGlyph,
-} from "@crewlethq/icons/glyphs";
-import { useAgents, useConnection, useOrg } from "~/lib/store-hooks.ts";
-import type { AgentRow } from "~/protocol/types.ts";
-import { useQuery } from "~/lib/useQuery.ts";
-import { useViewer } from "~/lib/viewer.ts";
-import { projectsByUnit } from "~/lib/orgchart.ts";
+  DescriptionList,
+  EmptyState,
+  IconTile,
+  Skeleton,
+  type DescriptionListEntry,
+} from "@crewlethq/ui";
+import { ArrowRightGlyph, NetworkGlyph } from "@crewlethq/icons/glyphs";
+import { ObjectHeader } from "~/app/frame/ObjectHeader.tsx";
+import { peekHref } from "~/app/frame/peekAddress.ts";
+import { href } from "~/app/router.tsx";
 import { PROJECT_PAGE } from "~/contract/work.ts";
+import { useNow } from "~/lib/clock.ts";
+import { fmtCount, plural } from "~/lib/format.ts";
+import { projectsByUnit } from "~/lib/orgchart.ts";
 import {
   activityOf,
-  handleLabel,
   indexOrg,
+  labelOf,
   liveRowFor,
   seatPath,
+  seatResolvers,
+  stateLine,
+  statusOf,
   unitByKey,
-  unitTally,
-  UNIT_TOTAL_HINT,
-  type OrgIndex,
+  type NameOf,
   type Seat,
   type Unit,
 } from "~/lib/seats.ts";
-import { ObjectHeader, type Fact } from "~/app/frame/ObjectHeader.tsx";
-import { peekHref } from "~/app/frame/peekAddress.ts";
+import { useAgents, useConnection, useOrg } from "~/lib/store-hooks.ts";
+import { useQuery } from "~/lib/useQuery.ts";
+import { useViewer } from "~/lib/viewer.ts";
+import { SeatAvatar } from "~/ui/SeatAvatar.tsx";
+import { Part, Row, RowList } from "~/ui/surface.tsx";
 
 /**
  * Every live project filed to each unit, by unit key, from Worklet. A
@@ -59,276 +62,220 @@ function useUnitProjects(): Map<string, string[]> {
   return useMemo(() => projectsByUnit(rows ?? []), [rows]);
 }
 
-/** A unit's project keys, as chips that open each project's board. */
-function ProjectKeys({ keys }: { keys: readonly string[] }) {
+/** A team's sign: its first letter, without a colour, which would say nothing about it. */
+function TeamTile({ name, size }: { name: string; size: "sm" | "lg" }) {
   return (
-    <>
-      {keys.map((key) => (
-        <a
-          key={key}
-          className="unit-key"
-          href={href(["worklet", key])}
-          title={`The ${key} project`}
-        >
-          {key}
-        </a>
-      ))}
-    </>
+    <IconTile tone="neutral" size={size}>
+      {[...name][0]?.toUpperCase()}
+    </IconTile>
   );
 }
 
-/**
- * A unit's seats, as rows.
- *
- * ONE COPY. This block is drawn in four places between this screen, the unit
- * page and the unit peek, the chart's units, the seats above every unit, the
- * page's roster and the rail's, and it renders a seat's STATE: whether a node
- * is running it, whether it is waiting on a person, whether it broke. Four
- * hand-written copies of that is four chances for one of them to keep drawing
- * a healthy badge over a seat nothing is running.
- *
- * It reads the agent and sandbox slices itself rather than taking them as
- * props: every caller was subscribing to both for this and for nothing else,
- * and a subscription per row-block is what the store's slice keys are for.
- */
-/**
- * A seat chip's state, only where it is news. Idle is where a seat rests, and
- * a pill reading it on every chip of a team was a column a reader learned to
- * skip; working, waiting on a person and stopped are what a reader scans a
- * team for. The word stays for a screen reader either way.
- */
-function SeatState({ agent }: { agent: AgentRow | undefined }) {
-  return activityOf(agent) === "idle" ? (
-    <span className="sr-only">Idle</span>
-  ) : (
-    <StateBadge agent={agent} />
+/** A seat's face. One that waits for somebody is marked by its row, never twice. */
+function SeatFace({ seat, status }: { seat: Seat; status?: ReturnType<typeof statusOf> }) {
+  return (
+    <SeatAvatar
+      name={seat.name}
+      kind={seat.kind === "human" ? "human" : "agent"}
+      avatar={seat.avatar}
+      status={status}
+      size="sm"
+      decorative
+    />
   );
 }
 
-function SeatLinks({ seats, style }: { seats: Seat[]; style?: CSSProperties }) {
+/** A team's own members: what each does now under the name, and their role at the end. */
+function Members({ seats, nameOf }: { seats: readonly Seat[]; nameOf: NameOf }) {
   const agents = useAgents();
+  const now = useNow();
   return (
-    <div className="org-seats" style={style}>
-      {seats.map((seat) => (
-        <a key={seat.key} className="org-node" href={href(seatPath(seat))}>
-          {/* THE KIND IS THE OUTLINE: a person is the kit's circle and an
-              agent its squircle, the one cue that tells them apart. It is
-              structure, not status, so it is drawn rather than tinted. The
-              kit's `md` is 32px where ours was 26, so the step moves down
-              one. */}
-          <SeatAvatar
-            name={seat.name}
-            size="sm"
-            kind={seat.kind === "human" ? "human" : "agent"}
-            avatar={seat.avatar}
-            decorative
-            title={seat.name}
+    <RowList label="Members">
+      {seats.map((seat) => {
+        const about = { name: seat.name, end: seat.title || undefined, href: href(seatPath(seat)) };
+        if (seat.kind === "human") {
+          return (
+            <Row
+              key={seat.key}
+              {...about}
+              face={<SeatFace seat={seat} />}
+              quiet={seat.availability || "Person"}
+            />
+          );
+        }
+        const row = liveRowFor(agents, seat);
+        const state = activityOf(row);
+        return state === "needs" ? (
+          <Row
+            key={seat.key}
+            {...about}
+            face={<SeatFace seat={seat} />}
+            waits={labelOf(row, now, nameOf)}
           />
-          <span className="col" style={{ gap: 0, minWidth: 0, flex: 1 }}>
-            <span className="truncate t-cell">{seat.name}</span>
-            {/* THE HANDLE THE ENGINE DERIVED, never one worked out here: that
-                would be the second implementation `lib/seats.ts` exists to
-                have removed. */}
-            <span className="truncate t-caption mono">{handleLabel(seat.handle)}</span>
-          </span>
-          {seat.kind === "human" ? (
-            // THE CIRCLE SAYS IT. A tag reading "human" beside a person's
-            // circle was the outline said twice; the word stays for a
-            // screen reader, which does not see the outline.
-            <span className="sr-only">human</span>
-          ) : (
-            <SeatState agent={liveRowFor(agents, seat)} />
-          )}
-        </a>
-      ))}
-    </div>
-  );
-}
-
-/**
- * The units under one unit, as rows.
- *
- * A LINK OUT, on the page and in the rail alike. The rail holds one object at
- * a time and `[` and `]` step the list it was opened FROM, so a sub-unit
- * swapped into it in place of its parent would leave the stepper walking a
- * list this object is not in, the row goes to the unit's own page instead,
- * where its seats and its own children are the point rather than a preview.
- */
-function SubUnitLinks({ units }: { units: Unit[] }) {
-  return (
-    <div className="list">
-      {units.map((child) => (
-        <a key={child.key} className="thread-entry" href={peekHref({ kind: "unit", id: child.id })}>
-          <FolderGlyph size="sm" />
-          <span className="col" style={{ gap: 0, flex: 1, minWidth: 0 }}>
-            <strong className="t-cell truncate">{child.name}</strong>
-            {child.purpose && <span className="t-caption truncate">{child.purpose}</span>}
-          </span>
-          {/* The kind is a fact, quiet, as on the Teams tree. */}
-          <span className="t-caption muted">{child.type || "unit"}</span>
-          <ArrowRightGlyph size="sm" />
-        </a>
-      ))}
-    </div>
-  );
-}
-
-/**
- * What a unit IS, the five facts, and the roster two of them are counted from.
- *
- * THE PAGE AND THE PEEK READ THE SAME FUNCTION, which is the only thing that
- * keeps them from drifting: "Seats" and "Directly in it" are two different
- * questions about the same tree, everything under the unit, against what sits
- * immediately in it, and two hand-written fact lists would eventually answer
- * them the other way round in one of the two frames.
- */
-function unitView(
-  index: OrgIndex,
-  unit: Unit,
-  projects: ReadonlyMap<string, readonly string[]>,
-): { seats: Seat[]; facts: Fact[] } {
-  const seats = index.seats.filter((s) => s.unitChain.some((u) => u === unit));
-  const tally = unitTally(unit);
-  // THE EFFECTIVE LEAD, which is the nearest ancestor's where this unit
-  // declares none. It behaves identically everywhere in the engine, and hiding
-  // the difference is how somebody concludes a team is unmanaged. The ENGINE
-  // resolves it: inheritance cascades to any depth and a client that walked
-  // the chain itself would be the second implementation of that rule.
-  const lead = unit.effectiveLead;
-  return {
-    seats,
-    facts: [
-      { label: "Type", value: unit.type || "unit" },
-      {
-        label: "Reports to",
-        value: lead ? (
-          <>
-            {lead.name}
-            {unit.leadInherited && <span className="muted"> (inherited)</span>}
-          </>
         ) : (
-          ""
-        ),
-        path: lead ? seatPath(lead) : undefined,
-      },
-      // ALL THREE OFF ONE TALLY. They were three separate expressions over two
-      // different trees, `seats.length` is a filter over every seat in the
-      // company, `unit.seats.length` is the unit's own list, and the rail and
-      // the org chart each computed a fourth and a fifth somewhere else. What
-      // made that a defect rather than duplication is that they DISAGREED in
-      // public: "Leadership 5" in the rail, "2 seats" on the chart block, a
-      // third figure on the roster, none of them saying which question it was
-      // the answer to.
-      { label: "Seats", value: tally.total, note: UNIT_TOTAL_HINT },
-      { label: "Directly in it", value: tally.direct },
-      { label: "Sub-units", value: tally.subUnits },
-      // WHERE ITS WORK IS FILED, from the tracker, absent rather than "none"
-      // on a company whose tracker is not this engine's.
-      ...(projects.get(unit.id)?.length
-        ? [{ label: "Project", value: <ProjectKeys keys={projects.get(unit.id)!} /> }]
-        : []),
-    ],
-  };
+          <Row
+            key={seat.key}
+            {...about}
+            face={<SeatFace seat={seat} status={statusOf(state)} />}
+            quiet={stateLine(row, { now, seat, nameOf })}
+          />
+        );
+      })}
+    </RowList>
+  );
 }
 
-/** The hint under every "no such unit", on the page and in the rail alike. */
-const NO_UNIT_HINT =
-  "Units are linked by key, which a rename keeps. It may have been removed, or the link used its name.";
-
-/** And what an empty one costs, which is the part a reader acts on. */
-const NO_SEATS_HINT = "Work filed to it goes to its lead, if it has one.";
+/** The teams directly under one, each opening its own panel. */
+function TeamsInside({ teams }: { teams: readonly Unit[] }) {
+  return (
+    <RowList label="Teams inside">
+      {teams.map((team) => (
+        <Row
+          key={team.key}
+          face={<TeamTile name={team.name} size="sm" />}
+          name={team.name}
+          end={
+            <>
+              {team.effectiveLead?.name}
+              <ArrowRightGlyph size="sm" />
+            </>
+          }
+          href={peekHref({ kind: "unit", id: team.id })}
+        />
+      ))}
+    </RowList>
+  );
+}
 
 /**
- * One unit, in the rail.
- *
- * # Why this reads the pushed tree and not a query of its own
- *
- * Every other peek asks the engine for its object, because a row's copy is
- * whatever its own list needed. A unit has no such answer to ask for: the org
- * tree arrives whole in the connect handshake and is REPLACED whole whenever
- * the company configuration activates, so it is already present before any
- * list is, which is the property the "fetch your own object" rule is actually
- * buying, and a peek opened from a pasted URL therefore renders with nothing
- * else on screen. The `config` query is the same document pulled instead of
- * pushed, and reading it here would give the page and the rail two sources for
- * one set of facts, which is exactly the drift [unitView] exists to prevent.
- *
- * # Two absences, and only one of them is honest as "no such unit"
- *
- * The store starts with an EMPTY tree rather than a null one, so "the
- * handshake has not landed" and "this company has no units" are the same
- * value. The connection is what tells them apart: until it is up, an unknown
- * key is a tree that has not arrived and the rail says so with a skeleton
- * rather than claiming a unit does not exist.
+ * What a team comes to. PEOPLE AND AGENTS ARE EVERYBODY IN IT, the teams inside included, which is
+ * how big a team is to somebody who asks; the members under them are its own.
  */
+function facts(
+  unit: Unit,
+  people: number,
+  agents: number,
+  projects: readonly string[],
+): DescriptionListEntry[] {
+  // THE EFFECTIVE LEAD, the nearest team's above where this one names none, and it says so:
+  // hiding the difference is how somebody concludes that a team has nobody.
+  const lead = unit.effectiveLead;
+  return [
+    [
+      "Led by",
+      lead ? (
+        <>
+          <a className="team-lead" href={href(seatPath(lead))}>
+            <SeatAvatar
+              name={lead.name}
+              kind={lead.kind === "human" ? "human" : "agent"}
+              avatar={lead.avatar}
+              size="xs"
+              decorative
+            />
+            {lead.name}
+          </a>
+          {unit.leadInherited && <span className="muted"> (inherited)</span>}
+        </>
+      ) : (
+        "Nobody"
+      ),
+    ],
+    ["People", fmtCount(people)],
+    ["Agents", fmtCount(agents)],
+    // ABSENT rather than "none" on a company whose tracker is not this engine's.
+    ...(projects.length > 0
+      ? [
+          [
+            "Tasks in",
+            <span key="projects" className="team-projects">
+              {projects.map((key) => (
+                <a
+                  key={key}
+                  className="unit-key"
+                  href={href(["worklet", key])}
+                  title={`The ${key} project`}
+                >
+                  {key}
+                </a>
+              ))}
+            </span>,
+          ] as const,
+        ]
+      : []),
+  ];
+}
+
 export function UnitPeek({ id }: { id: string }) {
   const org = useOrg();
   const projects = useUnitProjects();
   const { connected } = useConnection();
   const index = useMemo(() => indexOrg(org), [org]);
+  const nameOf = useMemo(() => seatResolvers(index).seatName, [index]);
   const unit = unitByKey(index, id);
 
   if (!unit) {
-    if (!connected) return <Skeleton variant="text" rows={6} label="Loading the org tree" />;
+    // THE STORE STARTS WITH AN EMPTY TREE, so until the connection is up an unknown key is a tree
+    // that has not arrived, and never a team that does not exist.
+    if (!connected) return <Skeleton variant="text" rows={6} label="Loading the teams" />;
     return (
       <EmptyState
         size="compact"
         icon={<NetworkGlyph size={32} />}
-        title={`No unit has the key “${id}”`}
-        description={NO_UNIT_HINT}
+        title={`No team has the key “${id}”`}
+        description="Teams are linked by key, which a rename keeps. It may have been removed, or the link used its name."
       />
     );
   }
 
-  const { seats, facts } = unitView(index, unit, projects);
-  const children = unit.children;
-
+  const people = unit.allSeats.filter((s) => s.kind === "human").length;
+  const agents = unit.allSeats.length - people;
   return (
     <>
-      <ObjectHeader size="peek" kind="Unit" icon="network" title={unit.name} facts={facts} />
-      <div className="col gap-3">
-        {/* WHAT IT IS FOR, always drawn, including when nobody wrote one.
-            "Is this the one I meant" is the question the rail answers, and a
-            purpose that is simply missing from the panel reads as a unit
-            whose purpose the reader failed to scroll to. */}
-        <Card>
-          <Card.Header icon={<TargetGlyph size="sm" />}>
-            <Card.Title>Purpose</Card.Title>
-          </Card.Header>
-          {unit.purpose ? (
-            <p className="t-body measure">{unit.purpose}</p>
+      <ObjectHeader
+        size="peek"
+        kind="Team"
+        mark={<TeamTile name={unit.name} size="lg" />}
+        title={unit.name}
+        description={
+          unit.parent ? (
+            <>
+              Inside{" "}
+              <a className="prose-link" href={peekHref({ kind: "unit", id: unit.parent.id })}>
+                {unit.parent.name}
+              </a>
+            </>
           ) : (
-            <span className="muted">No purpose is written for this unit.</span>
-          )}
-        </Card>
-
-        {/* THE SEATS THEMSELVES, not just the count in the facts above: a
-            reader recognises a team by who is in it long before they
-            recognise it by its name, and the badge on each row is the other
-            half of "what is it doing". */}
-        <Card padding="none">
-          <Card.Header icon={<UsersGlyph size="sm" />} count={seats.length}>
-            <Card.Title>Seats</Card.Title>
-          </Card.Header>
-          {seats.length > 0 ? (
-            <SeatLinks seats={seats} style={{ padding: "var(--spacing-3)" }} />
+            `${plural(people, "person", "people")}, ${plural(agents, "agent")}`
+          )
+        }
+      />
+      <div className="team-panel">
+        <DescriptionList
+          fit
+          aria-label="About the team"
+          items={facts(unit, people, agents, projects.get(unit.id) ?? [])}
+        />
+        {/* ALWAYS SAID, also where nobody wrote one: a purpose that is missing from the panel reads
+            as one the reader did not scroll to. */}
+        <p className="t-body measure">
+          {unit.purpose || <span className="muted">Nobody has written what this team is for.</span>}
+        </p>
+        <Part title="Members">
+          {unit.seats.length > 0 ? (
+            <Members seats={unit.seats} nameOf={nameOf} />
           ) : (
-            <EmptyState
-              size="compact"
-              icon={<UsersGlyph size={32} />}
-              title="No seats in this unit"
-              description={NO_SEATS_HINT}
-            />
+            <p className="t-body muted">
+              {unit.allSeats.length > 0
+                ? "Everybody in it is in one of the teams inside."
+                : "Nobody is in this team. Tasks filed to it go to its lead, if it has one."}
+            </p>
           )}
-        </Card>
-
-        {children.length > 0 && (
-          <Card padding="none">
-            <Card.Header icon={<NetworkGlyph size="sm" />} count={children.length}>
-              <Card.Title>Sub-units</Card.Title>
-            </Card.Header>
-            <SubUnitLinks units={children} />
-          </Card>
+        </Part>
+        {unit.children.length > 0 && (
+          <Part title="Teams inside">
+            <TeamsInside teams={unit.children} />
+          </Part>
         )}
       </div>
     </>

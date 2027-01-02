@@ -47,7 +47,7 @@
 import { useMemo } from "react";
 import type { AvatarStatus, Principal } from "@crewlethq/ui";
 import { avatarOf, faceOf, type AgentAvatar } from "./avatar.ts";
-import { parseUTC, plural } from "./format.ts";
+import { parseUTC } from "./format.ts";
 import { useLeadScope } from "./leadScope.ts";
 import { ADMIN, accessNames, holds } from "./access.ts";
 import { useQuery } from "./useQuery.ts";
@@ -541,66 +541,8 @@ export function useOrgIndex(): OrgIndex {
 }
 
 // ---------------------------------------------------------------------------
-// A unit's headcount, and a seat's
+// A seat's reports, in words
 // ---------------------------------------------------------------------------
-
-/**
- * A unit's headcount, both ways round, and what sits under it.
- *
- * TWO NUMBERS, BECAUSE A UNIT THAT HOLDS UNITS HAS TWO HONEST ANSWERS. The
- * whole reason this type exists is that every surface used to pick one of them
- * and draw it bare: "Leadership 5" in the workspace rail was its whole
- * subtree, the org chart's block under it counted its own members, and the
- * roster's unit group counted a third figure.
- */
-export interface UnitTally {
-  /** Seats whose own unit is this one. */
-  direct: number;
-  /** Seats in this unit and in every unit under it. */
-  total: number;
-  /** Units directly under this one. */
-  subUnits: number;
-}
-
-export function unitTally(unit: Unit): UnitTally {
-  return {
-    direct: unit.seats.length,
-    total: unit.allSeats.length,
-    subUnits: unit.children.length,
-  };
-}
-
-/**
- * What a unit's headline number counts, in the one sentence every surface says
- * it with. A number beside a name is read as "how many there are", and one
- * that is really something else tells a reader something false about their own
- * company — the rule [FacetRail] already makes a required prop for a chip.
- */
-export const UNIT_TOTAL_HINT = "seats in this unit and everything under it";
-
-/**
- * A unit's headcount AS WORDS: what a chart block draws.
- *
- * The subtree comes FIRST because that is the question a reader asks of a team
- * — "how big is Engineering" — and the direct count is appended only where the
- * two differ: a unit with no sub-units has one honest number, and "4 seats, 4
- * directly" reads as two facts about a team that has one.
- */
-export function unitSeatsLabel(tally: UnitTally): string {
-  return tally.direct === tally.total
-    ? plural(tally.total, "seat")
-    : `${plural(tally.total, "seat")}, ${tally.direct} directly`;
-}
-
-/**
- * The other half, for a surface that can only ever show direct members: a seat
- * sits in exactly one group, so a roster grouped by unit is the unit's own
- * members and nothing under it. Spelled here rather than on that screen so
- * "directly" stays one word across the product.
- */
-export function unitDirectLabel(n: number): string {
-  return `${plural(n, "seat")} directly in it`;
-}
 
 /**
  * What a seat's direct-report COUNT is made of, in the one line under it.

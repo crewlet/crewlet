@@ -996,7 +996,7 @@
   min-height: 1.2em;
 }
 
-/* ---- The unit panel ---------------------------------------------------- */
+/* ---- A team's panel ---------------------------------------------------- */
 
 /* A UNIT'S PROJECT KEY, as the sidebar's project rows draw one. */
 .unit-key {
@@ -1013,6 +1013,23 @@
 }
 a.unit-key:hover {
   border-color: var(--color-border-hover);
+}
+.team-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-5);
+  padding-top: var(--spacing-2);
+}
+.team-projects {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-1);
+}
+.team-lead {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-1);
 }
 
 /* ---- Structure: finding a seat ------------------------------------------ */
@@ -1734,29 +1751,6 @@ a.prof-row:hover {
   .prof-name {
     font-size: 20px;
   }
-}
-
-/* ---- A unit's seats, in its panel -------------------------------------- */
-
-.org-seats {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--spacing-2);
-}
-.org-node {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2);
-  padding: var(--spacing-2);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface-subtle);
-  min-width: 190px;
-  text-align: left;
-}
-.org-node:hover {
-  border-color: var(--color-border-strong);
-  background: var(--color-surface-hover);
 }
 
 /* ---- Org builder --------------------------------------------------------
