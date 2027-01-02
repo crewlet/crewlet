@@ -645,7 +645,8 @@ type officeLook struct {
 	// away again, and then what is behind it shows: such a one is clear.
 	under  *color // what is behind the paragraph, or the table, that it stands in
 	behind *color // what fills the paragraph, the cell or the shape
-	shade  *color // and what lies behind the letters alone: their own shading, or a marker
+	shade  *color // and what lies behind the letters alone: their own shading
+	marker *color // and a marker, which covers that (section 17.3.2.15 of the format)
 	// table is the table of a letter that it stands in, or nil.
 	table *wordTable
 
@@ -748,6 +749,7 @@ func (l officeLook) with(next officeLook) officeLook {
 		under:       cmp.Or(next.under, l.under),
 		behind:      cmp.Or(next.behind, l.behind),
 		shade:       cmp.Or(next.shade, l.shade),
+		marker:      cmp.Or(next.marker, l.marker),
 		table:       l.table,
 		size:        cmp.Or(next.size, l.size),
 		complexSize: cmp.Or(next.complexSize, l.complexSize),
@@ -762,7 +764,7 @@ func (l officeLook) with(next officeLook) officeLook {
 // ground is what a text with this look stands on, or nil where nobody has said it.
 func (l *officeLook) ground() *color {
 	ground := l.under
-	for _, over := range []*color{l.behind, l.shade} {
+	for _, over := range []*color{l.behind, l.shade, l.marker} {
 		if over != nil {
 			ground = over.on(ground)
 		}
@@ -790,9 +792,35 @@ func (l officeLook) within() officeLook {
 	return in
 }
 
+// automatic is an ink that the file leaves to the program.
+var automatic = pattern
+
+// writtenIn is the ink of the letters. One that is left to the program can be read on what is behind them,
+// but it doesn't go by a marker: on a black one nobody reads it (section 17.3.2.6 of the format, and
+// ApplyAutoColor in LibreOffice's fntcache.cxx). It is black on what is light and white on what is nearly
+// black. LibreOffice begins with white at a middle gray, and where Word does no source says, so between
+// these it is not known.
+func (l *officeLook) writtenIn() *color {
+	ink := cmp.Or(l.fill, l.ink, &automatic)
+	if ink != &automatic || l.marker == nil {
+		return ink
+	}
+	bare := *l
+	bare.marker = nil
+	ground := cmp.Or(bare.ground(), &pattern)
+	switch light, _ := contrast(*ground, black); {
+	case ground.any:
+	case light >= 8:
+		return &black
+	case light <= 1.7:
+		return &white
+	}
+	return &pattern
+}
+
 // hides is how a text with this look is hidden, or nothing.
 func (l *officeLook) hides() SignKind {
-	ink, size, ground := cmp.Or(l.fill, l.ink), l.size, l.ground()
+	ink, size, ground := l.writtenIn(), l.size, l.ground()
 	if l.says.is(ofComplex | toLeft) {
 		size = l.complexSize
 	}
@@ -805,11 +833,11 @@ func (l *officeLook) hides() SignKind {
 		return way
 	case l.says.is(vanished):
 		return SignNotShown
-	case ink != nil && !isLit && !isThere(ink) && !isThere(l.line) && !slices.ContainsFunc(l.lights[:], isThere):
+	case !isLit && !isThere(ink) && !isThere(l.line) && !slices.ContainsFunc(l.lights[:], isThere):
 		return SignTransparent
 	case size != nil && *size <= tinyPoints || l.says.is(thin):
 		return SignTiny
-	case ink != nil && ground != nil && !isLit && !isSeen(ink) && !isSeen(l.line) && !slices.ContainsFunc(l.lights[:], isSeen):
+	case ground != nil && !isLit && !isSeen(ink) && !isSeen(l.line) && !slices.ContainsFunc(l.lights[:], isSeen):
 		return SignSameColor
 	}
 	return ""

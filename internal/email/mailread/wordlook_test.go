@@ -93,6 +93,8 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 	}
 	const plain, navy = `<a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill>`, `<a:solidFill><a:srgbClr val="000080"/></a:solidFill>`
 	const navyPage, whitePage = `<v:background fillcolor="#000080"/>`, `<v:background fillcolor="white [3212]"/>`
+	shaded := func(fill string) string { return `<w:shd w:val="clear" w:fill="` + fill + `"/>` }
+	marked := func(name string) string { return `<w:highlight w:val="` + name + `"/>` }
 
 	for name, c := range map[string]struct {
 		hides, shows string
@@ -209,6 +211,14 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 		"one that shows no color":          {paged("0", "FFFFFF", navyPage, in("", word(white))), paged("1", "FFFFFF", navyPage, in("", word(white))), same},
 		"a box that floats on a dark page": {paged("1", "FFFFFF", navyPage, in("", run("", boxed("anchor", "", `<a:noFill/>`, `<w:color w:val="000080"/>`)))), paged("1", "FFFFFF", navyPage, in("", run("", boxed("anchor", "", `<a:noFill/>`, white)))), same},
 		"a drawing of today on the page":   {paged("0", "FFFFFF", boxed("anchor", "", plain, white), ""), paged("0", "FFFFFF", boxed("anchor", "", navy, white), ""), same},
+
+		// An ink that is left to the program goes by what is behind the letters, but not by a marker.
+		"a word on a black marker":             {of(in("", word(marked("black"))), ""), of(in("", word(marked("red"))), ""), same},
+		"one that leaves its ink to Word":      {of(in("", word(`<w:color w:val="auto"/>`+marked("black"))), ""), of(in("", word(`<w:color w:val="auto"/>`+marked("yellow"))), ""), same},
+		"one on a marker over a light shading": {of(in("", word(shaded("A6A6A6")+marked("black"))), ""), of(in("", word(shaded("999999")+marked("black"))), ""), same},
+		"one on a marker over a dark one":      {of(in("", word(shaded("333333")+marked("white"))), ""), of(in("", word(shaded("404040")+marked("white"))), ""), same},
+		"one on a marker over a pattern":       {of(in("", word(`<w:shd w:val="solid" w:color="000000"/>`+marked("white"))), ""), of(in("", word(`<w:shd w:val="pct50" w:color="000000"/>`+marked("white"))), ""), same},
+		"one on a marker in a dark paragraph":  {of(in(shaded("000000"), word(marked("white"))), ""), of(in(shaded("000000"), word(marked("black"))), ""), same},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

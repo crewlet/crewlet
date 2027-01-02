@@ -628,7 +628,6 @@ func (w *officeText) wordLook(of *officeTag, l *officeLook, passed string) {
 // goes into l.
 func (w *officeText) wordSays(of *officeTag, l *officeLook, passed string) (said wordSaid) {
 	own, properties := &said.own, wordProperties[of.name]
-	var marker *color // which covers a shading (section 17.3.2.15)
 	w.x.each(func(e *officeTag) {
 		if !slices.Contains(properties, e.name) || passed != "" && isAmong(e.name, passed) {
 			return
@@ -652,11 +651,10 @@ func (w *officeText) wordSays(of *officeTag, l *officeLook, passed string) (said
 		case "w:del":
 			own.way = SignDeleted
 		case "w:color":
-			// An automatic one is what can be read on what is behind it.
-			own.ink = cmp.Or(w.o.inked(e, "val", "themeColor"), &pattern)
+			own.ink = cmp.Or(w.o.inked(e, "val", "themeColor"), &automatic)
 		case "w:highlight":
 			if c, ok := hexColor(wordHighlights()[value]); ok {
-				marker = &c
+				own.marker = &c
 			}
 		case "w:shd":
 			over := &own.behind
@@ -722,7 +720,6 @@ func (w *officeText) wordSays(of *officeTag, l *officeLook, passed string) (said
 			})
 		}
 	})
-	own.shade = cmp.Or(marker, own.shade)
 	return said
 }
 

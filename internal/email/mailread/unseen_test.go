@@ -336,6 +336,7 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		"one by no style of a paragraph there":   {"a.docx", label(byStyle, ""), label(`<w:rStyle w:val="pale"/>`, ""), same},
 		"one as small as that":                   {"a.docx", label(`<w:sz w:val="2"/>`, ""), label(`<w:sz w:val="2"/>`, `<w:sz w:val="24"/>`), tiny},
 		"one on its marker":                      {"a.docx", label(navy+`<w:highlight w:val="darkBlue"/>`, ""), label(ink+`<w:highlight w:val="darkBlue"/>`, ""), same},
+		"one without an ink on that":             {"a.docx", label(`<w:highlight w:val="black"/>`, ""), label(`<w:highlight w:val="yellow"/>`, ""), same},
 		"one, and not on its shading":            {"a.docx", label(ink+onBlack, ""), label(`<w:color w:val="000000"/>`+onBlack, ""), same},
 		"one whose shadow it turns off":          {"a.docx", listed(`<w:rPr><w:rStyle w:val="lit too"/></w:rPr><w:pStyle w:val="lit"/>`, "", "SECRET", "x"), listed(`<w:pStyle w:val="lit"/>`, "", "SECRET", "x"), same},
 		"one that is not shown, as its end is":   {"a.docx", label("", notShown), label(`<w:rStyle w:val="gone"/>`+notShown, ""), none},
