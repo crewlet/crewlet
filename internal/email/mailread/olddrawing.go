@@ -238,21 +238,25 @@ func (w *officeText) oldLook(e *officeTag) oldLook {
 
 // oldShape writes what stands in a drawing in the form of before 2010.
 func (w *officeText) oldShape(e *officeTag, l *officeLook) {
-	w.r.spend(6 * workKept)        // for its look, whether a form keeps that or not
-	inGroup := l.behind != nil     // and so it stands where that does
-	position, visibility := "", "" // of which the last that it says counts (Microsoft's notes on section 19.1.2.1)
+	w.r.spend(6 * workKept)                    // for its look, whether a form keeps that or not
+	inGroup := l.behind != nil                 // and so it stands where that does
+	var position, side, top, visibility string // of which the last that it says counts (Microsoft's notes on section 19.1.2.1)
 	for said := range strings.SplitSeq(e.attr("style"), ";") {
 		name, value, _ := strings.Cut(said, ":")
 		switch name, value = strings.TrimSpace(name), strings.TrimSpace(value); {
 		case value == "":
 		case name == "position":
 			position = value
+		case name == "mso-position-horizontal-relative":
+			side = value
+		case name == "mso-position-vertical-relative":
+			top = value
 		case name == "visibility":
 			visibility = value
 		}
 	}
 	if position == "absolute" && !inGroup {
-		w.afloat(l)
+		w.afloat(l, oldPlaces(side, top))
 	}
 	look := w.oldLook(e)
 	if visibility == "hidden" || look.isForm { // which is not shown itself
@@ -279,6 +283,23 @@ func (w *officeText) oldShape(e *officeTag, l *officeLook) {
 		w.oldWords(&look, art)
 		w.x.each(func(e *officeTag) { w.stacked(e, l) })
 	})
+}
+
+// oldPlaces are the places of its paragraph that one that floats has too ([goesBy]), by the words for what it goes by at
+// a side and down the page. That is a letter, the page, a margin of it, or else the text (section 19.1.2.19, and
+// Microsoft's notes on it and on section 19.1.2.1).
+func oldPlaces(side, top string) (places uint16) {
+	const byPage = " page margin inner-margin inner-margin-area outer-margin outer-margin-area "
+	switch {
+	case side == "char":
+		places = goesBy["character"]
+	case !isAmong(side, byPage+"left-margin left-margin-area right-margin right-margin-area "):
+		places = goesBy["column"]
+	}
+	if !isAmong(top, byPage+"top-margin top-margin-area bottom-margin bottom-margin-area ") {
+		places |= goesBy["paragraph"]
+	}
+	return places
 }
 
 // oldWords writes the words that a drawing shows itself, as WordArt does, where l is how it is hidden and what is behind

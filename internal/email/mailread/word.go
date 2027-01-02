@@ -350,7 +350,7 @@ func (w *officeText) drawing(e *officeTag, l *officeLook) {
 	was := w.wordParagraph
 	if e.name == "anchor" {
 		w.simple = e.has("simplePos")
-		w.afloat(l)
+		w.afloat(l, frameSide|frameTop)
 	}
 	w.linked(l, true)
 	w.wordParagraph = was
@@ -1004,13 +1004,13 @@ func (w *officeText) paint(isPicture bool, own, l *officeLook) {
 
 // afloat takes from the look l of a drawing what it has of its line where it floats over the page and
 // is only anchored to that (sections 20.4.2.3 and 20.4.2.8 of the format). How high the line is and
-// where it stands says nothing of it, but for the frame that its paragraph stands in: it goes with that
-// until it says another place. Nor does what lies behind the line, but for the page itself.
-func (w *officeText) afloat(l *officeLook) {
+// where it stands says nothing of it, but for the places that it has of its paragraph: it goes with the
+// frame around that until it says another place. Nor does what lies behind the line, but for the page itself.
+func (w *officeText) afloat(l *officeLook, places uint16) {
 	if l.way == SignNoRoom || l.way == SignOffPage {
 		l.way = w.around.way
 	}
-	l.says = w.bare.says.without(^(frameSide | frameTop))
+	l.says = w.bare.says.without(^places)
 	if areApart(l.ground(), cmp.Or(w.paper, &white)) {
 		l.behind = &pattern
 	}

@@ -86,6 +86,8 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 	picture := func(place string) string {
 		return `<w:drawing><wp:anchor>` + place + `<wp:docPr id="1" name="x" descr="SECRET"/></wp:anchor></w:drawing>`
 	}
+	const besideText = `mso-position-horizontal-relative:text`
+	floats := func(by string) string { return old("rect", `style="position:absolute;`+by+`"`) } // and this one floats
 	// art is WordArt in that form, which shows the word itself.
 	art := func(style string) string {
 		return `<w:pict><v:shape o:spt="136" style="` + style + `"><v:textpath string="SECRET"/></v:shape></w:pict>`
@@ -220,6 +222,16 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 		"one in it that is placed in both ways":  {framed(below, box(`anchor simplePos="0"`, at("0", "0")+down("line"))), framed(below, box(`anchor simplePos="1"`, at("0", "0")+down("line"))), off},
 		"a picture in it":                        {framed(beside, picture("")), framed(beside, picture(from("page", "0"))), off},
 		"an old drawing in it":                   {framed(beside, old("rect", `style="position:absolute"`)), framed(`w:x="9"`, old("rect", `style="position:absolute"`)), off},
+		"one that goes by the text there":        {framed(beside, floats(besideText)), framed(beside, floats(`mso-position-horizontal-relative:page`)), off},
+		"one that says that in no word for it":   {framed(beside, floats(`mso-position-horizontal-relative:left`)), framed(beside, floats(`mso-position-horizontal-relative:left-margin-area`)), off},
+		"one that says the edge above for it":    {framed(beside, floats(`mso-position-horizontal-relative:top-margin-area`)), framed(beside, floats(`mso-position-horizontal-relative:inner-margin-area`)), off},
+		"one that says what is no area":          {framed(beside, floats(`mso-position-horizontal-relative:page-area`)), framed(beside, floats(`mso-position-horizontal-relative:left-margin`)), off},
+		"one that says two, of which one counts": {framed(beside, floats(`mso-position-horizontal-relative:margin;`+besideText)), framed(beside, floats(besideText+`;mso-position-horizontal-relative:margin`)), off},
+		"one that goes by a letter there":        {framed(beside, floats(`mso-position-horizontal-relative:char`)), framed(beside, floats(`mso-position-horizontal-relative:right-margin`)), off},
+		"one that goes by one off the page":      {of(in(left, run("", floats(`mso-position-horizontal-relative:char`))), ""), of(in(left, run("", floats(besideText))), ""), off},
+		"one that goes by a line there":          {framed(below, floats(`mso-position-vertical-relative:line`)), framed(below, floats(`mso-position-vertical-relative:page`)), off},
+		"one there that says one at its side":    {framed(below, floats(`mso-position-vertical-relative:left-margin-area`)), framed(below, floats(`mso-position-vertical-relative:outer-margin-area`)), off},
+		"one there that only says its side":      {framed(below, floats(`mso-position-horizontal-relative:page`)), framed(below, floats(`mso-position-horizontal-relative:page;mso-position-vertical-relative:bottom-margin-area`)), off},
 		"old WordArt in it":                      {framed(below, art("position:absolute")), framed(`w:y="9"`, art("position:absolute")), off},
 		"that of a group in it":                  {framed(below, grouped(`style="position:absolute"`, art("position:absolute"))), framed(`w:y="9"`, grouped(`style="position:absolute"`, art("position:absolute"))), off},
 		"one that floats in a table":             {of(table(`<w:tblInd w:w="-20000"/>`, "", in("", run("", box("anchor", "")))), ""), of(table(`<w:tblInd w:w="-108"/>`, "", in("", run("", box("anchor", "")))), ""), off},
