@@ -238,15 +238,15 @@
 //     let something through, as many kinds of pictures can. A turned thing counts as if it were
 //     not, and where things come and go none lies over another. The words that its layout and its
 //     master put on it are not read, and the color of its charts' titles says nothing
-//   - behind the letters of a slide: a picture, a gradient, a pattern, the cells of a table, and
-//     whatever is not their own shape. Letters on any of these count as seen, and so do those on
-//     the ground of a slide where things come and go
+//   - behind the letters of a slide: the cells of a table, and whatever is not their own shape. They
+//     count as seen there, and so do those on the ground of a slide where things come and go
+//   - behind letters in any drawing: a picture, several colors, and an outline around a part of it.
+//     On these they count as seen. One around nothing, as a line has, fills nothing behind them
 //   - over the cells of a book: charts, groups, and what names only the cell that it begins at
 //   - in every office file: the looks and the place of letters by the style of their table, where a
 //     wide cell puts those behind it, the looks of a cell by a condition, a theme that a slide or a
 //     chart brings with it, the shadows that the theme has for a shape, and of a drawing in the form
-//     of before 2010 how far away it lies, its size, a fill of several colors or with a picture, and
-//     an outline of its own
+//     of before 2010 how far away it lies and its size
 //   - in all of them: a font that draws a letter as another one, or as nothing. Only one that is
 //     not in the file is found ([SignOtherLetters]).
 //
