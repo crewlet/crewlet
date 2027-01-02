@@ -53,9 +53,9 @@ func settingsFor(id string, of *config.Bootstrap, want nodejoin.Wants) (nodejoin
 			Public:    config.APIPublic{Port: of.API.Public.Port, ExternalURL: of.API.Public.ExternalURL},
 			Artifacts: config.APIArtifacts{Port: of.API.Artifacts.Port, ExternalURL: of.API.Artifacts.ExternalURL}},
 	}
-	if files := of.Store.Objects; files.BackendOrDefault() == config.ObjectBackendS3 {
+	if of.Store.Objects.BackendOrDefault() == config.ObjectBackendS3 {
 		// A node whose file names another store than the fleet's refuses to start, unless the fleet was told of one.
-		file.Store.Objects = config.StoreObjects{Backend: files.Backend, S3: files.S3}
+		file.Store.Objects = of.Store.Objects
 	}
 	var beside map[string][]byte
 	var err error

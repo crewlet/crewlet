@@ -16,8 +16,9 @@ import (
 	"github.com/crewlet/crewlet/internal/nodejoin"
 )
 
-// wants is what a machine wants its settings written for.
-var wants = nodejoin.Wants{Address: "https://crewlet.example.com", Dir: "/home/ada/.crewlet", Port: 8001}
+// wants is what a machine wants its settings written for. It joins at another address of the dashboard's than the one that the company
+// builds its links on.
+var wants = nodejoin.Wants{Address: "http://10.0.0.4:8000", Dir: "/home/ada/.crewlet", Port: 8001}
 
 // servesAll is the file of a node that has every role, with settings of each, and every one that the nodes are to have alike.
 func servesAll(t *testing.T) *config.Bootstrap {
@@ -65,7 +66,7 @@ func TestTheFileOfAServerThatJoinsHoldsWhatItNeedsAndNoMore(t *testing.T) {
 	want := config.DefaultBootstrap()
 	want.Node = config.Node{ID: "box-1", Roles: []string{"seats"}}
 	want.Store = config.Store{Path: "/home/ada/.crewlet/node.db", Scratch: true}
-	want.Stream.Leaf.URLs = []string{"https://crewlet.example.com"}
+	want.Stream.Leaf.URLs = []string{wants.Address}
 	want.Coordination.LeaseTTLSeconds = 30
 	want.API = config.API{Host: "127.0.0.1", Port: 8001, ExternalURL: of.API.ExternalURL,
 		Public: config.APIPublic{Port: 8443, ExternalURL: of.API.Public.ExternalURL}, Artifacts: of.API.Artifacts}
