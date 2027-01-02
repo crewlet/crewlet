@@ -23,6 +23,7 @@ Every route is served on `api.port`, unless the node's Tier A sets `api.public.p
 | `/git/*`, `/gitlet/*` | A person's git client, with their own token; the CLI | `api.port` | `api.port` only, never published: the credential is a person's own token ([Gitlet](#gitlet-git-and-gitlet)) |
 | `/operate/*` | Whatever runs the engine, with the operate grant ([`/operate/*`](#operate-the-operate-grant)) | `api.port` | `api.port` only, never published |
 | `/fleet/link` | Another of the company's servers, for [its link to the broker](#another-servers-link) | `api.port` | `api.port` only |
+| `/fleet/join/*` | A machine that [joins the fleet with a code](#a-server-that-joins) | `api.port` | `api.port` only |
 | Everything else: `/health`, `/ready`, `/`, `/dashboard`, `/favicon.ico`, `/static/*`, `/artifact/*`, `/trips/*`, `/auth/*`, `/iam/*`, `/ws/stream`, `/ws/dictation`, `/query/*`, every REST read, `/config`, `/secrets`, `/setup`, `/operator/*`, `/backup`, the `/worklet/*` and `/fleet/*` gestures | People, the dashboard, the CLI, orchestrators | `api.port` | `api.port` only |
 
 A public route asked of `api.port` answers `404` `no_route` with a `hint` naming `api.public` (the caller is on the operator's own network, likely a vendor with the wrong port). Every other route asked of the public listener answers exactly what an unserved path answers (the same `404 no_route`, the same generic hint), so the published socket reveals nothing of the admin routes. It decides before the guard runs and asks for no credential, so a guarded route there is that `404` whatever credential is sent. The probes are deliberately **not** public (`/health` describes the node to whoever runs it): point every health check at `api.port`. A node without `ingress` serves the network only its [probes](#probes-on-a-node-without-ingress) on `api.port`, on either listener, plus the routes its own boxes dial on its host's loopback; with `api.port` `0` it serves nothing. See [Deployment → Exposing webhooks without the admin API](../guides/deployment.md#exposing-webhooks-without-the-admin-api).
@@ -301,6 +302,10 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `POST` | `/fleet/start/{node}` | Start a node that was stopped, or that can't run its engine now, rather than at its next try. An engine that runs is left as it is. `?confirm=` repeats the node id. **Takes `admin`** and a recent proof |
 | `POST` | `/fleet/remove/{node}` | Take a node out of the fleet for good: others are given its copies, it goes down, and nothing counts it any more. `?confirm=` repeats the node id; `?dry_run=true` says what that comes to and does nothing. **Takes `admin`** and a recent proof (see [Removing a node](#removing-a-node)) |
 | `POST` | `/fleet/readmit/{node}` | Have a removed node back, so that it may start again. `?confirm=` repeats the node id. **Takes `admin`** and a recent proof |
+| `POST` | `/fleet/joins` | Make a code that one new server joins the fleet with. No body. **Takes `admin`** and a recent proof (see [A server that joins](#a-server-that-joins)) |
+| `POST` | `/fleet/joins/{id}/approve` | Let the server in that asked with a code, as the node that the body names. **Takes `admin`** and a recent proof |
+| `DELETE` | `/fleet/joins/{id}` | End a join wherever it stands: a code that nobody used, a server that waits, or one that was let in. **Takes `admin`** and a recent proof |
+| `POST` | `/fleet/join/{id}` | What the server itself asks, signed with its code. Takes no sign-in (see [What the server asks](#what-the-server-asks)) |
 | `GET` | `/fleet/settings` | Every setting a node's file can hold, what each takes, and how far the streams and the company's files are with those that the whole fleet has one value of. `?q=` finds some of them, and `?class=` those of one class. **Takes `admin`** (see [The settings there are](#the-settings-there-are)) |
 | `PATCH` | `/fleet/settings` | Change what the whole fleet has one value of, with no restart. `?dry_run=true` judges the change and does nothing. **Takes `admin`** and a recent proof (see [Changing the whole fleet's settings](#changing-the-whole-fleets-settings)) |
 | `POST` | `/objects/give-up` | Have the company's files go on without an object store that is gone for good. `?store=` names it and `?confirm=` repeats it; `?dry_run=true` says what becomes of them and does nothing. **Takes `admin`** and a recent proof (see [`POST /objects/give-up`](#post-objectsgive-up)) |
@@ -338,7 +343,7 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `GET` | `/advisor/findings/{id}` | One finding, with `looking` (whether the Advisor's model is looking into it now), its `history` (`{at, event, by, moved, act}`, `by` the engine or a person, `{kind, handle, name}`, `name` the name the company gives their seat (the handle where it no longer holds one), `moved` each fact or field that moved, was and now, `act` on an `acted` event what the Advisor did [by itself](../guides/advisor.md#what-it-does-by-itself) and `null` on any other: `{run, did, method, path, result, refusal}`, `run` the look that sent it, `did` what it does in words, `result` `sent` (no answer yet), `taken`, `refused` (`refusal` the error's code), `unanswered` or `not_sent`) and its key's earlier `episodes` (`{id, opened_at, closed_at, close_reason, alone}`). `404` for an id the log does not hold. **Takes `admin`** |
 | `GET` | `/advisor/findings/{id}/steps` | The steps a `step.repeated` finding rests on, read off the turns it names, the newest first: `{steps, turns, coverage}`, one step a turn, as the turn's newest review that marked the problem did. Each is `{at, turn_id, seat, name, step, cause, why, problem}`: `at` when that review ended; `seat` whose turn it was, empty for a seat the company no longer has, `name` what it is or was called; `step` `{tool, call, made, failed, worked, at, of, first, last, harness, release, run_in}`, the step as the reviewer was shown it, `first` and `last` lines of what it printed, and `harness`, `release` and `run_in` what ran it and in which kind of box, each left out where it is not known; `cause` `setup`, `agent` or `crewlet` and `why`, the reviewer's own words. `turns` is how many turns were looked for: one that has left the event log, 30 days on, has no step. `coverage` names each node that was asked. Empty for a finding of any other class. `404` for an id the log does not hold. **Takes `admin`** |
 | `GET` | `/advisor/runs/latest` | The latest run: `{run_id, trigger, by, started_at, ended_at, status, classes_run, unread, opened, resolved, model, deep_skipped, deep_kept_from}`, `status` `running` for a Run now the duty has not taken yet, `done`, `failed`, `ceiling`, or `interrupted` for a deep run whose server stopped during it (it concluded nothing, `model.reason` says so, and its `budget` is what it had spent by its newest checkpoint, `null` where it left none), `unread` the sources it could not read by their words, `model` the model pass's `{status, tokens, listed, dropped, reason}` or `null`; `kind` `rules` or `deep`; `progress` a deep run's steps `{at, text, step, state, detail, why}`, oldest first: `step` `note`, `read` (the snapshot's included), `verdict`, `question` or `checks` (a press's checks), a line from before steps a `note`; `state` `done`, `failed`, or `running` for the newest note, read or checks of a run in flight; `detail` the read's call or the verdict's item and question, `why` a failed step's reason, each `""` where none; a read that failed is one step, its failure folded into the read it ended; read while it runs (a deep run in flight is the latest run, `status` `running`, until a later run ends after its last line or it goes unheard for longer than any investigation lasts), and after it ends its whole trail, every read it asked and the verdict on each agenda item, from its progress record (up to 400 lines; the last three its record keeps once its lines are past their retention), `[]` for a rules run; `budget` what a deep run spent of its bounds, on every server that ran it, `{tokens, tokens_ceiling, minutes, minutes_ceiling}`, and `stopped_by` the bound it stopped at, both `null` for a rules run; `agenda` a deep run's `{items, answered}`, how many questions it has to answer and has answered, in flight (from its checkpoint) or ended, `null` for a rules run or one that kept none; `classes` what the run concluded about each class, `{class, status, reason}` with `status` `found`, `clear`, `silent` (it read its sources and still could not judge all of the company, `reason` saying what and why) or `unread`. `deep_skipped` is why a run's deep part did not run, `kept` (the investigation from `deep_kept_from` stands) or `no_model`, `null` where it ran or the run has none; `model.repaired` counts the findings its model proposed that were listed after a repair (`fix_not_built`, `reworded`, `worded_by_engine`, `subject_widened`), beside `model.dropped`. **Takes `admin`** |
-| `GET` | `/advisor/notices` | The platform notices that reach every administrator's Inbox, `{notices, unread}`: an open finding that blocks the company and is the owner's to fix, an alarm standing past the deferral grace, one for each model, tool server or node it is about, a conversation the engine holds and the OAuth clients a moved engine address left behind (its `redirect`), each `{class, subject, since, nodes, alarm, finding}`, `finding` the finding whose fix ends it (`{id, title, fix}`) or `null`; `unread` what the latest run could not read, `findings` where this node could not read the Advisor's own list. **Takes `admin`** |
+| `GET` | `/advisor/notices` | The [platform notices](../guides/advisor.md#platform-notices) that reach every administrator's Inbox, `{notices, unread}`: what only an administrator can put right, each `{class, subject, since, nodes, alarm, finding}`, `finding` the finding whose fix ends it (`{id, title, fix}`) or `null`; `unread` what the latest run or this node could not read. **Takes `admin`** |
 | `GET` | `/operator-notices` | The notices whatever runs the engine set on the company through the [operate grant](../guides/operate.md#notices), `{notices, withheld}`: each open one (no `ends_at`, or one still ahead) as `{id, kind, severity, title, body, ends_at}`, the most severe first, and each [feature withheld](../guides/operate.md#withholding-features) from the company as `{feature, plan_page}`, `plan_page` the plan page with `want` set to it, absent where none is set. **Everybody's**: they are written for every member. Not the advisor's notices above, which the engine reads off a condition an administrator fixes. `503 unavailable` where the limits record cannot be read |
 | `GET` | `/advisor/reports` | The Advisor's weekly reports, the newest week first, a page of `limit=` (1 to 52, 12 by default) at `cursor=`: `{reports, next_cursor}`, each `{week, period, written_at, opened, resolved, ended_alone, applied, dismissed, headline}`, `ended_alone` how many of the `resolved` the Advisor ended by itself, `week` the ISO week (`2026-W47`), `period` its `{from, to}`, Monday to Monday on the company's clock, and `headline` the week's turns, turns that committed nothing, tokens and hours work waited for a seat, those it measured, each as a report's `metrics` are. A week the company did not exist through all of has no report. **Takes `admin`** |
 | `GET` | `/advisor/reports/{week}` | One week's report, written on the Monday after it and kept as written: the summary's fields with `metrics` (each `{key, label, value, unit, was}`, `was` the week before's value or `null`), `unread` (the sources whose numbers are left out), `top` (the open findings that cost the most when it was written, of those the week opened and notes left out, `{id, class, severity, title, subject, item}`) `summary` (`null` where none was written) and `days` (the week day by day, Monday first, each `{day, turns, turns_nothing, tokens}` counted as the week's totals are; `[]` for a report written before its days were kept, or whose turn ledger could not be read day by day). `404` for a week with no report. **Takes `admin`** |
@@ -3878,6 +3883,7 @@ or not it went through:
 | `object_store_given_up` | Every [`POST /objects/give-up`](#post-objectsgive-up) whose confirmation matched but one for a store that was given up before, refused ones included: the `store`, left out for one that the files were never in, the caller's `remote` address, and the `outcome`, with its `refusal`. `unknown` is one that the store of the fleet's records gave no answer to |
 | `fleet_key_acted` | Every `POST /secrets/rekey`, refused ones included, with the `action` `renew`: which key came of it (`key_id`), the caller's `remote` address, and the `outcome`, with its `refusal`. `pending` is one whose key comes into use once each node has it, and `unknown` one that the store of the fleet's keys gave no answer to, which leaves `key_id` out as a refusal does. And with the `action` `use` each further key that comes into use, once, by `Crewlet`: most come [without anybody asking](../concepts/secret-store.md#renewing-the-fleets-own-keys) |
 | `node_ordered` | Every [`POST /fleet/restart/{node}`, `/drain`, `/stop` and `/start`](#restarting-and-draining-a-node) whose confirmation matched, every [removal of a node](#removing-a-node) but a check, every readmission, and every [change of a node's settings](#changing-a-nodes-settings) but a check or one that changes nothing, refused ones included: the node told (`ordered_node`), the `action` (`change` for its settings, with the path of each in `settings` and never a value), its `mode`, `now` and `force`, for a removal `without_roles` and `without_copies` as they were asked for, the caller's `remote` address, and the `outcome`, with its `refusal`. `unknown` is a node that gave no answer |
+| `node_join_acted` | Every [`POST /fleet/joins`, approval and `DELETE`](#a-server-that-joins), refused ones included, and each time a server is given its settings. The `action` is `make`, `approve`, `end` or, by `Crewlet`, `give`. With it the `join` (the first part of its code), for an `end` the step that the join `was` at, the node that the server is let in as (`ordered_node`), the name that the `machine` gives itself, the `remote` address of whoever asked, for a `give` the server's own, and the `outcome`, with its `refusal`. `unknown` is one that the store gave no answer to |
 | `code_repair_requested` | Every [`POST /gitlet/repair`](#post-gitletrepair), refused ones included: how many damaged `copies` the Gitlet servers are repairing, and the `outcome`, with its `refusal` |
 | `assistant_conversation_read` | Every administrator's compliance read of a person's Ask Crewlet conversation: the reader, `conversation_id`, `owner_id` and the reason given, and `file_id` for a compliance download of one file. The conversation itself is never copied here |
 | `assistant_turn_completed` | Every segment of a person's Ask Crewlet turn: answered, stopped, failed, out of budget, or parked on a proposal. It names the conversation, the turn (`assistant_turn_id`, never a seat's `turn_id`), how it ended and every step's tool, route pattern, outcome, HTTP status and bytes read; never an argument, an answer or the person's question |
@@ -3924,7 +3930,7 @@ the audit says who called what, and what became of it.
 **A listing carries what a row needs without its payload.** `GET /events`
 never returns payloads, so the store promotes the audit's dimensions
 into each row's `tags`: `actor_kind` and `operator_id` (beside
-the row's own `actor` column), `tool` (an `operator_acted` call's tool), `ordered_node` (the node a `node_ordered` told),
+the row's own `actor` column), `tool` (an `operator_acted` call's tool), `ordered_node` (the node that a `node_ordered` or a `node_join_acted` is about),
 `dir` (the directory of a `backup_requested` or `scheduled_backup_ended` copy, or of the one a
 `backup_tested` read back), `revision_id` (the revision of the company's configuration a record is
 about) and `conversation_id` (an
@@ -9312,6 +9318,19 @@ is under way or done, until it is had back. One that is done is `out`, and in ne
 | `unless` | The [parameter](#removing-a-node) that has it go past that, `without_roles` or `without_copies`. Absent where nothing but time or a repair does |
 | `behind` | The node whose removal comes first. Absent where it is this one's turn |
 
+**`joins` is every server that [joins with a code](#a-server-that-joins)**, from the making of its code until it runs, when it is in `nodes`.
+
+| Field | What it is |
+|---|---|
+| `id` | The first part of its code, which lets nobody in |
+| `step` | `open` (nobody has used the code), `asked` (a server waits for a yes), `approved` (it was let in, and is about to fetch its settings), `given` (it has them, and is about to start) or `refused` |
+| `by`, `by_kind`, `operator_id`, `at` | Who made the code, or has decided since, and when |
+| `until` | When that is over by itself: a code after an hour, a server that waits after a day |
+| `machine` | What the server says of itself, which nobody checked: its `name`, its `system` and `arch`, its `cores`, its `memory` in bytes (each `0` where it couldn't tell) and its `version` of Crewlet |
+| `from`, `asked_at` | The address it asked from, and when it first did |
+| `characters` | Eight characters that the server shows too. Let it in only where both show the same |
+| `node` | The id it was let in under, or while it waits a free one to let it in as. Absent where none could be told |
+
 **`lacks`, on a node's row, is what its machine is without of what agents need**, as
 the node itself reads it every 15 seconds. Each names the `seats` that may run there by
 their `role.placement` and need it: one that can't run without it [goes to a node that has
@@ -9496,6 +9515,15 @@ a cluster that does not answer.
      "operator_id": "session:0192f0aa-61c2-7d1e-9b40-3c5d7e8f9a01", "at": "2026-09-23T07:41:30Z",
      "now": true, "without_roles": false, "without_copies": false, "stays_out": false, "copies": 4, "since": "2026-09-23T07:41:30Z",
      "behind": "core-7"}
+  ],
+  "joins": [
+    {"id": "7k3m9qxv", "step": "asked", "by": "jane-founder", "by_kind": "human",
+     "operator_id": "session:0192f0aa-61c2-7d1e-9b40-3c5d7e8f9a01", "at": "2026-09-23T08:02:11Z",
+     "until": "2026-09-24T08:06:40Z",
+     "machine": {"name": "build-box", "system": "linux", "arch": "amd64", "cores": 8,
+                 "memory": 34359738368, "version": "v0.2.0"},
+     "from": "203.0.113.7", "asked_at": "2026-09-23T08:06:40Z", "characters": "K7QF-2M9D",
+     "node": "build-box"}
   ],
   "unplaceable": [
     {"handle": "gpu-eng", "placement": {"labels": {"gpu": "true"}}},
@@ -9944,6 +9972,69 @@ POST /fleet/readmit/{node}?confirm={node}
 | `503` | `no_leader` | None of the broker's servers leads the others right now, so nobody can tell whether they can go on without it. Nothing was done. Start those that are down, as more than half of them have to run, and ask again. Where that can't be had back, [the company goes on on one server alone, or from a backup](../guides/fleet.md#a-member-that-is-gone-for-good) |
 | `503` | `unavailable` | Whether they can, or for a readmission whether the node was removed, could not be told, or somebody else changed the removal each time it was to be kept: nothing was done. Or the store gave no answer, and `detail` says that it may have been kept: read `GET /fleet` first |
 | `500` | `node_order_failed` | Anything else |
+
+### A server that joins
+
+```
+POST   /fleet/joins
+POST   /fleet/joins/{id}/approve   {"node": "build-box"}
+DELETE /fleet/joins/{id}
+```
+
+**`POST /fleet/joins`** makes a code for one server and answers `201`:
+
+```json
+{
+  "join": {
+    "id": "7k3m9qxv", "step": "open", "by": "jane-founder", "by_kind": "human",
+    "operator_id": "session:0192f0aa-61c2-7d1e-9b40-3c5d7e8f9a01",
+    "at": "2026-09-23T08:02:11Z", "until": "2026-09-23T09:02:11Z"
+  },
+  "command": "crewlet join https://crewlet.example.com 7k3m9qxv-…",
+  "address": "https://crewlet.example.com",
+  "code": "7k3m9qxv-…",
+  "warnings": []
+}
+```
+
+`join` is its entry in [`GET /fleet`](#get-fleet)'s `joins`, which says how far it is. `command` is the line to run on the server, which asks with `code` at `address`: that is `api.external_url`. **The code is in no other answer**, and the company keeps no copy. `warnings` are sentences on what would keep a server from joining with it, or from its work once it has, such as a `${VAR}` of the company's that only this server's own environment holds.
+
+**`POST /fleet/joins/{id}/approve`** lets the server in that asked with the code, as the node that the body names, and answers `200` with the entry. The server is then given its settings file with the company's keys in it, sealed so that no other machine can open it. Asked again with the same name, it changes nothing.
+
+**`DELETE /fleet/joins/{id}`** ends the join, and answers `200` with the entry as it stood. A server that waits is told no. **Nothing is taken back from one that has its settings** (`given`): where it isn't yours, [the company needs new keys](../concepts/secret-store.md#where-somebody-else-may-have-a-key).
+
+**All three take `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are), and no agent can do any of them, nor can Ask Crewlet. Every refusal carries a `hint`, and a `detail` where there is more to say than its `message` does:
+
+| Status | `error` | When |
+|---|---|---|
+| `400` | `invalid_body` | An approval whose body is not `{"node": "…"}` |
+| `400` | `invalid_node_id` | No node can have that id |
+| `404` | `join_unknown` | Nobody made that code, or its time is over |
+| `409` | `join_not_waiting` | No server waits for a yes with that code: none has asked yet, or somebody decided |
+| `409` | `join_node_taken` | Another node has that id, had it, or was let in under it |
+| `409` | `join_keys_in_vault` | `secrets.vault` holds the company's keys, which then go into no settings file: [set the server up by hand](../guides/satellite-nodes.md#set-it-up) |
+| `409` | `join_no_settings` | This node's own settings name something that no other server reaches, and `detail` says what |
+| `409` | `join_too_many` | Fifty joins are under way |
+| `503` | `unavailable` | The store gave no answer, so it may have been kept: read `GET /fleet` first |
+| `500` | `join_failed` | Anything else |
+
+#### What the server asks
+
+```
+POST /fleet/join/{id}
+X-Crewlet-Join: <signature>
+```
+
+Crewlet on the new server makes this request every 5 seconds, until it is given its settings or refused. It sends the public half of a key pair that it made, what it is, and what its settings are to be written for. Nobody else has a use for it, so its body is part of no contract. The request is signed with the code, which never crosses, and the answer is signed in return. So whoever stands between the two can pass for neither.
+
+| Status | `error` | When |
+|---|---|---|
+| `200` | | How far the join is, and once it was approved the sealed settings |
+| `400` | `invalid_body` | The body says nothing that a server can join with |
+| `404` | `join_unknown` | As above. No code of the company's signed the request where the answer isn't signed either |
+| `409` | `join_code_used` | Another machine asked with that code first |
+| `409` | `join_no_settings` | No settings can be written for what it asked |
+| `503` | `unavailable` | The store gave no answer, or no record could be made of the settings going out. It asks again |
 
 ### The settings there are
 

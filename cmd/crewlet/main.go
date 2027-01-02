@@ -2314,6 +2314,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		FleetLinks:    e.Backends().FleetLinks(),
 		FleetNodes:    e.FleetNodes(),
 		NodeRemovals:  e.NodeRemovals(),
+		NodeJoins:     e.NodeJoins(),
 		FleetSettings: e.FleetSettings(),
 		// The wake feeds' dead letters, listed and discarded through the
 		// engine's one ledger over its queue, so a discard takes the claim

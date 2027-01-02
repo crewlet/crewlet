@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/machine"
+	"github.com/crewlet/crewlet/internal/nodejoin"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/sourcetree"
 )
@@ -121,6 +122,7 @@ func TestTheFleetReferenceExampleCarriesEveryFieldTheAnswerDoes(t *testing.T) {
 		},
 		FleetNodes:   &fakeFleetNodes{away: []engine.AwayNode{wholeAwayNode(at)}},
 		NodeRemovals: &fakeNodeRemovals{removals: []engine.NodeRemovalView{wholeNodeRemoval(at)}},
+		NodeJoins:    &fakeNodeJoins{joins: []engine.NodeJoinView{wholeNodeJoin(at)}},
 		// AND ONE ALARM ABOUT A TOOL SERVER, which is no node's.
 		AlarmRuns: func() *coord.AlarmRuns {
 			return &coord.AlarmRuns{Runs: []coord.AlarmRun{{Kind: "mcp_server_failing", Entry: "linear",
@@ -181,6 +183,14 @@ func TestTheFleetReferenceExampleCarriesEveryFieldTheAnswerDoes(t *testing.T) {
 	holdEveryField(t, "the boxes on Kubernetes", documented["box_pods"], rendered["box_pods"])
 	holdEveryField(t, "a node away", documented["away"], rendered["away"])
 	holdEveryField(t, "a removed node", documented["removals"], rendered["removals"])
+	holdEveryField(t, "a server that joins", documented["joins"], rendered["joins"])
+}
+
+// wholeNodeJoin is a server's join with everything there is to say of one, none of it zero, as [wholeNodeRemoval] is of a removal.
+func wholeNodeJoin(at time.Time) engine.NodeJoinView {
+	return engine.NodeJoinView{ID: "7k3m9qxv", Step: nodejoin.Asked, By: "jane-founder", ByKind: iam.ActorHuman, OperatorID: "session:0f3c", At: at,
+		Until: at, Machine: &nodejoin.Machine{Name: "build-box", System: "linux", Arch: "amd64", Cores: 8, Memory: 32 << 30, Version: "v0.2.0"},
+		From: "203.0.113.7", AskedAt: &at, Characters: "K7QF-2M9D", Node: "build-box"}
 }
 
 // wholeNodeRemoval is a node's removal with everything there is to say of one, none of it zero, as [wholeAwayNode] is
