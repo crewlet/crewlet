@@ -71,12 +71,12 @@ test("a node says what it is without, who needs it and what to do", async () => 
   await screen.findByText(/a100/);
   expect(notices().map(({ title, line, detail }) => [title, line, detail])).toEqual([
     [
-      "No container starts here",
+      "No run starts in a container here",
       "Needed by: dev, qa",
       "Docker did not answer a version read within 5s. Start Docker on this node.",
     ],
     ["No run starts beside the engine here", "Needed by: pm", ""],
-    ["No pod starts from here", "Needed by: pm", ""],
+    ["No run starts in a pod from here", "Needed by: pm", ""],
     [
       "The engine doesn’t find codex here",
       "Needed by: qa",
@@ -149,18 +149,22 @@ test("agents that run nowhere are told by what keeps them from every node", () =
     [
       "busy: Waits for core-3",
       "",
-      "core-3 could do the work, but takes no agents right now; no container starts on core-1.",
+      "core-3 could do the work, but takes no agents right now; no run starts in a container on core-1.",
     ],
-    ["2 roles: Can’t be placed", "dev, qa", "Because no container starts on core-1 and core-2."],
+    [
+      "2 roles: Can’t be placed",
+      "dev, qa",
+      "Because no run starts in a container on core-1 and core-2.",
+    ],
     ["gpu: Can’t be placed", "", "Because no live node that runs seats is named core-9."],
     [
       "mixed: Can’t be placed",
       "",
-      "Because no container starts on core-1; a run doesn’t find codex on core-2.",
+      "Because no run starts in a container on core-1; a run doesn’t find codex on core-2.",
     ],
     ["pm: Waits for laptop-1", "", `${last}nothing signs opus in on core-1.`],
     ["ux: Waits for laptop-2", "", `${last}nothing signs opus in on core-1.`],
-    ["wide: Can’t be placed", "", "Because no container starts on n1, n2, n3 and 2 more."],
+    ["wide: Can’t be placed", "", "Because no run starts in a container on n1, n2, n3 and 2 more."],
   ]);
   const links = (i: number) =>
     within(notices()[i]!.el)

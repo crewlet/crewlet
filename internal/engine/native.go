@@ -173,9 +173,8 @@ type native struct {
 
 	// checkRunner claims and runs the company's queued checks in boxes of this
 	// node's sandbox catalogue (internal/gitlet/checkrun), built with gitletHost
-	// and started with home, nil where they are or where this node sets no
-	// CREWLET_BOX_GIT_URL; stopped FIRST in Gitlet's one bounded stop. A
-	// concrete type, as the compactor is.
+	// and started with home, nil where they are; stopped FIRST in Gitlet's one
+	// bounded stop. A concrete type, as the compactor is.
 	checkRunner *checkrun.Runner
 
 	// gitCacheSize is how this node sized gitCache, which [Engine.warnTiers]

@@ -350,12 +350,22 @@ type DiagnoseOptions struct {
 	// ordinary answer.
 	RunsAsRoot bool
 
-	// BridgeURL is CREWLET_MCP_BRIDGE_URL as the engine would read it:
-	// parsed by the one grammar every URL a box dials shares
-	// (sandbox.ParseBoxURL), never the raw variable. Empty means unset, and
-	// a launch whose box cannot dial a listener of its own node's is
-	// refused.
+	// BridgeURL is where a box that dials no listener of its own node's reaches
+	// the fleet: CREWLET_MCP_BRIDGE_URL as the engine would read it, parsed by
+	// the one grammar every URL a box dials shares (sandbox.ParseBoxURL), never
+	// the raw variable, else the fleet's own address. Empty means that neither
+	// is known, and a launch whose box needs it is refused.
 	BridgeURL string
+
+	// BridgeOwn is whether BridgeURL is the fleet's own address, as the node's
+	// settings file names it. A node sends a box there once it has answered,
+	// which only a running node knows.
+	BridgeOwn bool
+
+	// BridgeGap is why a box in Cell reaches none of its agent's tools, and the
+	// fix, as the running node that makes this diagnosis refuses its launches
+	// with. Empty where it reaches them, and where no node makes it.
+	BridgeGap string
 
 	// BridgeRefused is that grammar's refusal of a value that is set and
 	// unusable, which names the variable and never the value. Non-empty, it
@@ -853,34 +863,40 @@ func (p *Provider) executor(opts DiagnoseOptions) (lines, problems []string) {
 				"all, on this entry or any other: set it to a URL a box can "+
 				"reach, or unset it",
 			opts.BridgeRefused))
+	case opts.BridgeGap != "":
+		lines = append(lines, "tool bridge: none")
+		problems = append(problems, fmt.Sprintf(
+			"this node refuses every launch on providers.llm.%s: %s", p.key, opts.BridgeGap))
 	case opts.Cell == directCell:
 		// ON THE HOST, so on a node that binds a listener the box reaches
 		// on loopback — api.port, on every interface or on loopback, which
 		// a node without the ingress role serves its own host alone — the
 		// node's own listener is the address, derived by the node that
-		// binds it: the variable is not needed there, and a report calling
-		// it missing would send an operator to set what the quickstart and
-		// a seat pool never ask for. Whether this node is one is its Tier
-		// A, which this command does not read; a seats node that is not
-		// says so itself at apply.
-		via := "a node on api.port 0 dials " + bridgeURLVar
-		if url := strings.TrimSpace(opts.BridgeURL); url != "" {
-			via = "a node on api.port 0 dials " + url
-		}
+		// binds it: no other is needed there, and a report calling one
+		// missing would send an operator to set what the quickstart and a
+		// seat pool never ask for. Whether this node is one is known to the
+		// node alone, which says so itself ([DiagnoseOptions.BridgeGap]).
 		lines = append(lines, "tool bridge: this node's own listener, on loopback, "+
-			"where the node binds api.port (on every interface or on loopback); "+via)
+			"where the node binds api.port (on every interface or on loopback); "+
+			"a node on api.port 0 dials "+cmp.Or(strings.TrimSpace(opts.BridgeURL),
+			"what api.external_url or "+bridgeURLVar+" names"))
 	case strings.TrimSpace(opts.BridgeURL) != "":
-		lines = append(lines, "tool bridge: "+opts.BridgeURL)
+		line := "tool bridge: " + opts.BridgeURL
+		if opts.BridgeOwn {
+			line += ", the fleet's own address"
+		}
+		lines = append(lines, line)
 	default:
 		lines = append(lines, "tool bridge: unset")
 		problems = append(problems, fmt.Sprintf(
 			"a seat's executor reaches its tools over an MCP bridge, and a box in "+
 				"the %s cell has a network of its own and does not share the node's "+
-				"loopback, so it dials %s alone — which is unset, so every launch on "+
-				"providers.llm.%s is refused: a harness "+
-				"with none of the seat's tools cannot answer anybody or submit "+
-				"its work. Set it to a URL that box reaches the node at",
-			orNone(opts.Cell), bridgeURLVar, p.key))
+				"loopback, so it dials an address of the fleet's — and none is known, so "+
+				"every launch on providers.llm.%s is refused: a harness with none of the "+
+				"seat's tools cannot answer anybody or submit its work. Set "+
+				"api.external_url in the node's settings file to the fleet's address, or "+
+				"%s in its environment to one that box reaches",
+			orNone(opts.Cell), p.key, bridgeURLVar))
 	}
 	if root := config.RootProblem(p.harness, p.key, config.Placement(opts.Cell)); opts.RunsAsRoot && root != "" &&
 		opts.Cell != "" {
