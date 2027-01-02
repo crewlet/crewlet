@@ -390,23 +390,26 @@ func (e *Engine) meetSeatOf(ctx context.Context, handle, key string, msg *types.
 
 // routeMeets decides every meet message of mail for seat handle, a run of which holds it
 // ([Engine.routeSeat]), and answers the rest: no meet message is left to routing. listed is
-// the seat's WHOLE listing. A seat at its cap has no room for a turn, so what no run takes
-// leaves the meet at capacity (rule 6); where the dispatcher starts the turn
-// ([Engine.startsFromInbox]), it is undecided here. answered is false where the record of a meet, or of the run a message is
-// for, did not answer: that message is undecided, and the next read decides it.
-//
-// WHERE NO RUN HOLDS THE SEAT it may well have the room, and the dispatcher reads its inbox:
-// a message that carries a run parked in its meet on is decided here, and no other.
+// the seat's WHOLE listing. What no run takes leaves the meet at capacity (rule 6), unless the
+// dispatcher starts a turn on it ([Engine.startsFromInbox]): then it is undecided here, as all is
+// that carries on no run parked in its meet WHERE NO RUN HOLDS THE SEAT. answered is false where
+// something a message is decided by did not answer: the next read decides it.
 //
 // NO MESSAGE IS DECIDED AHEAD OF AN OLDER ONE OF ITS MEET that is not decided yet: one that waits
-// aside, which mail never holds, as memo or the coordinator has it, or one left undecided here.
+// aside, which mail never holds, or one whose record was silent, here or on a page before this
+// one (memo has them). NOR AHEAD OF ONE LEFT TO THE DISPATCHER, for the same participant alone:
+// another's run may be parked, and nobody else reads the inbox to it.
 func (e *Engine) routeMeets(ctx context.Context, handle string, listed []sandbox.PendingRun,
 	mail []*events.Event, memo *routeMemo) (rest []*events.Event, answered bool) {
 
 	rest, answered = mail[:0:0], true
 	behind := append(e.waitingMeets(handle), memo.waiting...)
+	holdBack := func(key string) {
+		behind, memo.waiting = append(behind, key), append(memo.waiting, key)
+	}
 	undecided := func(msg *types.MeetMessage) {
-		behind, answered = append(behind, sandbox.UnreadMeetKey(msg.MeetID)), false
+		holdBack(sandbox.UnreadMeetKey(msg.MeetID))
+		answered = false
 	}
 	for _, ev := range mail {
 		msg, ok := meetWake(ev)
@@ -419,6 +422,9 @@ func (e *Engine) routeMeets(ctx context.Context, handle string, listed []sandbox
 		}
 		if slices.Contains(behind, sandbox.UnreadMeetKey(msg.MeetID)) {
 			answered = false
+			continue
+		}
+		if slices.Contains(behind, meetPlaceKey(msg)) {
 			continue
 		}
 		m, err := e.meetOf(ctx, handle, ev, msg)
@@ -446,11 +452,20 @@ func (e *Engine) routeMeets(ctx context.Context, handle string, listed []sandbox
 			}
 			return meetVerdict{act: meetLeave, why: meet.ReasonAtCapacity}
 		})
-		if e.actOnMeet(ctx, s, ev, msg, m, v) == meetSilent {
+		switch e.actOnMeet(ctx, s, ev, msg, m, v) {
+		case meetSilent:
 			undecided(msg)
+		case meetUndecided:
+			holdBack(meetPlaceKey(msg))
 		}
 	}
 	return rest, answered
+}
+
+// meetPlaceKey is what a message left to the dispatcher holds back: those of msg's meet for its
+// participant ([Engine.routeMeets]).
+func meetPlaceKey(msg *types.MeetMessage) string {
+	return sandbox.UnreadMeetKey(msg.MeetID) + " " + msg.For
 }
 
 // startsFromInbox reports whether handle's dispatcher can start a turn on mail that waits on its

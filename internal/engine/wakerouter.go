@@ -1259,6 +1259,8 @@ type furtherRead struct {
 	// since is when a pass last began at the front, and more that this one is not at the end yet.
 	since time.Time
 	more  bool
+	// left is what the pages of this pass left undecided, as [routeMemo.waiting] has it.
+	left []string
 }
 
 // readFurther reads the next [routeReadLimit] letters from the place kept for it, for the runs of
@@ -1294,8 +1296,11 @@ func (e *Engine) readFurther(ctx context.Context, handle, subject, group string,
 		*at, passing = furtherRead{runs: runs, since: now}, false
 	}
 	if !passing {
-		at.on = at.place
+		at.on, at.left = at.place, nil
 	}
+	// BEHIND WHAT THE PAGES BEFORE THIS ONE LEFT UNDECIDED, the oldest letters' among them.
+	memo.waiting = slices.Concat(memo.waiting, memo.oldest, at.left)
+	before := len(memo.waiting)
 	mail, next, err := e.backends.Queue.BacklogFrom(ctx, subject, group, at.on, routeReadLimit)
 	inboxRead()
 	undecoded, read := memo.undecoded(ctx, handle, err)
@@ -1303,6 +1308,7 @@ func (e *Engine) readFurther(ctx context.Context, handle, subject, group string,
 		return false, true
 	}
 	_, ok := e.routeForMeets(ctx, handle, listed, mail, memo)
+	at.left = append(at.left, memo.waiting[before:]...)
 	if held() {
 		return false, !ok
 	}
@@ -1371,7 +1377,9 @@ func (e *Engine) routeRuns(ctx context.Context, handle, subject, group string, m
 		return nil, false, false
 	}
 	full = len(mail)+undecoded == routeReadLimit
+	before := len(memo.waiting)
 	mail, ok = e.routeForMeets(ctx, handle, listed, mail, memo)
+	memo.oldest = slices.Clone(memo.waiting[before:])
 	if !held {
 		return nil, full, ok
 	}
@@ -1850,9 +1858,11 @@ type routeMemo struct {
 	again map[string]bool
 	// further is how far past the inbox's oldest letters was read ([Engine.readFurther]).
 	further furtherRead
-	// waiting is the meets whose messages waited aside as the read under way began: one handed
-	// back since may be missing from what it read ([Engine.routeMeets]).
-	waiting []string
+	// waiting is what later messages wait behind in the read under way: the meets whose messages
+	// waited aside as it began, one handed back since being missing from what it read, and what was
+	// left undecided before ([Engine.routeMeets]). oldest is what the last read of the oldest
+	// letters left so.
+	waiting, oldest []string
 	// garbled is the last letter logged as one that doesn't decode, by mailbox.
 	garbled map[string]uint64
 }
