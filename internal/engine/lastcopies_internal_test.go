@@ -507,6 +507,11 @@ func TestWhatIsSaidOfTheLastWholeCopies(t *testing.T) {
 		"nothing tells more": {last: LastCopies{Streams: 1, Untold: []string{"node-c"}},
 			why:  "node-b no longer writes its copy of 1 stream, and it may be the last whole one: whether the one on \"node-c\" holds as much can't be told",
 			hint: forced},
+		"nothing tells more of two": {last: LastCopies{Streams: 1, Untold: []string{"node-a", "node-c"}},
+			why: "node-b no longer writes its copy of 1 stream, and it may be the last whole one: whether those on \"node-a\" and \"node-c\" hold " +
+				"as much can't be told",
+			restarts: "A restart would start it again at once",
+			hint:     forced, onChange: changed},
 	} {
 		tc.last.Node, tc.last.StoreDir = "node-b", "/var/lib/crewlet/stream"
 		for what, said := range map[string][2]string{"why": {tc.last.Why(), tc.why}, "a restart": {tc.last.Restarts("A restart"), tc.restarts},

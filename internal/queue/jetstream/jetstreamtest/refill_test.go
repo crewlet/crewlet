@@ -215,6 +215,90 @@ func TestAShortCopyIsRefilledWhileItsMemberRuns(t *testing.T) {
 	}
 }
 
+// WHERE A MEMBER THAT HELD NONE GETS THE NEW COPY, THE FIRST ONE'S ALARM ENDS, for a mailbox as for a bucket, though it holds neither any
+// more: the second refill waits for the first, so both have to end. Each new copy is judged where it is, and found whole. The old blocks stay.
+//
+// NOT PARALLEL, as the case above.
+//
+// Mutation: have the member that let its copy go wait until it finds the new one whole, and the alarm of the mailbox stands for good.
+func TestACopyRefilledOnAnotherMemberIsJudgedThere(t *testing.T) {
+	const bucket, stream, mail, letters, read = "spare_claims", "KV_spare_claims", "SPARE_MAIL", 300, 40
+	c := StartCluster(t, 5, js.Config{SyncAlways: true, RefillSettled: time.Second})
+	_, api := memberAPI(t, c, 0)
+	bucketOfClaims(t, api, bucket, 50)
+	mailboxOf(t, api, mail, []string{"one"}, letters)
+	// Without its first letters, or a copy of it would show by itself that it has lost none.
+	had := map[uint64]bool{}
+	lettersFor(t, api, mail, "one", had, read)
+	// holders is which members the leader of a stream counts.
+	holders := func(name string) (out []int) {
+		s, err := api.Stream(t.Context(), name)
+		if err != nil {
+			t.Logf("look up %s: %v", name, err)
+			return nil
+		}
+		group := s.CachedInfo().Cluster
+		for i, cfg := range c.Configs {
+			if group != nil && (group.Leader == cfg.ServerName || slices.ContainsFunc(group.Replicas, func(p *jetstream.PeerInfo) bool { return p.Name == cfg.ServerName })) {
+				out = append(out, i)
+			}
+		}
+		return out
+	}
+	was := map[string][]int{stream: holders(stream), mail: holders(mail)}
+	both := slices.IndexFunc(was[mail], func(i int) bool { return slices.Contains(was[stream], i) })
+	if both < 0 {
+		t.Fatalf("no member holds a copy of both: %v", was)
+	}
+	short := was[mail][both]
+	_, api = memberAPI(t, c, (short+1)%len(c.Servers))
+	restartShort(t, c, api, short, stream, mail)
+	var queues []*js.Queue
+	for i := range c.Servers {
+		queues = append(queues, c.Client(t, i))
+	}
+	for _, q := range queues {
+		q.RefillShortCopies(t.Context())
+	}
+	// open is what isn't over yet, and empty once all is.
+	open := func() string {
+		if alarms := queues[short].ShortCopies(); len(alarms) > 0 {
+			return fmt.Sprintf("member %d's alarm stands: %+v", short, alarms)
+		}
+		for name, before := range was {
+			now := holders(name)
+			fresh := slices.DeleteFunc(slices.Clone(now), func(i int) bool { return slices.Contains(before, i) })
+			if slices.Contains(now, short) || len(now) != 3 || len(fresh) != 1 {
+				return fmt.Sprintf("%s is held by %v, and was by %v with member %d's short", name, now, before, short)
+			}
+			stores, err := c.Servers[fresh[0]].Stores(t.Context())
+			if err != nil || !slices.ContainsFunc(stores, func(m shortcopy.Member) bool {
+				return m.Node == c.Configs[fresh[0]].ServerName && m.Copies[name].Whole
+			}) {
+				return fmt.Sprintf("member %d doesn't call its new copy of %s whole (%v)", fresh[0], name, err)
+			}
+		}
+		return ""
+	}
+	deadline := time.After(7 * time.Minute) //fixedwait:liveness
+	look := time.NewTicker(time.Second)     //fixedwait:liveness
+	defer look.Stop()
+	for says := open(); says != ""; says = open() {
+		select {
+		case <-look.C:
+		case <-deadline:
+			t.Fatalf("seven minutes later %s", says)
+		}
+	}
+	for name := range was {
+		blocks, err := filepath.Glob(filepath.Join(c.Configs[short].StoreDir, shortcopy.AsideDir, name, "*", "msgs", "*.blk"))
+		if err != nil || len(blocks) == 0 {
+			t.Errorf("the old blocks of %s are gone from member %d (%v)", name, short, err)
+		}
+	}
+	lettersFor(t, api, mail, "one", had, letters)
+}
+
 // A REFILL THAT HALTS THE STREAM SAYS WHOM TO RESTART. On a stream nobody writes, a member
 // whose raft log can't be opened to write shows only as the short copy leaves, which is the
 // next entry: its log closes, the two that stay confirm nothing, and nobody leads. That

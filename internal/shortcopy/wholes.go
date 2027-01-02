@@ -440,18 +440,18 @@ func (r *record) strays(p pair, short bool, now time.Time) {
 //
 // WHAT ONE LOOK SAID OF ANY STREAM BUT A MAILBOX goes with it, which says short at once where a mailbox's has to stand ([record.fullest]).
 // NOT WHERE THIS MEMBER'S OWN LACKS SOMETHING TOO: one that is alike is as short as that.
-func (r *record) levels(p pair, alike bool, at place, now time.Time) {
+func (r *record) levels(p pair, alike bool, at place, now time.Time) (short bool) {
 	d, open := r.parted[p]
 	switch {
 	case !open:
-		return
+		return false
 	case !alike && r.own[p.stream].dropsOnAcks && d.server == r.said[p.member].server && (d.behind == place{} || d.behind == at):
 		d.behind = at
 		r.parted[p] = d
-		return
+		return false
 	case d.server != r.said[p.member].server, !alike:
 		r.strays(p, !alike, now)
-		return
+		return !alike
 	}
 	delete(r.parted, p)
 	delete(r.shorter, p)
@@ -461,6 +461,7 @@ func (r *record) levels(p pair, alike bool, at place, now time.Time) {
 			r.weighed(p, copyWhole, lack{})
 		}
 	}
+	return false
 }
 
 // levelling is whether that look at p's copy goes on still.
@@ -707,10 +708,7 @@ func (r *record) runsOf(members []peerID) map[peerID]heardRun {
 
 // staysWhole is whether no look since may have found a copy of stream cut down, this member's or another's of members.
 func (r *record) staysWhole(stream string, members []peerID) bool {
-	if _, short := r.fullest(stream); short || r.runs[r.self].crashed && !r.proven(stream, members) {
-		return false
-	}
-	return !slices.ContainsFunc(members, func(member peerID) bool {
+	return r.ownWhole(stream, members) && !slices.ContainsFunc(members, func(member peerID) bool {
 		return member != r.self && !r.countsWhole(pair{stream, member})
 	})
 }

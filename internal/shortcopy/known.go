@@ -24,6 +24,9 @@ const (
 	// listFile is what a clean stop leaves there: the block files of every stream the
 	// member holds one of several copies of ([Watch.LeaveList]).
 	listFile = "stream-blocks.json"
+
+	// thenFile is what a start makes of that list for the server that follows: who had a copy of each stream ([rosterThen]).
+	thenFile = "stream-members.json"
 )
 
 // known is a copy that was short when this member last ran, or that lost files after
@@ -64,6 +67,16 @@ type counts struct {
 	At       time.Time `json:"at"`
 }
 
+// rosterThen is the members that a stream's group had as this one last stopped.
+type rosterThen struct {
+	Group   string   `json:"group"`
+	Members []peerID `json:"members"`
+	// Owed is [stoppedCopy.Owed].
+	Owed bool `json:"owed,omitempty"`
+	// Arrived is [stoppedCopy.Arrived].
+	Arrived []peerID `json:"arrived,omitempty"`
+}
+
 // stopList is what a clean stop leaves for the start after it.
 type stopList struct {
 	// Run is the id of the server that stopped.
@@ -89,6 +102,13 @@ type stoppedCopy struct {
 	// Differs is whether it and another one differed at a look, for however short a time, and weren't found to be alike after all
 	// ([record.parts]).
 	Differs bool `json:"differs,omitempty"`
+	// Unmet is whether a leader in doubt may have cut it down, and it hadn't met the others since ([record.startsMet]).
+	Unmet bool `json:"unmet,omitempty"`
+	// Owed is whether another member's copy had still to meet this one, whose own had met all that were there before ([record.owes]). Only
+	// this member's next start goes by it, and it tells nobody: this copy is as good as it was.
+	Owed bool `json:"owed,omitempty"`
+	// Arrived is whose copies had come and weren't found whole since ([record.arrives]), for this member's next start as well.
+	Arrived []peerID `json:"arrived,omitempty"`
 
 	// lost is whether one of them is gone since, or shorter.
 	lost bool
@@ -122,13 +142,18 @@ func (w *Watch) LeaveList() (stopped func() error) {
 	w.mu.Lock()
 	run := w.record.runs[w.record.self]
 	list.Run = run.server
+	for stream, c := range own { // One in doubt may have left the group since the last look, and another come.
+		w.record.comes(stream, c)
+	}
+	w.record.startsMet(own, time.Now())
 	for stream, c := range own {
 		if len(c.members) > 1 {
 			_, short := w.record.fullest(stream)
 			_, strayed := w.record.strayed[stream]
 			list.Copies[stream] = stoppedCopy{Group: c.group, Created: c.created, counts: *c.counts(), Members: w.record.rosterOf(stream, c.members),
 				Unwritten: c.writes == writingStopped, Unproven: (run.crashed || short) && !w.record.proven(stream, c.members),
-				Differs: strayed || w.record.looksOn(stream)}
+				Differs: strayed || w.record.looksOn(stream), Unmet: w.record.mustMeet[stream] && !w.record.met[stream],
+				Owed: w.record.owes(stream, c.members), Arrived: w.record.arriving(stream, c.members)}
 		}
 	}
 	w.mu.Unlock()
@@ -227,7 +252,8 @@ func HeldAlone(storeDir, self string) ([]string, error) {
 // one whose streams are gone from storeDir.
 func Forget(storeDir string) error {
 	return errors.Join(os.RemoveAll(filepath.Join(storeDir, lastwhole.Dir)), os.RemoveAll(filepath.Join(storeDir, AsideDir)),
-		removeState(storeDir, listFile), removeState(storeDir, knownFile), removeState(storeDir, aloneFile))
+		removeState(storeDir, looksFile), removeState(storeDir, listFile), removeState(storeDir, thenFile), removeState(storeDir, knownFile),
+		removeState(storeDir, aloneFile))
 }
 
 func readKnown(storeDir string) (map[string]known, error) {
@@ -371,6 +397,7 @@ func (r *record) recall(short map[string]known, kept []*aside) {
 	for _, a := range kept {
 		if _, lost := short[a.Stream]; !lost && a.Outcome == outcomeOpen && !a.used {
 			r.filling[a.Stream] = a.short()
+			r.unmeets(a.Stream) // The new copy met none, as in [Watch.fills].
 			r.learn(a.Stream, a.Members)
 		}
 	}
@@ -390,6 +417,7 @@ func (r *record) learn(stream string, members roster) {
 			r.weighed(pair{stream, member}, m.Copy, m.Lack)
 		}
 	}
+	r.unlikens(stream) // This member's copy was another one then, as far as anybody knows.
 }
 
 // compared takes a look that held this copy of stream against member's: one known to be

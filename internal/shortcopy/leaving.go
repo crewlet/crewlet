@@ -10,7 +10,7 @@ import (
 )
 
 // Held is the streams this member holds a copy of, each with the other members whose copies lack
-// nothing of it, and those of whose copies that couldn't be told ([Others.Uncompared]): for a member
+// nothing of it, and those of whose copies that couldn't be told ([Others.Uncompared], [Others.Unshown]): for a member
 // that wants to leave the cluster ([brokerleave.Member.Ask]). Those in unwritten it no longer writes,
 // so its leaving takes nothing from them, and they are left out.
 //
@@ -46,7 +46,7 @@ func (w *Watch) Held(ctx context.Context, unwritten map[string]bool, whole bool)
 			name := cmp.Or(w.record.names[member], string(member)) // As others has it.
 			switch {
 			case member == w.record.self || !shows || slices.Contains(others.Lacking[stream], name):
-			case slices.Contains(others.Uncompared[stream], name):
+			case slices.Contains(others.Uncompared[stream], name) || slices.Contains(others.Unshown[stream], name):
 				s.Uncompared = append(s.Uncompared, string(member))
 			default:
 				s.Whole = append(s.Whole, string(member))

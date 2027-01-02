@@ -377,7 +377,7 @@ func TestWhatAFleetsChangeBringsIsSaidBeforehand(t *testing.T) {
 			streams: []jetstream.FleetStream{holds("A", 60, "node-a", "node-c")}},
 		"fewer copies, and one may be the last whole one": {nodes: three, patch: `{"stream":{"replicas":1}}`, stores: copied(false),
 			streams: []jetstream.FleetStream{holds("A", 60, "node-a", "node-c"), holds("B", 60, "node-c")},
-			want:    `stream.replicas: "A" can't keep 1 copy yet: node-a's copy isn't known to hold all that the others do, and could be the one that stays`},
+			want:    `stream.replicas: "A" can't keep 1 copy yet: node-a's copy isn't known to hold all that the others do, and could be the one that stays (if that goes on, let the work pause for a minute)`},
 		"a shorter age": {nodes: three[:1], streams: events(72), patch: `{"stream":{"event_retention_hours":1}}`,
 			deletes: "Events and dead letters older than 1 hour" + old},
 		"an age that one of them keeps already": {nodes: three[:1], streams: events(24, 72), patch: `{"stream":{"event_retention_hours":48}}`,

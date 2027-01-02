@@ -191,7 +191,11 @@ streams and the files stay as they are.
   store](deployment.md#the-room-the-streams-volume-needs) free with it.
 - **No copy is given up that may be the last whole one.** The broker keeps some without comparing
   them. So a stream keeps all of its copies until each one that could stay is known to hold
-  everything. A node that is away holds this up only where nobody had compared its copy before.
+  everything, and no node with a copy finds it short. A node that is away holds this up only
+  where none of the others has compared its copy since starting. Beside a node in doubt, as one is after a crash, a
+  mailbox's copies count as whole only [once they were found equal twice](deployment.md#a-member-whose-copy-is-short),
+  half a minute apart. So a mailbox may keep its copies that much longer after a crash, and for as
+  long as one of them is short.
 - **No stream changes while one of its servers may store less than its streams may take**, as one may
   that started on a fuller volume. It would refuse the change for its own copy, and not open that copy
   at its next start. `crewlet fleet settings` names it: give it a larger volume, or more

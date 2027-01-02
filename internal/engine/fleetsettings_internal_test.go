@@ -733,7 +733,7 @@ func TestCopiesAreGivenUpOnceNoneMayBeTheLastWholeOne(t *testing.T) {
 		t.Errorf("it looks again after %s with nothing on its way, want %s", next, fleetSettingsLook)
 	}
 	w.down, a.unsure = nil, []string{"node-a"}
-	w.looks(f, copiesPath, `2 of 3 have 3: "A" can't keep 1 copy: node-a's copy isn't known to hold all that the others do, and could be the one that stays`)
+	w.looks(f, copiesPath, `2 of 3 have 3: "A" can't keep 1 copy: node-a's copy isn't known to hold all that the others do, and could be the one that stays (if that goes on, let the work pause for a minute)`)
 	a.unsure, w.unsaid = nil, errors.New("no member answers")
 	w.looks(f, copiesPath, `2 of 3 have 3: "A" can't keep 1 copy: the broker's servers don't say what they hold: no member answers`)
 	w.unsaid = nil

@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -445,9 +446,9 @@ func TestAMembersAnswerTellsHowItsLastRunEnded(t *testing.T) {
 			at = told.Add(time.Second)
 		}
 		if tc.says {
-			Begun(metadata, Ended{Clean: tc.clean, Run: "b0", Differed: "S T"}, at)
+			Begun(metadata, t.TempDir(), Ended{Clean: tc.clean, Run: "b0", Differed: "S T"}, at)
 		}
-		if got := runOf("b1", metadata, told, now); got != tc.want {
+		if got := runOf("b1", metadata, told, now); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: %+v, want %+v", name, got, tc.want)
 		}
 	}
@@ -460,7 +461,7 @@ func TestAMemberKnowsHowItsOwnLastRunEnded(t *testing.T) {
 	t.Parallel()
 	for _, clean := range []bool{true, false} {
 		metadata := RunBy("a:1")
-		Begun(metadata, Ended{Clean: clean}, time.Now())
+		Begun(metadata, t.TempDir(), Ended{Clean: clean}, time.Now())
 		ns, err := server.NewServer(&server.Options{ServerName: "a", DontListen: true, NoLog: true, NoSigs: true, Metadata: metadata})
 		if err != nil {
 			t.Fatal(err)
@@ -612,14 +613,15 @@ func TestACleanStopEndsACrashOnlyForACopyShownWhole(t *testing.T) {
 		}
 		mail := func(member string, msgs uint64) streamCopy {
 			return with(held(member, msgs, 1, 1000), func(c *streamCopy) {
-				c.dropsOnAcks, c.leader, c.place, c.readers = true, idOf("b"), place{1, 2000}, "r"
+				c.dropsOnAcks, c.leader, c.place = true, idOf("b"), place{1, 2000}
+				c.least, c.most, c.ends = 2000, 2000, 1
 			})
 		}
 		mine := mail("a", whole)
 		if tc.alone {
 			mine.members, mine.leader = ids("a"), idOf("a")
 		}
-		w := &Watch{ns: ownCopy{&mine}, storeDir: storeDir, record: recordOf("a"), stopped: writesAll}
+		w := &Watch{ns: ownCopy{&mine}, storeDir: storeDir, record: startedRecord("a"), stopped: writesAll}
 		r := w.record
 		r.runs[r.self] = run{crashed: !tc.clean, began: began}
 		for i, l := range tc.looks {

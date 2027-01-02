@@ -341,7 +341,7 @@ func (l leadsPlaced) Raftz(opts *server.RaftzOptions) *server.RaftzStatus { retu
 
 // THE LEAD THAT A CLOSER ANSWER GIVES UP GOES, with nobody looking again: the server is told. A mailbox's waits for a regular look.
 //
-// Mutation: tell nobody, or hand over a mailbox's too.
+// Mutation: tell nobody, or again in the next round; or hand over a mailbox's too.
 func TestACloserAnswerMovesTheLead(t *testing.T) {
 	t.Parallel()
 	for name, told := range map[string][]string{"a bucket": {"S"}, "a mailbox": nil} {
@@ -359,7 +359,9 @@ func TestACloserAnswerMovesTheLead(t *testing.T) {
 		log := raftLog{Committed: 500, Applied: 500, State: server.Leader.String()}
 		logs := map[string]raftLog{"S-1": log}
 		r.closerAsked[p.member] = question{at: time.Now(), own: copies(mine, true), groups: []string{"S-1"}, from: logs, to: logs, theirs: copies(theirs, false)}
-		if w.judgesCloser(p.member); !slices.Equal(leads.told, told) || r.differs[p].last.Equal(noted) {
+		w.judgesCloser(p.member, false)
+		w.gives()
+		if w.gives(); !slices.Equal(leads.told, told) || r.differs[p].last.Equal(noted) {
 			t.Errorf("%s: the server is told to give up %q, want %q; found %+v", name, leads.told, told, r.differs[p])
 		}
 	}
@@ -387,6 +389,8 @@ func TestACloserLookFindsWhatAnyStreamLacks(t *testing.T) {
 		"whole": {bucket("a", 100, 100, 500), bucket("a", 100, 100, 500), bucket("b", 100, 100, 500), false},
 		"whole, one came, and two went after that":   {bucket("a", 100, 100, 500), bucket("a", 99, 101, 503), bucket("b", 101, 101, 501), false},
 		"whole, and one went before the other's did": {bucket("a", 99, 100, 501), bucket("a", 99, 100, 501), bucket("b", 100, 100, 500), false},
+		"filled since the question, and two came":    {bucket("a", 99, 100, 500), bucket("a", 102, 102, 502), bucket("b", 101, 101, 501), false},
+		"in another group since the question":        {bucket("a", 99, 100, 500), with(bucket("a", 100, 101, 501), func(c *streamCopy) { c.group = "S-2" }), bucket("b", 100, 100, 500), false},
 	} {
 		w := &Watch{record: recordOf("a"), closer: make(chan struct{}, 1)}
 		r, b := w.record, idOf("b")

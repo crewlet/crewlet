@@ -44,11 +44,11 @@ func (c ownCopy) Jsz(*server.JSzOptions) (*server.JSInfo, error) {
 	return info, nil
 }
 
-// Raftz has the copy's raft group run for as long as it is written.
+// Raftz has the copy's raft group run for as long as it is written, and says who leads it.
 func (c ownCopy) Raftz(opts *server.RaftzOptions) *server.RaftzStatus {
 	said := groupsSaid(opts.GroupFilter, c.streamCopy != nil && opts.GroupFilter == c.group && c.writes != writingStopped)
 	if log, runs := (*said)[server.DEFAULT_GLOBAL_ACCOUNT][opts.GroupFilter]; runs {
-		log.Applied, log.Committed = c.least, c.most
+		log.Applied, log.Committed, log.Term, log.Leader = c.least, c.most, c.term, string(c.ledBy)
 		(*said)[server.DEFAULT_GLOBAL_ACCOUNT][opts.GroupFilter] = log
 	}
 	return said
@@ -206,7 +206,7 @@ func TestTheOwnCopiesAreReadBeforeTheOthersAreAsked(t *testing.T) {
 func TestACopyInQuestionIsAskedForAlone(t *testing.T) {
 	t.Parallel()
 	w := (&groupOfThree{}).watch(t)
-	w.system, w.answers, w.wake = w.engine, w.engine.NewInbox(), make(chan struct{}, 1)
+	w.system, w.answers, w.closerAnswers, w.wake = w.engine, w.engine.NewInbox(), w.engine.NewInbox(), make(chan struct{}, 1)
 	mine := mail("a", 990)
 	w.ns, w.stopped, w.record = ownCopy{&mine}, writesAll, recordOf("a")
 	w.record.groups["S"], w.record.own = ids("a", "b", "c"), copies(mine, false)
@@ -222,12 +222,12 @@ func TestACopyInQuestionIsAskedForAlone(t *testing.T) {
 	ran := make(chan struct{})
 	go func() { defer close(ran); w.run(ctx) }()
 	defer func() { stop(); <-ran }()
-	for n, end := range []string{".1" + standsSaid + mine.group, ".1" + writesSaid, ".1" + countsSaid, placeSaid + mine.group, closerSaid, placeSaid + mine.group, placeSaid + mine.group} { // The first three are the regular look.
+	for n, end := range []string{".1" + standsSaid + mine.group, ".1" + writesSaid, ".1" + countsSaid, placeSaidTo(1) + mine.group, closerSaidTo(1), placeSaidTo(1) + mine.group, doneSaidTo(1)} { // The first three are the regular look, and nobody answers.
 		asked, err := questions.NextMsg(4 * relookEvery)
 		if err != nil {
 			t.Fatalf("question %d never comes: %v", n+1, err)
 		}
-		whom, settings := everyServer, n == 2 || n == 4 // The other time for who reads the streams, which is told with them.
+		whom, settings := everyServer, n == 2
 		if n > 2 {
 			whom = "C1"
 		}
@@ -235,7 +235,12 @@ func TestACopyInQuestionIsAskedForAlone(t *testing.T) {
 		if err := json.Unmarshal(asked.Data, &of); err != nil {
 			t.Fatal(err)
 		}
-		if asked.Reply != w.answers+end || !strings.HasPrefix(asked.Subject, "$SYS.REQ.SERVER."+whom+".") || of.Config != settings {
+		if n > 2 {
+			end = w.closerAnswers + end
+		} else {
+			end = w.answers + end
+		}
+		if asked.Reply != end || !strings.HasPrefix(asked.Subject, "$SYS.REQ.SERVER."+whom+".") || of.Config != settings {
 			t.Errorf("question %d is put to %q and answered to %q, for the settings too: %t; want it put to %s, the end %q, and %t",
 				n+1, asked.Subject, asked.Reply, of.Config, whom, end, settings)
 		}

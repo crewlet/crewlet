@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
+	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/shortcopy"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -123,6 +124,37 @@ func askedFleetWith(t *testing.T, down string, roles map[string][]placement.Node
 	e.core.Store(&core{nodeID: e.id, log: &stateLog{logs: newLogSet(nil), fleet: records}})
 	e.backends.Queue = &copiesQueue{EventQueue: e.backends.Queue, streams: streams}
 	return e, records
+}
+
+// NO COPY LEAVES WITH A NODE BY THE FIRST WORD ALONE that the others' are whole. Another server that holds one may have found them short,
+// so each of those is heard before.
+//
+// Mutation: ask nobody more once one calls them whole.
+func TestARemovalHearsWhoFoundTheOthersCopiesShort(t *testing.T) {
+	t.Parallel()
+	const goes = "node-c"
+	s := keptOn("A", 10, fleetServers...)
+	e, _ := askedFleet(t, s)
+	others, is := e.backends.broker.(*fakeMember)
+	if !is {
+		t.Fatalf("the broker is a %T", e.backends.broker)
+	}
+	own := &fakeMember{group: others.group}
+	for i, m := range others.stores {
+		own.stores = append(own.stores, m)
+		others.stores[i].Copies = map[string]shortcopy.Copy{s.Name: {Last: s.Last, Short: m.Node != goes}}
+	}
+	e.backends.broker = own
+	fleet, err := e.fleetSight(t.Context())
+	if err == nil {
+		err = e.copiesOn(t.Context(), fleet, goes)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if why := fleet.servers.unsure(s, raftpeer.IDOf(goes)); !strings.Contains(why, "isn't known to hold all that the others do") {
+		t.Errorf("%s may take its copy along (%q), though it found the others short", goes, why)
+	}
 }
 
 // A REMOVAL IS KEPT AS IT WAS ASKED FOR, once: nothing is where it is only checked, one that is under way stays as it is, and whoever has it

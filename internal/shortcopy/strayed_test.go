@@ -22,6 +22,7 @@ func goesDown(t *testing.T, name string, m *mender, own map[string]streamCopy, m
 	if err := os.Remove(filepath.Join(msgs, "1.blk")); err != nil {
 		t.Fatal(err)
 	}
+	metSince(m)
 	m.w.ns = reads{leaders: map[string]string{"r": "c"}}
 	looks(t, m, own, ledBy("c", "", at.Add(-time.Second)), at, at.Add(lookEvery))
 	if of, _ := m.w.wholes.sets.Of("S"); of.At.Before(at) || of.Doubt || len(of.Runs) != 3 { //fixedwait:stated the looks' own times
@@ -32,6 +33,13 @@ func goesDown(t *testing.T, name string, m *mender, own map[string]streamCopy, m
 		t.Fatal(err)
 	}
 	return len(aside)
+}
+
+// metSince has every copy of S count as whole that a look found alike, as once each met the others twice since whatever put it in doubt
+// ([record.vouched]). A mailbox's set isn't renewed before that.
+func metSince(m *mender) {
+	m.w.record.met["S"] = true
+	maps.DeleteFunc(m.w.record.cut, func(p pair, _ cut) bool { return p.stream == "S" })
 }
 
 // anew is member a's next run, on the store of m's and with the server's start is. It hears of the others what m's did.
@@ -314,6 +322,7 @@ func TestALossThatALookShowedIsSetAsideWhoeverLed(t *testing.T) {
 				for _, p := range []pair{b, c} {
 					m.w.record.weighed(p, copyWhole, lack{})
 				}
+				metSince(m)
 				looks(t, m, own, nil, noon.Add(5*lookEvery), noon.Add(6*lookEvery))
 				if of, _ := m.w.wholes.sets.Of("S"); of.At.Before(noon.Add(lookEvery)) || of.Short { //fixedwait:stated the looks' own times
 					t.Fatalf("premise, %s, %s: two whole looks leave the set %+v", kind, name, of)
@@ -358,10 +367,10 @@ func TestCopiesThatAreAlikeBehindOneEntryAreInNoDoubt(t *testing.T) {
 		return func(m *mender) {
 			r := m.w.record
 			rests := func(at uint64) map[string]streamCopy {
-				return map[string]streamCopy{"S": with(r.own["S"], func(c *streamCopy) { c.place, c.readers = place{1, at}, "r" })}
+				return map[string]streamCopy{"S": with(r.own["S"], func(c *streamCopy) { c.place = place{1, at} })}
 			}
-			r.closerAsked[idOf("b")], r.readers[idOf("b")] = question{own: rests(before)}, readers{of: map[string]string{"S": "r"}}
-			other := with(r.said[idOf("b")].copies["S"], func(c *streamCopy) { c.place, c.readers, c.msgs = place{1, theirs}, "r", c.msgs-lacks })
+			r.closerAsked[idOf("b")] = question{own: rests(before)}
+			other := with(r.said[idOf("b")].copies["S"], func(c *streamCopy) { c.place, c.msgs = place{1, theirs}, c.msgs-lacks })
 			m.w.answeredCloser(idOf("b"), rests(now), map[string]streamCopy{"S": other}, noon.Add(at+time.Second))
 		}
 	}
@@ -450,7 +459,7 @@ func TestWhatAShortLeaderTookFromAMemberThatCameBackIsSetAside(t *testing.T) {
 			r.groups["S"] = own["S"].members
 			entry := uint64(2000)
 			rests := func(c streamCopy) map[string]streamCopy {
-				return copies(with(c, func(c *streamCopy) { c.place, c.readers = place{1, entry}, "r" }), c.leads)
+				return copies(with(c, func(c *streamCopy) { c.place = place{1, entry} }), c.leads)
 			}
 			mine := rests(with(own["S"], gap))
 			lose := func(member string) map[string]streamCopy {
@@ -466,7 +475,6 @@ func TestWhatAShortLeaderTookFromAMemberThatCameBackIsSetAside(t *testing.T) {
 				t.Fatalf("premise, %s, %s: beside the short leader's this member's copy differs", kind, name)
 			}
 			r.look(mine, r.said[idOf("c")].copies, at)
-			r.readers[idOf("c")] = readers{of: map[string]string{"S": "r"}}
 			for range 2 {
 				r.closerAsked[idOf("c")] = question{own: rests(mine["S"])}
 				m.w.answeredCloser(idOf("c"), rests(mine["S"]), rests(r.said[idOf("c")].copies["S"]), at.Add(closeEvery))
@@ -512,7 +520,7 @@ func TestALookGoesOnWhereTwoCopiesDiffer(t *testing.T) {
 				r.hears(b, "b1", of("b", c.theirs), noon)
 				r.before = of("a", c.mine)
 				r.look(of("a", c.mine), of("b", c.theirs), noon)
-				if got, asks := r.looksAt(b, noon.Add(closeEvery)), len(r.asksPlaces(b, noon.Add(closeEvery))) == 1; got != c.want || asks != c.want {
+				if got, asks := r.looksAt(b, noon.Add(closeEvery)), len(r.asksAbout(b, noon.Add(closeEvery))) == 1; got != c.want || asks != c.want {
 					t.Errorf("%s, %s, after a crash %t: the look goes on %t, and asks for the places %t, want %t", kind, name, crashed, got, asks, c.want)
 				}
 				r.look(of("a", c.mine), of("b", c.theirs), noon.Add(relookEvery)) // The next one finds the same, and begins none.
@@ -540,7 +548,7 @@ func TestNothingEndsTheLookThatProvesACopy(t *testing.T) {
 		if differed {
 			r.parts(pair{"S", b}, r.self, noon)
 		}
-		was := closeLook{began: noon, latest: noon, asked: 4, level: 3, short: 1, missing: 2}
+		was := closeLook{began: noon, latest: noon, asked: 4, level: 3, short: 1}
 		r.closer[of] = was
 		r.itself("S", mine, mine, stopped(mailbox("b")), noon.Add(closeEvery))
 		if got := r.closer[of]; got != was {
@@ -564,7 +572,7 @@ func TestTwoLevelCopiesAreAlikeButForWhatExpired(t *testing.T) {
 		}
 		return c
 	}
-	mailbox, read := func(c *streamCopy) { c.dropsOnAcks = true }, func(c *streamCopy) { c.dropsOnAcks, c.readers = true, "r" }
+	mailbox := func(c *streamCopy) { c.dropsOnAcks = true }
 	for name, c := range map[string]struct {
 		mine, theirs streamCopy
 		level, alike bool
@@ -579,13 +587,12 @@ func TestTwoLevelCopiesAreAlikeButForWhatExpired(t *testing.T) {
 		"ten expired there, and it lacks 9":             {at("a", 200, 1, day), at("b", 181, 11, day), true, false},
 		"ten expired here, and it lacks 9":              {at("a", 181, 11, day), at("b", 200, 1, day), true, false},
 		"nothing expires, and it begins later":          {at("a", 200, 1), at("b", 190, 11), true, false},
-		"a mailbox":                                     {at("a", 200, 1, read), at("b", 200, 1, read), true, true},
-		"a mailbox of which nobody knows who reads it":  {at("a", 200, 1, mailbox), at("b", 200, 1, mailbox), false, false},
-		"it lacks the first ten of a mailbox":           {at("a", 200, 1, read), at("b", 190, 11, read), true, false},
-		"this one does":                                 {at("a", 190, 11, read), at("b", 200, 1, read), true, false},
-		"it lacks ten more than this one, at the front": {at("a", 197, 1, read), at("b", 190, 11, read), true, false},
-		"it holds none":                                 {at("a", 200, 1, read), at("b", 0, 201, read), true, false},
-		"it lacks one of a mailbox":                     {at("a", 200, 1, read), at("b", 199, 1, read), true, false},
+		"a mailbox":                                     {at("a", 200, 1, mailbox), at("b", 200, 1, mailbox), true, true},
+		"it lacks the first ten of a mailbox":           {at("a", 200, 1, mailbox), at("b", 190, 11, mailbox), true, false},
+		"this one does":                                 {at("a", 190, 11, mailbox), at("b", 200, 1, mailbox), true, false},
+		"it lacks ten more than this one, at the front": {at("a", 197, 1, mailbox), at("b", 190, 11, mailbox), true, false},
+		"it holds none":                                 {at("a", 200, 1, mailbox), at("b", 0, 201, mailbox), true, false},
+		"it lacks one of a mailbox":                     {at("a", 200, 1, mailbox), at("b", 199, 1, mailbox), true, false},
 	} {
 		if level, alike := c.mine.level(c.theirs), c.mine.alike(c.theirs); level != c.level || alike != c.alike {
 			t.Errorf("%s: level %t, alike %t, want %t and %t", name, level, alike, c.level, c.alike)
@@ -717,7 +724,7 @@ func TestASetWaitsForTheLookToBeOver(t *testing.T) {
 // and on a new store, it names none. AND WHICH OF ITS COPIES DIFFERED FROM ANOTHER'S AS THAT RUN STOPPED, for however short a time, since it
 // can lead a reader before anybody looks again.
 //
-// Mutation: name the run all the same; or go by what the last looks called short.
+// Mutation: name the run all the same; go by what the last looks called short; or list a copy without looking who left since the last look.
 func TestAStartNamesTheRunItComesAfter(t *testing.T) {
 	t.Parallel()
 	nobody := func(context.Context) (*nats.Conn, func(), error) { return nil, nil, errors.New("nobody there") }
@@ -743,6 +750,11 @@ func TestAStartNamesTheRunItComesAfter(t *testing.T) {
 		}, want: Ended{Clean: true, Run: "a1", Differed: "S"}},
 		"one was found to lack something":     {is: func(r *record) { r.strays(b, true, noon) }, want: Ended{Clean: true, Run: "a1", Differed: "S"}},
 		"nobody could tell what a look found": {is: func(r *record) { r.strays(b, false, noon) }, want: Ended{Clean: true, Run: "a1", Differed: "S"}},
+		"it may be cut, and met nobody yet":   {is: func(r *record) { r.own = copies(mail("a", 990), false); r.unmeets("S") }, want: Ended{Clean: true, Run: "a1", Unmet: "S"}},
+		"one left the group unheard, and no look came since": {is: func(r *record) {
+			delete(r.met, "S")
+			r.stopped = map[string]rosterThen{"S": {Group: mail("a", 990).group, Members: ids("a", "b", "c", "d")}}
+		}, want: Ended{Clean: true, Run: "a1", Unmet: "S"}},
 		"and the two met since": {is: func(r *record) {
 			r.own = copies(mail("a", 990), false)
 			r.parts(b, b.member, time.Now())
@@ -768,6 +780,38 @@ func TestAStartNamesTheRunItComesAfter(t *testing.T) {
 		}
 		if got := BeforeStart(t.Context(), storeDir, "a", nobody); got != (Ended{}) {
 			t.Errorf("%s: the start after that one: %+v, want one after a crash", name, got)
+		}
+	}
+}
+
+// A MAILBOX'S SET STAYS AS IT IS UNTIL ITS COPIES COUNT AS WHOLE, however often they are found alike at one look: a short leader makes the
+// others like its own, and what the set still holds would go. A log's needs no more than the looks.
+//
+// Mutation: go by the looks alone; or by the others' copies alone, by this one's, or by those before a new leader is known to be whole.
+func TestAMailboxsSetWaitsUntilItsCopiesCountAsWhole(t *testing.T) {
+	t.Parallel()
+	for kind, is := range kindsOfStream {
+		for name, doubts := range map[string]func(r *record){
+			"this one's hasn't met the others": func(r *record) { delete(r.met, "S") },
+			"another one's may be cut down":    func(r *record) { r.cut[pair{"S", idOf("c")}] = cut{once: true} },
+			"nobody knows if the leader is":    func(r *record) { r.led["S"] = &led{open: true, leader: idOf("b")} },
+		} {
+			if kind != "a mailbox" && name != "this one's hasn't met the others" {
+				continue // Neither is noted of those.
+			}
+			m, own, _, _ := wholeSince(t, is)
+			m.w.record.own = own
+			doubts(m.w.record)
+			looks(t, m, own, nil, noon.Add(lookEvery), noon.Add(2*lookEvery), noon.Add(3*lookEvery))
+			if of, _ := m.w.wholes.sets.Of("S"); of.At.Equal(noon) != (kind == "a mailbox") {
+				t.Errorf("%s, %s: the set is of %s", kind, name, of.At)
+			}
+			metSince(m)
+			delete(m.w.record.led, "S")
+			looks(t, m, own, nil, noon.Add(4*lookEvery), noon.Add(5*lookEvery))
+			if of, _ := m.w.wholes.sets.Of("S"); !of.At.Equal(noon.Add(5 * lookEvery)) {
+				t.Errorf("%s, %s: once all count as whole the set is of %s", kind, name, of.At)
+			}
 		}
 	}
 }

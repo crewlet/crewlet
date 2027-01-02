@@ -269,7 +269,7 @@ func TestWhatComesNextForANodeThatGoes(t *testing.T) {
 		"the same, whose other copies may lack something": {fleet: seenFleet{streams: []jetstream.FleetStream{keptOn("ALL", 10, fleetServers...)},
 			copies: map[string]map[string]shortcopy.Copy{"ALL": {"node-b": {Last: 100}}}}, step: coord.RemovalMoves,
 			want: removalNext{step: coord.RemovalMoves, waits: "ALL can't leave it yet: node-b's copy isn't known to hold all that the others do, and " +
-				"could be the one that stays"}},
+				"could be the one that stays (if that goes on, let the work pause for a minute)"}},
 		"another server went down since": {fleet: seenFleet{silent: []string{"node-b"}, streams: []jetstream.FleetStream{small}},
 			step: coord.RemovalMoves, gives: coord.RemovalLosses,
 			want: removalNext{step: coord.RemovalMoves, copies: 1, waits: "too few of the broker's servers would run to decide anything without node-c " +
@@ -417,7 +417,7 @@ func TestWhatComesNextForANodeThatGoes(t *testing.T) {
 		"down with one whose other copy may lack something": {fleet: seenFleet{silent: []string{goes}, streams: []jetstream.FleetStream{keptOn("TWO", 10, "node-a", goes)},
 			copies: map[string]map[string]shortcopy.Copy{"TWO": {"node-a": {Last: 100}}}}, step: coord.RemovalStops,
 			want: removalNext{step: coord.RemovalMoves, unless: coord.LosesCopies, waits: "node-c is down, and whether what it had of TWO is anywhere else can't be told: " +
-				"node-a's copy isn't known to hold all that the others do, and could be the one that stays" + start}},
+				"node-a's copy isn't known to hold all that the others do, and could be the one that stays (which may not be known while node-c is away)" + start}},
 		"down by itself, with the same": {fleet: seenFleet{stopped: []string{goes}, streams: []jetstream.FleetStream{keptOn("TWO", 10, "node-a", goes)},
 			copies: map[string]map[string]shortcopy.Copy{"TWO": {"node-a": {Last: 100}}}}, step: coord.RemovalLeaves,
 			want: removalNext{step: coord.RemovalLeaves, deed: removalLeaves}},

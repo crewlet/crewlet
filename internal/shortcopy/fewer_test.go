@@ -46,7 +46,7 @@ func besideC(mailbox steadyMail) *besides {
 func (b *besides) regular(lost uint64) {
 	r, now := b.record, b.began.Add(b.after)
 	plain := func(c streamCopy) map[string]streamCopy {
-		return copies(with(c, func(c *streamCopy) { c.place, c.readers, c.most = place{}, "", 0 }), false)
+		return copies(with(c, func(c *streamCopy) { c.place, c.least, c.most = place{}, 0, 0 }), false)
 	}
 	r.before = copies(b.mailbox.at("a", b.after, 0), false)
 	theirs := plain(b.mailbox.at("c", b.after, lost))
@@ -82,7 +82,7 @@ func lacking(lost uint64) func(int) uint64 { return func(int) uint64 { return lo
 // Mutation: take one asking; forget none once the copy held everything, or once it met the other; or call a copy whole that nothing is said of.
 func TestOneAskingThatShowsFewerDecidesNothing(t *testing.T) {
 	t.Parallel()
-	slow, quick, holdsMore := time.Second, 10*time.Millisecond, ^uint64(400)+1
+	slow, quick := time.Second, 10*time.Millisecond
 	for name, tc := range map[string]struct {
 		mailbox steadyMail
 		way     time.Duration
@@ -93,7 +93,6 @@ func TestOneAskingThatShowsFewerDecidesNothing(t *testing.T) {
 		"twice, and not the same":                 {mailbox: 40, way: slow, lost: map[int]uint64{10: 200, 20: 400}},
 		"twice, and everything was there between": {mailbox: 40, way: quick, lost: map[int]uint64{0: 200, 2: 200}},
 		"never, and the two meet":                 {mailbox: 2, way: quick, whole: true},
-		"twice, and it held more between":         {mailbox: 40, way: slow, lost: map[int]uint64{10: 200, 15: holdsMore, 20: 200}},
 	} {
 		b := besideC(tc.mailbox)
 		if took, short := b.looks(time.Minute, tc.way, copyLacking, func(n int) uint64 { return tc.lost[n] }); short {
@@ -222,11 +221,11 @@ func TestACopyCalledShortIsWholeAgainWhileMailComes(t *testing.T) {
 	}
 }
 
-// NO COUNT PROVES A COPY WHOLE THAT DIDN'T MEET ANOTHER. A member that crashed may still hold letters read long ago, and as many as it lacks
-// and the others dropped meanwhile. Then it holds what the other one had and all that was written since, twice here, half a minute apart.
+// NO COUNT PROVES A COPY WHOLE THAT DIDN'T MEET ANOTHER. A member that crashed may hold letters that the others don't, as many as it lacks.
+// Then it holds what the other one had and all that was written since, twice here, half a minute apart.
 //
 // Mutation: call it whole by the log again.
-func TestLettersReadLongAgoDoNotMakeACopyWhole(t *testing.T) {
+func TestLettersTheOthersDoNotHoldDoNotMakeACopyWhole(t *testing.T) {
 	t.Parallel()
 	r, c, began := recordOf("a"), pair{"S", idOf("c")}, time.Now()
 	r.runs[c.member] = run{crashed: true, began: began}
@@ -235,7 +234,7 @@ func TestLettersReadLongAgoDoNotMakeACopyWhole(t *testing.T) {
 			c.last, c.place, c.least, c.most = last, place{1, entry}, entry, entry
 		})
 	}
-	// c lacks three, and holds thirty that were read. Between the two counts 28 came and 27 were read, and then 24 and 21.
+	// c lacks three, and holds thirty that a doesn't. Between the two counts 28 came and 27 were read, and then 24 and 21.
 	for _, is := range []struct {
 		after        time.Duration
 		mine, theirs streamCopy
@@ -282,12 +281,12 @@ func TestWhatACopyLacksByTheLog(t *testing.T) {
 		"nobody knows where the first one stood": {at("c", 98, 3, 1003, 55, 55), with(before, func(c *streamCopy) { c.least, c.most = 0, 0 }), after, span{}},
 		"it holds more":                          {at("c", 104, 1, 1003, 53, 53), before, after, span{0, 0, 53, 1, false, true}},
 		"as many, but other ones":                {at("c", 103, 2, 1003, 53, 53), before, after, span{}},
+		"as many behind one entry":               {sized(at("c", 100, 1, 1000, 50, 50), 5000), sized(before, 5000), after, span{0, 0, 50, 1, true, false}},
+		"as many behind one entry, other bytes":  {sized(at("c", 100, 1, 1000, 50, 50), 5001), sized(before, 5000), after, span{}},
 		"a log that ends in another term":        {with(at("c", 98, 3, 1003, 55, 55), func(c *streamCopy) { c.ends = 2 }), before, after, span{}},
 		"the second count's log does":            {at("c", 98, 3, 1003, 55, 55), before, with(after, func(c *streamCopy) { c.ends = 2 }), span{0, 5, 55, 1, true, false}},
 		"nobody knows where the logs end":        {with(at("c", 98, 3, 1003, 55, 55), func(c *streamCopy) { c.ends = 0 }), with(before, func(c *streamCopy) { c.ends = 0 }), after, span{}},
 		"another group":                          {with(at("c", 98, 3, 1003, 55, 55), func(c *streamCopy) { c.group = "S-2" }), before, after, span{}},
-		"other consumers":                        {with(at("c", 98, 3, 1003, 55, 55), func(c *streamCopy) { c.readers = "q" }), before, after, span{}},
-		"nobody knows the consumers":             {with(at("c", 98, 3, 1003, 55, 55), func(c *streamCopy) { c.readers = "" }), with(before, func(c *streamCopy) { c.readers = "" }), after, span{}},
 	} {
 		if got := tc.c.lacks(tc.before, tc.after); got != tc.want {
 			t.Errorf("%s: %+v, want %+v", name, got, tc.want)
@@ -323,8 +322,8 @@ func TestAThirdCopyIsHeldAgainstTheCloserCount(t *testing.T) {
 	t.Parallel()
 	r, c, began := recordOf("a"), pair{"S", idOf("c")}, time.Now()
 	r.runs[c.member] = run{crashed: true, began: began}
-	regular := with(mail("b", 990), func(c *streamCopy) { c.place, c.readers, c.least, c.most, c.ends = place{}, "", 0, 0, 0 })
-	r.counted[idOf("b")] = copies(mail("b", 990), false)
+	regular := with(mail("b", 990), func(c *streamCopy) { c.place, c.least, c.most, c.ends = place{}, 0, 0, 0 })
+	r.counted[idOf("b")] = map[string]lastCount{"S": {mail("b", 990), began}}
 	for d := time.Duration(0); d <= closeFor; d += closeEvery {
 		r.weighs(c, mail("c", 982), regular, regular, began.Add(d))
 	}
@@ -654,8 +653,6 @@ func TestWhatTheOwnCopyLacksByTheLog(t *testing.T) {
 		"another group":                         {before, in(other, func(c *streamCopy) { c.group = "S-2" }), after, span{}},
 		"a log that ends in another term":       {before, in(other, func(c *streamCopy) { c.ends = 2 }), after, span{}},
 		"nobody knows where the logs end":       {in(before, func(c *streamCopy) { c.ends = 0 }), in(other, func(c *streamCopy) { c.ends = 0 }), after, span{}},
-		"other consumers":                       {before, in(other, func(c *streamCopy) { c.readers = "q" }), after, span{}},
-		"nobody knows the consumers":            {in(before, func(c *streamCopy) { c.readers = "" }), in(other, func(c *streamCopy) { c.readers = "" }), after, span{}},
 	} {
 		if got := tc.before.trails(tc.other, tc.after); got != tc.want {
 			t.Errorf("%s: %+v, want %+v", name, got, tc.want)
@@ -891,7 +888,7 @@ func TestARegularLookFindsTheOldestLettersLost(t *testing.T) {
 	}
 	mailbox := unread{every: time.Second}
 	plain := func(c streamCopy, least, most uint64) map[string]streamCopy { // What a regular question and its answer say of the log.
-		return copies(with(c, func(c *streamCopy) { c.place, c.readers, c.least, c.most = place{}, "", least, most }), false)
+		return copies(with(c, func(c *streamCopy) { c.place, c.least, c.most = place{}, least, most }), false)
 	}
 	for _, lost := range [][]uint64{nil, oldest} {
 		r, given := recordOf("a"), 0
@@ -934,7 +931,7 @@ func TestTheOwnCopyIsCalledShortByTheShareAlone(t *testing.T) {
 	r, of, began := recordOf("a"), versus{pair{"S", idOf("a")}, idOf("b")}, time.Now()
 	r.fewer[of] = fewer{span: span{3, 3, 2000, 1, true, false}, since: began, again: true}
 	for d := time.Duration(0); ; d += closeEvery {
-		all, over := r.looksCloser(of, verdict{compared: true, hides: true, level: true}, began.Add(d))
+		all, _, over := r.looksCloser(of, verdict{compared: true, hides: true, level: true}, began.Add(d))
 		if over {
 			if all.missing > 0 {
 				t.Errorf("a copy that every asking finds level is called short of %d", all.missing)
@@ -945,4 +942,32 @@ func TestTheOwnCopyIsCalledShortByTheShareAlone(t *testing.T) {
 			t.Fatal("the look doesn't end")
 		}
 	}
+}
+
+// A LOSS THAT WAS SEEN STAYS SEEN when an asking shows more letters than there should be: that copy holds some that the others don't, which
+// says nothing of the ones it lost. One by which as many are there ends it.
+//
+// Mutation: have more end it as well.
+func TestMoreLettersEndNoLoss(t *testing.T) {
+	t.Parallel()
+	of := versus{pair{"S", idOf("c")}, idOf("a")}
+	for name, tc := range map[string]struct {
+		by   span
+		kept bool
+	}{
+		"more":    {span{at: 2010, ends: 1, more: true}, true},
+		"as many": {span{at: 2010, ends: 1, tells: true}, false},
+	} {
+		r := recordOf("a")
+		r.loses(of, span{least: 1, most: 1, at: 2000, ends: 1, tells: true}, noon)
+		r.loses(of, tc.by, noon.Add(closeEvery))
+		if _, kept := r.fewer[of]; kept != tc.kept {
+			t.Errorf("after an asking that shows %s, the loss is kept: %t, want %t", name, kept, tc.kept)
+		}
+	}
+}
+
+// sized is at with its messages taking that many bytes.
+func sized(at streamCopy, bytes uint64) streamCopy {
+	return with(at, func(c *streamCopy) { c.bytes = bytes })
 }

@@ -15,6 +15,9 @@ func madeAt(member, group string, created time.Time, msgs uint64) map[string]str
 	return copies(with(mail(member, msgs), func(c *streamCopy) { c.group, c.created = group, created }), member == "b")
 }
 
+// oldLook is what a look at the old one's copies was at.
+var oldLook = versus{pair{"S", idOf("c")}, idOf("b")}
+
 // foundShort is how a, whose copy of a mailbox made an hour before noon is ten letters short of b's, comes to know it, and when it does.
 var foundShort = map[string]func(r *record) (now time.Time){
 	"found by this run": func(r *record) (now time.Time) {
@@ -23,8 +26,7 @@ var foundShort = map[string]func(r *record) (now time.Time){
 			r.before = madeAt("a", "S-1", made, 980)
 			r.look(r.before, madeAt("b", "S-1", made, 990), now)
 		}
-		of := versus{pair{"S", idOf("c")}, idOf("b")}
-		r.closer[of], r.rest[of] = closeLook{began: now}, now.Add(lookEvery)
+		r.closer[oldLook], r.rest[oldLook] = closeLook{began: now}, now.Add(lookEvery)
 		return now
 	},
 	"noted by the last run": func(r *record) time.Time {
@@ -52,7 +54,11 @@ func TestAStreamMadeAnewHasNothingOfTheOldOnes(t *testing.T) {
 		if member, short := r.fullest("S"); short || r.shortHere("S") || len(r.standing()) > 0 {
 			t.Errorf("%s: the new one's whole copy is short of %s's: %+v", name, r.names[member], r.standing())
 		}
-		if len(r.closer)+len(r.rest)+len(r.parted)+len(r.strayed)+len(r.shorter) > 0 {
+		if r.met["S"] {
+			t.Errorf("%s: its copy vouches by what the old one's met", name)
+		}
+		_, looks := r.closer[oldLook]
+		if _, rests := r.rest[oldLook]; looks || rests || len(r.parted)+len(r.strayed)+len(r.shorter) > 0 {
 			t.Errorf("%s: looks at the old one's copies are kept: %v, %v, %v, %v, %v", name, r.closer, r.rest, r.parted, r.strayed, r.shorter)
 		}
 		r.before = madeAt("a", "S-2", noon, 989)

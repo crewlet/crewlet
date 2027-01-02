@@ -2653,12 +2653,13 @@ copies](../guides/deployment.md#the-last-whole-copies) beside the broker's own
 files: of how many streams, its size and where it is. `GIVEN UP` is of how many
 streams nothing is kept for want of room, and the date the earliest that the last
 of what was set aside goes, or all of it on a node that runs alone. It is `-`
-where there is none. `NOT COMPARED` is, on
-a node whose broker last started after a crash, a stream of which nobody could
+where there is none. `NOT COMPARED` is a stream of which nobody could
 tell for ten minutes whether its copy there is [whole beside another
-member's](../guides/deployment.md#a-member-whose-copy-is-short).
-In the first ten minutes after such a start an absent table says nothing yet: a
-copy is listed only once nobody could tell of it for that long.
+member's](../guides/deployment.md#a-member-whose-copy-is-short), on a node whose
+broker last started after a crash, or that got the copy since its last clean stop.
+In the first ten minutes after such a start, or after the node got the copy, an
+absent table says nothing yet: a copy is listed only once nobody could tell of it
+for that long.
 
 A term that does not apply prints `n/a`, not `0`: the identity estate,
 artifacts log, artifact datastore, Ask Crewlet, executor log and usage log

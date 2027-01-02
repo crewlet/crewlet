@@ -67,7 +67,7 @@ func (r *record) lastWhole(stream string, mine streamCopy, now time.Time) (Last,
 			continue
 		}
 		doubt, cut := r.cut[p]
-		switch whole := r.countsWhole(p); {
+		switch whole := r.seemsWhole(p); {
 		case r.away(member, now):
 			if r.startTells(p, len(mine.members)) {
 				down = append(down, member)

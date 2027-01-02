@@ -102,8 +102,12 @@ func TestEachMemberTellsWhatItStores(t *testing.T) {
 // goes by it. A copy that it never saw may hold what all the others lack. One that it did see holds no more than it did then, whether its
 // server is away now or writes it no more.
 //
-// Mutations: vouch for one while another wasn't held against this one's; while this one's is short, is written no more, or came out of a
-// crash and isn't proven; for one that lacks messages; or by a member that has none itself.
+// ONE THAT IT FOUND SHORT IT SAYS SO OF, unless its own copy is no better. AND OF A MAILBOX IT KNOWS NOTHING RIGHT AFTER ITS START, not
+// even of its own copy, which may have been cut down to a short leader's: only once that met every other one.
+//
+// Mutations: say nothing of a short one, or call one short though this one is; vouch for its own mailbox at the first look after its start;
+// vouch for one while another wasn't held against this one's; while this one's is short, is written no more, or came out of a
+// crash and isn't proven; for one that lacks messages; by a member that has none itself; or while its server names nobody else.
 func TestACopyIsVouchedForOnceItWasHeldAgainstEveryOther(t *testing.T) {
 	t.Parallel()
 	all := func(member string) streamCopy { return held(member, 266, 1, 266) }
@@ -112,16 +116,23 @@ func TestACopyIsVouchedForOnceItWasHeldAgainstEveryOther(t *testing.T) {
 		mine, other streamCopy
 		after       time.Duration
 	}
+	alone := func(copies int) streamCopy {
+		return with(all("a"), func(c *streamCopy) { c.members, c.copies = ids("a"), copies })
+	}
 	alike := []said{{all("a"), all("b"), 0}, {all("a"), all("c"), 0}}
+	letters := []said{{mail("a", 990), mail("b", 990), 0}, {mail("a", 990), mail("c", 990), 0}}
 	for name, tc := range map[string]struct {
 		crashed string // whose server started after a crash
+		started bool   // this one's only just did, after a clean stop
+		fresh   bool   // It started, and nobody is in doubt.
 		says    []said
 		want    string
+		short   string
 	}{
 		"all of them alike":                      {says: alike, want: "a b c"},
 		"one that never answered":                {says: alike[:1]},
-		"one that lost messages":                 {says: []said{alike[0], {all("a"), lost("c"), 0}}, want: "a b"},
-		"this one lost messages":                 {says: []said{alike[0], {lost("a"), all("c"), 0}}},
+		"one that lost messages":                 {says: []said{alike[0], {all("a"), lost("c"), 0}}, want: "a b", short: "c"},
+		"this one lost messages":                 {says: []said{alike[0], {lost("a"), all("c"), 0}}, short: "a"},
 		"this one is written no more":            {says: append(slices.Clone(alike), said{stopped(all("a")), all("b"), time.Second})},
 		"another is written no more":             {says: append(slices.Clone(alike), said{all("a"), stopped(all("c")), time.Second}), want: "a b"},
 		"another never was":                      {says: []said{alike[0], {all("a"), stopped(all("c")), 0}}},
@@ -129,12 +140,24 @@ func TestACopyIsVouchedForOnceItWasHeldAgainstEveryOther(t *testing.T) {
 		"it crashed, and looked twice":           {crashed: "a", says: append(slices.Clone(alike), said{all("a"), all("b"), staysFor}, said{all("a"), all("c"), staysFor}), want: "a b c"},
 		"another's server crashed":               {crashed: "c", says: alike, want: "a b"},
 		"it crashed, and was looked at twice":    {crashed: "c", says: append(slices.Clone(alike), said{all("a"), all("c"), staysFor}), want: "a b c"},
+		"a mailbox, just started":                {says: letters, fresh: true, want: "a b c"},
+		"a mailbox, just started beside a doubt": {started: true, says: letters},
+		"a mailbox, met twice since the start":   {started: true, says: append(slices.Clone(letters), said{mail("a", 990), mail("b", 990), staysFor}, said{mail("a", 990), mail("c", 990), staysFor}), want: "a b c"},
+		"a mailbox, met by one alone":            {started: true, says: append(slices.Clone(letters), said{mail("a", 990), mail("b", 990), staysFor})},
+		"its server names nobody else of three":  {says: []said{{alone(3), all("b"), 0}, {alone(3), all("c"), 0}}},
+		"the only copy there is":                 {says: []said{{alone(1), streamCopy{member: idOf("b")}, 0}}, want: "a"},
 		"one that has no copy itself":            {says: []said{{streamCopy{}, all("b"), 0}, {streamCopy{}, all("c"), 0}}},
 		"behind by what is on its way to it yet": {says: []said{alike[0], {all("a"), held("c", 260, 1, 260), 0}}, want: "a b"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			r := recordOf("a")
+			if tc.fresh {
+				r = afterAStop("a")
+			}
+			if tc.started {
+				r = besideDoubt("a")
+			}
 			if tc.crashed != "" {
 				r.runs[idOf(tc.crashed)] = run{crashed: true, began: noon}
 			}
@@ -147,15 +170,22 @@ func TestACopyIsVouchedForOnceItWasHeldAgainstEveryOther(t *testing.T) {
 				r.hears(s.other.member, "since", copies(s.other, false), now)
 				r.look(own, copies(s.other, false), now)
 			}
-			var got []string
+			var got, short []string
 			for _, member := range []string{"a", "b", "c"} {
 				of := r.said[idOf(member)].copies
 				if member == "a" {
 					of = r.own
 				}
-				if r.memberOf(idOf(member), member, store{}, of).Copies["S"].Whole {
+				is := r.memberOf(idOf(member), member, store{}, of).Copies["S"]
+				if is.Whole {
 					got = append(got, member)
 				}
+				if is.Short {
+					short = append(short, member)
+				}
+			}
+			if finds := strings.Join(short, " "); finds != tc.short {
+				t.Errorf("it calls the copies of %q short, want %q", finds, tc.short)
 			}
 			if whole := strings.Join(got, " "); whole != tc.want {
 				t.Errorf("it vouches for the copies of %q, want %q", whole, tc.want)

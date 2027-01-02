@@ -15,9 +15,34 @@ func ids(members ...string) (out []peerID) {
 
 // recordOf is the record of the member called self, which has heard the names of all others.
 func recordOf(self string) *record {
+	r := startedRecord(self)
+	for _, stream := range []string{"S", "T", "MAIL"} {
+		r.met[stream] = true
+	}
+	return r
+}
+
+// startedRecord is recordOf a member that has only just started.
+func startedRecord(self string) *record {
 	r := newRecord(self)
 	for _, name := range []string{"a", "b", "c", "d", "e", "f"} {
 		r.names[idOf(name)] = name
+	}
+	return r
+}
+
+// afterAStop is startedRecord of a member whose last clean stop listed its copies of S, which mail and held make.
+func afterAStop(self string) *record {
+	r := startedRecord(self)
+	r.stopped = map[string]rosterThen{"S": {Group: held(self, 1, 1, 1).group, Members: ids("a", "b", "c")}}
+	return r
+}
+
+// besideDoubt is startedRecord of a member that started beside one in doubt, so that the copies of its mailboxes have to meet.
+func besideDoubt(self string) *record {
+	r := startedRecord(self)
+	for _, stream := range []string{"S", "T", "NEW"} {
+		r.mustMeet[stream] = true
 	}
 	return r
 }

@@ -35,8 +35,8 @@ func TestAMailboxReadEmptyMakesNoShortCopyWhole(t *testing.T) {
 }
 
 // TWO COPIES PROVE NOTHING TO EACH OTHER unless they are of one raft group, were counted at rest behind the same entry, by
-// its number and its term, under the same readers, and are alike. Each of these alone may hide letters that one lacks: an
-// entry that only one has applied, the same number in another history, or what a removed reader left at one of them.
+// its number and its term, and are alike. Each of these alone may hide letters that one lacks: an entry that only one has
+// applied, or the same number in another history.
 //
 // Mutation: leave out any one of them.
 func TestCopiesProveEachOtherOnlyWhereTheyMeet(t *testing.T) {
@@ -46,10 +46,9 @@ func TestCopiesProveEachOtherOnlyWhereTheyMeet(t *testing.T) {
 		"at work":                   func(c *streamCopy) { *c = atWork(*c) },
 		"an entry behind":           func(c *streamCopy) { c.place.index, c.least, c.most = c.place.index-1, c.least-1, c.most-1 },
 		"the entry of another term": func(c *streamCopy) { c.place.term, c.ends = c.place.term+1, c.ends+1 },
-		"another reader":            func(c *streamCopy) { c.readers = "r and one more" },
-		"nobody told who reads it":  func(c *streamCopy) { c.readers = "" },
 		"a letter more":             func(c *streamCopy) { c.msgs++ },
 		"another first letter":      func(c *streamCopy) { c.first++ },
+		"as many of other sizes":    func(c *streamCopy) { c.bytes++ }, // One is lost, and one is there that the other doesn't hold.
 	} {
 		mine, theirs := mail("a", 990), with(mail("c", 990), change)
 		if got := theirs.meets(mine); got != (name == "they meet") || mine.meets(theirs) != got {
@@ -62,9 +61,6 @@ func TestCopiesProveEachOtherOnlyWhereTheyMeet(t *testing.T) {
 		if got := r.told(c); (got == copyWhole) != (name == "they meet") || got == copyLacking {
 			t.Errorf("%s, at two looks half a minute apart: the copy counts as %q", name, got)
 		}
-	}
-	if untold := with(mail("c", 990), func(c *streamCopy) { c.readers = "" }); untold.meets(untold) {
-		t.Error("two whose readers nobody told of meet")
 	}
 	if there := with(mail("c", 990), func(c *streamCopy) { c.place = place{} }); there.meets(there) {
 		t.Error("two that were both at work meet")
@@ -141,36 +137,9 @@ func TestACopyRestsWhileNothingIsLeftToApply(t *testing.T) {
 	}
 }
 
-// WHO READS A STREAM is told by the names and by what each one reads, in whatever order a server lists them.
-//
-// Mutation: go by the names alone, or by the order.
-func TestReadersAreToldByNameAndByWhatTheyRead(t *testing.T) {
-	t.Parallel()
-	reads := func(name string, subjects ...string) *server.ConsumerInfo {
-		return &server.ConsumerInfo{Name: name, Config: &server.ConsumerConfig{FilterSubjects: subjects}}
-	}
-	word := func(consumers ...*server.ConsumerInfo) string {
-		return readersIn(&server.JSInfo{AccountDetails: []*server.AccountDetail{{Id: server.DEFAULT_GLOBAL_ACCOUNT,
-			Streams: []server.StreamDetail{{Name: "S", Consumer: consumers}}}, {Id: "OTHER", Streams: []server.StreamDetail{{Name: "S"}}}}})["S"]
-	}
-	is := word(reads("x", "m.1", "m.2"), reads("y", "m.3"))
-	if is == "" || word() == "" || is != word(reads("y", "m.3"), reads("x", "m.2", "m.1")) {
-		t.Errorf("the same readers in another order: %q and %q; of a stream nobody reads: %q", is, word(reads("y", "m.3"), reads("x", "m.2", "m.1")), word())
-	}
-	for name, other := range map[string]string{
-		"one gone":        word(reads("x", "m.1", "m.2")),
-		"another subject": word(reads("x", "m.1", "m.2"), reads("y", "m.4")),
-		"another name":    word(reads("x", "m.1", "m.2"), reads("z", "m.3")),
-	} {
-		if other == is {
-			t.Errorf("%s: it is told as the same readers, %q", name, other)
-		}
-	}
-}
-
 // THE FIRST MEETING STANDS UNTIL THE SECOND, half a minute later or more, however many looks between them can't tell: where
 // mail never pauses two copies meet now and then. WHAT CAME BETWEEN ENDS IT where that may have changed one of the two: a
-// look that finds the copy short, a new start of either member, another raft group, or other readers.
+// look that finds the copy short, a new start of either member, or another raft group.
 //
 // Mutation: drop it at a look that can't tell; keep it over any one of the others; or have a proof that stands end with
 // the other member's next start.
@@ -193,10 +162,6 @@ func TestTheFirstMeetingStandsUntilTheSecond(t *testing.T) {
 		"a start of the other one":   {func(r *record, _ time.Time) { r.startedAnew(of.against) }, false},
 		"another group": {func(r *record, _ time.Time) {
 			r.forget(copies(with(mail("a", 990), func(c *streamCopy) { c.group = "S-2" }), false))
-		}, false},
-		"another reader": {func(r *record, at time.Time) {
-			in := func(c *streamCopy) { c.readers = "r and one more" }
-			looksLong(r, with(mail("a", 990), in), with(mail("c", 990), in), at)
 		}, false},
 	} {
 		r := recordOf("a")
@@ -241,6 +206,9 @@ func TestACopyInDoubtProvesNoOther(t *testing.T) {
 			map[string]fullness{"b": copyLacking, "c": copyUnseen}, false},
 	} {
 		r, began := recordOf("a"), time.Now()
+		if slices.Contains(tc.crashed, "a") {
+			r = startedRecord("a")
+		}
 		for _, member := range tc.crashed {
 			r.runs[idOf(member)] = run{crashed: true, began: began}
 		}
@@ -408,7 +376,7 @@ func TestAGroupIsProvenOnceItsShortCopiesAreFilled(t *testing.T) {
 	} {
 		members := slices.Sorted(maps.Keys(tc.letters))
 		in := func(c *streamCopy) { c.members, c.copies = ids(members...), len(members) }
-		r, began := recordOf("a"), time.Now()
+		r, began := startedRecord("a"), time.Now()
 		for _, member := range members {
 			r.runs[idOf(member)] = run{crashed: true, began: began}
 		}
@@ -521,7 +489,7 @@ func TestACopyIsNotedWithTheOneItWasShortBeside(t *testing.T) {
 func TestAMeetingCountsFromEitherSide(t *testing.T) {
 	t.Parallel()
 	b, c, now := idOf("b"), idOf("c"), time.Now()
-	met := proof{since: now.Add(-staysFor), last: now, readers: "r"}
+	met := proof{since: now.Add(-staysFor), last: now}
 	old := met
 	old.past = true
 	for name, tc := range map[string]struct {
@@ -562,10 +530,10 @@ func TestACopyIsInDoubtBeforeItsGroupIsKnown(t *testing.T) {
 }
 
 // A LOOK AT ANOTHER COPY IS NO PROOF BESIDE IT. a came back from a crash, and b, which vouches for it, may lack the same letters
-// after a clean start. So a's own is proven only once it met c too, and not while c is short, or shows more, or is away. But no
-// row says that nobody can tell of it: it is in no doubt.
+// after a clean start. So a's own is proven only once it met c too, and not while c is short, or shows more, or is away. Until
+// then it is listed as not compared.
 //
-// Mutation: take a look for a proof; or a proof beside any one for enough; or keep the row.
+// Mutation: take a look for a proof; or a proof beside any one for enough; or drop the row.
 func TestAnOwnCopyIsProvenOnlyBesideEveryOther(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -577,7 +545,7 @@ func TestAnOwnCopyIsProvenOnlyBesideEveryOther(t *testing.T) {
 		"the third holds more":                       {mine: 982, third: 990},
 		"the third holds more, in a mailbox at work": {mine: 982, third: 990, drops: true},
 	} {
-		r, began, asked := recordOf("a"), time.Now(), 0
+		r, began, asked := startedRecord("a"), time.Now(), 0
 		r.runs[r.self] = run{crashed: true, began: began}
 		for d := time.Duration(0); d <= unclearFor; d += closeEvery {
 			for _, theirs := range []streamCopy{mail("b", tc.mine), mail("c", tc.third)} {
@@ -595,8 +563,9 @@ func TestAnOwnCopyIsProvenOnlyBesideEveryOther(t *testing.T) {
 			}
 		}
 		r.untold[versus{pair{"S", r.self}, idOf("c")}] = began
-		if r.untolds(began.Add(unclearFor + lookEvery)); tc.mine > tc.third && len(r.untold) != 0 {
-			t.Errorf("%s: with b vouching for it, nobody can tell of %v", name, r.untold)
+		r.untolds(began.Add(unclearFor + lookEvery))
+		if _, listed := r.untold[versus{pair{"S", r.self}, idOf("c")}]; tc.mine > tc.third && !listed {
+			t.Errorf("%s: it isn't listed as not compared with c", name)
 		}
 	}
 }
@@ -778,27 +747,13 @@ func TestAnOwnFindEndsTheOwnProofs(t *testing.T) {
 	}
 }
 
-// WHO READS IS ASKED AGAIN ONCE A LOOK, for a reader that was removed or made since changes what a member may drop, and two
-// copies meet only under the same ones. AN ANSWER COUNTS ONCE IT IS ALL THERE, the logs' ends after the counts among it. And
-// the group of a copy that another one is held against is asked for too.
+// AN ANSWER COUNTS ONCE IT IS ALL THERE, the logs' ends after the counts among it. And the group of a copy that another one is held
+// against is asked for too.
 //
-// Mutation: ask who reads once for good; judge before the logs' ends are there; ask only for the copies in doubt; or for each log.
+// Mutation: judge before the logs' ends are there; ask only for the copies in doubt; or for each log.
 func TestACloserLookAsksForAllThatItJudgesBy(t *testing.T) {
 	t.Parallel()
 	r, b, c, now := recordOf("a"), idOf("b"), idOf("c"), time.Now()
-	for name, tc := range map[string]struct {
-		here, there time.Duration // Since when it is known who reads.
-		asks        bool
-	}{
-		"just asked":          {0, 0, false},
-		"asked at b long ago": {0, closeFor, true},
-		"asked here long ago": {closeFor, 0, true},
-	} {
-		r.readers[r.self], r.readers[b] = readers{at: now.Add(-tc.here)}, readers{at: now.Add(-tc.there)}
-		if r.asksReaders(b, now) != tc.asks {
-			t.Errorf("%s: it is asked again: %t, want %t", name, !tc.asks, tc.asks)
-		}
-	}
 	q := question{groups: []string{"g"}, from: map[string]raftLog{"g": {}}, to: map[string]raftLog{}, theirs: map[string]streamCopy{}}
 	if q.said() {
 		t.Error("an answer without where the log stood after the counts is taken for all of it")
@@ -809,19 +764,19 @@ func TestACloserLookAsksForAllThatItJudgesBy(t *testing.T) {
 	mine := mail("a", 990)
 	r.own, r.groups["S"] = copies(mine, false), ids("a", "b", "c")
 	r.said[c] = report{at: now, copies: copies(mail("c", 990), false)}
-	if got := r.asksPlaces(c, now); len(got) != 0 {
+	if got := r.groupsOf(r.asksAbout(c, now)); len(got) != 0 {
 		t.Fatalf("with nothing in question c is asked about %v", got)
 	}
 	r.closer[versus{pair{"S", b}, c}] = closeLook{}
-	if got := r.asksPlaces(c, now); !slices.Equal(got, []string{mine.group}) {
+	if got := r.groupsOf(r.asksAbout(c, now)); !slices.Equal(got, []string{mine.group}) {
 		t.Errorf("while b's copy is held against c's, c is asked about %v, want the group %q", got, mine.group)
 	}
 	r.own = copies(with(mine, func(c *streamCopy) { c.dropsOnAcks = false }), false)
-	if got := r.asksPlaces(c, now); len(got) != 0 {
+	if got := r.groupsOf(r.asksAbout(c, now)); len(got) != 0 {
 		t.Errorf("of a log, which the counts alone tell of, c is asked about %v", got)
 	}
 	r.parts(pair{"S", c}, c, now)
-	if got := r.asksPlaces(c, now); !slices.Equal(got, []string{mine.group}) {
+	if got := r.groupsOf(r.asksAbout(c, now)); !slices.Equal(got, []string{mine.group}) {
 		t.Errorf("once the counts differed c is asked about %v, want the group %q", got, mine.group)
 	}
 }
@@ -919,6 +874,177 @@ func TestTwoCopiesThatLostAsMuchProveNothingWithoutTheThird(t *testing.T) {
 		if said := r.uncomparedSince(began.Add(unclearFor + lookEvery)); tc.goes != never && !r.shortHere("S") &&
 			(len(said) != 2 || slices.ContainsFunc(said, func(u Uncompared) bool { return !strings.Contains(u.Why, "can't be reached") })) {
 			t.Errorf("%s: what isn't proven is said as %+v, want it beside both others, with the one that is away", name, said)
+		}
+	}
+}
+
+// A MEMBER THAT STARTED BESIDE A SHORT LEADER IS SHORT TOO, however cleanly it had stopped, and its copy and the leader's are
+// alike. So neither it nor who crashed takes the other's for whole while a third holds more or is away. Where all three are alike
+// that is known in half a minute, and one that met them all before the crash vouches without the third. ONE THAT WAS CUT OFF SINCE
+// is as after a start: it may have been cut down to a short leader's copy just the same. The looks are a minute apart then.
+//
+// Mutation: have a copy vouch right after its member's clean start, or by what it met before it was cut off; or another one's that nobody could tell of; or never again.
+func TestACopyVouchesForNoneUntilItMetEveryOtherSinceItsStart(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		crashed string // Whose copy is in doubt, a's own or b's.
+		met     bool   // Whether a met every other one before that.
+		apart   bool   // Whether it did, and then heard nobody for a while.
+		alone   bool   // Whether it heard c all the while.
+		third   uint64 // What c holds, none where it is away.
+		whole   bool
+	}{
+		"the one asked is as short":             {crashed: "b", third: 990},
+		"and the third is away":                 {crashed: "b"},
+		"who crashed is asked":                  {crashed: "a", third: 990},
+		"who crashed is asked, the third away":  {crashed: "a"},
+		"all are alike":                         {crashed: "b", third: 890, whole: true},
+		"all are alike, and who crashed asks":   {crashed: "a", third: 890, whole: true},
+		"it had met all, and the third is away": {crashed: "b", met: true, whole: true},
+		"it was cut off since":                  {crashed: "b", apart: true, third: 990},
+		"cut off since, the third away":         {crashed: "b", apart: true},
+		"cut off since, and all are alike":      {crashed: "b", apart: true, third: 890, whole: true},
+		"cut off from b alone, c away now":      {crashed: "b", apart: true, alone: true, whole: true},
+	} {
+		r, began, server := besideDoubt("a"), time.Now(), "1"
+		if tc.met || tc.apart {
+			r = recordOf("a")
+		}
+		if tc.apart {
+			r.own, r.groups["S"] = copies(mail("a", 990), false), ids("a", "b", "c")
+			before := began.Add(-3 * lookEvery)
+			for _, theirs := range []streamCopy{mail("b", 990), mail("c", 990)} {
+				r.hears(theirs.member, "1", copies(theirs, false), before)
+				r.weighed(pair{"S", theirs.member}, copyWhole, lack{})
+			}
+			for _, of := range []versus{{pair{"S", idOf("a")}, idOf("b")}, {pair{"S", idOf("a")}, idOf("c")}, {pair{"S", idOf("b")}, idOf("c")}} {
+				r.notes(of, proof{since: before.Add(-staysFor), last: before})
+			}
+			if server = "2"; tc.alone {
+				staysHeard(r, idOf("c"), began)
+			}
+		}
+		r.runs[idOf(tc.crashed)] = run{crashed: true, began: began}
+		of := versus{pair{"S", idOf(tc.crashed)}, idOf(map[string]string{"a": "b", "b": "a"}[tc.crashed])}
+		whole := time.Duration(-1)
+		for d := time.Duration(0); d <= settledFor+lookEvery; d += closeEvery {
+			for _, theirs := range []streamCopy{mail("b", 890), mail("c", tc.third)} {
+				if theirs.msgs == 0 {
+					continue
+				}
+				r.before = copies(mail("a", 890), false)
+				of := "1"
+				if theirs.member == idOf(tc.crashed) {
+					of = server
+				}
+				r.hears(theirs.member, of, copies(theirs, false), began.Add(d))
+				r.look(copies(mail("a", 890), false), copies(theirs, false), began.Add(d))
+			}
+			if whole < 0 && r.proofs[of.pair][of.against].stands() {
+				whole = d
+			}
+		}
+		if proven := whole >= 0; proven != tc.whole {
+			t.Errorf("%s: the copy of %s is proven beside the other one: %t (after %s), want %t", name, tc.crashed, proven, whole, tc.whole)
+		} else if within := map[bool]time.Duration{false: staysFor, true: lookEvery}[tc.apart] + 2*closeEvery; proven && whole > within {
+			t.Errorf("%s: the copy of %s is proven after %s, want that within %s", name, tc.crashed, whole, within)
+		}
+	}
+}
+
+// WHAT A COPY IN DOUBT MET BEFORE THIS MEMBER WAS CUT OFF COUNTS NO MORE, beside a third one's either: that copy may have been cut down
+// meanwhile. b runs on all the while, so no start ends it.
+//
+// Mutation: leave another one's proofs as they are once this member hears it again.
+func TestAMeetingBeforeACutOffCountsNoMore(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		heard bool // Whether b was heard each minute.
+		left  int
+	}{
+		"heard all the while": {heard: true, left: 1},
+		"cut off":             {},
+	} {
+		r, b := recordOf("a"), pair{"S", idOf("b")}
+		r.own, r.groups["S"] = copies(mail("a", 990), false), ids("a", "b", "c")
+		r.runs[b.member] = run{crashed: true, began: noon.Add(-time.Second)}
+		for _, m := range []string{"b", "c"} {
+			r.hears(idOf(m), "1", copies(mail(m, 990), false), noon)
+		}
+		r.weighed(b, copyUnseen, lack{})
+		r.notes(versus{b, idOf("c")}, proof{since: noon, last: noon})
+		for after := lookEvery; after <= 3*lookEvery; after += lookEvery {
+			if tc.heard || after == 3*lookEvery {
+				r.hears(b.member, "1", copies(mail("b", 990), false), noon.Add(after))
+			}
+		}
+		if left := len(r.proofs[b]); left != tc.left {
+			t.Errorf("%s: %d meetings of b's copy beside c's count, want %d", name, left, tc.left)
+		}
+	}
+}
+
+// THIS MEMBER WAS CUT OFF WHERE IT HEARD NOBODY, not where one member was silent, however long that took. And its copy was cut down
+// meanwhile only by a leader in doubt. Or each step of a rolling upgrade, and each pause of the network, would have all copies meet anew.
+//
+// Mutations: take any member that wasn't heard for a while for one that this one was cut off from; or don't ask whether that is in doubt.
+func TestARestartElsewhereLeavesWhatWasMet(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ crashed, heardC, anew bool }{{crashed: true, anew: true}, {crashed: true, heardC: true}, {}, {heardC: true}} {
+		r, b, now := recordOf("a"), idOf("b"), time.Now()
+		r.own, r.groups["S"] = copies(mail("a", 990), false), ids("a", "b", "c")
+		r.hears(b, "1", copies(mail("b", 990), false), now)
+		r.hears(idOf("c"), "1", copies(mail("c", 990), false), now)
+		if tc.heardC {
+			staysHeard(r, idOf("c"), now.Add(3*lookEvery))
+		}
+		r.runs[b] = run{crashed: tc.crashed, began: now.Add(2 * lookEvery)}
+		r.hears(b, "2", copies(mail("b", 990), false), now.Add(3*lookEvery))
+		if meets := r.meetsAll("S"); meets != tc.anew {
+			t.Errorf("b starts, crashed %t, and is heard after three minutes, c meanwhile %t: the copies meet anew: %v, want %v", tc.crashed, tc.heardC, meets, tc.anew)
+		}
+	}
+}
+
+// A MEMBER THAT HAS JUST STARTED BESIDE ONE IN DOUBT ASKS ABOUT ITS OWN COPY OF A MAILBOX until that met every other one, and vouches from that very
+// meeting on. Then it asks no more. A log's is judged by its count, so nobody is asked for it.
+//
+// Mutation: leave its own copy out of what it asks for; or have the meeting count from the next look at another one's on.
+func TestAMemberThatJustStartedMeetsTheOthers(t *testing.T) {
+	t.Parallel()
+	b, r, now := idOf("b"), besideDoubt("a"), time.Now()
+	r.own, r.groups["S"] = copies(mail("a", 990), false), ids("a", "b")
+	for _, after := range []time.Duration{0, staysFor} {
+		at := now.Add(after)
+		if _, mine := r.open("S", b, at); !mine || r.vouches(versus{pair{"S", b}, r.self}) {
+			t.Errorf("%s after its start it asks about its own copy: %t, and vouches: %t; want it to ask first", after, mine, !mine)
+		}
+		r.itself("S", mail("a", 990), mail("a", 990), mail("b", 990), at)
+	}
+	if _, mine := r.open("S", b, now.Add(time.Hour)); mine || r.meetsAll("S") || !r.vouches(versus{pair{"S", b}, r.self}) {
+		t.Errorf("once it met every other one it still asks about its own copy: %t, is still to meet them: %t, or doesn't vouch", mine, r.meetsAll("S"))
+	}
+	r = startedRecord("a")
+	r.own, r.groups["S"] = map[string]streamCopy{"S": with(mail("a", 990), func(c *streamCopy) { c.dropsOnAcks = false })}, ids("a", "b")
+	if _, mine := r.open("S", b, now); mine {
+		t.Error("it asks about its own copy of a log")
+	}
+}
+
+// ANOTHER ONE THAT STARTED BESIDE A SHORT COPY VOUCHES FOR NONE EITHER, though this member's own met them all before.
+//
+// Mutation: ask that of this member's own copy alone.
+func TestACopyThatMayBeCutVouchesForNone(t *testing.T) {
+	t.Parallel()
+	of := versus{pair{"S", idOf("c")}, idOf("b")}
+	for _, cutDown := range []bool{false, true} {
+		r := recordOf("a")
+		r.own, r.groups["S"] = copies(mail("a", 990), false), ids("a", "b", "c")
+		if cutDown {
+			r.cut[pair{"S", of.against}] = cut{}
+		}
+		if vouches := r.vouches(of); vouches == cutDown {
+			t.Errorf("where its start may have cut b's copy (%t) it vouches: %t", cutDown, vouches)
 		}
 	}
 }
@@ -1096,6 +1222,7 @@ func TestAMailboxAlarmEndsWithTheProof(t *testing.T) {
 	}
 	for name, mailbox := range map[string]bool{"a mailbox": true, "a log": false} {
 		r := recordOf("a")
+		r.weighed(b, copyWhole, lack{}) // It vouches for this one.
 		if looks(r, mail("b", 998), mailbox, 0, lookEvery); !r.shortHere("S") {
 			t.Fatalf("%s: a copy that lacked eight messages for a minute raises no alarm", name)
 		}

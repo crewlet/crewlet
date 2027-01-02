@@ -251,7 +251,7 @@ func TestACopyThatLostFilesIsKnownUntilEveryoneWasCompared(t *testing.T) {
 // run or found by this one, until it has been whole for a minute and was proven to be.
 func TestAMailboxThatLooksWholeForAMomentStaysShort(t *testing.T) {
 	t.Parallel()
-	mailbox := func(c *streamCopy) { c.dropsOnAcks, c.place, c.readers = true, place{1, 300}, "r" }
+	mailbox := func(c *streamCopy) { c.dropsOnAcks, c.place = true, place{1, 300} }
 	short, whole, full := with(held("a", 197, 70, 266), mailbox), with(held("a", 266, 1, 266), mailbox), with(held("b", 266, 1, 266), mailbox)
 	for name, before := range map[string]func(*record){
 		"known": func(r *record) {
@@ -262,13 +262,15 @@ func TestAMailboxThatLooksWholeForAMomentStaysShort(t *testing.T) {
 		},
 	} {
 		r := recordOf("a")
+		r.weighed(pair{"S", idOf("b")}, copyWhole, lack{}) // It vouches for this one.
 		before(r)
 		for _, look := range []struct {
 			at   time.Duration
 			mine streamCopy
 			want int
 		}{{0, atWork(whole), 1}, {time.Second, short, 1}, {2 * time.Second, whole, 1}, {lookEvery, whole, 1}, {lookEvery + 2*time.Second, whole, 0}} {
-			r.look(copies(look.mine, false), copies(full, true), noon.Add(look.at))
+			r.before = copies(look.mine, false)
+			r.look(r.before, copies(full, true), noon.Add(look.at))
 			got := r.short(noon)
 			if len(got) != look.want || look.want > 0 && !got[0].Since.Equal(noon.Add(-time.Hour)) {
 				t.Errorf("%s, %s in: %+v, want %d since an hour ago", name, look.at, got, look.want)

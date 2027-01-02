@@ -55,7 +55,9 @@ func TestACopyThatNobodyComparedIsSaidAfterTenMinutes(t *testing.T) {
 		r, began := recordOf("a"), time.Now()
 		now := began.Add(tc.after)
 		r.groups["S"], r.own = ids("a", "b"), copies(held("a", 990, 1, 1000), false)
-		r.runs[r.self] = run{crashed: !tc.clean, began: began}
+		if r.runs[r.self] = (run{crashed: !tc.clean, began: began}); tc.clean {
+			r.stopped = afterAStop("a").stopped
+		}
 		r.hears(of.against, "", copies(held("b", 990, 1, 1000), true), now)
 		looks := func(at time.Time) {
 			r.own["S"] = with(r.own["S"], func(c *streamCopy) { c.members = r.groups["S"] })

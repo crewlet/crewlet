@@ -69,9 +69,19 @@ type BrokerNeedsNode struct {
 	Short        []string
 	ShortStreams int
 	ShortLikely  bool
+	// Filling are the members whose copies came into their streams' groups and weren't found whole since, and FillingStreams how
+	// many streams those are of ([shortcopy.Others.Filling]).
+	Filling        []string
+	FillingStreams int
+	// Unshown are the members whose copies of mailboxes haven't shown in the last minute that they hold all that this node's do, and
+	// UnshownStreams how many mailboxes those are of ([shortcopy.Others.Unshown]).
+	Unshown        []string
+	UnshownStreams int
 	// Untold are the members that hold a copy of one of those streams too and don't say whether that has
 	// them, where the node would go if it did.
 	Untold []string
+	// Unproven are those that seem to have them, and would let the node go once they were compared a second time.
+	Unproven []string
 	// Settling are the members that hold a copy too and started a moment ago after a stop that wasn't
 	// clean, so that nobody can tell yet whether that stays whole.
 	Settling []shortcopy.Settling
@@ -90,6 +100,8 @@ type BrokerNeedsNode struct {
 	lone   []string
 	mends  bool
 	copies *shortcopy.Others
+	// filling is [shortcopy.Others.Filling] but for those that nobody fills before this node's restart.
+	filling map[string][]string
 }
 
 // listOfStreams is what the metadata group keeps, among the streams a person is told of: without
@@ -102,7 +114,7 @@ func (b *BrokerNeedsNode) Error() string {
 
 // nothing reports whether the node may go.
 func (b *BrokerNeedsNode) nothing() bool {
-	return len(b.Down)+len(b.Off)+len(b.Aside)+len(b.Behind)+len(b.Stopped)+len(b.Unlisted)+len(b.Short)+len(b.Settling) == 0 &&
+	return len(b.Down)+len(b.Off)+len(b.Aside)+len(b.Behind)+len(b.Stopped)+len(b.Unlisted)+len(b.Short)+len(b.Filling)+len(b.Unshown)+len(b.Settling) == 0 &&
 		b.Moving == 0 && b.Unanswered == 0 && !b.TooFew()
 }
 
@@ -154,9 +166,9 @@ func (b *BrokerNeedsNode) Why() string {
 		why = append(why, words.Said("a copy of "+words.Count(b.Moving, "stream", "streams")+" is still being made"))
 	}
 	if len(b.Short) > 0 {
-		copies, lack, seems := "the copies of ", " lack messages", " seem to lack messages"
+		copies, lack, seems, filled := "the copies of ", " lack messages", " seem to lack messages", "the short ones"
 		if len(b.Short) == 1 && b.ShortStreams == 1 {
-			copies, lack, seems = "the copy of ", " lacks messages", " seems to lack messages"
+			copies, lack, seems, filled = "the copy of ", " lacks messages", " seems to lack messages", "the short one"
 		}
 		if b.ShortLikely {
 			lack = seems
@@ -164,8 +176,31 @@ func (b *BrokerNeedsNode) Why() string {
 		if len(b.Untold) > 0 {
 			lack += " that " + words.AndMore(b.Untold, namesSaid) + oneOr(b.Untold, " doesn't say it holds", " don't say they hold")
 		}
+		if len(b.Unproven) > 0 {
+			if len(b.Untold) > 0 {
+				lack += " and"
+			}
+			lack += " that " + words.AndMore(b.Unproven, namesSaid) + oneOr(b.Unproven, " isn't known to hold until its copy was",
+				" aren't known to hold until their copies were") + " compared a second time, which may need " + filled + " refilled first"
+		}
 		why = append(why, words.Said(copies+words.Count(b.ShortStreams, "stream", "streams")+" on "+
 			words.AndMore(b.Short, namesSaid)+lack))
+	}
+	if len(b.Filling) > 0 {
+		copies, are, found := "the copies of ", " are still being filled", ", or weren't found whole since"
+		if len(b.Filling) == 1 && b.FillingStreams == 1 {
+			copies, are, found = "the copy of ", " is still being filled", ", or wasn't found whole since"
+		}
+		why = append(why, words.Said(copies+words.Count(b.FillingStreams, "stream", "streams")+" on "+
+			words.AndMore(b.Filling, namesSaid)+are+found))
+	}
+	if len(b.Unshown) > 0 {
+		copies, have := "whether the copies of ", " have all its messages"
+		if len(b.Unshown) == 1 && b.UnshownStreams == 1 {
+			copies, have = "whether the copy of ", " has all its messages"
+		}
+		why = append(why, words.Said(copies+words.Count(b.UnshownStreams, "mailbox", "mailboxes")+" on "+
+			words.AndMore(b.Unshown, namesSaid)+have+" isn't known yet"))
 	}
 	if b.Unanswered > 0 {
 		why = append(why, words.Said(words.Count(b.Unanswered, "stream", "streams")+
@@ -447,8 +482,10 @@ func (e *Engine) brokerSpares(ctx context.Context, stays bool) (spare, error) {
 	short, streams := lackingBeside(idle, copies, elsewhere)
 	needs.ShortLikely = likely(copies, streams)
 	if needs.Short, needs.ShortStreams = short, len(streams); fills {
-		needs.Untold = untoldOf(copies, streams)
+		needs.Untold, needs.Unproven = whoseOf(copies.Uncompared, streams), whoseOf(copies.Unproven, streams)
 	}
+	needs.Filling, needs.FillingStreams = whoseOf(needs.filling, slices.Collect(maps.Keys(needs.filling))), len(needs.filling)
+	needs.Unshown, needs.UnshownStreams = whoseOf(copies.Unshown, slices.Collect(maps.Keys(copies.Unshown))), len(copies.Unshown)
 	needs.Settling = copies.Settling
 	if !needs.nothing() {
 		return spare{}, needs
@@ -483,15 +520,15 @@ func likely(copies shortcopy.Others, streams []string) bool {
 	return len(streams) > 0 && !slices.ContainsFunc(streams, func(stream string) bool { return !slices.Contains(copies.Likely, stream) })
 }
 
-// untoldOf is the members of whose copies of streams nobody can tell whether they lack messages.
-func untoldOf(copies shortcopy.Others, streams []string) []string {
-	untold := map[string]bool{}
+// whoseOf is the members that copies, by stream, names for any of streams.
+func whoseOf(copies map[string][]string, streams []string) []string {
+	members := map[string]bool{}
 	for _, stream := range streams {
-		for _, member := range copies.Uncompared[stream] {
-			untold[member] = true
+		for _, member := range copies[stream] {
+			members[member] = true
 		}
 	}
-	return slices.Sorted(maps.Keys(untold))
+	return slices.Sorted(maps.Keys(members))
 }
 
 // HoldsMore is a refusal of a node whose copies hold messages that those of Lacking, other members,
@@ -579,7 +616,7 @@ func (e *Engine) besideItsCopies(ctx context.Context, reason coord.AwayReason, r
 	if reason == coord.AwayRestart {
 		more.Last = e.lastCopies(copies.Last)
 	}
-	if len(more.Lacking)+len(copies.Uncompared)+len(copies.Elsewhere) == 0 && more.Last == nil {
+	if len(more.Lacking)+len(copies.Uncompared)+len(copies.Unshown)+len(copies.Elsewhere) == 0 && more.Last == nil {
 		return refusal
 	}
 	return more
@@ -643,7 +680,7 @@ func (e *Engine) brokerNeeds(ctx context.Context, stays bool, level map[[2]strin
 			by.engines[peer] = process
 		}
 	}
-	needs := &BrokerNeedsNode{Node: e.id}
+	needs := &BrokerNeedsNode{Node: e.id, filling: maps.Clone(copies.Filling)}
 	down, aside, behind := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	still, silent := map[string]bool{}, map[string]bool{}
 	missing := func(o others) {
@@ -718,6 +755,9 @@ func (e *Engine) brokerNeeds(ctx context.Context, stays bool, level map[[2]strin
 		}
 		o, said := othersOfStream(e.id, s, by, level)
 		if mends.metadata {
+			if s.Leader == "" {
+				delete(needs.filling, s.Name) // Nobody fills one of its copies.
+			}
 			if !said || s.Leader == "" {
 				continue // It takes no writes with this node either.
 			}
@@ -728,6 +768,14 @@ func (e *Engine) brokerNeeds(ctx context.Context, stays bool, level map[[2]strin
 			if s.Leader == e.id || slices.ContainsFunc(copies.Unlisted, func(member string) bool { return sameMember(member, s.Leader) }) {
 				o.down = append(o.down, o.pending...)
 				o.behind = slices.DeleteFunc(o.behind, func(member string) bool { return slices.Contains(o.pending, member) })
+				late := slices.DeleteFunc(slices.Clone(needs.filling[s.Name]), func(member string) bool {
+					return slices.ContainsFunc(o.pending, func(taken string) bool { return sameMember(member, taken) })
+				})
+				if len(late) == 0 {
+					delete(needs.filling, s.Name)
+				} else {
+					needs.filling[s.Name] = late
+				}
 			}
 		}
 		if !said {

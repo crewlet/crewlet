@@ -87,33 +87,40 @@ func (w *Watch) Uncompared() []Uncompared {
 	return w.record.uncomparedSince(time.Now())
 }
 
-// untolds notes at a look of which of this member's copies nobody can tell, and keeps since when. ONLY WHERE ITS SERVER CRASHED is a
-// copy held against each other one until it is proven ([record.doubts]).
+// untolds notes at a look of which of this member's copies nobody can tell, and keeps since when. WHERE ITS SERVER CRASHED a
+// copy is held against each other one until it is proven ([record.doubts]).
 //
 // EACH COUNTS FROM ITS OWN FIRST LOOK, never from the crash: long after that, a stream just made, a copy just refilled and one beside a
 // new member have no proof either, for about a minute, and nothing is wrong with them. IT STARTS OVER ONLY for a proof, another member, a
 // stream made anew or gone ([record.forget]) and a copy the alarm calls short, whose end is another copy or a whole one. Not for a passing
 // difference, another leader or a new name of the group, nor where the server names itself alone, its raft node not started yet.
+//
+// SO IS A COPY THAT THIS MEMBER HAS NO NOTE OF ([record.startsMet]), until each other one was held against it: nobody else knows that it is
+// new here.
 func (r *record) untolds(now time.Time) {
 	reported := r.lacking()
+	tells := func(of versus, mine streamCopy) bool {
+		fresh := !r.runs[r.self].crashed && !r.wasWhole(of.stream, mine)
+		switch {
+		case r.proofs[of.pair][of.against].stands():
+			return true
+		case mine.dropsOnAcks:
+			return r.doubtOf(of.stream, r.self) == doubtNone && (!fresh || r.met[of.stream]) // Another one vouched for it.
+		}
+		return fresh && r.judged[pair{of.stream, of.against}]
+	}
 	maps.DeleteFunc(r.untold, func(of versus, _ time.Time) bool {
 		_, short := reported[of.stream]
 		mine := r.own[of.stream]
-		unnamed := len(mine.members) == 1 && mine.copies > 1
-		return short || r.proofs[of.pair][of.against].stands() || !unnamed && !slices.Contains(mine.members, of.against) ||
-			mine.dropsOnAcks && r.doubtOf(of.stream, r.self) == doubtNone // Another one vouched for it.
+		return short || !mine.unnamed() && !slices.Contains(mine.members, of.against) || tells(of, mine)
 	})
-	if !r.runs[r.self].crashed {
-		return
-	}
 	for stream, mine := range r.own {
-		if _, short := reported[stream]; short {
+		if _, short := reported[stream]; short || !r.runs[r.self].crashed && r.wasWhole(stream, mine) {
 			continue
 		}
 		for _, member := range mine.members {
 			of := versus{pair{stream, r.self}, member}
-			told := r.proofs[of.pair][of.against].stands() || mine.dropsOnAcks && r.doubtOf(stream, r.self) == doubtNone
-			if _, seen := r.untold[of]; !seen && member != r.self && !told {
+			if _, seen := r.untold[of]; !seen && member != r.self && !tells(of, mine) {
 				r.untold[of] = now
 			}
 		}

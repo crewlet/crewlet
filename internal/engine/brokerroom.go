@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -36,6 +37,7 @@ const moreRoom = "give it a larger volume, or more `stream.store_max_bytes` wher
 type brokerMembers struct {
 	peers []jetstream.MetaPeer
 	says  map[string]serverStore // by raft peer id
+	heard map[string]bool        // who said itself what it knows of them all, by the same
 }
 
 // serverStore is what a server says of its store.
@@ -68,12 +70,15 @@ func (s serverStore) under(promised int64) string {
 // those can give up what it has beyond copies, 0 for nothing.
 func (f *FleetBroker) members(ctx context.Context, streams []jetstream.FleetStream, copies int) (*brokerMembers, error) {
 	return f.membersUntil(ctx, streams, func(b *brokerMembers) bool {
-		return !slices.ContainsFunc(streams, func(s jetstream.FleetStream) bool { return givesUp(s, copies) && b.hinders(s, copies) != "" })
+		return !slices.ContainsFunc(streams, func(s jetstream.FleetStream) bool {
+			return givesUp(s, copies) && (!b.heardAll(s) || b.hinders(s, copies) != "")
+		})
 	})
 }
 
 // membersUntil is it by the word of whichever member answers first, which has heard the others itself. Where that isn't enough THE
-// OTHERS ARE HEARD AS WELL, until it is: only a member with a copy of its own can tell which ones are whole.
+// OTHERS ARE HEARD AS WELL, until it is: only a member with a copy of its own can tell which ones are whole, and another one of those
+// may know better ([brokerMembers.heardAll]).
 func (f *FleetBroker) membersUntil(ctx context.Context, streams []jetstream.FleetStream, enough func(*brokerMembers) bool) (*brokerMembers, error) {
 	if f.e.profile.Broker == placement.BrokerClient {
 		return nil, nil
@@ -85,12 +90,15 @@ func (f *FleetBroker) membersUntil(ctx context.Context, streams []jetstream.Flee
 	var out *brokerMembers
 	var peers []jetstream.MetaPeer
 	var stores []shortcopy.Member
+	heard := map[string]bool{}
 	why, solo := f.reports(ctx, live, brokerOpStores, func(reply brokerReply) bool {
 		if out == nil {
 			peers = reply.Group.Peers
 		}
 		stores = append(stores, reply.Stores...)
+		heard[raftpeer.IDOf(reply.Node)] = true
 		out = membersOf(peers, stores, streams)
+		out.heard = heard
 		return enough(out)
 	})
 	switch {
@@ -103,21 +111,30 @@ func (f *FleetBroker) membersUntil(ctx context.Context, streams []jetstream.Flee
 }
 
 // membersOf is them by what each of stores says, with what is still to come to each of streams counted as if it were there. Of
-// one that several speak of the first word goes, and that a copy is whole where any of them knows it.
+// one that several speak of the first word goes, and that a copy is whole where any of them knows it AND NONE FOUND IT SHORT: a member
+// that is short itself may take another short one for whole. Of a mailbox in use a whole copy can be called short for a while. That
+// only delays what waits for it, on purpose, as a copy that was given up is gone for good.
 func membersOf(peers []jetstream.MetaPeer, stores []shortcopy.Member, streams []jetstream.FleetStream) *brokerMembers {
 	out := &brokerMembers{peers: peers, says: make(map[string]serverStore, len(stores))}
 	for _, m := range stores {
 		id := raftpeer.IDOf(m.Node)
 		first, said := out.says[id]
 		if !said {
+			m.Copies = maps.Clone(m.Copies) // What is written into below is no answer's own.
 			out.says[id] = serverStore{Member: m}
 			continue
 		}
 		for stream, c := range m.Copies {
-			if is, there := first.Copies[stream]; there && c.Whole {
-				is.Whole = true
+			if is, there := first.Copies[stream]; there {
+				is.Whole, is.Short = is.Whole || c.Whole, is.Short || c.Short
 				first.Copies[stream] = is
 			}
+		}
+	}
+	for _, says := range out.says {
+		for stream, is := range says.Copies {
+			is.Whole = is.Whole && !is.Short
+			says.Copies[stream] = is
 		}
 	}
 	for _, s := range streams {
@@ -414,6 +431,15 @@ func (b *brokerMembers) takers(s jetstream.FleetStream) int {
 	return n
 }
 
+// heardAll is whether each server that runs and has a copy of s has said itself which ones are whole. One that says nothing in time is
+// passed over, and what the others said stands: whoever calls a copy whole has held its own against every other since its start, the
+// silent one's too ([shortcopy.Copy]).
+func (b *brokerMembers) heardAll(s jetstream.FleetStream) bool {
+	return !slices.ContainsFunc(b.peers, func(p jetstream.MetaPeer) bool {
+		return slices.Contains(s.On, p.Peer) && !p.Offline && !b.heard[p.Peer]
+	})
+}
+
 // holdsBack is why the copy of s that the server with the id keeps can't move to another yet, "" where it can.
 func (b *brokerMembers) holdsBack(s jetstream.FleetStream, id string) string {
 	return cmp.Or(b.refuses(s, false, id), b.unsure(s, id), b.roomFor(s, 1))
@@ -454,15 +480,22 @@ func (b *brokerMembers) own(s jetstream.FleetStream, was map[string]ownCopy) map
 // whole, which it was held against. Another server's first copy is made from the leader's, whoever that is by then.
 func (b *brokerMembers) unsure(s jetstream.FleetStream, goes string) string {
 	whole := slices.ContainsFunc(s.On, func(id string) bool { return b.says[id].Copies[s.Name].Whole })
-	type server struct{ node, help string }
+	type server struct {
+		node, help string
+		short      bool // Known to lack messages, which no pause changes.
+	}
 	of := map[string][]server{} // By what each one's copy lacks.
+	away := ""                  // One with a copy that is, the one that goes too.
 	for i, id := range s.On {
+		node, has, lacks := b.copyOn(s, id)
+		if lacks == copyAway {
+			away = node
+		}
 		if id == goes {
 			continue
 		}
-		node, has, lacks := b.copyOn(s, id)
 		if leads := i == 0 || lacks == ""; !has.Whole && (leads || !whole) {
-			of[lacks] = append(of[lacks], server{node: node, help: b.help(id, node, lacks)})
+			of[lacks] = append(of[lacks], server{node: node, help: b.help(id, node, lacks), short: has.Short})
 		}
 	}
 	for _, lacks := range []string{copyAway, copyStopped, copyClosed, "", copyBehind} { // The last can't lead.
@@ -476,7 +509,15 @@ func (b *brokerMembers) unsure(s jetstream.FleetStream, goes string) string {
 		case copyStopped, copyClosed:
 			return first.node + " " + strings.TrimSuffix(lacks, " of") + ", which may hold what the others lack: " + first.help
 		}
-		return first.node + "'s copy isn't known to hold all that the others do, and could be the one that stays"
+		why := first.node + "'s copy isn't known to hold all that the others do, and could be the one that stays"
+		switch {
+		case first.short:
+		case away != "": // One that started since holds its copy against that one's first, so no pause tells.
+			why += " (which may not be known while " + away + " is away)"
+		default: // It is told once two copies are alike at rest, which they may never be while messages come without a pause.
+			why += " (if that goes on, let the work pause for a minute)"
+		}
+		return why
 	}
 	return ""
 }

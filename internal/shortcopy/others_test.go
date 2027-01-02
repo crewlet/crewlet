@@ -58,6 +58,7 @@ func justStarted(t *testing.T, takes time.Duration, mine func(after time.Duratio
 	t.Helper()
 	began := time.Now()
 	r := newRecord("a")
+	r.met["S"] = true
 	w := &Watch{record: r, wake: make(chan struct{}, 1), ns: ownCopyNow(func() *streamCopy {
 		c := mine(time.Since(began))
 		return &c
@@ -71,11 +72,20 @@ func justStarted(t *testing.T, takes time.Duration, mine func(after time.Duratio
 		return nil, nil
 	}}
 	go func() {
-		for {
+		for noted := false; ; {
 			select {
 			case <-t.Context().Done():
 				return
 			case <-w.wake:
+			}
+			if mine != nil {
+				asked := copies(mine(time.Since(began)), false)
+				w.mu.Lock()
+				if noted = noted || r.before == nil; noted { // A test may state what it held then.
+					r.asksNow([]string{everyServer}, asked, time.Now())
+					r.before = asked
+				}
+				w.mu.Unlock()
 			}
 			select {
 			case <-t.Context().Done():
@@ -404,6 +414,49 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 				}
 				if took := time.Since(began); took > max(tc.within, askSpacing) {
 					t.Errorf("told after %v, want it within %v", took, max(tc.within, askSpacing))
+				}
+			})
+		})
+	}
+}
+
+// A MAILBOX'S COPY THAT WAS FOUND ALIKE AT ONE LOOK ISN'T KNOWN TO HOLD WHAT ANOTHER LACKS: the short one may have made it, or have cut
+// it down since. So this member, which may be the last that has everything, isn't told that it can go for that.
+//
+// Mutation: go by the one look; or by a copy that counted as whole before it may have been cut down, or before a leader that isn't
+// judged yet; or don't say that it waits for c.
+func TestWhatAMailboxCopyLacksIsHeldElsewhereOnlyByAProvenOne(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		before func(r *record, c pair)
+		want   []string
+	}{
+		"found alike just now": {before: func(*record, pair) {}},
+		"proven before":        {before: func(r *record, c pair) { r.weighed(c, copyWhole, lack{}) }, want: []string{"S"}},
+		"proven before, and maybe cut down since": {before: func(r *record, c pair) {
+			r.weighed(c, copyWhole, lack{})
+			r.puts(c, streamCopy{})
+		}},
+		"proven before, and who leads now isn't judged yet": {before: func(r *record, c pair) {
+			r.weighed(c, copyWhole, lack{})
+			r.led["S"] = &led{open: true, since: time.Now(), heard: time.Now(), then: map[peerID]stood{}}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				w := answering(t, func(time.Duration) streamCopy { return mail("a", 990) }, func(time.Duration) map[string]report {
+					return map[string]report{"b": {copies: copies(mail("b", 980), false)}, "c": {copies: copies(mail("c", 990), false)}}
+				})
+				delete(w.record.met, "S") // b's copy is short, so c's has to meet this one.
+				w.record.mustMeet["S"] = true
+				tc.before(w.record, pair{"S", idOf("c")})
+				got, err := w.OthersLack(t.Context())
+				if err != nil || !slices.Equal(got.Lacking["S"], []string{"b"}) || !slices.Equal(got.Elsewhere, tc.want) || len(got.Uncompared) > 0 {
+					t.Errorf("%+v, %v; want b alone to lack messages, and them held elsewhere: %q", got, err, tc.want)
+				}
+				if waits := slices.Equal(got.Unproven["S"], []string{"c"}); waits == (tc.want != nil) {
+					t.Errorf("still to be proven: %q; want c where the messages aren't known to be held elsewhere", got.Unproven)
 				}
 			})
 		})

@@ -210,7 +210,7 @@ func TestAShortCopyIsMadeAnewWhileItsStreamIsWritten(t *testing.T) {
 		if got := r.group("S", own, before(250), noon); got != c.state {
 			t.Errorf("%s: the group's state is %d, want %d", name, got, c.state)
 		}
-		if got := r.filled("S", idOf("a"), own, before(250), noon); got != c.state {
+		if got := r.filled("S", own, before(250), noon); got != c.state {
 			t.Errorf("%s: the new copy's state is %d, want %d", name, got, c.state)
 		}
 	}
@@ -252,7 +252,7 @@ func TestAWholeCopyIsWholeThoughItIsBehindUnderLoad(t *testing.T) {
 			own["S"] = at("a", end+c.read)
 			for _, theirs := range []streamCopy{leader(at("b", end)), at("c", end)} {
 				said := r.said[theirs.member]
-				said.at, said.copies = now, map[string]streamCopy{"S": theirs}
+				said.at, said.copies, said.asked = now, map[string]streamCopy{"S": theirs}, r.before
 				r.said[theirs.member] = said
 				r.look(own, said.copies, now)
 			}
@@ -260,7 +260,7 @@ func TestAWholeCopyIsWholeThoughItIsBehindUnderLoad(t *testing.T) {
 				t.Fatalf("%s: at look %d it is found short: %+v", name, look, r.differs)
 			}
 			ends := before(uint64(end - 500))
-			if got := r.filled("S", idOf("a"), own, ends, now); got != groupWhole {
+			if got := r.filled("S", own, ends, now); got != groupWhole {
 				t.Fatalf("%s: at look %d the new copy's state is %d, want whole", name, look, got)
 			}
 			if got := r.group("S", own, ends, now); got != groupWhole {

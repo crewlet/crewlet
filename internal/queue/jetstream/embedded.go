@@ -1034,7 +1034,7 @@ func beforeJoining(ctx context.Context, cfg Config, opts *server.Options, cluste
 	last := shortcopy.BeforeStart(ctx, opts.StoreDir, opts.ServerName, func(ctx context.Context) (*nats.Conn, func(), error) {
 		return joinToAsk(ctx, cfg, guest)
 	})
-	shortcopy.Begun(opts.Metadata, last, time.Now())
+	shortcopy.Begun(opts.Metadata, opts.StoreDir, last, time.Now())
 	return nil
 }
 
@@ -1112,7 +1112,7 @@ func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
 			return nil, err
 		}
 	} else if scratch != "" {
-		shortcopy.Begun(opts.Metadata, shortcopy.Ended{Clean: true}, time.Now()) // Its store is new.
+		shortcopy.Begun(opts.Metadata, opts.StoreDir, shortcopy.Ended{Clean: true}, time.Now()) // Its store is new.
 	}
 
 	// The death is made before what can declare it: the logger and a leaf's
@@ -1838,6 +1838,7 @@ func (e *embeddedServer) shutdownSynced(sync func(dir string) error) error {
 	off := e.steps.close()
 	stopped := func() error { return nil }
 	if !off { // Else it was written as the member stepped aside, and there is nothing to read now.
+		e.copies.PassLeads()
 		stopped = e.copies.LeaveList()
 	}
 	e.copies.Close()

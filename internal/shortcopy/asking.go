@@ -99,6 +99,7 @@ func (r *record) isFree(member peerID, now time.Time) bool {
 // asksNow notes a regular question that is put to whom now, and own, this member's copies just before, and is its number.
 func (r *record) asksNow(whom []string, own map[string]streamCopy, now time.Time) uint64 {
 	r.numbered++
+	r.notesUnfilled(own, now)
 	due, everyone := map[peerID]bool{}, slices.Contains(whom, everyServer)
 	if everyone {
 		due[everyServer] = true
@@ -245,7 +246,7 @@ func (q asking) fills(id string, copies map[string]streamCopy) {
 //
 // A MAILBOX'S BY ITS LOG, since one member drops a letter a moment before the other. Where other had applied all that was in before
 // (least and most), every write and every drop in it was made there too, but for what each drops for its age, and other may hold what came
-// since and no more, but for letters read long ago, just after a crash.
+// since and no more, but for letters that no other copy holds, just after a crash.
 // WHAT ELSE A LOOK SEES DECIDES NOTHING: letters dropped in between hide a lack as large, so a closer look follows ([record.wonders]).
 func (v verdict) asAsked(mine, before, other streamCopy) verdict {
 	if v.missing == 0 {
@@ -309,6 +310,9 @@ func (r *record) leavesNoted(p pair, now time.Time) {
 func (r *record) lacksCloser(p pair, mine, before, other streamCopy, now time.Time) (hand []handOver, lacks bool) {
 	if before.most == 0 || other.least < before.most {
 		return nil, false
+	}
+	if !before.isStill(mine) {
+		return nil, false // The answer would be held against a copy that is gone.
 	}
 	v, twice := judge(before, other), false
 	switch {

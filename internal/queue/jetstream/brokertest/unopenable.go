@@ -174,6 +174,16 @@ func HasBlock(t testing.TB, storeDir, stream string, block int) bool {
 	return err == nil
 }
 
+// KeepsBlock is [HasBlock] of a copy that may be taken anew just now: false while there is none.
+func KeepsBlock(t testing.TB, storeDir, stream string, block int) bool {
+	t.Helper()
+	found, err := filepath.Glob(filepath.Join(storeDir, "jetstream", "*", "streams", stream, "msgs", fmt.Sprint(block, ".blk")))
+	if err != nil {
+		t.Fatalf("brokertest: look for a message file: %v", err)
+	}
+	return len(found) == 1
+}
+
 // DamageBlock overwrites a page in the middle of one file of stream's messages, its
 // block'th from 1, while the broker is stopped: started again, the server keeps what
 // stands before that page and drops the rest of the file.

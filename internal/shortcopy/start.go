@@ -88,8 +88,16 @@ func BeforeStart(ctx context.Context, storeDir, self string, join Join) (last En
 	}
 	if last.Clean {
 		last.Run = stopped.Run
-		last.Differed = strings.Join(slices.DeleteFunc(slices.Sorted(maps.Keys(stopped.Copies)), func(stream string) bool { return !stopped.Copies[stream].Differs }), " ")
+		which := func(is func(c stoppedCopy) bool) string {
+			return strings.Join(slices.DeleteFunc(slices.Sorted(maps.Keys(stopped.Copies)), func(stream string) bool { return !is(stopped.Copies[stream]) }), " ")
+		}
+		last.Differed, last.Unmet = which(func(c stoppedCopy) bool { return c.Differs }), which(func(c stoppedCopy) bool { return c.Unmet })
 	}
+	then := map[string]rosterThen{}
+	for stream, was := range stopped.Copies {
+		then[stream] = rosterThen{Group: was.Group, Members: slices.Sorted(maps.Keys(was.Members)), Owed: was.Owed, Arrived: was.Arrived}
+	}
+	unread(writeState(storeDir, thenFile, then))
 	for stream, was := range stopped.Copies {
 		k, isKnown := short[stream]
 		if was.lost {

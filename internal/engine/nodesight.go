@@ -170,7 +170,9 @@ func (e *Engine) copiesOn(ctx context.Context, fleet *fleetSight, ids ...string)
 	}
 	servers, err := e.FleetBroker().membersUntil(ctx, streams, func(b *brokerMembers) bool {
 		return !slices.ContainsFunc(streams, func(s jetstream.FleetStream) bool {
-			return slices.ContainsFunc(peers, func(peer string) bool { return slices.Contains(s.On, peer) && b.unsure(s, peer) != "" })
+			return slices.ContainsFunc(peers, func(peer string) bool {
+				return slices.Contains(s.On, peer) && (!b.heardAll(s) || b.unsure(s, peer) != "")
+			})
 		})
 	})
 	if err != nil {

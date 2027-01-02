@@ -41,6 +41,8 @@ type Copy struct {
 	// Whole is whether it is known to hold all that any other copy does: false too where the member that answers
 	// can't tell, as one that has no copy itself ([record.surely]).
 	Whole bool `json:"whole"`
+	// Short is whether it was found to lack messages: false too where the member that answers can't tell ([record.isShort]).
+	Short bool `json:"short"`
 }
 
 // store is what a server says that it stores between its streams.
@@ -96,17 +98,38 @@ func (w *Watch) Members(ctx context.Context) ([]Member, error) {
 
 // surely is whether member's copy of stream is known to hold all that any other does: this member's own is written, was held against
 // each other in this run and is short of none, and member's counts as whole beside it. ONE THAT NO LOOK OF THIS RUN REACHED, as
-// its server is away, may hold what both lack: nothing is sure before it is back, or out of the group.
+// its server is away, may hold what both lack: nothing is sure before it is back, or out of the group, nor while this member's
+// server names nobody else. NOR IS IT OF A MAILBOX before this member's own copy met every other one, or nobody was in doubt since
+// its start, which may have cut it down: a difference takes a minute to count there.
 func (r *record) surely(stream string, member peerID) bool {
 	mine := r.own[stream]
-	_, short := r.fullest(stream)
 	switch {
-	case mine.writes != writingOn || short || r.runs[r.self].crashed && !r.proven(stream, mine.members):
+	case mine.writes != writingOn || mine.unnamed() || !r.ownWhole(stream, mine.members):
 		return false
-	case slices.ContainsFunc(mine.members, func(m peerID) bool { return m != r.self && !r.judged[pair{stream, m}] }):
+	case !r.judgedAll(stream, mine.members):
 		return false
 	}
 	return member == r.self || r.countsWhole(pair{stream, member})
+}
+
+// ownWhole is whether nothing says that this member's own copy of stream, which members have, may lack messages: it is short of none,
+// was proven since a crash, and a mailbox's met the others, under a leader that is known to be whole.
+func (r *record) ownWhole(stream string, members []peerID) bool {
+	_, short := r.fullest(stream)
+	return !short && (!r.runs[r.self].crashed || r.proven(stream, members)) && !r.meetsAll(stream) && !r.leadOpen(stream)
+}
+
+// isShort is whether member's copy of stream was found to lack messages, this member's own among them. Only a copy that is written and
+// short of none itself tells that of another: what one holds more that stands still, the others may have dropped.
+func (r *record) isShort(stream string, member peerID) bool {
+	_, short := r.fullest(stream)
+	switch {
+	case r.own[stream].writes != writingOn:
+		return false
+	case member == r.self:
+		return short
+	}
+	return !short && r.told(pair{stream, member}) == copyLacking
 }
 
 // memberOf is what member, called node, says of its store and its copies, and what this one's record says of those.
@@ -114,7 +137,7 @@ func (r *record) memberOf(member peerID, node string, has store, copies map[stri
 	m := Member{Node: node, Limit: has.limit, Stored: has.stored, Reserved: has.reserved, Copies: make(map[string]Copy, len(copies))}
 	for stream, c := range copies {
 		m.Copies[stream] = Copy{Last: c.last, Bytes: c.bytes, MaxAge: c.keepsFor, MaxBytes: c.ceiling,
-			Stopped: c.writes == writingStopped, Whole: r.surely(stream, member)}
+			Stopped: c.writes == writingStopped, Whole: r.surely(stream, member), Short: r.isShort(stream, member)}
 	}
 	return m
 }

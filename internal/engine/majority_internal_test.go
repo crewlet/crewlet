@@ -395,7 +395,12 @@ type comparedQueue struct {
 	elsewhere  []string
 	likely     []string
 	uncompared map[string][]string
-	settling   []shortcopy.Settling
+	// filling whose copies came and weren't found whole since.
+	filling map[string][]string
+	// unshown whose copies of mailboxes haven't shown that they have it all.
+	unshown  map[string][]string
+	unproven map[string][]string
+	settling []shortcopy.Settling
 	// last is which of this node's own copies, no longer written, may be the last whole ones, and lastNow says it in its
 	// place where that changes beside a node at work.
 	last    []shortcopy.Last
@@ -427,7 +432,7 @@ func (q *comparedQueue) OthersLack(context.Context) (shortcopy.Others, error) {
 		q.during()
 	}
 	return shortcopy.Others{Lacking: q.lacking, Stopped: q.still, Unlisted: q.unlisted, Fuller: q.fuller, CopyFirst: q.first,
-		Heard: q.heard, Untold: q.untold, Aside: q.aside, Elsewhere: q.elsewhere, Uncompared: q.uncompared,
+		Heard: q.heard, Untold: q.untold, Aside: q.aside, Elsewhere: q.elsewhere, Uncompared: q.uncompared, Filling: q.filling, Unshown: q.unshown, Unproven: q.unproven,
 		Settling: q.settling, Likely: q.likely, Last: q.LastCopies()}, q.fail
 }
 
@@ -552,6 +557,18 @@ func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
 		"one, of a stream that a third may hold whole and doesn't say so, and one no longer written here": {queue: comparedQueue{
 			lacking: map[string][]string{"A": {"node-c"}}, uncompared: map[string][]string{"A": {"node-b"}, "B": {"node-d"}},
 			stopped: stop(stoppedwrites.Stream, "OTHER")}, waits: `the copy of 1 stream on "node-c" lacks messages that "node-b" doesn't say it holds`},
+		"one, of a mailbox that a third may hold whole and isn't proven to, and one no longer written here": {queue: comparedQueue{
+			lacking: map[string][]string{"A": {"node-c"}}, likely: []string{"A"}, unproven: map[string][]string{"A": {"node-b"}, "B": {"node-d"}},
+			stopped: stop(stoppedwrites.Stream, "OTHER")},
+			waits: `the copy of 1 stream on "node-c" seems to lack messages that "node-b" isn't known to hold until its copy was compared a second time, which may need the short one refilled first`},
+		"one, of a mailbox that one doesn't say it holds and another isn't proven to, and one no longer written here": {queue: comparedQueue{
+			lacking: map[string][]string{"A": {"node-c"}}, uncompared: map[string][]string{"A": {"node-b"}}, unproven: map[string][]string{"A": {"node-d"}},
+			stopped: stop(stoppedwrites.Stream, "OTHER")},
+			waits: `the copy of 1 stream on "node-c" lacks messages that "node-b" doesn't say it holds and that "node-d" isn't known to hold ` +
+				"until its copy was compared a second time, which may need the short one refilled first"},
+		"one, of a mailbox that a third isn't proven to hold, and nothing to mend here": {queue: comparedQueue{
+			lacking: map[string][]string{"A": {"node-c"}}, likely: []string{"A"}, unproven: map[string][]string{"A": {"node-b"}}},
+			waits: `the copy of 1 stream on "node-c" seems to lack messages`},
 		"one, of a stream that a third doesn't say it holds, and nothing to mend here": {queue: comparedQueue{
 			lacking: map[string][]string{"A": {"node-c"}}, uncompared: map[string][]string{"A": {"node-b"}}},
 			waits: `the copy of 1 stream on "node-c" lacks messages`},
@@ -565,6 +582,16 @@ func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
 			waits: `the copy of 1 stream on "node-b" lacks messages`},
 		"two, of one stream": {queue: comparedQueue{lacking: map[string][]string{"A": {"node-b", "node-c"}}},
 			waits: `the copies of 1 stream on "node-b" and "node-c" lack messages`},
+		// A COPY THAT CAME INTO THE GROUP IS EMPTY AT FIRST, and the broker may call it level all the same.
+		"one that is being filled": {queue: comparedQueue{filling: map[string][]string{"A": {"node-c"}}, uncompared: map[string][]string{"A": {"node-c"}}},
+			waits: `the copy of 1 stream on "node-c" is still being filled, or wasn't found whole since`},
+		"two that are being filled": {queue: comparedQueue{filling: map[string][]string{"A": {"node-b", "node-c"}, "B": {"node-c"}}},
+			waits: `the copies of 2 streams on "node-b" and "node-c" are still being filled, or weren't found whole since`},
+		// NOBODY KNOWS YET whether a mailbox's copy has every letter, so this node's may be the only one that does.
+		"one mailbox's copy that hasn't shown it has all": {queue: comparedQueue{unshown: map[string][]string{"A": {"node-c"}}},
+			waits: `whether the copy of 1 mailbox on "node-c" has all its messages isn't known yet`},
+		"two, of two mailboxes": {queue: comparedQueue{unshown: map[string][]string{"A": {"node-b", "node-c"}, "B": {"node-c"}}},
+			waits: `whether the copies of 2 mailboxes on "node-b" and "node-c" have all its messages isn't known yet`},
 		// WHETHER A COPY STAYS WHOLE AFTER A CRASH is told half a minute later. Nobody goes meanwhile.
 		"one that crashed, and can't be told of yet": {queue: comparedQueue{settling: []shortcopy.Settling{{Member: "node-c", Up: 11*time.Second + 1}}},
 			waits: `"node-c" started 12 seconds ago and may still drop messages, so it can't be told yet whether its copies are whole`},
@@ -719,6 +746,23 @@ func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
 			streams: []shortcopy.Stream{catchesUp("node-b", true)}, waits: `"node-c" is still catching up on 1 stream`},
 		"the list here, and a copy that this node is to take in": {members: three, queue: comparedQueue{stopped: stop(stoppedwrites.Metadata, "")},
 			streams: []shortcopy.Stream{catchesUp("node-a", true)}, lone: []string{"P"}},
+		// A NEW COPY STAYS EMPTY until its leader takes it in, so where that is this node its restart alone fills it.
+		"the list here, and a new copy that this node is to take in": {members: three, queue: comparedQueue{stopped: stop(stoppedwrites.Metadata, ""),
+			filling: map[string][]string{"P": {"node-c"}}}, streams: []shortcopy.Stream{catchesUp("node-a", true)}, lone: []string{"P"}},
+		"the list here, and a new copy of a stream without a leader": {members: three, queue: comparedQueue{stopped: stop(stoppedwrites.Metadata, ""),
+			filling: map[string][]string{"T": {"node-c"}}}, streams: []shortcopy.Stream{ledByNone}, mends: true},
+		"the list here, and a new copy that another is to take in": {members: three, queue: comparedQueue{stopped: stop(stoppedwrites.Metadata, ""),
+			filling: map[string][]string{"P": {"node-c"}}}, streams: []shortcopy.Stream{catchesUp("node-b", true)},
+			waits: `"node-c" is still catching up on 1 stream and the copy of 1 stream on "node-c" is still being filled, or wasn't found whole since`},
+		"the list here, and another new copy too": {members: three, queue: comparedQueue{stopped: stop(stoppedwrites.Metadata, ""),
+			filling: map[string][]string{"P": {"node-c"}, "Q": {"node-b"}}}, streams: []shortcopy.Stream{catchesUp("node-a", true)},
+			waits: `the copy of 1 stream on "node-b" is still being filled, or wasn't found whole since`},
+		"the list here, and another new copy of the same stream": {members: three, queue: comparedQueue{stopped: stop(stoppedwrites.Metadata, ""),
+			filling: map[string][]string{"P": {"node-b", "node-c"}}}, streams: []shortcopy.Stream{catchesUp("node-a", true)},
+			waits: `the copy of 1 stream on "node-b" is still being filled, or wasn't found whole since`},
+		"a new copy that its leader is to take in": {members: three, queue: comparedQueue{filling: map[string][]string{"P": {"node-c"}}},
+			streams: []shortcopy.Stream{catchesUp("node-a", true)},
+			waits:   `"node-c" is still catching up on 1 stream and the copy of 1 stream on "node-c" is still being filled, or wasn't found whole since`},
 		"a list there, and the one here, and a copy that the other is to take in": {members: three, queue: comparedQueue{unlisted: []string{"node-b"},
 			stopped: stop(stoppedwrites.Metadata, "")}, streams: []shortcopy.Stream{catchesUp("node-b", true)}, lone: []string{"P"}},
 		"a copy that its leader is to take in": {members: three, streams: []shortcopy.Stream{catchesUp("node-a", true)},

@@ -834,6 +834,35 @@ func TestAStreamOfOneCopyGetsNoSet(t *testing.T) {
 	}
 }
 
+// A SET GOES ONCE ITS MAILBOX KEEPS ONE COPY ALONE, after a start of its member too: that copy has no other to meet, and nobody would
+// ever drop what the set holds beyond that copy. One that is alone for now keeps it.
+//
+// Mutations: have the only copy meet the others as well; or take one of a group for it, whose others are refilled or not named now.
+func TestAMailboxLeftWithOneCopyDropsItsSet(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		is   func(c *streamCopy)
+		goes bool
+	}{
+		"it keeps one copy":           {func(c *streamCopy) { c.copies = 1 }, true},
+		"the other one is refilled":   {func(c *streamCopy) { c.copies, c.lowered = 1, true }, false},
+		"its server names nobody now": {func(c *streamCopy) { c.copies = 3 }, false},
+	} {
+		m, own, _, _ := wholeSince(t, func(c *streamCopy) { c.dropsOnAcks, c.place = true, place{1, 200} })
+		delete(m.w.record.met, "S") // As after a start.
+		own["S"] = with(leader(own["S"]), func(is *streamCopy) { is.members = ids("a"); c.is(is) })
+		m.w.record.own = own
+		if meets := m.w.record.meetsAll("S"); meets == c.goes {
+			t.Errorf("%s: it is still to meet the others: %v, want %v", name, meets, !c.goes)
+		}
+		none := func(_ string, said *report) { said.copies = map[string]streamCopy{} }
+		looks(t, m, own, none, noon.Add(lookEvery), noon.Add(2*lookEvery), noon.Add(3*lookEvery))
+		if _, kept := m.w.wholes.sets.Of("S"); kept == c.goes {
+			t.Errorf("%s: its set is kept: %v, want %v", name, kept, !c.goes)
+		}
+	}
+}
+
 // OF WHICH STREAMS SOMETHING IS KEPT BESIDE THE SERVER'S OWN FILES is known by the directories, also where nobody can read any more what was noted
 // of them. And all of it goes from a store whose streams are gone.
 //
@@ -850,7 +879,7 @@ func TestWhatIsKeptBesideIsNamedByItsDirectoriesAndGoesWithTheStreams(t *testing
 			t.Fatal(err)
 		}
 	}
-	for _, file := range []string{filepath.Join(lastwhole.Dir, noteFile), filepath.Join(AsideDir, "A", "20261230T000000.000Z", noteFile), listFile, knownFile, aloneFile} {
+	for _, file := range []string{filepath.Join(lastwhole.Dir, noteFile), filepath.Join(AsideDir, "A", "20261230T000000.000Z", noteFile), looksFile, listFile, thenFile, knownFile, aloneFile} {
 		if err := os.WriteFile(filepath.Join(storeDir, file), []byte("{"), 0o600); err != nil {
 			t.Fatal(err)
 		}
