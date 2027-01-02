@@ -53,9 +53,6 @@ type fleetSight struct {
 	more map[string]readMore
 	// declines is why the node that looks leaves the removals to another ([Engine.declinesRemovals]), where whoever looks asked.
 	declines declineReason
-	// standAt is the records that this node stands at for good ([statelog.Runner.StandsAt]) on the logs that count ([logsThatCount]), where
-	// whoever looks asked.
-	standAt []string
 }
 
 // fleetSight reads it, but for the streams, the data and whom the logs count: a node without the company's data goes by this too, and has
@@ -461,7 +458,7 @@ func (n *nodeSight) unseen(went map[string]bool) string {
 	asking, may := n.asking(went), n.carriers()
 	asks := func(node string) bool { return slices.Contains(asking, words.Said(node)) }
 	open := slices.DeleteFunc(slices.Clone(may), asks)
-	here := slices.Contains(open, n.self.ID) && n.declines.key != ""
+	here := slices.Contains(open, n.self.ID) && n.declines.key != "" && !n.declines.lastResort
 	switch {
 	case len(may) == 0:
 		return ""

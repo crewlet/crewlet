@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/usage"
@@ -549,6 +551,119 @@ func TestARemovalWritesItsEvictionOnceWhereItsNodeIsStuck(t *testing.T) {
 	}
 	if is = looks(); is.Step != coord.RemovalOut || is.Waits != "" {
 		t.Errorf("with the eviction on the log the removal stands as %q and waits for %q, want it over", is.Step, is.Waits)
+	}
+}
+
+// asOutForAnEvictionThatIsOver has l judge its copy of domain as out of service for an eviction while does runs, whatever its rows say of
+// one, and the rest of the copy as it last did.
+func asOutForAnEvictionThatIsOver(l *localEstate, domain string, does func()) {
+	set := func(change func(*verdictSlot)) {
+		for {
+			landed(l)
+			l.mu.Lock()
+			if l.slot.reading == nil {
+				change(&l.slot)
+				l.mu.Unlock()
+				return
+			}
+			l.mu.Unlock()
+		}
+	}
+	set(func(slot *verdictSlot) {
+		slot.held.at, slot.held.domains = l.now().Add(time.Hour), maps.Clone(slot.held.domains) // no other reading comes in between
+		is := slot.held.domains[domain]
+		is.wrong, is.why = true, statelog.RefuseEvicted
+		slot.held.domains[domain] = is
+	})
+	does()
+	set(func(slot *verdictSlot) { *slot = verdictSlot{} })
+}
+
+// WHERE EVERY DATA NODE STANDS AT A BAD RECORD A REMOVAL STILL ENDS, here on the only one: it takes it on once nobody has, says what somebody
+// has to run, and ends it by itself once that is done. A readmission that can't be judged, beside a record nobody can read that opened a
+// generation, stays one. ANYTHING ELSE THAT IS WRONG WITH ITS COPIES has it leave them to another for good, as before.
+//
+// Mutations, each red: leave them to another at a bad record too; ask for the record before the other copies; see to them
+// with a copy out for an eviction that is over; judge the readmission by these rows.
+func TestARemovalEndsWhereEveryDataNodeIsStuck(t *testing.T) {
+	t.Parallel()
+	const goes = "node-x"
+	e, _, q := bootRejoinNode(t)
+	e.stopNodeRemovals()
+	s := e.core.Load().log
+	quietHeartbeat(s)
+	running, at, _ := loseRecords(t, e, q, 2)
+	if err := s.fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: goes, At: time.Now().UTC(),
+		Domains: map[string]coord.DomainPosition{running.domain.Name(): {Seq: at.Seq, Generation: at.Generation,
+			StreamCreatedAt: running.runner.KeyedTo()}}}); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, time.Minute, "the node to leave the removals to another only while one takes them", func() bool {
+		s.publishPositions(t.Context())
+		return e.declinesRemovals(t.Context()).lastResort
+	})
+	executors := executordomain.Domain{}.Name()
+	asOutForAnEvictionThatIsOver(e.local, executors, func() {
+		if why := e.declinesRemovals(t.Context()); why.lastResort || why.since != "its copy of the "+executors+" log is out of service" {
+			t.Errorf("with its copy of another log out for an eviction that is over it leaves the removals, as the last resort: %t, since %q, want "+
+				"for good, and for that copy", why.lastResort, why.since)
+		}
+	})
+	records := e.backends.Fleet
+	asksFor(t, records, func(is *coord.NodeRemoval) { is.Step = coord.RemovalLeaves }, goes)
+	d := e.nodeRemovalsHere()
+	looks := func() coord.NodeRemoval {
+		t.Helper()
+		if _, err := d.look(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		return removalOf(t, records, goes)
+	}
+	if is := looks(); is.Waits != "" || !d.alone.since.IsZero() {
+		t.Fatalf("it took the removal on at once, and waits for %q", is.Waits)
+	}
+	d.free.span = nodeRemovalsDutyTTL
+	is, lost := looks(), at
+	lost.Seq++
+	if is.Step != coord.RemovalLeaves || !strings.Contains(is.Waits, " -op-id "+is.OpID+" -past "+lost.String()+"`") {
+		t.Fatalf("once nobody took it the removal stands as %q and waits for %q, want the command on it", is.Step, is.Waits)
+	}
+	res, err := e.NodeGate().Evict(t.Context(), GateRequest{Node: goes, OpID: is.OpID, By: gateOperator, Past: []statelog.Position{lost}})
+	if err != nil || !res.Complete() {
+		t.Fatalf("the command ended as %+v, %v, want the eviction on every log", res.Domains, err)
+	}
+	if is = looks(); is.Step != coord.RemovalOut || is.Waits != "" {
+		t.Fatalf("with the eviction on the log the removal stands as %q and waits for %q, want it over", is.Step, is.Waits)
+	}
+
+	enc, err := generationEncoder(running.domain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opener, _ := enc.GenerationSubject(at.Generation + 1)
+	end, _, err := running.log.Append(t.Context(), running.spec.SubjectPrefix+"."+opener.String(), "", nil, []byte("nobody signed this"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res, err = d.hands.gate(t.Context(), is, false); err == nil && res.Complete() {
+		t.Errorf("beside an opener that nobody can read the readmission ended as %+v", res.Domains)
+	}
+	if _, last, err := running.log.Bounds(t.Context()); err != nil || last != end {
+		t.Errorf("the log ends at %d (%v), want nothing after the opener at %d", last, err, end)
+	}
+
+	other := s.Domain(doclet.Domain{}.Name())
+	stance := other.runner.Stance()
+	if _, _, err := other.runner.ObserveRead(stance, &statelog.LostRead{By: statelog.WitnessNode, Read: statelog.HeldRecord{
+		Generation: stance.At.Generation, Seq: stance.At.Seq + 1000, StoredAt: time.Now().UTC()}}); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, time.Minute, "the node to leave the removals to another for good", func() bool {
+		why := e.declinesRemovals(t.Context())
+		return why.key != "" && !why.lastResort
+	})
+	if _, err := d.look(t.Context()); err != nil || d.alone != (lastResort{}) {
+		t.Errorf("with another copy out of service it has the duty still: %+v (%v)", d.alone, err)
 	}
 }
 

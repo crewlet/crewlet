@@ -294,8 +294,8 @@ func TestWhatARemovalWaitsForIsOnItsRecord(t *testing.T) {
 			Reason: statelog.ReasonNameRecord, Detail: "look at it", Name: []statelog.Position{{Stream: "CREWLET_CHAT_LOG", Seq: 9}}}},
 			DomainGate{Domain: "iam", Err: &statelog.Unavailable{Reason: statelog.ReasonNameRecord, Name: []statelog.Position{{Stream: "CREWLET_IAM_LOG", Seq: 4}}}})},
 			step: coord.RemovalLeaves, want: "the chatlet log asks for a record to be looked at first. To go past it, run `crewlet retention evict " +
-				"node-c -confirm node-c -op-id <op> -past CREWLET_CHAT_LOG@0:9 -past CREWLET_IAM_LOG@0:4` on a data node: the removal ends once a " +
-				"data node that isn't stuck there sees to it. look at it"},
+				"node-c -confirm node-c -op-id <op> -past CREWLET_CHAT_LOG@0:9 -past CREWLET_IAM_LOG@0:4` on a data node, and the removal goes " +
+				"on by itself. look at it"},
 		"its record waits above one that the node can't get past": {fleet: removalFleet{seenFleet: counted, gates: says(taken, DomainGate{Domain: "chatlet",
 			Outcome: statelog.OutcomePending, StandsAt: &statelog.BadRecord{Kind: statelog.BadForged}})}, step: coord.RemovalLeaves},
 		"an operation that can't finish": {fleet: removalFleet{seenFleet: counted, gates: says(taken, DomainGate{Domain: "iam", Err: &statelog.Unavailable{

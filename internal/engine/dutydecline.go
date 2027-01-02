@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/configplane"
 	"github.com/crewlet/crewlet/internal/maintenance"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // A FLEET DUTY DECLINED BY A NODE WHOSE COPY IT DECIDES FROM IS OUT OF SERVICE
@@ -83,6 +84,8 @@ type declineReason struct {
 	since, ends string
 	// detail and resumedDetail are the two lines' details.
 	detail, resumedDetail string
+	// lastResort is that this node leaves the duty to another only while one takes it ([nodeRemovalsDuty.holds]).
+	lastResort bool
 	// again is how soon a turn declined for a reason that clears by itself
 	// asks again; zero is the duty's own interval ([dutyDecline.again]).
 	again time.Duration
@@ -135,6 +138,20 @@ func unansweredDeclineReason(ctx context.Context, of declinable,
 			"it does not hold %s — %s", domain, of.duty, of.hazard),
 		resumedDetail: fmt.Sprintf("this node's copy of %s has caught up with its log, so it "+
 			"claims %s", domain, of.duty),
+	}
+}
+
+// standsDeclineReason is the reason a duty that goes by the logs' own records where these rows end leaves itself to a node whose rows
+// don't, as long as one takes it: at is the record that this node can't get past.
+func standsDeclineReason(of declinable, at statelog.Position) declineReason {
+	return declineReason{
+		key: "stands:" + at.String(), attrs: []any{"reason", "stands", "at", at.String()}, lastResort: true,
+		level: slog.LevelInfo, resumed: slog.LevelInfo,
+		since: fmt.Sprintf("it can't get past the record at %s", at),
+		ends:  "that ends once it is past that record",
+		detail: fmt.Sprintf("this node can't get past the record at %s, so another one comes first for %s, and this one takes that on "+
+			"once nobody has for %s", at, of.duty, statelog.SpokenSpan(nodeRemovalsDutyTTL)),
+		resumedDetail: "this node is past that record, so it claims " + of.duty + " as any other",
 	}
 }
 

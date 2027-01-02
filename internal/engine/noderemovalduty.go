@@ -64,6 +64,8 @@ type nodeRemovalsDuty struct {
 	// long this node saw nobody hold it while it left the removals to another.
 	holder func(context.Context) (string, error)
 	free   seenFree
+	// alone is how it has the duty where it left it to another and nobody took it.
+	alone lastResort
 
 	// tells is told of each change of a removal: what a server leaves of the streams' copies is another duty's to see to. And hears
 	// is given every removal at each look, which every node takes, whoever has the duty. Nil tells nobody.
@@ -129,8 +131,19 @@ func logsThatCount() (domains []string) {
 // its own copies of them (ADR-0079) and writes to them itself, so it has to have all that they say, and be counted by them. A COPY
 // THAT IS WRONG FOR ANOTHER REASON COMES FIRST, since the eviction it holds may be none. One that is out of service for its eviction alone
 // ([statelog.RefuseEvicted]) is told as that: to look after the copy helps nobody.
+//
+// ONE THAT STANDS AT A RECORD IT CAN'T GET PAST comes last, and only leaves them to another while one takes them ([lastResort]): what its
+// rows don't say, the log does ([statelog.RowsFallShort]).
 func (e *Engine) declinesRemovals(ctx context.Context) declineReason {
 	carry := logsThatCount()
+	var at []statelog.Position
+	carry = slices.DeleteFunc(carry, func(domain string) bool {
+		record, stands := e.copyAtRecord(ctx, domain)
+		if stands {
+			at = append(at, record)
+		}
+		return stands
+	})
 	others := slices.DeleteFunc(slices.Clone(carry), func(domain string) bool { return e.copyOutForEviction(ctx, domain) })
 	if out := copyDeclineReason(ctx, nodeRemovalsDecline, e.copyOutOfService, others); out.key != "" {
 		return out
@@ -141,7 +154,11 @@ func (e *Engine) declinesRemovals(ctx context.Context) declineReason {
 	if out := evictedDeclineReason(nodeRemovalsDecline, e.readEvictions(ctx).on(e.id)); out.key != "" {
 		return out
 	}
-	return copyDeclineReason(ctx, nodeRemovalsDecline, e.copyOutOfService, carry) // out for an eviction that its rows don't hold any more
+	out := copyDeclineReason(ctx, nodeRemovalsDecline, e.copyOutOfService, carry) // for an eviction that its rows don't hold any more
+	if out.key == "" && len(at) > 0 {
+		return standsDeclineReason(nodeRemovalsDecline, at[0])
+	}
+	return out
 }
 
 // stopNodeRemovals ends it, waiting out a look in flight. Nil-safe.
@@ -179,12 +196,17 @@ func (d *nodeRemovalsDuty) look(ctx context.Context) (time.Duration, error) {
 	if d.hears != nil {
 		d.hears(all)
 	}
-	held := false
+	held, free := false, time.Duration(0)
 	if len(all) > 0 {
-		held, err = d.holds(ctx)
+		held, free, err = d.holds(ctx)
+	} else {
+		d.alone = lastResort{}
+	}
+	if free > 0 { // It goes on from what it knows once that is over.
+		return min(free, nodeRemovalsLook), err
 	}
 	if err != nil || !held {
-		d.seen, d.told, d.quiet = nil, nil, 0
+		d.forget()
 		if err == nil {
 			err = d.saysNobodyDoes(ctx, all)
 		}
@@ -214,17 +236,16 @@ const nobodyTook = "nobody has taken it on: "
 // duty since stands.
 func (d *nodeRemovalsDuty) saysNobodyDoes(ctx context.Context, all []coord.NodeRemoval) error {
 	why := d.declined.now()
+	if len(all) > 0 && why.lastResort { // It takes them on itself then.
+		return nil
+	}
 	if len(all) == 0 || why.key == "" { // Nobody asks for the duty then, or another one holds it.
 		d.free = seenFree{}
 		return nil
 	}
-	by := ""
-	if d.holder != nil {
-		var err error
-		if by, err = d.holder(ctx); err != nil {
-			d.free.last = time.Time{}
-			return err
-		}
+	by, err := d.heldBy(ctx)
+	if err != nil {
+		return err
 	}
 	if !d.free.longEnough(by) {
 		return nil
@@ -511,8 +532,8 @@ func (d *nodeRemovalsDuty) gate(ctx context.Context, is coord.NodeRemoval, evict
 		switch remedy := on.Remedy(); {
 		case remedy.IsZero(), on.done() && on.StandsAt != nil: // that log holds the record, which counts from there on
 		case remedy.Offers(statelog.GateNameRecord):
-			why = cmp.Or(why, fmt.Sprintf("the %s log asks for a record to be looked at first. To go past it, run %s on a data node: the "+
-				"removal ends once a data node that isn't stuck there sees to it. %s", on.Domain, pastByHand(is, evict, past), remedy.Detail))
+			why = cmp.Or(why, fmt.Sprintf("the %s log asks for a record to be looked at first. To go past it, run %s on a data node, and "+
+				"the removal goes on by itself. %s", on.Domain, pastByHand(is, evict, past), remedy.Detail))
 		case remedy.Offers(statelog.GateNewGesture):
 			return "", newRemovalOp(d.now()), true
 		default:
