@@ -22,6 +22,9 @@
    inside a figure, where a series is named by its legend. Everything else —
    a seat, a unit, a phase, an event category, an integration, a node — is
    neutral, and its identity is carried by its NAME, its mark and its position.
+   A TEAM'S TILE is the one exception drawn from a hash (`ui/TeamTile.tsx`): of its
+   key, which a rename keeps, because two teams that start with one letter stand side
+   by side. The design reference lists every exception under "The one rule".
 
    DENSITY is the package's too: `@crewlethq/tokens/css/density` sets
    `--density` from `data-density` on the root, and every spacing and size
