@@ -42,7 +42,7 @@ import (
 // IT RUNS AS WHOEVER IS TO RUN CREWLET, and keeps to one directory. The same line run again goes on where it was, since this machine's key
 // stays in there until the settings are: whoever lets the machine in lets that key in.
 
-const joinUsage = "usage: crewlet join <address> <code> [-dir DIR]"
+const joinUsage = "usage: crewlet join <address> <code> [-dir DIR] [-installed]"
 
 const (
 	// joinTerm is how long one request may take, its answer and all. A node gives itself less for one.
@@ -67,6 +67,7 @@ func runJoin(args []string, stdout, stderr io.Writer) error {
 	flags := flag.NewFlagSet("join", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	dir := flags.String("dir", ".", "the directory for this server's settings file and its data, made where it isn't there")
+	installed := flags.Bool("installed", false, "for the script that the dashboard's line runs, which starts the server itself: leave out how to")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -88,7 +89,8 @@ func runJoin(args []string, stdout, stderr io.Writer) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return (&joiner{address: address, code: code, dir: whole, client: fleetlink.Client(), every: nodejoin.AskEvery, out: stdout}).join(ctx)
+	return (&joiner{address: address, code: code, dir: whole, client: fleetlink.Client(), every: nodejoin.AskEvery, installed: *installed,
+		out: stdout}).join(ctx)
 }
 
 // joinAddress is the address that a person named, as the paths of the company's API go behind it.
@@ -111,7 +113,9 @@ type joiner struct {
 	client *http.Client
 	// every is how long it waits before it asks again.
 	every time.Duration
-	out   io.Writer
+	// installed is that whoever runs this starts the server then.
+	installed bool
+	out       io.Writer
 
 	key nodejoin.Key
 	ask nodejoin.Ask
@@ -152,8 +156,11 @@ func (j *joiner) join(ctx context.Context) error {
 	if err := j.keeps(answer); err != nil {
 		return err
 	}
-	fmt.Fprintf(j.out, "This machine has joined, as %s. Its settings are in %s, with the company's keys in them: keep that file to yourself.\n"+
-		"Start it with: %s\n", answer.Node, j.settings(), j.start())
+	fmt.Fprintf(j.out, "This machine has joined, as %s. Its settings are in %s, with the company's keys in them: keep that file to yourself.\n",
+		answer.Node, j.settings())
+	if !j.installed {
+		fmt.Fprintf(j.out, "Start it with: %s\n", j.start())
+	}
 	return nil
 }
 
