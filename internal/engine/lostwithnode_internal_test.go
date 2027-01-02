@@ -57,10 +57,10 @@ func TestAnEvictionsAnswerSaysWhatTheLogsLostAndGoesWithTheNode(t *testing.T) {
 	}
 }
 
-// wentOnOver has node have opened running's next generation over rows up to held, which the log lost, and this node have applied that.
+// wentOnOver has node have opened running's next generation over rows up to held, which the log lost. THIS NODE DOESN'T FOLLOW, since its
+// rows lack that as well.
 func wentOnOver(t *testing.T, running *runningLog, node string) (held statelog.HeldRecord) {
 	t.Helper()
-	waitApplied(t, running)
 	stats, err := running.log.Stats(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -80,7 +80,6 @@ func wentOnOver(t *testing.T, running *runningLog, node string) (held statelog.H
 		running.signer.Seal(record.Payload)); err != nil {
 		t.Fatal(err)
 	}
-	waitUntil(t, 20*time.Second, "this node to follow the generation", func() bool { return running.runner.Committed().Generation > from })
 	return held
 }
 
@@ -95,6 +94,7 @@ func TestWhatOnlyItsOpenerHadReadGoesWithIt(t *testing.T) {
 	quietHeartbeat(s)
 	mustEvict(t, e, "a tracker write", "op-1", "node-x")
 	running := s.Domain(worklet.Domain{}.Name())
+	waitApplied(t, running)
 	held := wentOnOver(t, running, "node-b")
 	if err := e.backends.Fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "node-b", At: time.Now().UTC(),
 		Domains: map[string]coord.DomainPosition{running.domain.Name(): {Generation: held.Generation + 1, Seq: held.Seq - 2,
@@ -114,8 +114,8 @@ func TestWhatOnlyItsOpenerHadReadGoesWithIt(t *testing.T) {
 }
 
 // AN EVICTION THAT ASKS FIRST GIVES NOTHING UP ON THAT LOG until it's written there, and then says it all: node-b alone applied what the log
-// lost from between two records, where this node waits, and alone has what it opened the generation over. The other logs take the eviction
-// both times and lost nothing.
+// lost from between two records, where this node waits. What else goes with it is TOLD HERE, since a log that a peer re-anchored past this
+// node asks about no record. The other logs take the eviction both times and lost nothing.
 //
 // Mutations: say what goes of a log that refused; leave it out where this node waits at a record; ask once more over a record that was named.
 func TestAnEvictionThatAsksFirstGivesUpOnlyWhatItTakes(t *testing.T) {
@@ -124,15 +124,18 @@ func TestAnEvictionThatAsksFirstGivesUpOnlyWhatItTakes(t *testing.T) {
 	s := e.core.Load().log
 	quietHeartbeat(s)
 	mustEvict(t, e, "a tracker write", "op-1", "node-x")
-	held := wentOnOver(t, s.Domain(worklet.Domain{}.Name()), "node-b")
 	running, at, last := loseRecords(t, e, q, 2)
 	if comes := haveWhatIsLost(t, s, running, at, last, "node-b"); !comes() {
 		t.Fatalf("no snapshot is to bring the records %d through %d, which node-b has applied", at.Seq+1, last-1)
 	}
+	gate, held := e.NodeGate(), statelog.HeldRecord{Seq: last + 3}
+	gate.lostWith = func(context.Context, string) (map[string][]statelog.GoesToo, map[string]error) {
+		return map[string][]statelog.GoesToo{running.domain.Name(): {{LostRecord: statelog.LostRecord{Held: held}}}}, nil
+	}
 	req := GateRequest{Node: "node-b", OpID: statelog.NewOpID(time.Now(), "gone"), By: gateOperator}
 	evict := func() (on DomainGate) {
 		t.Helper()
-		res, err := e.NodeGate().Evict(t.Context(), req)
+		res, err := gate.Evict(t.Context(), req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -158,7 +161,7 @@ func TestAnEvictionThatAsksFirstGivesUpOnlyWhatItTakes(t *testing.T) {
 		t.Errorf("with the record named it ended as %q at %+v, %v, want it pending, and this node waiting at %d", d.Outcome, d.StandsAt, d.Err, at.Seq+1)
 	}
 	if len(d.Lost) != 1 || d.Lost[0].Held.Seq != held.Seq || d.LostUnread {
-		t.Errorf("once written it gives up %+v (unread: %v), want what the generation was opened over, up to %d", d.Lost, d.LostUnread, held.Seq)
+		t.Errorf("once written it gives up %+v (unread: %v), want what goes with node-b, up to %d", d.Lost, d.LostUnread, held.Seq)
 	}
 }
 
