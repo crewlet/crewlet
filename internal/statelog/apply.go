@@ -2565,8 +2565,9 @@ func (r *Runner) standLocked(p filePlace) {
 		r.passed = nil
 	}
 	// A divergence is judged by the record the row names: same checkpoint and
-	// record are the same rows, anything else is a file an adoption replaced.
-	if r.diverged != nil && p.found && !r.diverged.about(p.row.checkpoint()) {
+	// record are the same rows, anything else is a file an adoption replaced,
+	// one with no row of this log too, as a peer's snapshot from before it was written.
+	if r.diverged != nil && !r.diverged.about(p.row.checkpoint()) {
 		r.diverged, r.divergedStored = nil, false
 	}
 }
