@@ -76,7 +76,7 @@ func WhoGaveUp(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnc
 //
 // ONLY WHAT IT HELD BY THEN. An evicted node reads on for as long as it runs, and whoever evicted it agreed to lose none of that. So
 // one that these rows read goes by their order: a record above it came later. One they didn't read goes by where it says that node
-// stood ([Standings.stoodPast]), and by the broker's instants only where it says nothing of that.
+// stood, or by the broker's instants ([Standings.stoodPast]).
 //
 // NOR ONE THESE ROWS HOLD THE READMISSION OF: a restore can take the readmission off the
 // log and leave the eviction, and what was written since is what the restore lost.
@@ -146,6 +146,7 @@ func (s *Standings) EvictedPast(ctx context.Context, node string, named, latest 
 // far they go, to have come after all it read. EVERY NAME MAY BE TOO LOW: a node that crashes read on since its last word, for the beat
 // it waits and up to two that the next one asks before it says where it stands. It says so in its own database behind its row, and only
 // [EvictionRoom], which is there for a clock that went back, covers that write too. One within the room asks, and another one ends it.
+// ONE MEASURE FOR READABLE ROWS TOO, where the eviction names an earlier place than theirs ([Standings.stoodPast]).
 //
 // WHAT STAYS SILENT is a record that nothing names any more, read after the last word: where the eviction came later than the room
 // after the last that is named, as after a long pause or beats that left the old place standing, a log or the register not answering;
@@ -170,13 +171,14 @@ func (s *Standings) namesPast(word standingRecord, row EvictionRow) bool {
 
 // stoodPast is whether word, an eviction these rows never read, was written once its node held newest, the newest record of its rows.
 //
-// BY THE PLACE IT NAMES, since that and newest are both places in the node's own log, whichever log the eviction is on. An earlier one,
-// or one in another log, isn't past it though the eviction may be: the register is a heartbeat behind, and one eviction too many is
-// better than a record given up unasked. Rows that a reanchor of their own moved on stand past all they held before it.
+// BY THE PLACE IT NAMES, whatever the clock says: that and newest are both places in the node's own log, whichever log the eviction is
+// on. AN EARLIER ONE IS NO SIGN THAT THE NODE READ ON, since the register may have said no more: it is a heartbeat behind, and older
+// still where the broker was restored. The eviction then came later all the same where it is [UnplacedRoom] later by the broker's
+// instants. Rows that a reanchor of their own moved on stand past all they held before it.
 //
-// ONE THAT A REANCHOR BROUGHT ALONG isn't either: a generation record says who was evicted and when, and not where that node stood.
-// ONE OF ITS OWN THAT NAMES NO PLACE goes by the broker's instants: a node without a row, or whose last word was all that could be
-// read ([PeerStands.SaidAt]). Left open is a clock that ran ahead there, which makes an old eviction pass for a later one.
+// ONE THAT A REANCHOR BROUGHT ALONG isn't: a generation record says who was evicted and when, and not where that node stood. ONE THAT
+// NAMES NO PLACE, of a node without a row or whose last word was all that could be read ([PeerStands.SaidAt]), needs no room, since
+// nothing it says speaks against the instants. Left open is a clock that ran ahead there, which makes an old eviction pass for a later.
 func (s *Standings) stoodPast(word standingRecord, newest ConsumedRecord) bool {
 	at := word.names
 	if at == nil && (word.carried || word.listed) {
@@ -184,6 +186,9 @@ func (s *Standings) stoodPast(word standingRecord, newest ConsumedRecord) bool {
 	}
 	if at == nil || at.StreamCreatedAt.IsZero() || !at.SaidAt.IsZero() {
 		return !newest.StoredAt.After(word.at)
+	}
+	if EvictedAfterAll(word.at, newest.StoredAt) {
+		return true
 	}
 	switch {
 	case !SameRecord(at.StreamCreatedAt, s.cp.KeyedTo):

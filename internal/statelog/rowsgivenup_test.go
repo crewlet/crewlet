@@ -75,12 +75,14 @@ func TestAnEvictionOfRowsOfNoKnownPlaceHasToComeWellAfter(t *testing.T) {
 }
 
 // AN EVICTION GIVES UP WHAT THE NODE HELD BY THEN AND NOTHING THAT IT READ SINCE: by the order in which its rows read the two, or, of
-// one that they never read, by the place where it says that the node stood. The broker's instants say it only where it names none, since
-// they are those of two logs once one was deleted, and of a clock that may have run ahead.
+// one that they never read, by the place where it says that the node stood. One that names an earlier place may have known no more, as
+// where the register came back with a restored broker: it's later all the same once [statelog.UnplacedRoom] has passed since the newest
+// record, and asks before. One that names no place goes by the broker's instants alone, and one brought along by neither.
 //
 // Mutations: take one for a word on all that the node holds; go by the log's last word where the rows read an earlier one; go by the
-// instants alone; take a place in another log, or another record's, for one past these rows; take a last word for a place; drop what the
-// rows say where the log says nothing any more, or names an earlier one; go by the instant of one that a reanchor brought along.
+// instants alone; take an earlier place for a sign that the node read on; leave out the room; give it to what was brought along; take a
+// place in another log, or another record's, for one past these rows; take a last word for a place; drop what the rows say where the log
+// says nothing any more, or names an earlier one; go by the instant of one that a reanchor brought along.
 func TestAnEvictionGivesUpWhatWasHeldByThen(t *testing.T) {
 	t.Parallel()
 	stored := func(seq uint64) time.Time { return reanchorCreated.Add(time.Duration(seq) * time.Second) }
@@ -121,10 +123,13 @@ func TestAnEvictionGivesUpWhatWasHeldByThen(t *testing.T) {
 	brought := gateLine{writer: "node-c", gen: 4, opens: true, from: []uint32{3}, through: []uint32{3}, carries: "node-b", carried: stored(9)}
 	// An eviction that a reanchor brought along, and its row in a log that keeps milliseconds.
 	fine := stored(9).Add(500 * time.Microsecond)
-	broughtFine, coarse, coarseBack := brought, read(9), readBack(9)
+	broughtFine, broughtLate, coarse, coarseBack := brought, brought, read(9), readBack(9)
+	broughtLate.carried = stored(9).Add(time.Hour)
 	broughtFine.carried, coarse[0].At, coarseBack[0].At = fine, fine.Truncate(time.Millisecond), fine.Truncate(time.Millisecond)
 	lostOnLog := brought
 	lostOnLog.since, lostOnLog.lost = 2, true
+	// The eviction stands at 2 and the newest record of most rows at 5, so until inRoom that may have been read since.
+	const inRoom, after = statelog.UnplacedRoom + 3*time.Second, statelog.UnplacedRoom + 3*time.Second + time.Microsecond
 	older := held(9)
 	older.Generation = 2
 	for name, tc := range map[string]struct {
@@ -157,14 +162,19 @@ func TestAnEvictionGivesUpWhatWasHeldByThen(t *testing.T) {
 		"the same, read last, and its row keeps milliseconds":          {lines: []gateLine{plain, broughtFine}, to: 1, rows: coarse, held: held(9), gave: true, stands: true},
 		"the same, readmitted, and its row keeps milliseconds":         {lines: []gateLine{plain, broughtFine}, to: 1, rows: coarseBack, held: held(12)},
 		"brought along, and the rows read on since":                    {lines: []gateLine{plain, brought}, to: 12, rows: read(9), held: held(12), stands: true},
-		"unread, and names an earlier place":                           {lines: []gateLine{plain, names(stood(3, 1))}, late: time.Hour, to: 1, held: held(5), stands: true},
+		"unread, and names an earlier place, soon":                     {lines: []gateLine{plain, names(stood(3, 1))}, late: inRoom, to: 1, held: held(5), stands: true},
+		"unread, and names an earlier place, later":                    {lines: []gateLine{plain, names(stood(3, 1))}, late: after, to: 1, held: held(5), gave: true, stands: true},
 		"unread, and names this very place, on a clock that is behind": {lines: []gateLine{plain, names(stood(3, 5))}, to: 1, held: held(5), gave: true, stands: true},
 		"unread, and names one past it, a read's":                      {lines: []gateLine{plain, names(stood(3, 6))}, to: 1, held: held(5), gave: true, stands: true},
-		"unread, and names another record there":                       {lines: []gateLine{plain, names(other)}, late: time.Hour, to: 1, held: held(5), stands: true},
-		"unread, and names a place in another log":                     {lines: []gateLine{plain, names(elsewhere)}, late: time.Hour, to: 1, held: held(5), stands: true},
-		"unread, and names an earlier generation":                      {lines: []gateLine{plain, names(stood(2, 9))}, late: time.Hour, to: 1, held: held(5), stands: true},
+		"unread, and names another record there, soon":                 {lines: []gateLine{plain, names(other)}, late: inRoom, to: 1, held: held(5), stands: true},
+		"unread, and names another record there, later":                {lines: []gateLine{plain, names(other)}, late: after, to: 1, held: held(5), gave: true, stands: true},
+		"unread, and names a place in another log, soon":               {lines: []gateLine{plain, names(elsewhere)}, late: inRoom, to: 1, held: held(5), stands: true},
+		"unread, and names a place in another log, later":              {lines: []gateLine{plain, names(elsewhere)}, late: after, to: 1, held: held(5), gave: true, stands: true},
+		"unread, and names an earlier generation, soon":                {lines: []gateLine{plain, names(stood(2, 9))}, late: inRoom, to: 1, held: held(5), stands: true},
+		"unread, and names an earlier generation, later":               {lines: []gateLine{plain, names(stood(2, 9))}, late: after, to: 1, held: held(5), gave: true, stands: true},
 		"unread, and the node re-anchored what it held":                {lines: []gateLine{plain, names(stood(3, 1))}, to: 1, held: older, gave: true, stands: true},
-		"unread, and names a generation these rows aren't in":          {lines: []gateLine{plain, names(stood(4, 9))}, late: time.Hour, to: 1, held: held(5), stands: true},
+		"unread, and names a generation these rows aren't in, soon":    {lines: []gateLine{plain, names(stood(4, 9))}, late: inRoom, to: 1, held: held(5), stands: true},
+		"unread, and names a generation these rows aren't in, later":   {lines: []gateLine{plain, names(stood(4, 9))}, late: after, to: 1, held: held(5), gave: true, stands: true},
 		"unread, and names its last word, stored later":                {lines: []gateLine{plain, names(lastWord)}, late: time.Hour, to: 1, held: held(5), gave: true, stands: true},
 		"unread, and names its last word, stored before":               {lines: []gateLine{plain, names(lastWord)}, to: 1, held: held(5), stands: true},
 		"unread, and the node had no row":                              {lines: []gateLine{plain, names(statelog.PeerStands{})}, late: time.Hour, to: 1, held: held(5), gave: true, stands: true},
@@ -182,6 +192,9 @@ func TestAnEvictionGivesUpWhatWasHeldByThen(t *testing.T) {
 		"brought along from before a restore":                          {lines: []gateLine{plain, brought}, to: 1, rows: inNext, held: next, stands: true},
 		"at the number of its readmission, another record":             {lines: []gateLine{plain, names(another)}, to: 1, rows: readBack(9), held: held(9), stands: true},
 		"at its readmission, on a clock that is behind":                {lines: []gateLine{plain, names(stood(3, 9))}, to: 1, rows: readBack(9), held: held(9), gave: true, stands: true},
+		"unread, and brought along long after":                         {lines: []gateLine{plain, broughtLate}, late: time.Hour, to: 1, held: held(5), stands: true},
+		"evicted again where it last said, soon":                       {lines: []gateLine{plain, names(stood(3, 9))}, late: inRoom + 7*time.Second, to: 1, rows: read(9), held: held(12), stands: true},
+		"evicted again where it last said, later":                      {lines: []gateLine{plain, names(stood(3, 9))}, late: after + 7*time.Second, to: 1, rows: read(9), held: held(12), gave: true, stands: true},
 		"readmitted":        {lines: []gateLine{evicted, back}, to: 1, rows: read(1), held: held(1)},
 		"nobody evicted it": {lines: []gateLine{plain}, to: 1, held: held(1)},
 		"a record read since, and an eviction asked for": {lines: []gateLine{evicted, plain}, to: 2, rows: read(1), held: held(2), asked: true, gave: true, stands: true},
