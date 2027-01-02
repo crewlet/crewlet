@@ -1778,6 +1778,9 @@ func (e *Engine) resumeTurn(ctx context.Context, in resumeInput) error {
 			res.Suspended = false
 			return fmt.Errorf("%w: %w", sandbox.ErrResumeAbandoned, parkErr)
 		}
+		if errors.Is(parkErr, seatpkg.ErrSeatMoved) {
+			e.closeMovedAtPark(ctx, tel, charge, parkErr, false)
+		}
 		working = stillWorking(parked, parkErr)
 	}
 	// A SEGMENT THAT PARKED AGAIN owes no end here: [Engine.recordResume]
@@ -2665,6 +2668,11 @@ func (e *Engine) failSuspension(ctx context.Context, rt *sandboxRuntime, turnID 
 	}
 	ours, err = rt.coordinator.FailRun(ctx, tel.handle, turnID, job.launch, job.fence,
 		charge.dated, types.ExecutorFailureSuspensionUnrecorded, detail)
+	// ASKED AGAIN: a stop decided since is the run's ending, which the coordinator
+	// answers as it does its own, and it left the turn to this frame.
+	if stop := e.closedByStop(ctx, rt, turnID, tel, charge); stop != nil {
+		return false, stop
+	}
 	if err != nil {
 		log.InfoContext(ctx, "sandbox_park_left_to_holder", "turn_id", turnID, "seat", tel.handle,
 			"refused", event, "detail", detail+"; the seat is no longer this node's, so the run and the "+

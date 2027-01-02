@@ -4006,10 +4006,13 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (out turn.Result, err
 			res.Suspended, err, endedAtPark = false, parkErr, true
 		case errors.Is(parkErr, errTurnTooLong), errors.Is(parkErr, seat.ErrSeatMoved):
 			// Its run is ended as lost, by this node or the seat's next holder, which
-			// records the turn's end. Here its messages are not worked: a turn too long
-			// gives them up, and a seat that moved hands them on.
+			// records the turn's end on the executor log. Here its messages are not
+			// worked: a turn too long gives them up, and a seat that moved hands them on.
 			working = false
 			res.Suspended, err, endedAtPark = false, parkErr, true
+			if errors.Is(parkErr, seat.ErrSeatMoved) {
+				e.closeMovedAtPark(ctx, tel, charge, parkErr, goesBack(ctx, req, res, parkErr))
+			}
 		default:
 			working = stillWorking(parked, parkErr)
 			if working {

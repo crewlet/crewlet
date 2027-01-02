@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/inbox"
 	"github.com/crewlet/crewlet/internal/agent/ledger/ledgerstore"
+	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
@@ -21,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	seatpkg "github.com/crewlet/crewlet/internal/seat"
@@ -263,6 +265,7 @@ func TestARefusedParkOfASeatThatMovedIsItsNextHolders(t *testing.T) {
 				t.Fatalf("the delivery ended %+v, worked %v, told %d times, given up %d times; want it handed on and nothing said",
 					got, worked, told, skipped)
 			}
+			closedAsFailed(t, m.e.backends.Queue.(*parkingQueue).EventQueue.(*memory.Queue), m.turns[0], true)
 
 			// THE NEXT HOLDER, on a store that answers.
 			if !tc.early {
@@ -277,6 +280,104 @@ func TestARefusedParkOfASeatThatMovedIsItsNextHolders(t *testing.T) {
 			}
 		})
 	}
+}
+
+// closedAsFailed asserts that the newest word on a turn whose seat moved as it parked is an end
+// and no park: failed, and said to go back where its messages do.
+func closedAsFailed(t *testing.T, q *memory.Queue, turnID string, goesBack bool) {
+	t.Helper()
+	rec := recordsOf(q, turnID)
+	if len(rec.completions) < 2 || len(rec.ends) < 2 {
+		t.Fatalf("turn %s has %d agent_turn_completed and %d turn_completed, want its park and its end",
+			turnID, len(rec.completions), len(rec.ends))
+	}
+	end := newestOf(rec.completions).Data.(*types.AgentTurnCompleted)
+	if end.Suspended || !end.Failed || end.Stopped || end.WillRetry != goesBack {
+		t.Errorf("the newest agent_turn_completed of %s reads suspended %v, failed %v, stopped %v, will retry %v; "+
+			"want it failed, will retry %v", turnID, end.Suspended, end.Failed, end.Stopped, end.WillRetry, goesBack)
+	}
+	newest := newestOf(append(rec.ends, rec.runLosses...))
+	if done, ok := newest.Data.(*types.TurnCompleted); ok && done.Suspended {
+		t.Errorf("the newest word on turn %s is its park's, so it reads parked for good", turnID)
+	}
+}
+
+// THE END OF A TURN WHOSE SEAT MOVED IS NEWER THAN ITS PARK, though the mint steps behind between
+// them, and a segment of its own on the turn's task: the park paid for what the turn did, so the
+// end pays none of it again and counts no second turn.
+//
+// Mutation: close the turn on the parking segment's own telemetry, or without its park's instant.
+func TestAMovedSeatsTurnEndsAfterItsParkAndIsChargedOnce(t *testing.T) {
+	t.Parallel()
+	mint := &parkMint{}
+	mint.lead.Store(int64(5 * time.Second))
+	e, served := spendingEngine(t, memory.Contract(queue.WithMint(mint.mint)))
+	e.mint = mint.mint
+	refusing := silenced(sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime))
+	refusing.says.Store(&storeSays{refuses: sandbox.ErrSeatNotHeld})
+	rigRunsOn(t, e, &parkStopsFirst{PendingStore: refusing, before: func() { mint.lead.Store(0) }}, halfwayPlay)
+
+	_, err := e.runTurn(t.Context(), Request{
+		Handle: "swe", WorkKey: "wk-1", RunID: "run-1", WorkSince: time.Now().UTC(),
+		Events: []*events.Event{taskWake("task-9", "ENG-9")},
+	})
+	if !errors.Is(err, seatpkg.ErrSeatMoved) {
+		t.Fatalf("runTurn = %v, want the turn handed on", err)
+	}
+	endedAfterItsPark(t, recordsOf(e.backends.Queue.(*memory.Queue), "run-1"))
+	turns, ops := served.recorded()
+	if len(turns) != 2 || ops[0] == ops[1] || turns[1].Outcome != string(phase.Failed) {
+		t.Fatalf("the task was charged %+v under %v; want the park and a failed close of its own", turns, ops)
+	}
+	if spent := turns[1].Spend; spent.Turns != 0 || spent.Tokens() != 0 || spent.WallMs != 0 || spent.Rounds != 0 {
+		t.Errorf("the close charged %+v; the park already paid for the segment", spent)
+	}
+}
+
+// A PARK THAT MAY HAVE LANDED ENDS NO TURN HERE: its answer was lost as the node stopped, and
+// the seat's next holder resumes the run it finds parked.
+//
+// Mutation: close the turn on every seat that moved, and it reads failed while its run works.
+func TestAParkLeftUnansweredIsNoEndOfItsTurn(t *testing.T) {
+	m := newSeatMoves(t, wakeSaying(t, "short"), func(m *seatMoves, _ string) {
+		m.store.says.Store(&storeSays{refuses: coord.ErrUnavailable, unheard: true})
+		m.e.sandbox.Load().coordinator.Stop()
+	})
+	m.dispatch(t)
+	if !errors.Is(m.broke, seatpkg.ErrSeatMoved) {
+		t.Fatalf("the turn ended with %v, want it left to the seat's next holder", m.broke)
+	}
+	turnID := m.turns[0]
+	if run, found, err := m.inner.Get(t.Context(), turnID); err != nil || !found || run.Status != sandbox.StatusRunning {
+		t.Fatalf("the premise: the run is %q (found %v, %v), want it parked", run.Status, found, err)
+	}
+	for _, ev := range recordsOf(m.e.backends.Queue.(*parkingQueue).EventQueue.(*memory.Queue), turnID).completions {
+		if !ev.Data.(*types.AgentTurnCompleted).Suspended {
+			t.Errorf("turn %s has an end on the record, though its run works", turnID)
+		}
+	}
+}
+
+// AND A RESUMED TURN THAT PARKS AGAIN ENDS THE SAME WAY where its seat moved: as failed, and not
+// to be tried again, since its messages were settled by the segment they started.
+//
+// Mutation: leave the resumed segment's refused park unsaid, and the turn reads parked for good.
+func TestAResumedTurnWhoseSeatMovesAsItParksAgainIsEnded(t *testing.T) {
+	t.Parallel()
+	var store *silencedRuns
+	e, rig, _ := loggingReviewCase(t, &reviewWatch{sendBack: 1}, func(s sandbox.PendingStore) sandbox.PendingStore {
+		store = silenced(s)
+		return store
+	})
+	parkOnARun(t, e, rig, "run-1")
+	store.says.Store(&storeSays{refuses: sandbox.ErrSeatNotHeld})
+	if err := rig.collect(t, "run-1"); err != nil {
+		t.Logf("the relaunch's delivery answered %v", err)
+	}
+	if started := rig.started(); len(started) != 2 {
+		t.Fatalf("%d runs started, want the turn's first and its relaunch", len(started))
+	}
+	closedAsFailed(t, e.backends.Queue.(*memory.Queue), "run-1", false)
 }
 
 // A STOP THAT CAN BE READ STAYS A STOP, whoever has the seat by then: a person ended that
