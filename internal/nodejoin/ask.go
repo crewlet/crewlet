@@ -184,8 +184,8 @@ func Shown(s string, most int) string {
 
 func shown(s string, most int) bool { return Shown(s, most) == s }
 
-// IDFor is a node's id made of a machine's name: its letters, digits, dots, dashes and underscores, and "node"
-// where it has none. What is taken is the caller's to know.
+// IDFor is a node's id made of a machine's name without its domain: its letters, digits, dashes and underscores,
+// and "node" where it has none. What is taken is the caller's to know.
 func IDFor(name string) string {
 	name, _, _ = strings.Cut(name, ".") // the host's own name, without its domain
 	id := strings.Trim(strings.Map(func(r rune) rune {
