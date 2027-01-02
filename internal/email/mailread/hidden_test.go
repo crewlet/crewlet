@@ -640,6 +640,20 @@ var hiding = []struct {
 		"<p style=\"display:none;display:bloc\u212a\">SECRET</p>", `<p style="display:none;display:blocK">SECRET</p>`,
 	},
 	{
+		"two values in one word", mailread.SignNotShown,
+		`<p style="display:none;display:block\ inline">SECRET</p>`, `<p style="display:none;display:\62 lock">SECRET</p>`,
+	},
+	{
+		"two names in one word", mailread.SignNotShown,
+		`<style>.x{display:none}.x,p:hover\ in-range{display:block}</style><p class=x>SECRET</p>`,
+		`<style>.x{display:none}.x,p:hover:in-range{display:block}</style><p class=x>SECRET</p>`,
+	},
+	{
+		"two joints in one word", mailread.SignNotShown,
+		`<style>.x{display:none}@supports (display:grid) and\ or (display:flex){.x{display:block}}</style><p class=x>SECRET</p>`,
+		`<style>.x{display:none}@supports (display:grid) or (display:flex){.x{display:block}}</style><p class=x>SECRET</p>`,
+	},
+	{
 		"a semicolon between two rules", mailread.SignNotShown,
 		`<style>.x{display:none} a; .x{display:block}</style><p class=x>SECRET</p>`, `<style>.x{display:none} @a; .x{display:block}</style><p class=x>SECRET</p>`,
 	},

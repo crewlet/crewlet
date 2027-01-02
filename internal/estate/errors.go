@@ -204,6 +204,7 @@ var sentinels = []sentinel{
 	{"statelog.ErrStoreUnreadable", statelog.ErrStoreUnreadable},
 	{"statelog.ErrStreamRecreated", statelog.ErrStreamRecreated},
 	{"statelog.ErrUnavailable", statelog.ErrUnavailable},
+	{"statelog.ErrUncompared", statelog.ErrUncompared},
 	{"recordseal.ErrUnsigned", recordseal.ErrUnsigned},
 	{"statelog.ErrWaitAbandoned", statelog.ErrWaitAbandoned},
 	{"statelog.ErrWrongStream", statelog.ErrWrongStream},
