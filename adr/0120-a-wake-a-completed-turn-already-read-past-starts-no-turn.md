@@ -66,7 +66,12 @@ result, was in no later turn's prompt, and runs.
 A Worklet state notice, a wake under `assignee`, `blocking` or `unblocked`
 that carries no comment, is addressed and is absorbed all the same: its
 obligation is its item, which a completed turn on the item discharges
-([ADR-0162](0162-an-item-in-progress-says-why-it-is-not-moving.md)). Rule 5 holds for every other addressed wake.
+([ADR-0162](0162-an-item-in-progress-says-why-it-is-not-moving.md)).
+
+So is the notice that a task was taken from the seat that held it, which is
+addressed where that seat is also its reporter: it tells a state that the header
+of every later turn on the task holds (rule 3), so one with somebody's words
+beside it is not absorbed. Rule 5 holds for every other addressed wake.
 
 ## Why the obvious alternatives are wrong
 

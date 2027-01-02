@@ -74,6 +74,10 @@ const (
 	// mentioned" as an ask and "you are watching this" as news.
 	MetaVia = "routed_via"
 
+	// MetaWakesAs is the role that started the turn, a [Reason], on a notice that only
+	// says what its seat lost ([ReasonUnassigned]): what the prompt asks follows it.
+	MetaWakesAs = "wakes_as"
+
 	// MetaSeatEnd says the change ended the task for this seat, which held it, and
 	// whether its notice starts a turn all the same ([SeatEnd]). Absent on every
 	// other notice.
@@ -168,7 +172,8 @@ const (
 	// SeatEndTold asks for nothing: no turn starts from it.
 	SeatEndTold SeatEnd = "told"
 	// SeatEndWakes also starts a turn, for what else the seat is to the task: its
-	// reporter, who verifies the outcome, a collaborator, or its parent's holder.
+	// reporter, who verifies the outcome, a collaborator, its parent's holder, or the
+	// lead who is to find it an owner.
 	SeatEndWakes SeatEnd = "wakes"
 )
 
@@ -260,7 +265,7 @@ func (p *Parser) Parse(ctx context.Context, w types.RawWebhook, reg *notify.Regi
 	heard := Heard(candidates, registryHas(reg), record.Actor)
 	routed := routing.Waking(heard)
 	held := routing.Held(heard, routed)
-	handed := append(handedOn(candidates, reg, record.Actor), ownEnd(record, candidates, reg)...)
+	handed := append(handedOn(candidates, routed, reg, record.Actor), ownEnd(record, candidates, reg)...)
 	if len(routed) == 0 && len(held) == 0 && len(handed) == 0 {
 		p.logger.DebugContext(ctx, "tracker_change_reaches_nobody",
 			"task", record.Notify.Snapshot.Key, "kind", string(record.Notify.Kind))
@@ -277,10 +282,13 @@ func (p *Parser) Parse(ctx context.Context, w types.RawWebhook, reg *notify.Regi
 			To: notify.Recipient{Handle: c.Handle}, Held: true,
 			WakeID: changefeed.WakeID(wakeKey(record), c.Handle)})
 	}
-	for _, c := range slices.Concat(routed, handed) {
+	for i, c := range slices.Concat(routed, handed) {
 		inbound := base
 		inbound.Metadata = withVia(base.Metadata, string(c.Reason))
-		if end := seatEnd(record.Notify, c); end != "" {
+		if c.Reason == ReasonUnassigned && i < len(routed) {
+			inbound.Metadata[MetaWakesAs] = string(c.WakesAs)
+		}
+		if end := seatEnd(record.Notify, c, i < len(routed)); end != "" {
 			inbound.Metadata[MetaSeatEnd] = string(end)
 		}
 		if c.Handle == record.Actor && !c.Hears(record.Actor, Reason.WakesActor) {
@@ -316,12 +324,13 @@ func (p *Parser) Parse(ctx context.Context, w types.RawWebhook, reg *notify.Regi
 // whose queue gets the notice all the same: a run at work on the task hears it
 // there, and dispatch drops it where none is ([SeatEndTold]). Its inbox row or held
 // wake stands beside it. A person has no run to tell.
-func handedOn(candidates []routing.Candidate[Reason], reg *notify.Registry,
+func handedOn(candidates, routed []routing.Candidate[Reason], reg *notify.Registry,
 	actor string) []routing.Candidate[Reason] {
 
 	var out []routing.Candidate[Reason]
 	for _, c := range candidates {
-		if c.Reason != ReasonUnassigned || startsTurn(c) || !c.Hears(actor, Reason.WakesActor) {
+		if c.Reason != ReasonUnassigned || !c.Hears(actor, Reason.WakesActor) ||
+			slices.ContainsFunc(routed, func(w routing.Candidate[Reason]) bool { return w.Handle == c.Handle }) {
 			continue
 		}
 		if reg != nil {
@@ -372,17 +381,17 @@ func startsTurn(c routing.Candidate[Reason]) bool {
 	return c.Wakes && !c.InboxOnly && !c.FallbackOnly
 }
 
-// seatEnd is the end n tells c of: "" unless c held the task and n finished or
-// removed it, or took it from c. A change that carries words is none, since they
-// are for a turn to read ([StateNotice]).
-func seatEnd(n *Notify, c routing.Candidate[Reason]) SeatEnd {
+// seatEnd is the end n tells c of, woken by it or not: "" unless c held the task
+// and n finished or removed it, or took it from c. A change that carries words is
+// none, since they are for a turn to read ([StateNotice]).
+func seatEnd(n *Notify, c routing.Candidate[Reason], woken bool) SeatEnd {
 	wakes := false
 	switch {
 	case !endsFor(n, c):
 		return ""
 	case c.Reason == ReasonUnassigned:
 		// No turn of its own, so a wake is another role's.
-		wakes = startsTurn(c)
+		wakes = woken
 	case n.Kind.Conversation() || n.CommentID != "":
 		return ""
 	default:

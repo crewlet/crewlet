@@ -1522,20 +1522,23 @@ fallback, which reaches a lead only when the change named nobody else at all.
 
 **The lead fallback is about ownership, not audience.** It wakes the lead for
 work with no owner: filed unassigned, left unassigned by whoever took the
-assignee off (the previous assignee is told, and is no longer its audience), or
-held by a seat the company no longer employs. A hand-off wakes only the new
-assignee. A change the task's owner (its assignee
-or a collaborator, never its reporter) makes to work it keeps, with nobody else
-to tell, tells the lead in the inbox and starts no turn: filing work for
-yourself, moving its status, commenting on it. A move into another project
-still wakes the receiving project's lead, who has never heard of the work. A
-task that needs the lead's decision says so with `ask` or an @-mention.
+assignee off (the previous assignee is told, and is no longer its audience
+unless that notice [wakes it](#which-notices-start-a-turn)), or held by a seat
+the company no longer employs. A hand-off wakes only the new assignee. A change
+the task's owner (its assignee or a collaborator, never its reporter) makes to
+work it keeps, with nobody else to tell, tells the lead in the inbox and starts
+no turn: filing work for yourself, moving its status, commenting on it. A move
+into another project still wakes the receiving project's lead, who has never
+heard of the work. A task that needs the lead's decision says so with `ask` or
+an @-mention.
 
 **What a task wake asks follows its reason.** Eight reasons ask something:
 mentioned, asked, answered, a thread reply, assignee, reporter, blocking and
 `prioritised`. The [turn
 engine](../concepts/turn-engine.md#who-is-waiting-and-how-they-get-an-answer)
 holds each to an answer, so none of their prompts tells the seat to stay out.
+A seat that lost a task, to another seat or to nobody, is asked what its other
+role on it asks, so a reporter who held it still owes an answer.
 Only a wake nobody is waiting on (a watcher, a collaborator and the rest) is told
 to stay silent when the task's assignee is outside its team. Only a seat that
 **holds** the task (its assignee, or the assignee of the blocker somebody now
@@ -1587,12 +1590,13 @@ the seat
 | `assignee`, `collaborator`, `reporter`, `lead_fallback` | for every change except another agent's comment, a person's comment that names somebody, and a change to who watches the task and nothing else; `lead_fallback` also not for a change the task's owner made to work it keeps |
 | `watcher` | for a person's comment that names nobody |
 | `thread` | for a seat with a stake in the thread (an open ask it made there, or one made of it that it still owes) on any reply by somebody else, whatever it names, except a reply by a co-asker (agent or person) whose only stake is awaiting the same seat; and for every participant on a person's comment that names nobody |
-| `unassigned`, `unwatched` | never by itself; a run of the seat at work on a task taken from it is [told](../concepts/code-sandbox.md#who-reaches-a-running-run) `unassigned` |
+| `unassigned`, `unwatched` | never by itself, though one notice carries the turn of another role the seat has on the task; a run of the seat at work on a task taken from it is [told](../concepts/code-sandbox.md#who-reaches-a-running-run) `unassigned` |
 
 - **A person's comment that names nobody wakes everyone on the task.**
 - **A comment that names somebody is addressed to them**: an @-mention, an `ask` or an answer wakes the seats it names; everyone else reads it in their inbox.
 - **Another agent's comment wakes only the seats it asks**: by @-mention with `asks: true`, with `ask`, or by answering their question. An @-mention with `asks: false` is a reference, read in the inbox, waking nobody. A reply in a thread wakes only seats with a stake there (the asker of an open ask and the seat that owes it), so two agents' thanks to each other end at the first. An agent that needs the assignee or reporter to act names them; the comment tool's description says so and warns when a comment reaches the assignee's inbox and no further.
-- A **reporter** hears of its task finishing or reopening, being reassigned or removed, and of every comment, and is woken by all but another agent's comment (those are when it verifies the outcome). So is one that also held the task, which hears of it once, unless the task was left with nobody: that it reads in its inbox.
+- A **reporter** hears of its task finishing or reopening, being reassigned or removed, and of every comment, and is woken by all but another agent's comment (those are when it verifies the outcome). So is one that also held the task, which hears of it once.
+- Whoever **held a task that is left with nobody** reads in its inbox that it was taken away, and is woken by that notice for its other role on the task: as its reporter, as a collaborator, or, where nobody else who is still in the company hears it, as the lead who is to find the work an owner. Its prompt then asks what that role is asked.
 - A **watcher** gets every change in its inbox; only a person's comment starts its turn.
 
 The line sits where turns were spent for nothing: seats woken by another agent's status note, or by an acknowledgement of their own note, changed nothing or answered with an acknowledgement that woke the first back. A seat woken by somebody else's change to a task it answers for (status moved back, new dependency, reassignment) acted on it.

@@ -297,6 +297,52 @@ func TestAnInboxOnlyCandidateIsARecordAndNeverAWake(t *testing.T) {
 	}
 }
 
+// A NOTICE THAT SOMETHING IS NO LONGER A HANDLE'S OWN COSTS IT NO OTHER ROLE: an offer
+// that starts a turn wakes it under the notice, one that starts none leaves it a record
+// that keeps no fallback quiet, and it keeps its place in the fallback's chain, which a
+// roster with nobody ordinary left reaches.
+func TestANoticeLeavesAHandleItsOtherRoles(t *testing.T) {
+	t.Parallel()
+	b := routing.Builder[reason]{StartsTurn: func(r reason) bool { return r != watching }}
+	b.Notice("ana", unwatched)
+	b.Notice("bo", unwatched)
+	b.Notice("lead", unwatched)
+	b.Add("bo", watching, false)
+	b.Add("ana", mentioned, true)
+	b.Fallback(leadFallback, "head", "lead", "ana")
+	cands := b.Candidates()
+	want := []routing.Candidate[reason]{
+		{Handle: "ana", Reason: unwatched, Wakes: true, WakesAs: mentioned},
+		{Handle: "bo", Reason: unwatched, InboxOnly: true},
+		{Handle: "lead", Reason: unwatched, InboxOnly: true, FallbackOnly: true, FallbackRank: 1,
+			Wakes: true, WakesAs: leadFallback},
+		{Handle: "head", Reason: leadFallback, FallbackOnly: true, Wakes: true},
+	}
+	if !slices.Equal(cands, want) {
+		t.Fatalf("the builder kept %+v, want %+v", cands, want)
+	}
+	for _, tc := range []struct {
+		gone []string
+		want []string
+	}{
+		{want: []string{"ana"}},
+		{gone: []string{"ana"}, want: []string{"head"}},
+		{gone: []string{"ana", "head"}, want: []string{"lead"}},
+		{gone: []string{"ana", "head", "lead"}},
+	} {
+		employed := func(handle string) bool { return !slices.Contains(tc.gone, handle) }
+		got := routing.Route(cands, employed, "cy", nil)
+		if !slices.Equal(handlesOf(got), tc.want) {
+			t.Errorf("without %v the change woke %v, want %v", tc.gone, handlesOf(got), tc.want)
+		}
+		for _, c := range got {
+			if c.InboxOnly {
+				t.Errorf("without %v %s is woken and still marked inbox-only", tc.gone, c.Handle)
+			}
+		}
+	}
+}
+
 // A HANDLE THE COMPANY NO LONGER EMPLOYS IS DROPPED AT ROUTE, NOT AT THE
 // BUILDER. The candidates are the complete record of whom a change concerned —
 // what an applier writes rows from, with no roster — and only the wake goes to
@@ -345,7 +391,7 @@ func TestWhoIsToldAndWhoIsWokenAreTwoAnswers(t *testing.T) {
 
 	cands := build("bo")
 	want := []routing.Candidate[reason]{
-		{Handle: "ana", Reason: assigned, Addressed: true, Wakes: true},
+		{Handle: "ana", Reason: assigned, Addressed: true, Wakes: true, WakesAs: mentioned},
 		{Handle: "bo", Reason: watching},
 		{Handle: "lead", Reason: leadFallback, FallbackOnly: true, Wakes: true},
 	}

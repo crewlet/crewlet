@@ -317,12 +317,25 @@ func (r *roundTrip) noticedOf(task string) worklet.MutationRecord {
 // toldWithoutWaking reports a notice row to handle for rec that started no turn.
 func (r *roundTrip) toldWithoutWaking(rec worklet.MutationRecord, handle string) bool {
 	r.t.Helper()
+	return r.noticeRows(rec, handle, "starts_turn = 0") == 1
+}
+
+// toldAsAFallback reports a notice row to handle for rec that is there because nobody
+// nearer was told.
+func (r *roundTrip) toldAsAFallback(rec worklet.MutationRecord, handle string) bool {
+	r.t.Helper()
+	return r.noticeRows(rec, handle, "fallback_only = 1") == 1
+}
+
+// noticeRows counts the notice rows to handle for rec that are as where says.
+func (r *roundTrip) noticeRows(rec worklet.MutationRecord, handle, where string) int {
+	r.t.Helper()
 	var n int
 	if err := r.db.Read(r.t.Context(), func(tx *sql.Tx) error {
 		return tx.QueryRowContext(r.t.Context(), `SELECT COUNT(*) FROM tracker_notifications
-			WHERE record_id = ? AND recipient = ? AND starts_turn = 0`, rec.OpID, handle).Scan(&n)
+			WHERE record_id = ? AND recipient = ? AND `+where, rec.OpID, handle).Scan(&n)
 	}); err != nil {
 		r.t.Fatalf("read %s's notice of %s: %v", handle, rec.OpID, err)
 	}
-	return n == 1
+	return n
 }

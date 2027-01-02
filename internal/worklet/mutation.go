@@ -53,6 +53,8 @@ var versionedFields = statelog.RecordFields{
 	{Name: "Snapshot.ByOwner", Path: []string{"notify", "snapshot", "by_owner"}},
 	{Name: "Snapshot.LeftUnassigned",
 		Path: []string{"notify", "snapshot", "left_unassigned"}},
+	{Name: "Snapshot.PrevAssigneeKeepsRoles",
+		Path: []string{"notify", "snapshot", "prev_assignee_keeps_roles"}},
 	{Name: "Snapshot.DepartureLead",
 		Path: []string{"notify", "snapshot", "departure_lead"}},
 	{Name: "Comment.Deferral", Path: []string{"mutation", "comment", "deferral"}},
@@ -1071,10 +1073,13 @@ type Snapshot struct {
 	// ByOwner marks a change its author made to a task it keeps that only the
 	// lead's fallback would hear: the lead is told, never woken. LeftUnassigned
 	// marks a change that took the assignee away and named none: the fallback is
-	// offered, and the previous assignee's notice is not its audience. Both
-	// stated by the writer, which alone knows the author ([Notify.ownership]).
-	ByOwner        bool `json:"by_owner,omitempty"`
-	LeftUnassigned bool `json:"left_unassigned,omitempty"`
+	// offered, and the previous assignee's notice is not its audience.
+	// PrevAssigneeKeepsRoles says that notice leaves them what else they are on
+	// the task. All three stated by the writer, which alone knows the author
+	// ([Notify.ownership]).
+	ByOwner                bool `json:"by_owner,omitempty"`
+	LeftUnassigned         bool `json:"left_unassigned,omitempty"`
+	PrevAssigneeKeepsRoles bool `json:"prev_assignee_keeps_roles,omitempty"`
 
 	// DepartureLead is the lead one record of a seat's departure tells of every
 	// item it left unassigned in their charge, which its excerpt lists

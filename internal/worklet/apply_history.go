@@ -296,6 +296,12 @@ func (a *Applier) writeInbox(ctx context.Context, tx *sql.Tx, c applyContext,
 		if !candidate.Hears(c.record.Actor, Reason.WakesActor) {
 			continue
 		}
+		// A NOTICE OF ITS OWN IS NO FALLBACK'S COPY, whatever its reader may still be
+		// woken as ([routing.Builder.Notice]).
+		copyOnly, rank := candidate.FallbackOnly, candidate.FallbackRank
+		if candidate.InboxOnly {
+			copyOnly, rank = false, 0
+		}
 		res, err := tx.ExecContext(ctx, `
 			INSERT INTO tracker_notifications
 				(record_id, recipient, subject_id, subject_key, task_id, kind,
@@ -306,8 +312,8 @@ func (a *Applier) writeInbox(ctx context.Context, tx *sql.Tx, c applyContext,
 			record, candidate.Handle, c.subject().ID,
 			inboxSubjectKey(subjectKey, notify), task,
 			string(notify.Kind), string(candidate.Reason),
-			boolInt(candidate.Addressed), boolInt(candidate.FallbackOnly),
-			candidate.FallbackRank, notify.Excerpt,
+			boolInt(candidate.Addressed), boolInt(copyOnly),
+			rank, notify.Excerpt,
 			store.EncodeTime(c.authored()), c.packed, c.position.Stream,
 			c.position.Generation, statedAsks(notify), boolInt(woken[candidate.Handle]))
 		if err != nil {

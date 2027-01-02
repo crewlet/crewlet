@@ -41,6 +41,7 @@ func taskAfter(end ending, before worklet.Task) (*worklet.Notify, *staleTasks) {
 	notice := worklet.Wake{Kind: end.kind, Before: before, After: after}.Notify(nil)
 	// AS THE TRACKER'S WRITER STATES IT.
 	notice.Snapshot.LeftUnassigned = after.Assignee == ""
+	notice.Snapshot.PrevAssigneeKeepsRoles = after.Assignee == "" && before.Reporter == before.Assignee
 	return notice, tasks
 }
 
@@ -278,13 +279,11 @@ func TestAnEndTakenBackIsNoEnd(t *testing.T) {
 //
 // Mutations: judge the notice by the reason it is told under, and nobody checks what the
 // seat filed; tell the first run alone, and the second works on; let the mark start the
-// turn, and one runs on what a turn has read.
+// turn, or take the answer a reporter owes for one no later turn gave, and one runs on
+// what a turn has read.
 func TestTheEndOfATaskTheSeatFiledStartsItsReportersTurn(t *testing.T) {
 	t.Parallel()
 	for name, how := range endings {
-		if name == "left to nobody" {
-			continue // Read in the inbox alone, whoever filed the task.
-		}
 		before := itemTask("t-1", worklet.StatusInProgress)
 		before.Reporter = "swe"
 		notice, over := taskAfter(how, before)

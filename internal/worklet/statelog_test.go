@@ -195,6 +195,13 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		record.Notify = &worklet.Notify{Kind: worklet.ChangeAssignee,
 			Fields:   map[string]worklet.Delta{"assignee": {From: "ada"}},
 			Snapshot: worklet.Snapshot{PrevAssignee: "ada", ProjectLead: "lead", LeftUnassigned: true}}
+	case "Snapshot.PrevAssigneeKeepsRoles":
+		// A TASK LEFT UNASSIGNED BY TAKING IT FROM ITS REPORTER, whom a build
+		// before the rule only tells.
+		record.Notify = &worklet.Notify{Kind: worklet.ChangeAssignee,
+			Fields: map[string]worklet.Delta{"assignee": {From: "ada"}},
+			Snapshot: worklet.Snapshot{PrevAssignee: "ada", Reporter: "ada", LeftUnassigned: true,
+				PrevAssigneeKeepsRoles: true}}
 	case "Snapshot.DepartureLead":
 		// THE ONE NOTICE A DEPARTURE GIVES ITS LEAD, which a build before the
 		// rule never offers.
