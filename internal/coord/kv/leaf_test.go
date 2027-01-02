@@ -20,7 +20,7 @@ import (
 // placeholder, never a deployed key.
 var leafFleetAuth = sync.OnceValue(func() js.FleetAuth {
 	auth, err := js.FleetAuthFrom(runtoken.OneKey("kv-leaf",
-		"the coordination store's leaf cases' placeholder key material"))
+		"the coordination store's leaf cases' placeholder key material"), "kv-leaf")
 	if err != nil {
 		panic(err)
 	}
@@ -97,16 +97,15 @@ func leafClient(t *testing.T) jetstream.JetStream {
 // port, and is a JetStream client of it.
 func leafClientOf(t testing.TB, port int, name string) jetstream.JetStream {
 	t.Helper()
-	return leafClientAt(t, fmt.Sprintf("127.0.0.1:%d", port), name)
+	return leafClientAt(t, js.Config{ServerName: name, LeafURLs: []string{fmt.Sprintf("nats-leaf://127.0.0.1:%d", port)}})
 }
 
-// leafClientAt is [leafClientOf] for a leaf that dials its member's leaf
-// listener at addr — the listener itself, or a link a case put in front of it.
-func leafClientAt(t testing.TB, addr, name string) jetstream.JetStream {
+// leafClientAt is [leafClientOf] for a leaf that is what cfg says beside its
+// keys: one that dials a link a case put in front of its member's listener.
+func leafClientAt(t testing.TB, cfg js.Config) jetstream.JetStream {
 	t.Helper()
-	leaf, err := js.StartServer(t.Context(), js.Config{ServerName: name,
-		LeafURLs:  []string{"nats-leaf://" + addr},
-		FleetAuth: leafFleetAuth()})
+	cfg.FleetAuth = leafFleetAuth()
+	leaf, err := js.StartServer(t.Context(), cfg)
 	if err != nil {
 		t.Fatalf("start the leaf: %v", err)
 	}

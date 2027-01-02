@@ -6,9 +6,8 @@
 //
 // The fleet's broker vouches for a CONNECTION, never a message (ADR-0031): an
 // embedded broker admits only a route, a leaf link or an operator presenting a
-// key derived from the keyring (ADR-0094), but a route's password crosses the
-// fleet network in clear once per connection, and an external cluster admits
-// whom its operator chooses — and every connection it admits is bound to the
+// key derived from the keyring (ADR-0094), and an external cluster admits
+// whom its operator chooses, but every connection it admits is bound to the
 // one account the engine's own subjects live in. So a message on a subject a
 // node SERVES is whatever anything the broker admitted chose to write. Where
 // the node only answers a question about itself, that is a forged question and
@@ -76,9 +75,9 @@
 //     the seat has the box's browser show its screen to the fleet and lists
 //     the people watching it, on the asking node's word. So unsigned, anybody
 //     on the broker could have any box's browser show its screen, or list
-//     anybody as watching it. Its reply is signed and not encrypted, so the
-//     page a watch's reply carries crosses the fleet in clear, as the
-//     screen's broadcast does;
+//     anybody as watching it. Its reply is signed and not encrypted, so
+//     whatever the broker admits can read the page a watch's reply carries,
+//     as it can the screen's broadcast;
 //   - a PERSON'S HAND-BACK OF AN AGENT'S BROWSER, AND THEIR INPUT TO IT
 //     (internal/browser/control): the node holding the seat ends the person's
 //     control under the lease the request names, and hands the box what they
@@ -86,8 +85,8 @@
 //     their hold. So unsigned, anybody on the broker could end anybody's
 //     control of an agent's browser, put words in front of the agent as that
 //     person, or act in the browser as the person holding it. Its request is
-//     signed, not encrypted, so the note and what a person types cross the
-//     fleet in clear;
+//     signed, not encrypted, so whatever the broker admits can read the note
+//     and what a person types;
 //   - a MEET'S CALL TO A SEAT'S HOLDER (internal/engine, `meet.claim`): the
 //     holder decides whether the seat can join and claims one of its slots
 //     for the meet, so unsigned, anybody on the broker could hold any seat's
@@ -239,8 +238,8 @@
 // expiry inside the signed body in place of the id and deadline a reply would
 // be bound to. An assistant frame is encrypted under the fleet keyring before
 // it is sealed as well, because it carries the person's conversation and a
-// seal hides nothing. A browser screen is not, so the pages a watched browser
-// shows cross the fleet network in clear, as the state logs' records do.
+// seal hides nothing. A browser screen is not, so whatever the broker admits can
+// read the pages a watched browser shows, as it can the state logs' records.
 //
 // THE EXPIRY IS THE SENDING NODE'S INSTANT, JUDGED ON THE RECEIVING NODE'S
 // CLOCK, as a request's deadline is, so a one-way channel states its allowance

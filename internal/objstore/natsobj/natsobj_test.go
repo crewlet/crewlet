@@ -2084,7 +2084,7 @@ func leafClientAt(t testing.TB, base js.Config) jetstream.JetStream {
 // holds. A literal placeholder, never a key anybody deploys.
 var linkFleetAuth = sync.OnceValue(func() js.FleetAuth {
 	auth, err := js.FleetAuthFrom(runtoken.OneKey("natsobj-link",
-		"the object store's leaf cases' placeholder key material"))
+		"the object store's leaf cases' placeholder key material"), "natsobj-link")
 	if err != nil {
 		panic(err)
 	}

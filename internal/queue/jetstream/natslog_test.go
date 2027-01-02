@@ -2,10 +2,13 @@ package jetstream
 
 import (
 	"bytes"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"net"
 	"os"
 	"regexp"
 	"strings"
@@ -15,6 +18,8 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/crewlet/crewlet/internal/runtoken"
 )
 
 // capture returns a bridge writing JSON into buf at the given level, declaring
@@ -103,6 +108,85 @@ func TestTheBrokersOwnFailuresReachTheOperator(t *testing.T) {
 				t.Errorf("detail = %q — the format verbs were never expanded", detail)
 			}
 		})
+	}
+}
+
+// A LINK THAT ISN'T MADE IS AN ERROR WHERE THIS NODE DIALLED AND THE TWO HAVE NO KEY IN COMMON, and says what to do. What another
+// node or a stranger does at this one's listener is no error of this node's, and the one refusal that the listener hears of
+// here alone is counted. ON THE ERRORS OF REAL HANDSHAKES, since crypto/tls gives most of them no type: that nats-server
+// reports them in these words is jetstreamtest's TestARouteWithoutTheFleetsKeyIsRefused.
+//
+// Mutants: every one an error; the refusal not counted, or counted for both ends; the caller's key that isn't here counted again.
+func TestALinkThatIsNotMadeIsAsBadAsWhoseDoingItIs(t *testing.T) {
+	t.Parallel()
+	ours := testFleetAuth()
+	foreign := fleetAuthOf(t, runtoken.OneKey("k9", "another fleet's placeholder material"))
+	impostor := fleetAuthOf(t, runtoken.OneKey(testRing.ActiveID, "not this fleet's material"))
+	// met is what each end says of a handshake between two nodes. OVER A REAL CONNECTION, which holds what one end writes
+	// while the other turns it away: over net.Pipe each waits for the other to read.
+	met := func(caller, member FleetAuth) (dialled, answered error) {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer listener.Close()
+		done := make(chan error, 1)
+		go func() {
+			far, err := listener.Accept()
+			if err != nil {
+				done <- err
+				return
+			}
+			defer far.Close()
+			done <- tls.Server(far, member.identity.Link(routeProtocol, nil)).Handshake()
+		}()
+		near, err := net.Dial("tcp", listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer near.Close()
+		dialled = tls.Client(near, caller.identity.Link(routeProtocol, nil)).Handshake()
+		return dialled, <-done
+	}
+	noKey, strangers := met(foreign, ours)
+	otherMaterial, turnedUsAway := met(impostor, ours)
+	garbled := func() error {
+		near, far := net.Pipe()
+		go func() { _, _ = near.Write([]byte("GET / HTTP/1.1\r\n\r\n")); _, _ = io.Copy(io.Discard, near) }()
+		defer func() { _, _ = near.Close(), far.Close() }()
+		return tls.Server(far, ours.identity.Link(routeProtocol, nil)).Handshake()
+	}()
+	for name, c := range map[string]struct {
+		err    error
+		level  string
+		counts uint64
+	}{
+		"dialled, and the member hasn't got the key":    {err: noKey, level: "ERROR"},
+		"dialled, and the member has another by its id": {err: otherMaterial, level: "ERROR"},
+		"a caller whose key isn't here":                 {err: strangers, level: "DEBUG"},
+		"a caller that has another by its id":           {err: turnedUsAway, level: "DEBUG", counts: 1},
+		"a caller that went":                            {err: io.EOF, level: "DEBUG"},
+		"a caller that speaks no TLS":                   {err: garbled, level: "WARN"},
+	} {
+		var buf bytes.Buffer
+		l := capture(&buf, slog.LevelDebug)
+		l.auth = authFor(t, Config{ServerName: "member", FleetAuth: ours})
+		var counted uint64
+		l.auth.tally.install(func(r PeerRefusal, n uint64) {
+			if r != (PeerRefusal{ListenerRoute, PresentedInvalid}) {
+				t.Errorf("%s: counted as %v", name, r)
+			}
+			counted += n
+		})
+		l.Errorf("192.0.2.7:4321 - rid:7 - TLS %s handshake error: %v%s", "route", c.err, "")
+		line := decode(t, &buf)
+		if line["level"] != c.level || counted != c.counts {
+			t.Errorf("%s (%v): a line of level %v, counted %d times; want %s, %d", name, c.err, line["level"], counted, c.level, c.counts)
+		}
+		said, _ := line["detail"].(string)
+		if !strings.Contains(said, c.err.Error()) || strings.Contains(said, "secrets.keys") != (c.level == "ERROR") {
+			t.Errorf("%s: the line says %q; want the reason, and what to do where it is this node's to do", name, said)
+		}
 	}
 }
 

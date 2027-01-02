@@ -24,7 +24,6 @@ import (
 	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/nodebudget/nodeshape"
 	"github.com/crewlet/crewlet/internal/nodememory"
-	"github.com/crewlet/crewlet/internal/nodetls"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/natsobj"
 	"github.com/crewlet/crewlet/internal/objstore/s3obj"
@@ -298,6 +297,14 @@ type backgroundCloser interface {
 func OpenBackends(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorder,
 	opts ...queue.Option,
 ) (*Backends, error) {
+	return openBackends(ctx, b, rec, func(*jetstream.Config) {}, opts...)
+}
+
+// openBackends is [OpenBackends] on the broker that b gives once shape has had its configuration, for a case that needs
+// it otherwise than any file can have it.
+func openBackends(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorder, shape func(*jetstream.Config),
+	opts ...queue.Option,
+) (*Backends, error) {
 	if b == nil {
 		return nil, fmt.Errorf("engine: no bootstrap config")
 	}
@@ -308,7 +315,7 @@ func OpenBackends(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorde
 	var err error
 	switch b.Stream.Type {
 	case config.StreamNATS, config.StreamEmbedded, "":
-		out, err = openNATS(ctx, b, rec, opts...)
+		out, err = openNATS(ctx, b, rec, shape, opts...)
 	default:
 		err = fmt.Errorf("engine: unknown stream type %q", b.Stream.Type)
 	}
@@ -418,12 +425,15 @@ func storeOptions(b *config.Bootstrap, memory int64) store.Options {
 // ends up without a fleet store — which is not a startup error but a panic
 // hours later in whichever subsystem reached for it first. rec is the node's
 // recorder, handed on to the embedded broker's refusals ([openStream]) and to
-// the object store ([openObjects]); opts are [OpenBackends]'.
-func openNATS(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorder, opts ...queue.Option) (*Backends, error) {
+// the object store ([openObjects]); shape and opts are [openBackends]'.
+func openNATS(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorder, shape func(*jetstream.Config),
+	opts ...queue.Option,
+) (*Backends, error) {
 	cfg, err := streamConfig(ctx, b)
 	if err != nil {
 		return nil, err
 	}
+	shape(&cfg)
 	nodeID := cfg.ServerName
 	cfg.Process = queue.Resolve(opts...).Process
 	// WHAT THE WHOLE FLEET HAS SET GOES BEFORE THIS NODE'S FILE in all that is made
@@ -600,19 +610,10 @@ func brokerOf(b *config.Bootstrap) (jetstream.Config, error) {
 	if err != nil {
 		return jetstream.Config{}, fmt.Errorf("engine: stream: the broker's credentials: %w", err)
 	}
-	fleet, err := jetstream.FleetAuthFrom(material)
+	fleet, err := jetstream.FleetAuthFrom(material, nodeID)
 	if err != nil {
 		return jetstream.Config{}, fmt.Errorf("engine: stream: the broker's credentials "+
 			"from secrets.keys: %w", err)
-	}
-	// WHAT THIS NODE PROVES ITSELF WITH over another's API comes of the same keys, and
-	// like the credentials there is none without them.
-	var identity *nodetls.Identity
-	if material.Usable() {
-		if identity, err = nodetls.New(material, nodeID); err != nil {
-			return jetstream.Config{}, fmt.Errorf("engine: stream: this node's certificate "+
-				"from secrets.keys: %w", err)
-		}
 	}
 	making := makingOf(b)
 	cfg := jetstream.Config{
@@ -632,7 +633,6 @@ func brokerOf(b *config.Bootstrap) (jetstream.Config, error) {
 		LeafPort:      b.Stream.Leaf.Port,
 		LeafHost:      b.Stream.Leaf.Host,
 		LeafAdvertise: b.Stream.Leaf.Advertise,
-		Identity:      identity,
 		FleetAuth:     fleet,
 		ServerName:    nodeID,
 		Credentials:   b.Stream.Credentials,
@@ -1023,7 +1023,7 @@ func openStream(ctx context.Context, b *config.Bootstrap, cfg jetstream.Config,
 		death: server.Death(), link: meterOf(q), window: q.LinkWindow(),
 		carrier: q.ProveDataPath, dataWrites: q.DataWrites, leaseWrites: q.LeaseWrites}
 	if cfg.LeavesOverAPI {
-		out.links = fleetlink.NewServer(cfg.Identity, server.DialLeafListener)
+		out.links = fleetlink.NewServer(cfg.FleetAuth.Identity(), server.DialLeafListener)
 	}
 	// WITH ITS OWN COPY OUT OF REACH while the start is refused, the stream can't be given more of them first.
 	if err = windowStands(b, server.HeldCopies, "start this node with stream.sync taken out of its file, set the fleet to "+

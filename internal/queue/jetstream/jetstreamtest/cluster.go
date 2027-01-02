@@ -525,7 +525,7 @@ var harnessRing = runtoken.OneKey("jetstreamtest", "the jetstreamtest harness's 
 // on its routes and accepts on its route and leaf listeners, and what a leaf a
 // case joins to one of this harness's clusters presents.
 var fleetAuth = sync.OnceValue(func() js.FleetAuth {
-	auth, err := js.FleetAuthFrom(harnessRing)
+	auth, err := js.FleetAuthFrom(harnessRing, "jetstreamtest")
 	if err != nil {
 		panic(err)
 	}
