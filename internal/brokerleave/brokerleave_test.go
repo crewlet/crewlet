@@ -418,6 +418,61 @@ func TestAMemberSaysThatItAsksBeforeItDoes(t *testing.T) {
 	}
 }
 
+// A LEAVE IS NO ANSWER TO ANOTHER QUESTION: a member that leaves already is kept by whatever keeps any other,
+// on whichever terms it was let go, as is one that asks again after it stayed. That leave stands, and the
+// question that came to nothing leaves nothing behind once it is taken back.
+//
+// Mutation: a member that leaves already is let go unasked.
+func TestALeaveIsNoAnswerToAnotherQuestion(t *testing.T) {
+	asks := func(t *testing.T, f *fleet, need brokerleave.Need) *brokerleave.Leave {
+		t.Helper()
+		leave, err := f.members["a"].Ask(t.Context(), need)
+		if err != nil {
+			t.Fatalf("the first question: %v", err)
+		}
+		return leave
+	}
+	// two is a stream that the engine doesn't ask about: nobody could take it over whoever goes.
+	two := brokerleave.Stream{Name: "TWO", Copies: 2, Whole: []string{"b"}}
+	for name, tc := range map[string]struct {
+		broken string
+		first  func(*testing.T, *fleet) *brokerleave.Leave
+		need   func(*fleet) brokerleave.Need
+		by     brokerleave.NotSpared
+	}{
+		"told to go in any case": {"ab", func(_ *testing.T, f *fleet) *brokerleave.Leave { return f.members["a"].Goes() },
+			func(f *fleet) brokerleave.Need { return f.need("a", true) }, brokerleave.NotSpared{Stopped: []string{"b"}}},
+		"let go for its own start": {"ab", func(t *testing.T, f *fleet) *brokerleave.Leave {
+			alone := f.need("a", true)
+			alone.Alone = true
+			return asks(t, f, alone)
+		}, func(f *fleet) brokerleave.Need { return f.need("a", true) }, brokerleave.NotSpared{Stopped: []string{"b"}}},
+		"let go with a stream left out": {"a", func(t *testing.T, f *fleet) *brokerleave.Leave { return asks(t, f, f.need("a", true)) },
+			func(f *fleet) brokerleave.Need { return withStreams(f.need("a", true), two) }, brokerleave.NotSpared{Streams: []string{"TWO"}}},
+		"let go, and another goes since it stayed": {"a", func(t *testing.T, f *fleet) *brokerleave.Leave {
+			first := asks(t, f, f.need("a", true))
+			first.Back()
+			f.members["b"].Goes()
+			return first
+		}, func(f *fleet) brokerleave.Need { return f.need("a", true) }, brokerleave.NotSpared{Leaving: []string{"b"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFleet(t, "abc").up(tc.broken)
+			first := tc.first(t, f)
+			_, err := f.members["a"].Ask(t.Context(), tc.need(f))
+			no := kept(t, err)
+			if !slices.Equal(no.Stopped, tc.by.Stopped) || !slices.Equal(no.Streams, tc.by.Streams) || !slices.Equal(no.Leaving, tc.by.Leaving) {
+				t.Errorf("kept by %+v, want %+v", no, tc.by)
+			}
+			first.Back()
+			_, err = f.members["c"].Ask(t.Context(), withStreams(f.need("c", false), brokerleave.Stream{Name: "S", Copies: 9}))
+			if no := kept(t, err); slices.Contains(no.Leaving, "a") {
+				t.Errorf("the next one hears that a leaves, though it stays: %+v", no)
+			}
+		})
+	}
+}
+
 // A MEMBER LEAVES FOR AS LONG AS ANYBODY HAS IT LEAVE: its own stopped list and an order for its
 // node can both, and neither a leave taken back nor an asking that comes to nothing ends the other's.
 //
@@ -441,6 +496,21 @@ func TestAMemberLeavesForAsLongAsAnybodyHasItLeave(t *testing.T) {
 			t.Fatal(err)
 		}
 		ordered.Back()
+		ordered.Back()
+		leaves(t, f, true)
+		broken.Back()
+		leaves(t, f, false)
+	})
+	t.Run("the other way round", func(t *testing.T) {
+		f := newFleet(t, "abc").up("")
+		broken, err := f.members["a"].Ask(t.Context(), f.need("a", true))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ordered, err := f.members["a"].Ask(t.Context(), f.need("a", true))
+		if err != nil {
+			t.Fatalf("its node asks as its broker leaves, and is told otherwise: %v", err)
+		}
 		ordered.Back()
 		leaves(t, f, true)
 		broken.Back()

@@ -215,10 +215,11 @@ func TestAMemberWhoseListStoppedStepsAside(t *testing.T) {
 
 // TWO WHOSE LISTS STOPPED AT ONCE: of three neither goes, and each is told by the other's name; of
 // five both do, since the other three go on. Of the three one is let go for its own start all the same, and
-// the other one only once the first is back; of the five a third one is, past the two that are aside.
+// the other one only once the first is back; of the five a third one is, past the two that are aside. AND THE ONE LET GO
+// SO KEEPS ITS STREAMS ON: its broker asks the others for itself meanwhile, and its node may stay after all.
 //
 // Mutations: whoever answers counted as staying; a majority asked for by one that goes for its own start, or
-// nothing at all; one that is aside taken for one that is about to go.
+// nothing at all; one that is aside taken for one that is about to go; the node's leave taken for the broker's.
 func TestTwoWhoseListsStoppedAtOnce(t *testing.T) {
 	t.Run("of three", func(t *testing.T) {
 		f := newSteppingFleet(t, 3)
@@ -243,6 +244,24 @@ func TestTwoWhoseListsStoppedAtOnce(t *testing.T) {
 		}
 		back()
 		f.goesAlone(other)()
+
+		held, err := f.Servers[one].StoredThrough(keptStream)
+		if err != nil || held == 0 {
+			t.Fatalf("premise: %s holds the stream through %d: %v", f.name(one), held, err)
+		}
+		back = f.goesAlone(one)
+		f.StopMember(other) // So that what keeps it is news, which only an asking since then tells.
+		eventually(t, stepping, f.name(one)+" told anew why it stays", func() bool {
+			is := f.clients[one].SteppedAside()
+			if is.Off {
+				t.Fatalf("%s switched its streams off on the word that its node may start again", f.name(one))
+			}
+			return strings.Contains(is.Kept, strconv.Quote(f.name(other))+"'s broker gave no answer")
+		})
+		back()
+		if at, err := f.Servers[one].StoredThrough(keptStream); err != nil || at < held {
+			t.Errorf("%s, which stayed after all, holds the stream through %d (%v), want %d as before", f.name(one), at, err, held)
+		}
 	})
 	t.Run("of five", func(t *testing.T) {
 		f := newSteppingFleet(t, 5)

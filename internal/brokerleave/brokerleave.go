@@ -17,6 +17,10 @@
 // one or two voters nobody leaves by it. A member whose streams are off already has nothing to ask:
 // it writes no list, so nobody counts it as staying ([Member.Goes]).
 //
+// A LEAVE IS NO ANSWER TO ANOTHER QUESTION, so a member that leaves already asks too: what it was let go
+// on may be less ([Alone]), and its node may stay after all. It never says that it stays meanwhile, but
+// that it leaves, or that it asks where the first leave was taken back. So nobody counts it.
+//
 // # Several at once
 //
 // Each says that it is [Asking] BEFORE it asks, counts everybody who isn't [Here] as gone, and
@@ -503,17 +507,14 @@ func (m *Member) stands() answer {
 	return answer{rank: m.me, State: Here}
 }
 
-// begin starts an asking, with no answer to an earlier one, false where the member leaves already.
-func (m *Member) begin(broken bool) (*round, bool) {
+// begin starts an asking, with no answer to an earlier one.
+func (m *Member) begin(broken bool) *round {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.leaves > 0 {
-		return nil, false
-	}
 	me := m.me
 	me.Broken = broken
 	m.round = &round{me: me, said: map[string]answer{}}
-	return m.round, true
+	return m.round
 }
 
 // take keeps an answer to r.
@@ -561,8 +562,8 @@ func (m *Member) leave() *Leave { return &Leave{back: sync.OnceFunc(m.back)} }
 
 // Ask asks the others whether they go on without this member, and has it leave where they do.
 // A [*NotSpared] says who keeps it. WHOEVER ASKS AGAIN WAITS SOME SECONDS FIRST: a member that comes
-// before this one can go only once this one is no longer asking. One that leaves already asks
-// nobody.
+// before this one can go only once this one is no longer asking. ONE THAT LEAVES ALREADY ASKS TOO (package
+// doc, "The rule"), and that leave stands whatever the others say.
 func (m *Member) Ask(ctx context.Context, need Need) (*Leave, error) {
 	select {
 	case m.asks <- struct{}{}:
@@ -570,10 +571,7 @@ func (m *Member) Ask(ctx context.Context, need Need) (*Leave, error) {
 	case <-ctx.Done():
 		return nil, fmt.Errorf("brokerleave: wait for this member's other question: %w", ctx.Err())
 	}
-	r, stays := m.begin(need.Broken)
-	if !stays {
-		return m.Goes(), nil
-	}
+	r := m.begin(need.Broken)
 	if err := m.put(ctx, r, need); err != nil {
 		m.stay()
 		return nil, err
