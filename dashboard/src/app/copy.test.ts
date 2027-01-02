@@ -21,6 +21,8 @@
  * the merge panel and Settings › Gitlet.
  */
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test } from "vitest";
 import { modules, shippedText } from "~/test/source.ts";
 
@@ -104,4 +106,141 @@ test("Chatlet's shipped prose never calls Crewlet the engine", () => {
     }
   }
   expect(found).toEqual([]);
+});
+
+/*
+ * THE DASHBOARD SAYS WHAT `docs/reference/words.md` SAYS. Its table names the
+ * word for each thing and, under "Held", the older ones a machine can judge
+ * (a seat, a unit, a box, the company), each also in the plural. Only prose is
+ * judged, as above, and an identifier in it is none: a path, a file, a flag, a
+ * class, a stylesheet's property.
+ *
+ * WHAT THERE WAS IS COUNTED, AND THE COUNT ONLY SHRINKS: `copy.words.txt` beside
+ * this has a line for each file with such a word, and how many it has. More is
+ * refused, fewer is a number to lower in the same change, and a file without a
+ * line has none. Text that moves takes its number along. No test can tell a
+ * sentence that was always there from a new one in its place, so a reviewer
+ * refuses a number that grows.
+ */
+const WORDS_PAGE = "docs/reference/words.md";
+const COUNTS = "src/app/copy.words.txt";
+
+/** What is right as it is, each with its reason: a new one passes. */
+const KEPT: readonly { said: RegExp; why: string }[] = [
+  {
+    said: /\b(?:text|search|check|tick|dialog|input|message) ?box(?:es)?\b/gi,
+    why: "a part of a page that one types in or ticks",
+  },
+  {
+    said: /\boutside (?:of )?(?:the|your|this) company\b/gi,
+    why: "a real company, and who is not in it",
+  },
+  {
+    said: /\b(?:border|content|padding)-box\b|\bbox-(?:shadow|sizing)\b/g,
+    why: "a stylesheet's own words",
+  },
+];
+
+/** The older words, each with what one says now, from the page's table. */
+function heldWords(): Map<string, string[]> {
+  const page = readFileSync(join(process.cwd(), "..", WORDS_PAGE), "utf8");
+  const [, table = ""] = page.split("\n| Word | What it is | Not | Held |\n");
+  const held = new Map<string, string[]>();
+  for (const row of table.split("\n").slice(1)) {
+    if (!row.startsWith("|")) break;
+    const cells = row.split("|").map((cell) => cell.trim());
+    for (const old of (cells[4] ?? "").split(",").map((word) => word.trim())) {
+      if (old !== "") held.set(old, [...(held.get(old) ?? []), cells[1] ?? ""]);
+    }
+  }
+  return held;
+}
+
+/** A word's plural, made as `internal/words/wordstest` makes it. */
+const plural = (word: string) =>
+  word.endsWith("y") ? `${word.slice(0, -1)}ies` : /[xs]$/.test(word) ? `${word}es` : `${word}s`;
+
+/** Every older word a text says, each as what to say instead. */
+function oldWords(text: string, held: Map<string, string[]>): string[] {
+  let prose = text.trim();
+  if (!/\s/.test(prose) && !/^[A-Z]/.test(prose)) return [];
+  for (const { said } of KEPT) prose = prose.replace(said, "");
+  const classes = /^[a-z][\w-]*(?:\s+[a-z][\w-]*)*$/.test(prose);
+  const found: string[] = [];
+  for (const [old, now] of held) {
+    // A path's or a file's part is a name, and so is a flag (`-seat`).
+    const word = new RegExp(
+      `(?<![\\w/.]|(?<!\\w)-)(?:${old}|${plural(old)})(?![\\w/]|\\.\\w)`,
+      "gi",
+    );
+    for (const hit of prose.matchAll(word)) {
+      const joined = prose[hit.index - 1] === "-" || prose[hit.index + hit[0].length] === "-";
+      if (!(classes && joined)) found.push(`say ${now.join(" or ")}, not ${hit[0]}`);
+    }
+  }
+  return found;
+}
+
+test("the dashboard's prose says what the page of words says", () => {
+  const held = heldWords();
+  expect(held.size, `${WORDS_PAGE} has no table of words that this can read`).toBeGreaterThan(3);
+  const lines = readFileSync(join(process.cwd(), COUNTS), "utf8")
+    .split("\n")
+    .filter((line) => line !== "" && !line.startsWith("#"));
+  expect(lines, `${COUNTS} is in order, a file a line`).toEqual([...new Set(lines)].sort());
+  const allowed = new Map(
+    lines.map((line) => [line.split(" ")[0] ?? "", Number(line.split(" ")[1])]),
+  );
+  const faults: string[] = [];
+  let read = 0;
+  for (const module of modules().filter((m) => !m.path.startsWith("test/"))) {
+    read++;
+    const found = shippedText(module).flatMap(({ text, line }) =>
+      oldWords(text, held).map(
+        (say) =>
+          `  ${module.path}:${line} ${say}: ${text.trim().replace(/\s+/g, " ").slice(0, 120)}`,
+      ),
+    );
+    const most = allowed.get(module.path) ?? 0;
+    allowed.delete(module.path);
+    if (found.length > most) {
+      faults.push(
+        `${module.path} says an older word ${found.length} times and may ${most} (${WORDS_PAGE}):`,
+        ...found,
+      );
+    } else if (found.length < most) {
+      faults.push(
+        `${module.path} says an older word ${found.length} times now: write that in ${COUNTS} for ${most}`,
+      );
+    }
+  }
+  for (const path of allowed.keys())
+    faults.push(`${COUNTS} names ${path}, which is gone: take its line out`);
+  expect(read, "the gate read too few of the dashboard's modules").toBeGreaterThan(300);
+  expect(faults.join("\n")).toBe("");
+});
+
+test("an older word counts in prose, and in no identifier", () => {
+  const held = new Map([
+    ["seat", ["agent", "person"]],
+    ["box", ["sandbox"]],
+    ["company", ["platform"]],
+  ]);
+  for (const [text, want] of [
+    ["Pause this seat", 1],
+    ["Seats", 1],
+    ["No per-seat credentials in the box", 2],
+    ["Company-wide", 1],
+    ["seat", 0],
+    ["row seat-chip", 0],
+    ["Your inbox, and the community", 0],
+    ["See /config/seats/ and company.yaml", 0],
+    ["Run crewlet iam create -seat", 0],
+    ["a { box-sizing: border-box; }", 0],
+    ["Type in the search box", 0],
+    ["Somebody outside the company", 0],
+  ] as const) {
+    expect(oldWords(text, held).length, text).toBe(want);
+  }
+  expect(oldWords("Pause this seat", held)).toEqual(["say agent or person, not seat"]);
 });

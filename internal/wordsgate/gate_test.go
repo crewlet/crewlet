@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/sourcetree"
+	"github.com/crewlet/crewlet/internal/words/wordstest"
 )
 
 // module is the module this walk judges; its dependencies are read only for
@@ -80,15 +81,18 @@ func TestNoSentenceJoinsASetByHand(t *testing.T) {
 
 // walked is what one type-checked walk of the module found: every format or
 // print that prints a set, every set joined into a sentence by hand, and how
-// much it read, which the two tests above judge apart.
+// much it read, which the two tests above judge apart; and the names its calls
+// are given, which names_test.go judges.
 type walked struct {
 	judged, calls, joinsRead int
 	sets, joins              []string
+	names                    []wordstest.Name
+	untraced                 []string
 	err                      error
 }
 
-// moduleWalk is the walk both gates read, taken once: type-checking the module
-// is most of either test's time, and the two questions are asked of the same
+// moduleWalk is the walk every gate here reads, taken once: type-checking the
+// module is most of each test's time, and the questions are asked of the same
 // calls.
 var moduleWalk = sync.OnceValue(func() walked {
 	root, err := sourcetree.ModuleRoot()
@@ -123,7 +127,7 @@ func walkFrom(root string) walked {
 	// loader hands a package over after every package it imports, so a
 	// function that returns a join is known before any package that can
 	// call it is judged.
-	joiners := commaJoiners{}
+	joiners, names := commaJoiners{}, nameWalk{through: map[string][]named{}}
 	err := sourcetree.TypeCheck{
 		Fset: fset,
 		// A test-support package's text is a failing test's, read by
@@ -132,6 +136,7 @@ func walkFrom(root string) walked {
 	}.Run(root, func(u *sourcetree.Unit) error {
 		w.judged++
 		joiners.find(u.Info, u.Files)
+		names.read(u, at)
 		// THE ONE COPY OF THE JOIN is the words package's own, which
 		// is every other site's fix rather than an offence.
 		w.judge(u.Info, u.Files, joiners, u.Package.ImportPath == module+"/internal/words", at)
@@ -140,6 +145,7 @@ func walkFrom(root string) walked {
 	if err != nil {
 		return walked{err: err}
 	}
+	w.names, w.untraced = names.names, names.untraced
 	return w
 }
 

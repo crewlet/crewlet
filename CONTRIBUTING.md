@@ -1228,6 +1228,12 @@ run to a hundred thousand objects and it deletes nothing itself.
   in key/value pairs, and a message is a name, not a sentence.
 - **Errors say what to do about it.** An error a person reads names the field,
   file or variable to change, not just what failed.
+- **Call a thing what [`docs/reference/words.md`](docs/reference/words.md) calls
+  it** (platform, team, agent, sandbox) wherever people read or write its name. A
+  new setting, flag, command, route, question, tool or argument with an older
+  word fails its check, and so does a new sentence of the dashboard
+  (`go doc ./internal/words/wordstest`). Both keep a list of what was there
+  before, which only shrinks. A thing with a name of its own gets a row there.
 - **Write concisely** in docs, code comments, this guide and the agent
   instructions (`CLAUDE.md`, `.claude/`): say each thing once, where it is
   decided, in the fewest plain words that keep it exact. No padding; no

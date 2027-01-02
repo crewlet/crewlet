@@ -461,6 +461,7 @@ var goPackages = []string{
 	"wiretest",
 	"words",
 	"wordsgate",
+	"wordstest",
 	"workapi",
 	"workkey",
 	"worklet",
