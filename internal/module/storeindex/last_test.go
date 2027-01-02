@@ -1,20 +1,62 @@
 package storeindex_test
 
 import (
+	"cmp"
+	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"testing/synctest"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/module/pack"
 	"github.com/crewlet/crewlet/internal/module/registry"
 	"github.com/crewlet/crewlet/internal/module/storeindex"
 )
 
 var tuesday = monday.AddDate(0, 0, 1)
+
+// lastList is the list of folder as a store has it from the day before: made, signed and read again.
+func lastList(t *testing.T, s *shelf, folder fstest.MapFS) *storeindex.Index {
+	t.Helper()
+	index, err := storeindex.Build(t.Context(), folder, s, programs{}, monday, storeindex.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, private := newKey(t)
+	last, err := storeindex.Open(sealed(t, index, private), []ed25519.PublicKey{public})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return last
+}
+
+// twoFaced is a registry that says with find whether it has a package, and answers the
+// first fetches with fetch, one after another, before it has what the shelf has.
+type twoFaced struct {
+	*shelf
+	find  error
+	fetch []error
+}
+
+func (f *twoFaced) Find(ctx context.Context, r registry.Reference, digest string) error {
+	return cmp.Or(f.find, f.shelf.Find(ctx, r, digest))
+}
+
+func (f *twoFaced) Fetch(ctx context.Context, r registry.Reference, digest string) ([]byte, error) {
+	if len(f.fetch) > 0 {
+		no := f.fetch[0]
+		if f.fetch = f.fetch[1:]; no != nil {
+			return nil, no
+		}
+	}
+	return f.shelf.Fetch(ctx, r, digest)
+}
 
 // told keeps what a build says it did, a line each.
 type told []string
@@ -39,10 +81,7 @@ func TestOnlyWhatIsNewIsRead(t *testing.T) {
 	old, now, next := s.published(t, "1.4.0", "title: Acme Tracker", "title: Old Tracker"), s.published(t, "1.5.0"),
 		s.published(t, "1.6.0", "title: Acme Tracker", "title: New Tracker")
 	moved := strings.Repeat("0", 64)
-	last, err := storeindex.Build(t.Context(), store("1.4.0", old, "1.5.0", now), s, programs{}, monday, storeindex.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	last := lastList(t, s, store("1.4.0", old, "1.5.0", now))
 	for name, c := range map[string]struct {
 		listed []string
 		gone   string
@@ -100,11 +139,8 @@ func TestAnotherDigestIsReadAnew(t *testing.T) {
 	t.Parallel()
 	s := newShelf()
 	old, now := s.published(t, "1.4.0"), s.published(t, "1.5.0")
-	last, err := storeindex.Build(t.Context(), store("1.4.0", old, "1.5.0", now), s, programs{}, monday, storeindex.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = storeindex.Build(t.Context(), store("1.5.0", now, "1.4.0", now), s, programs{}, tuesday, storeindex.Options{Last: last, LeaveOut: true})
+	last := lastList(t, s, store("1.4.0", old, "1.5.0", now))
+	_, err := storeindex.Build(t.Context(), store("1.5.0", now, "1.4.0", now), s, programs{}, tuesday, storeindex.Options{Last: last, LeaveOut: true})
 	if err == nil || !strings.Contains(err.Error(), "version 1.4.0: the package says it is tracker 1.5.0") {
 		t.Errorf("it says %v", err)
 	}
@@ -136,15 +172,52 @@ func TestARegistryThatIsAwayTakesNothingOffTheList(t *testing.T) {
 	t.Parallel()
 	s := newShelf()
 	folder := store("1.5.0", s.published(t, "1.5.0"), "1.4.0", s.published(t, "1.4.0"))
-	last, err := storeindex.Build(t.Context(), folder, s, programs{}, monday, storeindex.Options{})
-	if err != nil {
-		t.Fatal(err)
+	last, down := lastList(t, s, folder), errors.New("the registry answered 503")
+	s.away = down
+	for name, from := range map[string]storeindex.Packages{
+		"to every question":       s,
+		"after it said not found": &twoFaced{shelf: s, find: registry.ErrNotFound},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			index, err := storeindex.Build(t.Context(), folder, from, programs{}, tuesday, storeindex.Options{Last: last, LeaveOut: true})
+			if err != nil || !reflect.DeepEqual(index.Modules, last.Modules) {
+				t.Errorf("away %s: it says %v, and lists %+v", name, err, index)
+			}
+		})
 	}
-	s.away = errors.New("the registry answered 503")
-	index, err := storeindex.Build(t.Context(), folder, s, programs{}, tuesday, storeindex.Options{Last: last, LeaveOut: true})
-	if err != nil || !reflect.DeepEqual(index.Modules, last.Modules) {
-		t.Errorf("it says %v, and lists %+v", err, index)
-	}
+}
+
+// THE NEXT ONE DOWN IS ASKED FOR AGAIN TOO, where the newest is gone and a page needs its
+// words: a moment's not found takes no module off the list.
+func TestAMomentTakesNothingOffTheList(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s := newShelf()
+		newest := s.published(t, "1.5.0")
+		folder := store("1.5.0", newest, "1.4.0", s.published(t, "1.4.0"))
+		last := lastList(t, s, folder)
+		delete(s.files, newest)
+		not := registry.ErrNotFound
+		from := &twoFaced{shelf: s, fetch: []error{not, not, not, not, not}}
+		index, err := storeindex.Build(t.Context(), folder, from, programs{}, tuesday, storeindex.Options{Last: last, LeaveOut: true})
+		if err != nil || !slices.Equal(versions(index), []string{"1.4.0"}) {
+			t.Errorf("it says %v, and lists %+v", err, index)
+		}
+	})
+}
+
+// A BUILD THAT WAS CUT OFF makes no list, and least of all one without what it had no time for.
+func TestABuildThatIsCutOffMakesNoList(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s := newShelf()
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		folder := store("1.5.0", "sha256:"+strings.Repeat("0", 64), "1.4.0", s.published(t, "1.4.0"))
+		if index, err := storeindex.Build(ctx, folder, s, programs{}, monday, storeindex.Options{LeaveOut: true}); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("it says %v, and lists %+v", err, index)
+		}
+	})
 }
 
 // WHOEVER SIGNS A LIST OPENS NO PACKAGE, and takes from the file only what the folder has
@@ -178,8 +251,11 @@ func TestAListIsSignedOnlyAsTheFolderHasIt(t *testing.T) {
 		`it doesn't list "1.5.0" of 2026-12-15`: func(x *storeindex.Index) {
 			x.Modules[0].Versions[0].Published = x.Modules[0].Versions[0].Published.AddDate(0, 0, 1)
 		},
-		`it doesn't list "9.9.9"`: func(x *storeindex.Index) { x.Modules[0].Versions[0].Version = "9.9.9" },
-		"in another order":        func(x *storeindex.Index) { slices.Reverse(x.Modules[0].Versions) },
+		`it doesn't list "9.9.9"`:     func(x *storeindex.Index) { x.Modules[0].Versions[0].Version = "9.9.9" },
+		"is in format 99 on the list": func(x *storeindex.Index) { x.Modules[0].Versions[0].Format = 99 },
+		"is not one line":             func(x *storeindex.Index) { x.Modules[0].Title = "x\n::error::forged" },
+		"the list is empty":           func(x *storeindex.Index) { x.Modules = nil },
+		"in another order":            func(x *storeindex.Index) { slices.Reverse(x.Modules[0].Versions) },
 		"to be listed once": func(x *storeindex.Index) {
 			x.Modules[0].Versions = append(x.Modules[0].Versions[:1:1], x.Modules[0].Versions...)
 		},
@@ -205,6 +281,11 @@ func TestAListIsSignedOnlyAsTheFolderHasIt(t *testing.T) {
 			t.Errorf("a list changed so that it should say %q says %v", says, err)
 		}
 	}
+	// The same day said from elsewhere is signed as the folder says it.
+	elsewhere := strings.ReplaceAll(string(file), "2026-12-14T00:00:00Z", "2026-12-13T12:00:00-12:00")
+	if got, err := storeindex.Unsigned([]byte(elsewhere), folder, tuesday); err != nil || elsewhere == string(file) || !reflect.DeepEqual(got.Modules, index.Modules) {
+		t.Errorf("a day said from elsewhere: %v, %+v", err, got)
+	}
 	for says, file := range map[string]string{
 		"something follows it": string(file) + "{}",
 		"unknown field":        strings.Replace(string(file), `"format"`, `"flavour":1,"format"`, 1),
@@ -213,6 +294,22 @@ func TestAListIsSignedOnlyAsTheFolderHasIt(t *testing.T) {
 		if _, err := storeindex.Unsigned([]byte(file), folder, tuesday); err == nil || !strings.Contains(err.Error(), says) {
 			t.Errorf("a file that should say %q says %v", says, err)
 		}
+	}
+}
+
+// A LIST NO ENGINE COULD FETCH takes no other's place: signing writes some letters longer
+// than they were.
+func TestAListPastWhatAnEngineFetchesIsNotSigned(t *testing.T) {
+	t.Parallel()
+	s := newShelf()
+	_, private := newKey(t)
+	index := lastList(t, s, store("1.4.0", s.published(t, "1.4.0")))
+	index.Modules[0].Readme = strings.Repeat("<", pack.MaxArchive/6)
+	if _, err := storeindex.Seal(index, private); err == nil || !strings.Contains(err.Error(), "32768 KB is the most an engine fetches") {
+		t.Errorf("signing says %v", err)
+	}
+	if _, err := storeindex.Unsigned(make([]byte, pack.MaxArchive+1), store(), tuesday); err == nil || !strings.Contains(err.Error(), "is the most an engine fetches") {
+		t.Errorf("reading says %v", err)
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -807,7 +808,18 @@ func runStore(environ config.Source, args []string, stdout, stderr io.Writer, cl
 		return err
 	}
 	if fs.NArg() > 0 {
-		return fmt.Errorf("%q is one too many: name one folder, and one address", fs.Arg(0))
+		return fmt.Errorf("%q is one too many: name one folder, then one address, and the flags after them", fs.Arg(0))
+	}
+	// A VARIABLE THAT NOBODY SET is no flag left out: without -list, whoever holds the key
+	// would open every package.
+	var empty string
+	fs.Visit(func(f *flag.Flag) {
+		if f.Value.String() == "" {
+			empty = f.Name
+		}
+	})
+	if empty != "" {
+		return fmt.Errorf("-%s has an empty value", empty)
 	}
 	if err := o.check(); err != nil {
 		return err
@@ -817,8 +829,15 @@ func runStore(environ config.Source, args []string, stdout, stderr io.Writer, cl
 	if err == nil && o.allOf != "" {
 		err = index.Whole(folder, o.allOf)
 	}
+	var missing []storeindex.Missing
+	if err == nil && o.list != "" {
+		missing, err = index.Missing(folder)
+	}
 	if err != nil {
 		return err
+	}
+	for _, m := range missing {
+		fmt.Fprintf(stderr, "left out %s %s: it isn't in %s\n", m.Module, m.Version, o.list)
 	}
 	said := stdout
 	if o.unsigned {
@@ -855,7 +874,11 @@ func storeList(ctx context.Context, o storeOptions, folder fs.FS, stderr io.Writ
 		made.Log = func(line string) { fmt.Fprintln(stderr, line) }
 	}
 	if o.since != "" {
-		if made.Last, err = published(ctx, o.since, client); err != nil {
+		keys, keysErr := storeindex.Keys()
+		if keysErr != nil {
+			return nil, keysErr
+		}
+		if made.Last, err = published(ctx, o.since, keys, client); err != nil {
 			fmt.Fprintf(stderr, "every version is read, since none can be taken over: %v\n", err)
 		}
 	}
@@ -869,12 +892,8 @@ func storeList(ctx context.Context, o storeOptions, folder fs.FS, stderr io.Writ
 	return index, err
 }
 
-// published is the list at address, where a key this engine ships signed it.
-func published(ctx context.Context, address string, client storeRegistry) (*storeindex.Index, error) {
-	keys, err := storeindex.Keys()
-	if err != nil {
-		return nil, err
-	}
+// published is the list at address, where one of keys signed it.
+func published(ctx context.Context, address string, keys []ed25519.PublicKey, client storeRegistry) (*storeindex.Index, error) {
 	reader, err := storeindex.NewReader(address, keys, client)
 	if err != nil {
 		return nil, err

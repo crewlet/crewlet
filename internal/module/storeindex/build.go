@@ -129,10 +129,11 @@ type row struct {
 
 	of *draft
 
-	// known is whether Format and Asks are the package's, and page the words of a package
-	// this build read, or of the last list's newest.
-	known bool
-	page  *Entry
+	// taken is whether Format and Asks are the last list's, and page the words of a package
+	// this build read, or of the last list's newest. wanted is whether its module's page
+	// needs them.
+	taken, wanted bool
+	page          *Entry
 
 	gone, err error
 }
@@ -147,26 +148,29 @@ func Build(ctx context.Context, folder fs.FS, from Packages, programs Programs, 
 		b.log = func(string) {}
 	}
 	drafts, faults := draftsOf(folder)
-	var unread, known []*row
+	var unread, taken []*row
 	for _, d := range drafts {
 		d.takeOver(o.Last)
 		for _, r := range d.rows {
-			if r.known {
-				known = append(known, r)
+			if r.taken {
+				taken = append(taken, r)
 			} else {
 				unread = append(unread, r)
 			}
 		}
 	}
-	unread = append(unread, b.find(ctx, known)...)
+	unread = append(unread, b.find(ctx, taken)...)
 	b.readAll(ctx, unread)
+	for rows := wordless(drafts); len(rows) > 0; rows = wordless(drafts) {
+		b.readAll(ctx, rows)
+	}
 	// What an end cut off is neither read nor gone.
 	if err := context.Cause(ctx); err != nil {
 		return nil, err
 	}
 	index := &Index{Format: Format, IssuedAt: now.UTC().Truncate(time.Second), Modules: []Entry{}}
 	for _, d := range drafts {
-		e, err := b.entry(ctx, d, o.LeaveOut)
+		e, err := b.entry(d, o.LeaveOut)
 		if err != nil {
 			faults = append(faults, err)
 		} else if len(e.Versions) > 0 {
@@ -201,8 +205,7 @@ func draftsOf(folder fs.FS) (drafts []*draft, faults []error) {
 	return drafts, faults
 }
 
-// takeOver fills in what last says of d's versions. What a page shows of a module is its
-// newest version's, so the newest is read where last showed another's.
+// takeOver fills in what last says of d's versions.
 func (d *draft) takeOver(last *Index) {
 	if last == nil || last.Format != Format {
 		return
@@ -219,32 +222,50 @@ func (d *draft) takeOver(last *Index) {
 		if j < 0 {
 			continue
 		}
-		r.known, r.Format, r.Asks = true, had.Versions[j].Format, had.Versions[j].Asks
+		r.taken, r.Format, r.Asks = true, had.Versions[j].Format, had.Versions[j].Asks
 		if j == 0 {
 			r.page = &had
 		}
 	}
-	if newest := d.rows[0]; newest.page == nil {
-		newest.known = false
+}
+
+// wordless is the newest version of each module that no page's words are known of yet. A
+// PAGE SHOWS THE NEWEST'S WORDS, and a list has no other's: where it was a newer one's, now
+// gone or taken off, the next one down has to be read.
+func wordless(drafts []*draft) (rows []*row) {
+	for _, d := range drafts {
+		i := slices.IndexFunc(d.rows, func(r *row) bool { return r.gone == nil })
+		if i >= 0 && d.rows[i].page == nil && d.rows[i].err == nil {
+			d.rows[i].wanted = true
+			rows = append(rows, d.rows[i])
+		}
 	}
+	return rows
 }
 
 // find asks whether the packages of rows are still there, and answers those that are not,
-// for [builder.readAll] to have the last word on. NO ANSWER IS NO WORD ON A PACKAGE: what
-// the last list says of it stands.
+// for [builder.readAll] to have the last word on. NO ANSWER IS NO WORD ON A PACKAGE, here
+// and there: what the last list says of it stands.
 func (b *builder) find(ctx context.Context, rows []*row) []*row {
 	ctx, cancel := context.WithTimeout(ctx, findWithin)
 	defer cancel()
+	there := make([]bool, len(rows))
 	var asking errgroup.Group
 	asking.SetLimit(findAtOnce)
-	for _, r := range rows {
+	for i, r := range rows {
 		asking.Go(func() error {
-			r.known = !errors.Is(b.from.Find(ctx, r.of.at, r.Digest), registry.ErrNotFound)
+			there[i] = !errors.Is(b.from.Find(ctx, r.of.at, r.Digest), registry.ErrNotFound)
 			return nil
 		})
 	}
 	_ = asking.Wait()
-	return slices.DeleteFunc(rows, func(r *row) bool { return r.known })
+	var gone []*row
+	for i, r := range rows {
+		if !there[i] {
+			gone = append(gone, r)
+		}
+	}
+	return gone
 }
 
 // readAll reads each row's package. NOT FOUND IS ASKED AGAIN, for all of them together: a
@@ -277,15 +298,10 @@ func pause(ctx context.Context, wait time.Duration) bool {
 }
 
 // entry is d as the list has it, with no version where all of them are left out.
-func (b *builder) entry(ctx context.Context, d *draft, leaveOut bool) (Entry, error) {
+func (b *builder) entry(d *draft, leaveOut bool) (Entry, error) {
 	e := d.Entry
 	var faults []error
 	for _, r := range d.rows {
-		// THE PAGE IS THE NEWEST'S: where those before this one are gone, its own words
-		// are on no list yet.
-		if len(e.Versions) == 0 && r.gone == nil && r.err == nil && r.page == nil {
-			b.read(ctx, r)
-		}
 		switch {
 		case r.err != nil:
 			faults = append(faults, fmt.Errorf("%s: %w", d.file, r.err))
@@ -350,6 +366,8 @@ func (b *builder) read(ctx context.Context, r *row) {
 	case errors.Is(err, registry.ErrOtherBytes):
 		r.err = fmt.Errorf("version %s: %w", version, err)
 		return
+	case err != nil && r.taken && !r.wanted:
+		return
 	case err != nil:
 		r.err = &Unfetched{Module: name, Version: version, Why: err}
 		return
@@ -360,7 +378,7 @@ func (b *builder) read(ctx context.Context, r *row) {
 		return
 	}
 	b.log(fmt.Sprintf("read %s %s", name, version))
-	r.known, r.Format, r.Asks = true, module.Format, asks.Of(d)
+	r.Format, r.Asks = module.Format, asks.Of(d)
 	r.page = &Entry{Title: d.Title, Summary: d.Summary, Category: d.Category, Logo: string(files.Logo),
 		Readme: string(files.Readme), Licence: files.LicenceName()}
 }

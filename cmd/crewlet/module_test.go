@@ -315,11 +315,14 @@ func (s *storeShelf) Fetch(_ context.Context, _ registry.Reference, digest strin
 func (s *storeShelf) Find(context.Context, registry.Reference, string) error { return nil }
 
 func (s *storeShelf) Resolve(context.Context, registry.Reference) (string, error) {
-	return "", registry.ErrNotFound
+	if s.list == nil {
+		return "", registry.ErrNotFound
+	}
+	return pack.Digest(s.list), nil
 }
 
 func (s *storeShelf) Replace(_ context.Context, _ registry.Reference, list []byte, login registry.Login) error {
-	s.list, s.login = list, login
+	s.list, s.login, s.files[pack.Digest(list)] = list, login, list
 	return nil
 }
 
@@ -364,15 +367,24 @@ func TestAListIsMadeAndSignedApart(t *testing.T) {
 	s.asked = 0
 	environ := config.MapSource{registryUserEnv: acme.User, registryTokenEnv: acme.Token,
 		storeKeyEnv: string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}))}
-	if err := runStore(environ, []string{dir, at, "-list", file, "-all-of", "Acme"}, io.Discard, io.Discard, s); err != nil {
+	// A version that the folder got since is named, and the list goes out without it.
+	later := strings.Replace(entry, "versions: {", "versions: {1.5.0: {published: 2026-12-15, digest: \""+trackerDigest+"\"}, ", 1)
+	if err := os.WriteFile(filepath.Join(dir, "tracker.yaml"), []byte(later), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	index, err := storeindex.Open(s.list, []ed25519.PublicKey{public})
-	if err != nil || len(index.Modules) != 1 || index.Modules[0].Versions[0].Digest != pack.Digest(archive) || s.login != acme {
-		t.Errorf("published %+v as %q: %v", index, s.login.User, err)
+	if err := runStore(environ, []string{dir, at, "-list", file, "-all-of", "Acme"}, io.Discard, io.Discard, s); err == nil || s.list != nil {
+		t.Errorf("a list without a version of Acme's: %v", err)
+	}
+	said.Reset()
+	if err := runStore(environ, []string{dir, at, "-list", file}, io.Discard, &said, s); err != nil || !strings.Contains(said.String(), "left out tracker 1.5.0: ") {
+		t.Fatalf("%v, and says %q", err, said.String())
 	}
 	if s.asked != 0 {
 		t.Errorf("signing fetched %d packages", s.asked)
+	}
+	index, err := published(t.Context(), at, []ed25519.PublicKey{public}, s)
+	if err != nil || len(index.Modules) != 1 || index.Modules[0].Versions[0].Digest != pack.Digest(archive) || s.login != acme {
+		t.Errorf("published %+v as %q: %v", index, s.login.User, err)
 	}
 }
 
@@ -384,7 +396,9 @@ func TestAStoresFlagsThatDoNotGoTogetherAreRefused(t *testing.T) {
 		"dir -since example.com/a/b":       "-since goes with -unsigned",
 		"dir -list list.json":              "-list goes with the address",
 		"dir example.com/a/b -all-of Acme": "-all-of goes with",
-		"dir example.com/a/b -list x y":    `"y" is one too many`,
+		"dir -list x example.com/a/b":      `"example.com/a/b" is one too many`,
+		"dir example.com/a/b -list=":       "-list has an empty value",
+		"dir -unsigned -all-of=":           "-all-of has an empty value",
 	} {
 		if err := runStore(config.MapSource{}, strings.Fields(args), io.Discard, io.Discard, &storeShelf{}); err == nil || !strings.Contains(err.Error(), says) {
 			t.Errorf("store %s says %v", args, err)

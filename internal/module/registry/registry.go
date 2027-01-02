@@ -407,7 +407,7 @@ func (c *Client) ask(ctx context.Context, method, address, auth string, most int
 	case http.StatusOK:
 	case http.StatusUnauthorized:
 		return nil, &signIn{challenge: resp.Header.Get("WWW-Authenticate")}
-	case http.StatusForbidden, http.StatusNotFound:
+	case http.StatusForbidden, http.StatusNotFound, http.StatusGone, http.StatusUnavailableForLegalReasons:
 		return nil, &NotFound{Answer: strconv.Itoa(resp.StatusCode)}
 	default:
 		if words := httpx.ReadRefusal(resp); words != "" {

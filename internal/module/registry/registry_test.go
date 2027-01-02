@@ -319,6 +319,8 @@ func TestAPackageTheRegistryKeepsToItselfIsNotFound(t *testing.T) {
 	}{
 		"not there":              {refuse(http.StatusNotFound, ""), token, "404"},
 		"forbidden":              {refuse(http.StatusForbidden, ""), token, "403"},
+		"gone for good":          {refuse(http.StatusGone, ""), token, "410"},
+		"taken down":             {refuse(http.StatusUnavailableForLegalReasons, ""), token, "451"},
 		"a password":             {refuse(http.StatusUnauthorized, `Basic realm="x"`), token, "401 with no sign-in for anybody"},
 		"a token that won't do":  {refuse(http.StatusUnauthorized, bearer), token, "401 again after a sign-in"},
 		"a refusal with no word": {refuse(http.StatusUnauthorized, ""), token, "401 with no sign-in for anybody"},
