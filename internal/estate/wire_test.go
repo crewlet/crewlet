@@ -73,6 +73,9 @@ var carriedByServer = map[string]string{
 	"doclet.Summary.savedID": "named by the listing and spent by the same read (attachSaves); " +
 		"an answer carries its result as SavedBy and SavedAt",
 
+	"statelog.UnreadGate.Err": "on the answer to an eviction or a readmission alone " +
+		"(statelog.Result.Hidden), which the engine's node gate writes itself and no operation does",
+
 	"knowledge.Result.Refused": "set only by a module's wiki, whose search runs on the " +
 		"asking node and never answers the estate's knowledge.search",
 
