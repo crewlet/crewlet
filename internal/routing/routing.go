@@ -344,13 +344,12 @@ func (b *Builder[R]) wakes(reason R) bool {
 }
 
 // Route is the post-filter: which of a record's candidates are woken. Steps,
-// in order: (1) drop inbox-only candidates, but for one the fallback may wake
-// ([Builder.Notice]); (2) drop the actor unless
-// wakesActor says it is news to them ([Candidate.Hears]); (3) drop handles
-// registry says are no longer employed (nil admits all), which keep their
-// notice row; (4) if no ordinary candidate survived, keep only the
-// LOWEST-RANKED fallback still employed; (5) keep candidates whose notice
-// starts a turn ([Candidate.Wakes]), AFTER the fallback is decided.
+// in order: (1) drop inbox-only candidates, but for a fallback's
+// ([Builder.Notice]); (2) drop the actor unless wakesActor says it is news to
+// them ([Candidate.Hears]); (3) drop handles registry says are no longer employed
+// (nil admits all), which keep their notice row; (4) if no ordinary candidate
+// survived, keep only the LOWEST-RANKED fallback still employed; (5) keep those
+// whose notice starts a turn ([Candidate.Wakes]), AFTER the fallback is decided.
 //
 // THE REGISTRY IS ASKED ONLY ABOUT A HANDLE WHOSE ANSWER COULD CHANGE THE
 // RESULT (a lookup is counted and paid per handle): never the actor (the author
