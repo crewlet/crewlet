@@ -4,11 +4,10 @@ import (
 	"strings"
 )
 
-// widths and heights say how large a box is in one direction: its size, the most and the least that it may be, the room
-// in it before what stands there and behind it, and its size with nothing in it.
+// widths and heights say how large a box is in one direction, and how large at most and at least.
 var (
-	widths  = [6]property{cssWidth, cssMaxWidth, cssMinWidth, cssPaddingLeft, cssPaddingRight, cssEmptyWidth}
-	heights = [6]property{cssHeight, cssMaxHeight, cssMinHeight, cssPaddingTop, cssPaddingBottom, cssEmptyHeight}
+	widths  = [3]property{cssWidth, cssMaxWidth, cssMinWidth}
+	heights = [3]property{cssHeight, cssMaxHeight, cssMinHeight}
 )
 
 // area is how large the content of a box is, each less than nothing where nobody knows.
@@ -17,13 +16,11 @@ type area struct{ wide, high float64 }
 // extent is how large the content of a box is in one direction, and how much room it has from there to where it ends. Both
 // are less than nothing where that goes by what stands in it. auto is its size where nothing else says one, and known
 // whether a share of whole is a size.
-func (s *sets) extent(l *look, of *[6]property, whole, auto float64, known bool) (content, room float64) {
+func (s *sets) extent(l *look, of *[3]property, before, behind side, whole, auto float64, known bool) (content, room float64) {
 	px := func(at int) (float64, bool) {
 		n, ok := s.px(of[at], l.size, whole)
 		return n, ok && (known || !s[of[at]].share)
 	}
-	before, _ := s.px(of[3], l.size, screen)
-	behind, _ := s.px(of[4], l.size, screen)
 	size, ok := px(0)
 	border := ok && s[cssBoxSizing].is("border-box")
 	if !ok {
@@ -39,9 +36,9 @@ func (s *sets) extent(l *look, of *[6]property, whole, auto float64, known bool)
 	case size < 0 || s[of[2]].is("min-content", "max-content", "fit-content"):
 		return -1, -1
 	case border:
-		return max(0, size-before-behind), max(size-before, behind)
+		size = max(0, size-before.wide()-behind.wide())
 	}
-	return size, size + behind
+	return size, size + behind.room
 }
 
 // knows is whether a share of the height of the box that l stands in is one of a known height.
@@ -53,16 +50,14 @@ func (w *walk) given(e *start, s *sets, l, up *look, b *box) (across, down float
 	if b.free || ownSize(e.tag) {
 		return -1, -1
 	}
-	// inside is what is left of a size between the margins and the room in it.
-	inside := func(size float64, sides ...property) float64 {
+	// inside is what is left of a size between the margins and the sides of the box.
+	inside := func(size float64, first, last property, before, behind side) float64 {
 		if size < 0 {
 			return size
 		}
-		for _, side := range sides {
-			n, _ := s.px(side, l.size, screen)
-			size -= n
-		}
-		return max(0, size)
+		above, _ := s.px(first, l.size, screen)
+		below, _ := s.px(last, l.size, screen)
+		return max(0, size-above-below-before.wide()-behind.wide())
 	}
 	across, down = -1, -1
 	if isBlock(b.display) && !strings.HasPrefix(b.display, "table") {
@@ -96,14 +91,52 @@ func (w *walk) given(e *start, s *sets, l, up *look, b *box) (across, down float
 			s[main] = set{}
 		}
 	}
-	return inside(across, cssMarginLeft, cssMarginRight, cssPaddingLeft, cssPaddingRight),
-		inside(down, cssMarginTop, cssMarginBottom, cssPaddingTop, cssPaddingBottom)
+	return inside(across, cssMarginLeft, cssMarginRight, b.sides[sideLeft], b.sides[sideRight]),
+		inside(down, cssMarginTop, cssMarginBottom, b.sides[sideTop], b.sides[sideBottom])
+}
+
+// lengthOf is how many signs there are in a text, of which several blanks show as one.
+func (l *look) lengthOf(text string) (signs int) {
+	blank := false
+	for _, c := range text {
+		was := blank
+		if blank = strings.ContainsRune(" \t\n\f\r", c); l.kept || !was || !blank {
+			signs++
+		}
+	}
+	return signs
+}
+
+// widthOf is how wide a text is at most that looks like l, all on one line.
+func (l *look) widthOf(text string) float64 {
+	wide := float64(l.lengthOf(text)) * (l.size + max(0, l.letters) + max(0, l.words)) * max(1, l.scale)
+	if l.kept && strings.Contains(text, "\t") { // nobody knows how far that goes
+		wide += screen
+	}
+	return wide
+}
+
+// endOf is how far to the right a text ends at most that looks like l and begins at from, behind others on its line.
+func (l *look) endOf(text string, from float64) float64 {
+	if l.kept && strings.Contains(text, "\n") { // where another line begins at the side
+		from = max(from, l.x)
+	}
+	wide := l.widthOf(text)
+	if l.wide >= 0 && !l.single {
+		longest := 0.0
+		for word := range strings.FieldsSeq(text) {
+			longest = max(longest, l.widthOf(word))
+		}
+		wide = min(wide, max(from, l.x)+max(l.wide*max(1, l.scale), longest)-from)
+	}
+	return from + wide
 }
 
 // ownSize is whether an element is never smaller than what it shows, whatever it stands in.
 func ownSize(tag string) bool {
 	switch tag {
-	case "button", "canvas", "embed", "fieldset", "iframe", "img", "input", "object", "select", "svg", "textarea", "video":
+	case "audio", "button", "canvas", "embed", "fieldset", "iframe", "img", "input", "math", "meter", "object", "progress", "select", "svg",
+		"textarea", "video":
 		return true
 	}
 	return false
@@ -126,7 +159,8 @@ func (w *walk) fit(e *start, s *sets, l, up *look, b *box, gone bool) {
 	// small box does not cut off shows as well, and what it cuts off to one side it does to
 	// the other, unless it is by clip.
 	boxed := !b.inLine() && !strings.HasPrefix(b.display, "table")
-	paints := boxed && (s[cssContents].is("auto") || s[cssContain].says() && s[cssContain].n == 1)
+	paints := boxed && (s[cssContents].is("auto") || s[cssContain].says() && s[cssContain].n == 1 || s[cssClipPath].says() && s[cssClipPath].m == 1)
+	isPage := e.tag == "html" || e.tag == "body" // which cut off nothing by themselves, but for the window
 	cuts := func(of, other property) bool {
 		return paints || boxed && (e.tag == "marquee" || s[of].says() && !s[of].is("visible") || s[other].scrolls())
 	}
@@ -145,10 +179,14 @@ func (w *walk) fit(e *start, s *sets, l, up *look, b *box, gone bool) {
 	if boxed && empty == 2 {
 		down, _ = s.px(cssEmptyHeight, l.size, screenHigh)
 	}
+	if strings.HasSuffix(b.display, "grid") && (!s[cssRows].says() || s[cssRows].is("none")) && s.track(cssRows, cssMoreRows, l, screenHigh) == 0 { // so has each row
+		down = 0
+	}
 	// What a share of it counts of is the box around it, or the one that places it, and the screen where nobody knows.
 	wider, higher, known := up.wide, up.high, up.knows(w.page)
 	if s[cssPosition].is("absolute", "fixed") {
-		wider, higher, known = up.places.wide, up.places.high, true
+		in := up.holds(s)
+		wider, higher, known = in.wide, in.high, true
 	}
 	if wider < 0 {
 		wider = screen
@@ -156,36 +194,47 @@ func (w *walk) fit(e *start, s *sets, l, up *look, b *box, gone bool) {
 	if higher < 0 {
 		higher = screenHigh
 	}
-	sides := widths
-	if l.turns {
-		sides[3], sides[4] = sides[4], sides[3]
-	}
-	wide, width := s.extent(l, &sides, wider, across, true)
-	high, height := s.extent(l, &heights, higher, down, known)
+	before, behind := b.beside(l)
+	over, under := b.sides[sideTop], b.sides[sideBottom]
+	wide, width := s.extent(l, &widths, before, behind, wider, across, true)
+	high, height := s.extent(l, &heights, over, under, higher, down, known)
 	if ratio := s[cssRatio]; boxed && ratio.says() && ratio.n > 0 && (setsApart(b.display) || s[cssOverflowX].scrolls() || s[cssOverflowY].scrolls()) {
 		if wide < 0 {
 			wide = wider
 		}
-		if own, _ := s.extent(l, &heights, higher, -1, known); own < 0 {
-			high, height = s.extent(l, &heights, higher, wide/ratio.n, known)
+		if own, _ := s.extent(l, &heights, over, under, higher, -1, known); own < 0 {
+			high, height = s.extent(l, &heights, over, under, higher, wide/ratio.n, known)
 		} else {
-			wide, width = s.extent(l, &sides, wider, own*ratio.n, true)
+			wide, width = s.extent(l, &widths, before, behind, wider, own*ratio.n, true)
 		}
+	}
+	if b.wide = screen; wide >= 0 && !strings.HasSuffix(b.display, "table") {
+		b.wide = before.wide() + wide + behind.wide()
 	}
 	b.narrow, b.low = b.narrow || width >= 0 && width <= room, height >= 0 && height <= room
 	if s[cssHeight].says() && s[cssHeight].word == "" && height >= 0 {
-		b.high = height + b.pad
+		b.high = over.wide() + high + under.wide()
+	} else if least, ok := s.px(cssMinHeight, l.size, higher); ok {
+		b.least = over.wide() + least + under.wide()
 	}
 	cutX, cutY := cuts(cssOverflowX, cssOverflowY), cuts(cssOverflowY, cssOverflowX)
+	holdsBack := cutX || isField(e.tag) && e.tag != "button" || b.display == "table-cell" && (s[cssOverflowX].scrolls() || s[cssOverflowY].scrolls())
+	if b.cuts = cutY && !isPage; holdsBack && !isPage {
+		if left := at + before.line; l.aside || w.flow.beside { // which has such a box stand behind the other
+			l.shows.left = left
+		} else {
+			l.shows.left = max(l.shows.left, left)
+		}
+		l.aside = false
+	}
 	if cutX {
 		if width >= 0 {
-			before, _ := s.px(sides[3], l.size, screen)
-			l.edge = min(l.edge, at+before+width)
+			l.shows.edge = min(l.shows.edge, at+before.wide()+width)
 		}
-		l.edge, gone = min(l.edge, at+screen), gone || b.narrow
+		l.shows.edge, gone = min(l.shows.edge, at+screen), gone || b.narrow
 	}
 	if cutY {
-		l.flat, gone = height < 0, gone || b.low
+		l.flat, l.void, gone = height < 0, l.void || b.low, gone || b.low
 	} else if boxed && height >= 0 {
 		l.flat = false
 	}
@@ -195,8 +244,8 @@ func (w *walk) fit(e *start, s *sets, l, up *look, b *box, gone bool) {
 				l.high = screenHigh
 			}
 		}
-		if b.holds {
-			l.places = area{l.wide, l.high}
+		if l.high < 0 && w.page.styles.old && isPage { // as high as the window, in a page of old
+			l.high = screenHigh
 		}
 		l.across, l.down = -1, -1
 		l.column = setsApart(b.display) && !strings.HasSuffix(b.display, "grid") && s[cssItems].is("column")
@@ -204,13 +253,14 @@ func (w *walk) fit(e *start, s *sets, l, up *look, b *box, gone bool) {
 			l.across, l.down = s.track(cssColumns, cssMoreColumns, l, screen), s.track(cssRows, cssMoreRows, l, screenHigh)
 		}
 	}
+	b.bare = boxed && !isPage && !cutX && !cutY && (b.narrow && before.wide()+behind.wide() <= tiny || b.low && over.wide()+under.wide() <= tiny)
 	b.apart = cutX || cutY || b.display != "block" && b.display != "list-item" || e.tag == "fieldset"
 	gone = gone || s[cssPosition].is("absolute", "fixed") && s[cssClip].says() && s[cssClip].n == 1 || s[cssClipPath].says() && s[cssClipPath].n == 1
 	if gone && l.way == "" {
 		l.way = SignNoRoom
 	}
-	if (boxed || b.display == "table-cell" || b.display == "table-caption") && s[cssContents].is("hidden") && l.way == "" {
-		l.way = SignNotShown
+	if (boxed || b.display == "table-cell" || b.display == "table-caption") && s[cssContents].is("hidden") {
+		l.shut()
 	}
 }
 

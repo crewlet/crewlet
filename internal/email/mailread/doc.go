@@ -72,15 +72,18 @@
 // ([SignUnknownSet]). Which text is hidden is worked out from the styles, those of the elements and
 // those of the sheets in the page, weighed and inherited as CSS has it, with conditions, layers,
 // variables and rules in rules, and from old attributes such as bgcolor. The words that a style
-// writes are read as well. Hidden is
+// writes are read as well, also those before an item of a list, and so are those in a field. Hidden is
 //
 //   - what is not shown, by its style, by the attribute hidden, or because it stands in an
 //     element that no mail program shows or that somebody has to open first ([SignNotShown])
 //   - what has no ink ([SignTransparent]), letters of at most two pixels ([SignTiny]), and
 //     letters in the color behind them, or nearly ([SignSameColor])
-//   - what stands in a box without width or height that cuts off the rest, or is clipped
-//     away ([SignNoRoom]), and what was moved off the page, also by the margin of a box before it
-//     ([SignOffPage]).
+//   - what stands in a box without width or height that cuts off the rest, or outside of one that
+//     does, what is clipped away, and letters that lie on each other ([SignNoRoom])
+//   - what was moved off the page, also by the margin of a box before it ([SignOffPage]).
+//
+// Where a text begins and ends is guessed, and it is called hidden only where none of it can show. So
+// one that a browser hides by a few pixels is missed, and one of which a few letters show is seen.
 //
 // It stands in the copy where a person reads past it, with how it was hidden. That proves
 // nothing by itself: newsletters hide the line that a list of messages is to show.
@@ -95,16 +98,20 @@
 //   - a variable that a page sets to several things, what a page declares or asks itself
 //     (@property, @function, attr(), if()), and functions in a length that are newer than clamp()
 //   - colors in newer notations than hsl(), filters but for opacity and blur, masks, blending,
-//     animations, shadows, strokes, paths and perspective, and letters that are pushed together or
-//     turned to show their back
+//     animations, shadows, strokes, paths and perspective, and letters that are turned to show
+//     their back
 //   - the character set that a browser guesses from the letters of a page that names none
-//   - whatever takes laying out the page: text behind another box or beside a gradient that
-//     does not reach it, and a box that is cut off halfway, turned away, made larger than the
-//     page, or cut to a shape that its words are not in, or that is a later one in a grid or
-//     stands in columns.
+//   - words that a style writes by quotes, counters or text-overflow, and the looks of the first
+//     line and the first letter of a text
+//   - whatever takes laying out the page: text behind another box or beside a gradient that does not
+//     reach it, below the end of a box that cuts it off, beside a box that floats, in the middle of one
+//     that doesn't say how wide it is, or in a later cell of a table, a grid or a row; what stands from
+//     top to bottom; and a box that is turned away, made larger than the page, cut to a shape that its
+//     words are not in, or without height because all in it has a place of its own.
 //
-// Called hidden is also what a person could find: a text a page or more to the right, and one in a
-// box that is placed beside the box without room around it.
+// Called hidden is also what a person could find: a text a page or more to the right, one in a box
+// that is placed beside the box without room around it, and one that something higher on its line
+// moves back to the page.
 //
 // The choices of a closed list count as seen. So does what a browser leaves out beside a
 // <frameset>, beside a <template> that is shown in its place, and in a column that a <col>

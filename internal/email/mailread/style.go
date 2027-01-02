@@ -10,7 +10,9 @@ import (
 type styles struct {
 	of     rules // those for elements,
 	before rules // for the text that they write before what stands in one,
-	after  rules // and for the text behind it
+	after  rules // and for the text behind it,
+	marker rules // for what stands before an item of a list,
+	hint   rules // and for the words in an empty field
 	layers layer // what stands in no layer, with all layers in it
 	// old is whether the page is read by the rules of old (quirks mode): the case of a class
 	// does not count then, and a length needs no unit.
@@ -157,7 +159,7 @@ func (s *styles) isCut() bool {
 // end puts the rules into their order, when all sheets are read.
 func (s *styles) end() {
 	s.layers.order(1)
-	for _, all := range []*rules{&s.of, &s.before, &s.after} {
+	for _, all := range []*rules{&s.of, &s.before, &s.after, &s.marker, &s.hint} {
 		for _, by := range []map[string][]*rule{all.byTag, all.byID, all.byClass} {
 			for _, some := range by {
 				for _, r := range some {
@@ -183,8 +185,12 @@ func (s *styles) add(list []selector, sets []declaration, in *layer) {
 			s.of.add(r)
 		case "before":
 			s.before.add(r)
-		default:
+		case "after":
 			s.after.add(r)
+		case "marker":
+			s.marker.add(r)
+		default:
+			s.hint.add(r)
 		}
 	}
 }

@@ -448,13 +448,11 @@ func isClosed(name string) bool {
 // isRead is whether an attribute of an element can matter to what a person sees.
 func isRead(tag, name string) bool {
 	switch name {
-	case "action", "alt", "bgcolor", "class", "color", "data", "dir", "formaction", "height", "hidden", "href", "id", "label", "media",
+	case "action", "align", "alt", "bgcolor", "class", "color", "data", "dir", "formaction", "height", "hidden", "href", "id", "label", "media",
 		"open", "placeholder", "popover", "size", "start", "style", "text", "title", "type", "value", "width":
 		return true
-	case "link":
+	case "bottommargin", "leftmargin", "link", "marginheight", "marginwidth", "rightmargin", "topmargin":
 		return tag == "body"
-	case "align":
-		return tag == "table"
 	}
 	return false
 }
