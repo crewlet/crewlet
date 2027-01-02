@@ -9,7 +9,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { afterEach, expect, test, vi } from "vitest";
 import { useRoute } from "~/app/router.tsx";
 import type { AccessOptions } from "~/contract/access.ts";
-import type { ModuleRow, StoreAnswer } from "~/contract/modules.ts";
+import type { ModuleRow, CatalogAnswer } from "~/contract/modules.ts";
 import type { SetupToolState } from "~/contract/setup.ts";
 import {
   engineAnswer,
@@ -98,7 +98,7 @@ const list = () => screen.findByRole("navigation", { name: "Integrations" });
 // THE MODULE'S PAGE IS WHERE A PERSON LEARNS IT IS NOT SET UP, so the way into
 // the form is there.
 test("a module nobody connected is set up from its own page", async () => {
-  await open("#/company/integrations/store/desk", []);
+  await open("#/company/integrations/catalog/desk", []);
   const link = await screen.findByRole("link", { name: "Set up" });
   expect(link.getAttribute("href")).toBe(`${PAGE}?edit=settings`);
 });
@@ -268,7 +268,7 @@ test("the list says Not set up until the module is connected, then how each conn
   await open("#/company/integrations", []);
   const before = within(await list()).getByRole("link", { name: /Acme Desk/ });
   expect(before.textContent).toContain("Not set up");
-  expect(before.getAttribute("href")).toBe("#/company/integrations/store/desk");
+  expect(before.getAttribute("href")).toBe("#/company/integrations/catalog/desk");
   cleanup();
 
   await open("#/company/integrations", ["desk", "desk_eu"]);
@@ -291,13 +291,13 @@ test("a module's whole name is said on pointing at its line", async () => {
 
 // THE PAGE PEOPLE COME BACK TO IS THE CONNECTION'S, so that is where an update is seen; the
 // list is about what works, and says nothing of it.
-test("a connection's page says that the store has a newer version of its module", async () => {
+test("a connection's page says that the Hub has a newer version of its module", async () => {
   const source = "ghcr.io/acme/crewlet-desk";
   const { name, title, summary, category } = DESK;
   const logo = `sha256:${"c".repeat(64)}`;
   const listed = { name, title, summary, category, publisher: "acme", products: [], logo };
   const newest = { version: "1.1.0", source, digest: `sha256:${"b".repeat(64)}` };
-  const shelf: StoreAnswer = {
+  const shelf: CatalogAnswer = {
     off: false,
     problem: "",
     read_at: "2026-12-26T09:00:00Z",
@@ -305,30 +305,30 @@ test("a connection's page says that the store has a newer version of its module"
   };
   const managed = { ...ADMIN_VIEWER, config_managed_by: ["acme-gitops"], config_writer: false };
   const none = { ...shelf, problem: "the registry did not answer", read_at: null, modules: [] };
-  for (const { module = {}, store = engineAnswer(shelf, 200), viewer, says, asked } of [
+  for (const { module = {}, catalog = engineAnswer(shelf, 200), viewer, says, asked } of [
     { says: true, asked: 1 },
     { module: { version: "1.1.0" }, says: false, asked: 1 },
     { module: { source: "ghcr.io/example/desk" }, says: false, asked: 1 },
     { module: { source: "" }, says: false, asked: 0 },
-    { store: engineAnswer(none, 200), says: false, asked: 1 },
-    { store: engineAnswer({ error: "unavailable" }, 503), says: false, asked: 1 },
+    { catalog: engineAnswer(none, 200), says: false, asked: 1 },
+    { catalog: engineAnswer({ error: "unavailable" }, 503), says: false, asked: 1 },
     { viewer: managed, says: false, asked: 0 },
   ]) {
     const calls = await open(PAGE, ["desk"], undefined, {
       module: { ...DESK, source, ...module },
-      engine: ({ path }) => (path === "/modules/store" ? store.clone() : undefined),
+      engine: ({ path }) => (path === "/modules/catalog" ? catalog.clone() : undefined),
       viewer,
     });
     await screen.findByRole("tab", { name: /Agents/ });
-    const words = "Acme Desk 1.1.0 is in the store, and 1.0.0 is installed.";
+    const words = "Acme Desk 1.1.0 is in the Hub, and 1.0.0 is installed.";
     if (says) {
       const line = await screen.findByText(words, { exact: false });
       expect(within(line).getByRole("link").getAttribute("href")).toBe(
-        "#/company/integrations/store/desk",
+        "#/company/integrations/catalog/desk",
       );
     }
-    expect(calls.filter((c) => c.path === "/modules/store")).toHaveLength(asked);
-    expect(document.body.textContent.includes("is in the store")).toBe(says);
+    expect(calls.filter((c) => c.path === "/modules/catalog")).toHaveLength(asked);
+    expect(document.body.textContent.includes("is in the Hub")).toBe(says);
     expect((await list()).textContent).not.toContain("1.1.0");
     cleanup();
   }

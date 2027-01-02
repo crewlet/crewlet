@@ -90,7 +90,7 @@ Where a table says *words*, the text may name what is on the vendor's screen as 
 | `name` | *needed* | The module's name |
 | `version` | *needed* | Three numbers, `1.4.0`, and a suffix after a dash for one that isn't final |
 | `title` | *needed* | What the vendor calls itself, at most 40 |
-| `summary` | *needed* | What the module does, at most 160. The store's search reads it: beside the title and what its category is looked for by (`tickets`, `wiki`, `dns`), write here what people look for this one by |
+| `summary` | *needed* | What the module does, at most 160. The Hub's search reads it: beside the title and what its category is looked for by (`tickets`, `wiki`, `dns`), write here what people look for this one by |
 | `category` | *needed* | One of `chat`, `work`, `docs`, `code`, `alerts`, `cloud`, `mobile`, `design`, `support`, `sales`, `payments`, `advertising`, `analytics`, `ad_revenue`, `other` |
 | `products` | | Names of the [products](#products) in the package, at most 12 |
 | `hosts` | | Where requests go: [Hosts](#hosts) |

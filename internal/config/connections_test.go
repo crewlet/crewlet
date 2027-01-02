@@ -990,7 +990,7 @@ func TestAConnectionsNameIsJudgedBeforeItsForm(t *testing.T) {
 		{"linear", "stripe", "integrations.linear", "is an installed module"},
 		{"stripe-us", "stripe", "integrations.stripe-us", "small letters, digits and single underscores"},
 		{long, "stripe", "integrations." + long, "at most 40 characters"},
-		{"store", "stripe", "integrations.store", "call this connection something else"},
+		{"catalog", "stripe", "integrations.catalog", "call this connection something else"},
 		{"stripe_us", "stirpe", "integrations.stripe_us.module", "no module is installed under modules.stirpe"},
 	} {
 		var at, says string
@@ -1009,7 +1009,7 @@ func TestAConnectionsNameIsNoOtherPages(t *testing.T) {
 	t.Parallel()
 	c := connected(t, "", true)
 	for name, want := range map[string]bool{"stripe": true, "stripe_eu": true, "ssh": false, "atlassian": true, "google_cloud": true,
-		"check_interval_seconds": false, "google": true, "store": false, "stripe-eu": false, "Stripe": false, "../secrets": false, "": false,
+		"check_interval_seconds": false, "google": true, "catalog": false, "stripe-eu": false, "Stripe": false, "../secrets": false, "": false,
 		"work": false, "native": false, "email": false, "worklet": false, "doclet": false, "none": false, "work_eu": true, "email_eu": true} {
 		if got := config.IsConnectionName(name); got != want {
 			t.Errorf("%q is a connection's name: %v, want %v", name, got, want)

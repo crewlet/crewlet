@@ -23,9 +23,9 @@ const DECLARED: Declared[] = [
     why: "One question alone is the title of the reading above its options.",
   },
   {
-    where: "routes/settings/integrations/store/StorePage.tsx",
+    where: "routes/settings/integrations/hub/HubPage.tsx",
     element: "FilterChipGroup",
-    why: "Each chip names a category of the store it stands over.",
+    why: "Each chip names a category of the Hub it stands over.",
   },
   {
     where: "ui/FacetRail.tsx",

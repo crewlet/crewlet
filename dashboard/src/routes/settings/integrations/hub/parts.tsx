@@ -1,4 +1,4 @@
-/** What the store's pages and dialogs are drawn from. */
+/** What the Hub's pages and dialogs are drawn from. */
 
 import { Callout, CodeBlock, Disclosure, Section } from "@crewlethq/ui";
 import type { ModuleAnswer, ModuleOffer, ModuleRewording } from "~/contract/modules.ts";
@@ -77,13 +77,13 @@ export function Managed({
   );
 }
 
-/** A package whose maker the store doesn't name: it isn't on the list, or this node has none. */
+/** A package whose maker the Hub doesn't name: it isn't on the list, or this node has none. */
 export function Unlisted({ unread }: { unread: boolean }) {
   return (
     <Callout variant="warning">
       {unread
-        ? "This node can't read the store now, so Crewlet can't say who made it."
-        : "It isn't in the store, so Crewlet can't say who made it."}{" "}
+        ? "This node can't read the Hub now, so Crewlet can't say who made it."
+        : "It isn't in the Hub, so Crewlet can't say who made it."}{" "}
       Add it only if you know.
     </Callout>
   );

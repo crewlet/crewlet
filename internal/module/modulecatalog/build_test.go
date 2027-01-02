@@ -1,4 +1,4 @@
-package storeindex_test
+package modulecatalog_test
 
 import (
 	"context"
@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/module/host"
+	"github.com/crewlet/crewlet/internal/module/modulecatalog"
 	"github.com/crewlet/crewlet/internal/module/pack"
 	"github.com/crewlet/crewlet/internal/module/registry"
-	"github.com/crewlet/crewlet/internal/module/storeindex"
 )
 
 // TestMain lets this binary be the worker a host starts from it.
@@ -55,11 +55,11 @@ func metered(t *testing.T, s *shelf) fstest.MapFS {
 	_, version, _ := strings.Cut(string(definition), "\nversion: ")
 	version, _, _ = strings.Cut(version, "\n")
 	digest := s.packed(t, version, pack.Files{Definition: definition, Program: []byte("\x00asm\x01\x00\x00\x00")})
-	return fstest.MapFS{"meter.yaml": store(version, digest)["tracker.yaml"]}
+	return fstest.MapFS{"meter.yaml": catalog(version, digest)["tracker.yaml"]}
 }
 
-// store is a folder that lists the tracker at each version, by its digest.
-func store(versions ...string) fstest.MapFS {
+// catalog is a folder that lists the tracker at each version, by its digest.
+func catalog(versions ...string) fstest.MapFS {
 	file := "publisher: Acme\nsource: " + source + "\nversions:\n"
 	for i := 0; i < len(versions); i += 2 {
 		file += "  " + versions[i] + ": {published: 2026-12-14, digest: \"" + versions[i+1] + "\"}\n"
@@ -76,13 +76,13 @@ func TestEveryVersionThisEngineRefusesIsNamed(t *testing.T) {
 
 func everyVersionThisEngineRefusesIsNamed(t *testing.T) {
 	s := newShelf()
-	folder := store(
+	folder := catalog(
 		"1.4.0", s.published(t, "1.4.0"),
 		"1.5.0", s.published(t, "1.5.0", "\ncategory: work\n", "\ncategory: work\nflavour: mint\n"),
 		"1.6.0", "sha256:"+strings.Repeat("0", 64),
 		"1.7.0", s.published(t, "1.7.0", "\ncategory: work\n", "\ncategory: work\nflavour: salt\n"),
 	)
-	_, err := storeindex.Build(t.Context(), folder, s, programs{}, monday, storeindex.Options{})
+	_, err := modulecatalog.Build(t.Context(), folder, s, programs{}, monday, modulecatalog.Options{})
 	if err == nil {
 		t.Fatal("a list with versions nobody can install is built")
 	}
@@ -106,8 +106,8 @@ func TestAProgramNoNodeCouldStartIsRefused(t *testing.T) {
 	folder := metered(t, s)
 	node := host.New(host.Config{Dir: t.TempDir()})
 	t.Cleanup(node.Close)
-	_, err := storeindex.Build(t.Context(), folder, s, node, monday, storeindex.Options{})
-	var refused *storeindex.Refusal
+	_, err := modulecatalog.Build(t.Context(), folder, s, node, monday, modulecatalog.Options{})
+	var refused *modulecatalog.Refusal
 	if !errors.As(err, &refused) || refused.Module != "meter" || !strings.Contains(err.Error(), "is a library") {
 		t.Errorf("a program that is none says %v", err)
 	}
@@ -117,9 +117,9 @@ func TestAProgramIsCompiledAsTheModules(t *testing.T) {
 	t.Parallel()
 	s := newShelf()
 	folder := metered(t, s)
-	folder["tracker.yaml"] = store("1.4.0", s.published(t, "1.4.0"))["tracker.yaml"]
+	folder["tracker.yaml"] = catalog("1.4.0", s.published(t, "1.4.0"))["tracker.yaml"]
 	var had []host.Program
-	if _, err := storeindex.Build(t.Context(), folder, s, programs{had: &had}, monday, storeindex.Options{}); err != nil {
+	if _, err := modulecatalog.Build(t.Context(), folder, s, programs{had: &had}, monday, modulecatalog.Options{}); err != nil {
 		t.Fatal(err)
 	}
 	if len(had) != 1 || had[0].Module != "meter" || len(had[0].SHA256) != 64 || had[0].Protocol != 1 {
@@ -130,8 +130,8 @@ func TestAProgramIsCompiledAsTheModules(t *testing.T) {
 		"a full disk":              errors.New("no space left"),
 		"a build that was cut off": &host.RunError{Reason: host.NotReady, Why: "it is still getting ready", Err: context.Canceled},
 	} {
-		_, err := storeindex.Build(t.Context(), folder, s, programs{says: says}, monday, storeindex.Options{})
-		if refused := (*storeindex.Refusal)(nil); err == nil || errors.As(err, &refused) || !strings.Contains(err.Error(), "this machine could not compile") {
+		_, err := modulecatalog.Build(t.Context(), folder, s, programs{says: says}, monday, modulecatalog.Options{})
+		if refused := (*modulecatalog.Refusal)(nil); err == nil || errors.As(err, &refused) || !strings.Contains(err.Error(), "this machine could not compile") {
 			t.Errorf("%s says %v", name, err)
 		}
 	}
@@ -173,14 +173,14 @@ func TestWhatARegistryDoesNotHaveIsTheListsFault(t *testing.T) {
 	} {
 		synctest.Test(t, func(t *testing.T) {
 			from, began := &answering{shelf: newShelf(), err: c.no}, time.Now()
-			_, err := storeindex.Build(t.Context(), store("1.5.0", digest, "1.4.0", digest), from, programs{}, monday, storeindex.Options{})
+			_, err := modulecatalog.Build(t.Context(), catalog("1.5.0", digest, "1.4.0", digest), from, programs{}, monday, modulecatalog.Options{})
 			if err == nil || err.Error() != c.says {
 				t.Errorf("it says %v, want %q", err, c.says)
 			}
 			if waited := time.Since(began); from.asked != c.asked || waited != c.waited {
 				t.Errorf("%v: it asked %d times in %s, want %d in %s", c.no, from.asked, waited, c.asked, c.waited)
 			}
-			away, refused := (*storeindex.Unfetched)(nil), (*storeindex.Refusal)(nil)
+			away, refused := (*modulecatalog.Unfetched)(nil), (*modulecatalog.Refusal)(nil)
 			if errors.As(err, &away) || errors.As(err, &refused) {
 				t.Errorf("%v is taken for a registry that is away, or for the engine's refusal", err)
 			}
@@ -223,9 +223,9 @@ func TestARegistryThatIsAwayIsAskedAgain(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				s := newShelf()
-				folder := store("1.5.0", s.published(t, "1.5.0"), "1.4.0", s.published(t, "1.4.0"))
+				folder := catalog("1.5.0", s.published(t, "1.5.0"), "1.4.0", s.published(t, "1.4.0"))
 				from, began := &flaky{shelf: s, says: c.no, away: c.away}, time.Now()
-				_, err := storeindex.Build(t.Context(), folder, from, programs{}, monday, storeindex.Options{})
+				_, err := modulecatalog.Build(t.Context(), folder, from, programs{}, monday, modulecatalog.Options{})
 				if (err == nil) != (c.says == "") || err != nil && !strings.Contains(err.Error(), c.says) {
 					t.Errorf("it says %v, want %q", err, c.says)
 				}

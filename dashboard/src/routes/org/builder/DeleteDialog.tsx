@@ -89,7 +89,7 @@ import {
 } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
 import { Refused } from "~/components/Refused.tsx";
-import { useConnectedModules } from "~/routes/settings/integrations/store/modules.ts";
+import { useConnectedModules } from "~/routes/settings/integrations/hub/modules.ts";
 import { useServedLook } from "../structureLive.tsx";
 import { ChoiceFace } from "~/ui/SeatAvatar.tsx";
 import { lookOf } from "~/lib/avatar.ts";

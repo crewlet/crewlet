@@ -649,7 +649,7 @@ func TestAPublishedModuleIsFetchedAndNeverReplaced(t *testing.T) {
 	if want := []string{"pull,push", "pull,push", "pull,push"}; !slices.Equal(h.asked, want) {
 		t.Errorf("signed in for %q, want %q", h.asked, want)
 	}
-	// A STORE'S LIST is always replaced.
+	// A CATALOG'S LIST is always replaced.
 	if err := c.Replace(t.Context(), stripe, []byte("the next list"), login); err != nil || len(h.puts) != 6 {
 		t.Errorf("the next list: %v, stored %q", err, h.puts)
 	}

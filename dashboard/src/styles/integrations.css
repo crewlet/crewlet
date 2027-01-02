@@ -830,16 +830,16 @@ a.int-product-name:hover {
   margin: 0;
 }
 
-/* ---- The store and a module's page ---------------------------------------- */
+/* ---- The Hub and a module's page ----------------------------------------- */
 
 .int-add {
   margin-bottom: var(--spacing-3);
 }
-.int-store-title,
-.int-store-foot {
+.int-hub-title,
+.int-hub-foot {
   margin: 0;
 }
-.int-store-foot {
+.int-hub-foot {
   color: var(--color-text-secondary);
 }
 .int-tile-by {

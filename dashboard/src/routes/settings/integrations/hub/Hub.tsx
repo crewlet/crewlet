@@ -1,6 +1,6 @@
 /**
- * The store and a module's page, at `#/company/integrations/store` and
- * `#/company/integrations/store/{name}`.
+ * The Hub and a module's page, at `#/company/integrations/catalog` and
+ * `#/company/integrations/catalog/{name}`.
  *
  * ONE COMPONENT FOR BOTH, so a search is still there on the way back, and an
  * install begun from an address goes on to the module's page with its nodes.
@@ -13,8 +13,8 @@ import type {
   ModuleOffer,
   ModuleRow,
   ModulesAnswer,
-  StoreAnswer,
-  StoreModule,
+  CatalogAnswer,
+  CatalogModule,
 } from "~/contract/modules.ts";
 import { refusalText } from "~/lib/refusal.ts";
 import { useViewer } from "~/lib/viewer.ts";
@@ -29,14 +29,14 @@ import { ServiceMark, serviceStatus } from "../parts.tsx";
 import { EMAIL_LINE, EMAIL_NAME, EmailMark, standingWords } from "../email/words.tsx";
 import { AddDialog, InstallDialog, RemoveDialog } from "./dialogs.tsx";
 import { ModulePage, type Saved } from "./ModulePage.tsx";
-import { look, storeHref, storePath, updateOf, useStoreModule } from "./modules.ts";
+import { look, hubHref, hubPath, updateOf, useCatalogModule } from "./modules.ts";
 import { EntryMark } from "../EntryMark.tsx";
-import { StoreMark } from "./StoreMark.tsx";
-import { StorePage, type Offer } from "./StorePage.tsx";
+import { HubMark } from "./HubMark.tsx";
+import { HubPage, type Offer } from "./HubPage.tsx";
 
 const MARK = 24;
 
-/** One of the engine's own as the store shows it. */
+/** One of the engine's own as the Hub shows it. */
 function builtIn(
   category: string,
   line: Line,
@@ -75,16 +75,16 @@ function builtIn(
   };
 }
 
-/** Everything the store shows, the engine's own before other people's in each category. */
+/** Everything the Hub shows, the engine's own before other people's in each category. */
 export function offersOf(
   model: Model,
   services: readonly BuiltInService[],
-  listed: readonly StoreModule[],
+  listed: readonly CatalogModule[],
   installed: readonly ModuleRow[],
   /** Whether this reader may install a module, and so an update. */
   may: boolean,
 ): Offer[] {
-  const status = (m: StoreModule): Offer["status"] => {
+  const status = (m: CatalogModule): Offer["status"] => {
     const has = installed.find((i) => i.name === m.name);
     if (!has) return undefined;
     return may && updateOf(has, m)
@@ -96,8 +96,8 @@ export function offersOf(
     ...listed.map((m): Offer => ({
       key: `module:${m.name}`,
       category: m.category,
-      href: storeHref(m.name),
-      mark: <StoreMark module={m} size={MARK} />,
+      href: hubHref(m.name),
+      mark: <HubMark module={m} size={MARK} />,
       title: m.title,
       summary: m.summary,
       publisher: m.publisher,
@@ -115,21 +115,21 @@ type Asking =
 
 const REREAD = "Reload to see the modules as they are now.";
 
-export function Store({
+export function Hub({
   name,
   model,
   services,
   modules,
   shelf,
 }: {
-  /** The module the address names, or none for the store itself. */
+  /** The module the address names, or none for the Hub itself. */
   name: string | undefined;
   model: Model;
   services: readonly BuiltInService[];
   /** The modules installed, which the list beside this reads too. */
   modules: RestResult<ModulesAnswer>;
-  /** What the store offers, which the page's address is named by too. */
-  shelf: RestResult<StoreAnswer>;
+  /** What the Hub offers, which the page's address is named by too. */
+  shelf: RestResult<CatalogAnswer>;
 }): ReactNode {
   const viewer = useViewer();
   const access = useConfigWriteAccess();
@@ -164,10 +164,10 @@ export function Store({
         digest,
         write: { revisionId: state.revisionId, epoch: state.epoch },
       });
-      if (installed !== name) nav.to(storePath(installed));
+      if (installed !== name) nav.to(hubPath(installed));
     } else {
       setDone(null);
-      nav.to(storePath());
+      nav.to(hubPath());
     }
     setAsking(null);
   }, [state, asking, name, nav]);
@@ -178,10 +178,10 @@ export function Store({
   const listed = shelf.data?.modules ?? [];
   const has = installed.find((m) => m.name === name);
   const offered = listed.find((m) => m.name === name);
-  // WHAT IS INSTALLED SPEAKS FOR ITSELF, so nothing more is read of the store's: not before
+  // WHAT IS INSTALLED SPEAKS FOR ITSELF, so nothing more is read of the Hub's: not before
   // it is known what is, unless that can't be read.
   const settled = modules.data !== null || modules.error !== null;
-  const beside = useStoreModule(offered && settled && !has ? offered.name : null);
+  const beside = useCatalogModule(offered && settled && !has ? offered.name : null);
   const close = () => {
     reset();
     setAsking(null);
@@ -194,7 +194,7 @@ export function Store({
     reset();
     setAsking({ kind: "install", offer });
   };
-  const askFor = async (m: StoreModule) => {
+  const askFor = async (m: CatalogModule) => {
     inflight.current?.abort();
     const controller = new AbortController();
     inflight.current = controller;
@@ -238,15 +238,15 @@ export function Store({
     } else {
       page = (
         <p className="t-caption">
-          {problem || `The store has no module called “${name}”, and none is installed.`}
+          {problem || `The Hub has no module called “${name}”, and none is installed.`}
         </p>
       );
     }
   } else if (shelf.loading && !shelf.data) {
-    page = <Skeleton variant="text" rows={8} label="Loading the store" />;
+    page = <Skeleton variant="text" rows={8} label="Loading the Hub" />;
   } else {
     page = (
-      <StorePage
+      <HubPage
         offers={offersOf(model, services, listed, installed, mayChangeConfig(viewer))}
         problem={problem}
         off={shelf.data?.off === true}

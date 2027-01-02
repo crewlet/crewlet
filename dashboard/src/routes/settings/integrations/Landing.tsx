@@ -3,10 +3,10 @@
  *
  * # Only what is active
  *
- * The store is the catalogue, every integration by category; this home and
+ * The Hub has every integration by category; this home and
  * the list beside it are the company's own: the connected apps and the Crewlet services
  * it runs, each a compact card in one header line with its state, its figure
- * and its one action. Services not in use and apps nobody connected are the store's: a
+ * and its one action. Services not in use and apps nobody connected are the Hub's: a
  * home with nothing active says so and points there. The heading's sentence and the count beside In use
  * are `home.ts`'s, which says why the one is fixed and what the other counts.
  *

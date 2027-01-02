@@ -140,7 +140,7 @@
 //	twenty requests of 100 ms              0.19 s    0.21 s
 //	each more run waiting for a vendor     3 MiB     7 MiB
 //
-// Nine modules of the store, of 12 to 14 MB each, were all compiled in 71 to 73 s on one
+// Nine modules of the catalog, of 12 to 14 MB each, were all compiled in 71 to 73 s on one
 // processor, 36 to 41 on two, and 24 to 25 on four. TWO AT A TIME, on two each, took 21 to
 // 22, and would have the line keep a second [compileRoom] for these three seconds, while
 // whoever waits for one of them would have it two seconds later.

@@ -40,7 +40,7 @@ import { configValueKind, fmtCount } from "~/lib/format.ts";
 import { handleLabel, llmChain, mcpEnvOf, type Seat, type SeatSetup } from "~/lib/seats.ts";
 import { useOrg } from "~/lib/store-hooks.ts";
 import type { AgentRow } from "~/protocol/index.ts";
-import { useConnectedModules } from "~/routes/settings/integrations/store/modules.ts";
+import { useConnectedModules } from "~/routes/settings/integrations/hub/modules.ts";
 import { ConfigValue, ModelChain, SettingsState } from "./shared.tsx";
 
 /**

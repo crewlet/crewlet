@@ -44,7 +44,7 @@ import { takenIdentities } from "./nodeFacts.ts";
 import { handleProblem, mintHandle, mintUnitKey, unitKeyProblem } from "./model/identity.ts";
 import type { AgentAvatar } from "~/lib/avatar.ts";
 import { appAccounts, type AppAccount } from "~/lib/connectedApps.ts";
-import { useConnectedModules } from "~/routes/settings/integrations/store/modules.ts";
+import { useConnectedModules } from "~/routes/settings/integrations/hub/modules.ts";
 import { COMPANY_KEY, mintKey, type NodeKey } from "./model/keys.ts";
 import type { Intent } from "./model/operations.ts";
 import { recordIntent } from "./model/reducer.ts";

@@ -41,7 +41,7 @@ import { integrationDocHref } from "./docs.ts";
 import { EntryMark } from "./EntryMark.tsx";
 import { useJobsHeldBy } from "./UsedFor.tsx";
 import { useAccountsThere } from "./accounts.ts";
-import { storeHref } from "./store/modules.ts";
+import { hubHref } from "./hub/modules.ts";
 import {
   BUCKET_WORDS,
   type About,
@@ -410,7 +410,7 @@ export function DocsLink({ tool }: { tool: Tool }) {
   const { doc, module, name } = tool.entry;
   if (module) {
     return (
-      <ButtonLink size="small" variant="ghost" href={storeHref(module.name)}>
+      <ButtonLink size="small" variant="ghost" href={hubHref(module.name)}>
         About {name}
       </ButtonLink>
     );

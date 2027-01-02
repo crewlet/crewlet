@@ -1411,7 +1411,7 @@
     "NodeModules": {
       "additionalProperties": false,
       "properties": {
-        "store": {
+        "catalog": {
           "anyOf": [
             {
               "maxLength": 512
@@ -1420,7 +1420,7 @@
               "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
             }
           ],
-          "description": "Container registry address of the store, the signed list of modules the Integrations page offers. Empty = ghcr.io/crewlet/hublet/store. Name your own copy, with every tag of that repository, for a node with no route to it, or none to offer none: modules are then added by address or as files. An installed module never needs the store.",
+          "description": "Container registry address of the catalog, the signed list of modules the Integrations page offers. Empty = ghcr.io/crewlet/hublet/catalog. Name your own copy, with every tag of that repository, for a node with no route to it, or none to offer none: modules are then added by address or as files. An installed module never needs the catalog.",
           "type": [
             "string",
             "number",

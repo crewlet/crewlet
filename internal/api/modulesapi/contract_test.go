@@ -10,8 +10,8 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/asks"
+	"github.com/crewlet/crewlet/internal/module/modulecatalog"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
-	"github.com/crewlet/crewlet/internal/module/storeindex"
 )
 
 // Mutation: drop `licence` from ModuleRow, `note` from ModuleSpend, or a word from
@@ -24,31 +24,31 @@ func TestThePageReadsWhatTheRoutesSend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	release, wants := storeindex.Release{Version: "1.5.0", Source: "ghcr.io/acme/suite", Digest: digest, Format: module.Format}, asks.Of(suite)
-	next.listing = storeindex.Listing{ReadAt: time.Now(), List: &storeindex.List{Modules: []storeindex.Item{{
+	release, wants := modulecatalog.Release{Version: "1.5.0", Source: "ghcr.io/acme/suite", Digest: digest, Format: module.Format}, asks.Of(suite)
+	next.listing = modulecatalog.Listing{ReadAt: time.Now(), List: &modulecatalog.List{Modules: []modulecatalog.Item{{
 		Name: "suite", Title: "Suite", Category: module.CategoryCloud, Publisher: "acme",
-		Releases: []storeindex.Offer{{Release: release, Products: []storeindex.Product{{Name: "suite_mail", Title: "Mail"}}}}}}}}
-	next.details = storeindex.Details{Versions: []storeindex.Version{{Release: release, Asks: &wants}}}
+		Releases: []modulecatalog.Offer{{Release: release, Products: []modulecatalog.Product{{Name: "suite_mail", Title: "Mail"}}}}}}}}
+	next.details = modulecatalog.Details{Versions: []modulecatalog.Version{{Release: release, Asks: &wants}}}
 	company := running(t, was)
 
 	var list, shelf, page, logo, offer map[string]any
 	ask(t, was, company, iam.AllGrants, "GET /modules", "", &list)
-	ask(t, next, company, iam.AllGrants, "GET /modules/store", "", &shelf)
-	ask(t, next, company, iam.AllGrants, "GET /modules/store/suite", "", &page)
-	ask(t, next, company, iam.AllGrants, "GET /modules/store/suite/logo", "", &logo)
+	ask(t, next, company, iam.AllGrants, "GET /modules/catalog", "", &shelf)
+	ask(t, next, company, iam.AllGrants, "GET /modules/catalog/suite", "", &page)
+	ask(t, next, company, iam.AllGrants, "GET /modules/catalog/suite/logo", "", &logo)
 	ask(t, next, company, iam.AllGrants, "POST /modules/look", `{"address":"ghcr.io/acme/tracker"}`, &offer)
 
 	held(t, "ModulesAnswer", list)
-	held(t, "StoreAnswer", shelf)
-	held(t, "StoreModulePage", page)
-	held(t, "StoreLogo", logo)
+	held(t, "CatalogAnswer", shelf)
+	held(t, "CatalogModulePage", page)
+	held(t, "CatalogLogo", logo)
 	held(t, "ModuleOffer", offer)
 	held(t, "ModuleRewording", first(t, offer["reworded"]))
 	held(t, "ModuleAnswer", first(t, offer["stale"]))
 	entry := first(t, shelf["modules"])
-	held(t, "StoreModule", entry)
-	held(t, "StoreProduct", first(t, entry["products"]))
-	held(t, "StoreVersion", entry["newest"].(map[string]any))
+	held(t, "CatalogModule", entry)
+	held(t, "CatalogProduct", first(t, entry["products"]))
+	held(t, "CatalogVersion", entry["newest"].(map[string]any))
 	row := first(t, list["modules"])
 	held(t, "ModuleRow", row)
 	all := row["asks"].(map[string]any)

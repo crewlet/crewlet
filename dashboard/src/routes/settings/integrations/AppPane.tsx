@@ -76,7 +76,7 @@ import { useAccess, useOperatorManaged } from "~/lib/seatAccess/api.ts";
 import { AgentsAccess } from "./access/AgentsAccess.tsx";
 import { SshServers } from "./SshServers.tsx";
 import { UsedFor } from "./UsedFor.tsx";
-import { UpdateNote } from "./store/UpdateNote.tsx";
+import { UpdateNote } from "./hub/UpdateNote.tsx";
 import { accessHold, disconnectHold, lanesOf, needsAttention, statusOf } from "./access/logic.ts";
 
 /** The tool's one primary action, worded for what it opens. */

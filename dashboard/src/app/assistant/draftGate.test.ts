@@ -341,7 +341,7 @@ const NOT_A_DRAFT: Readonly<Record<string, string>> = {
   "routes/gitlet/repo/TagWrites.tsx": "modal: a new tag's name, target and message, in its dialog",
   "routes/gitlet/repo/RepoWrites.tsx":
     "modal: a repository's details, its new name and its mirrors, in their dialogs",
-  "routes/settings/integrations/store/dialogs.tsx":
+  "routes/settings/integrations/hub/dialogs.tsx":
     "modal: the address of a module to look up, in its dialog",
   "routes/settings/integrations/Another.tsx":
     "modal: the name of a second connection to a module's app, in its dialog",

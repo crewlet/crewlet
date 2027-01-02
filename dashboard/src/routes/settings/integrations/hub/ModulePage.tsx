@@ -12,7 +12,7 @@ import {
   InlineCode,
   Skeleton,
 } from "@crewlethq/ui";
-import type { ModuleRow, StoreModule, StoreModulePage } from "~/contract/modules.ts";
+import type { ModuleRow, CatalogModule, CatalogModulePage } from "~/contract/modules.ts";
 import { ObjectHeader } from "~/app/frame/ObjectHeader.tsx";
 import { href } from "~/app/router.tsx";
 import { ModuleLogo } from "~/components/AppMark.tsx";
@@ -25,7 +25,7 @@ import { isListed, updateOf } from "./modules.ts";
 import { Asks, asksNothing } from "./Asks.tsx";
 import { Managed } from "./parts.tsx";
 import { Nodes } from "./Nodes.tsx";
-import { StoreMark } from "./StoreMark.tsx";
+import { HubMark } from "./HubMark.tsx";
 
 /** An install made here: the version, and the change that named it. */
 export interface Saved {
@@ -46,9 +46,9 @@ export function ModulePage({
   onRemove,
 }: {
   installed: ModuleRow | undefined;
-  offered: StoreModule | undefined;
-  /** What the store has of `offered` beside its tile, read where none is installed. */
-  beside: RestResult<StoreModulePage>;
+  offered: CatalogModule | undefined;
+  /** What the Hub has of `offered` beside its tile, read where none is installed. */
+  beside: RestResult<CatalogModulePage>;
   /** A look of its package is under way. */
   looking: boolean;
   /** Why this reader can't change the settings now, or null. */
@@ -103,7 +103,7 @@ export function ModulePage({
           installed ? (
             <ModuleLogo logo={installed.logo} size={36} />
           ) : (
-            <StoreMark module={offered!} size={36} />
+            <HubMark module={offered!} size={36} />
           )
         }
         title={shown.title}

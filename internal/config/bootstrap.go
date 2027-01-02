@@ -76,7 +76,7 @@ type Bootstrap struct {
 	// Dictation is this node's voice dictation (dictation.go).
 	Dictation Dictation `yaml:"dictation,omitempty" json:"dictation,omitzero"`
 
-	// Modules is where this node looks for modules to offer (modulestore.go).
+	// Modules is where this node looks for modules to offer (modulecatalog.go).
 	Modules NodeModules `yaml:"modules,omitempty" json:"modules,omitzero"`
 
 	// Operate is the operate grant (operate.go).

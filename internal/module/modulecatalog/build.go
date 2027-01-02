@@ -1,4 +1,4 @@
-package storeindex
+package modulecatalog
 
 import (
 	"bytes"
@@ -25,7 +25,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module/registry"
 )
 
-// listed is one file of a store's folder, `<name>.yaml`. What a page shows is
+// listed is one file of a catalog's folder, `<name>.yaml`. What a page shows is
 // read out of the package, so the two can't come to differ.
 type listed struct {
 	Publisher string `yaml:"publisher"`
@@ -78,7 +78,7 @@ type Packages interface {
 // Options is how a list is made. The zero value reads every version and passes over
 // none, as a check does.
 type Options struct {
-	// Last is the store as it was published before ([Reader.Index]). What it says of a
+	// Last is the catalog as it was published before ([Reader.Index]). What it says of a
 	// version at the same address and digest is taken over, and the package is not read again
 	// unless the list needs more of it than that.
 	Last *Index
@@ -139,7 +139,7 @@ type row struct {
 	gone, err error
 }
 
-// Build makes the list of the modules a store's folder names. It reads every package that
+// Build makes the list of the modules a catalog's folder names. It reads every package that
 // o has no other word on with the reader an install uses, and has programs compile what it
 // brings. Every fault is reported, so one run says them all: a [Refusal], an [Unfetched],
 // or one of the folder's own.
@@ -198,7 +198,7 @@ func draftsOf(folder fs.FS) (drafts []*draft, faults []error) {
 		}
 		d := &draft{file: file, at: at, Entry: Entry{Name: strings.TrimSuffix(path.Base(file), ".yaml"), Publisher: l.Publisher}}
 		if d.Name == Tag {
-			faults = append(faults, fmt.Errorf("%s: a store can't list a module named %s: its files would stand where the list does", file, Tag))
+			faults = append(faults, fmt.Errorf("%s: a catalog can't list a module named %s: its files would stand where the list does", file, Tag))
 			continue
 		}
 		for _, version := range slices.SortedFunc(maps.Keys(l.Versions), newerFirst) {

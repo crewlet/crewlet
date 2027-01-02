@@ -1,4 +1,4 @@
-package storeindex_test
+package modulecatalog_test
 
 import (
 	"cmp"
@@ -14,17 +14,17 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/module/modulecatalog"
 	"github.com/crewlet/crewlet/internal/module/pack"
 	"github.com/crewlet/crewlet/internal/module/registry"
-	"github.com/crewlet/crewlet/internal/module/storeindex"
 )
 
 var tuesday = monday.AddDate(0, 0, 1)
 
-// lastList is the store of folder from the day before: made, published and read again.
-func lastList(t *testing.T, s *shelf, folder fstest.MapFS) *storeindex.Index {
+// lastList is the catalog of folder from the day before: made, published and read again.
+func lastList(t *testing.T, s *shelf, folder fstest.MapFS) *modulecatalog.Index {
 	t.Helper()
-	index, err := storeindex.Build(t.Context(), folder, s, programs{}, monday, storeindex.Options{})
+	index, err := modulecatalog.Build(t.Context(), folder, s, programs{}, monday, modulecatalog.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ type told []string
 func (l *told) log(line string) { *l = append(*l, line) }
 
 // versions are those the list has of its one module, in its order.
-func versions(x *storeindex.Index) (all []string) {
+func versions(x *modulecatalog.Index) (all []string) {
 	for _, e := range x.Modules {
 		for _, v := range e.Versions {
 			all = append(all, v.Version)
@@ -82,7 +82,7 @@ func TestOnlyWhatIsNewIsRead(t *testing.T) {
 	old, now, next := s.published(t, "1.4.0", "title: Acme Tracker", "title: Old Tracker"), s.published(t, "1.5.0"),
 		s.published(t, "1.6.0", "title: Acme Tracker", "title: New Tracker")
 	moved := strings.Repeat("0", 64)
-	last := lastList(t, s, store("1.4.0", old, "1.5.0", now))
+	last := lastList(t, s, catalog("1.4.0", old, "1.5.0", now))
 	for name, c := range map[string]struct {
 		listed []string
 		gone   string
@@ -108,14 +108,14 @@ func TestOnlyWhatIsNewIsRead(t *testing.T) {
 					}
 				}
 				var all, some told
-				whole, err := storeindex.Build(t.Context(), store(c.listed...), from, programs{}, tuesday,
-					storeindex.Options{LeaveOut: true, Log: all.log})
+				whole, err := modulecatalog.Build(t.Context(), catalog(c.listed...), from, programs{}, tuesday,
+					modulecatalog.Options{LeaveOut: true, Log: all.log})
 				if err != nil {
 					t.Fatal(err)
 				}
 				from.fetched = 0
-				index, err := storeindex.Build(t.Context(), store(c.listed...), from, programs{}, tuesday,
-					storeindex.Options{Last: last, LeaveOut: true, Log: some.log})
+				index, err := modulecatalog.Build(t.Context(), catalog(c.listed...), from, programs{}, tuesday,
+					modulecatalog.Options{Last: last, LeaveOut: true, Log: some.log})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -136,14 +136,14 @@ func TestOnlyWhatIsNewIsRead(t *testing.T) {
 }
 
 // A FILE CHANGES ONLY WITH WHAT IT SAYS, whenever and however the list was made, so that a
-// store sends no more than what is new.
+// catalog sends no more than what is new.
 func TestTheSameModuleIsTheSameFiles(t *testing.T) {
 	t.Parallel()
 	s := newShelf()
 	_, private := newKey(t)
-	folder := store("1.5.0", s.published(t, "1.5.0"), "1.4.0", s.published(t, "1.4.0"))
+	folder := catalog("1.5.0", s.published(t, "1.5.0"), "1.4.0", s.published(t, "1.4.0"))
 	last := lastList(t, s, folder)
-	index, err := storeindex.Build(t.Context(), folder, s, programs{}, tuesday, storeindex.Options{Last: last})
+	index, err := modulecatalog.Build(t.Context(), folder, s, programs{}, tuesday, modulecatalog.Options{Last: last})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,8 +158,8 @@ func TestAModuleWithoutItsFilesIsReadAnew(t *testing.T) {
 	t.Parallel()
 	s := newShelf()
 	public, private := newKey(t)
-	folder := store("1.5.0", s.published(t, "1.5.0"))
-	index, err := storeindex.Build(t.Context(), folder, s, programs{}, monday, storeindex.Options{})
+	folder := catalog("1.5.0", s.published(t, "1.5.0"))
+	index, err := modulecatalog.Build(t.Context(), folder, s, programs{}, monday, modulecatalog.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestAModuleWithoutItsFilesIsReadAnew(t *testing.T) {
 	if err != nil || len(last.Modules) != 0 || len(said) != 1 || !strings.HasPrefix(said[0], "nothing is taken over of tracker: ") {
 		t.Fatalf("%v, %+v, and says %q", err, last, said)
 	}
-	again, err := storeindex.Build(t.Context(), folder, s, programs{}, monday, storeindex.Options{Last: last, Log: said.log})
+	again, err := modulecatalog.Build(t.Context(), folder, s, programs{}, monday, modulecatalog.Options{Last: last, Log: said.log})
 	if err != nil || !reflect.DeepEqual(again, index) || said[len(said)-1] != "read tracker 1.5.0" {
 		t.Errorf("%v, %+v, and says %q", err, again, said)
 	}
@@ -181,8 +181,8 @@ func TestAnotherDigestIsReadAnew(t *testing.T) {
 	t.Parallel()
 	s := newShelf()
 	old, now := s.published(t, "1.4.0"), s.published(t, "1.5.0")
-	last := lastList(t, s, store("1.4.0", old, "1.5.0", now))
-	_, err := storeindex.Build(t.Context(), store("1.5.0", now, "1.4.0", now), s, programs{}, tuesday, storeindex.Options{Last: last, LeaveOut: true})
+	last := lastList(t, s, catalog("1.4.0", old, "1.5.0", now))
+	_, err := modulecatalog.Build(t.Context(), catalog("1.5.0", now, "1.4.0", now), s, programs{}, tuesday, modulecatalog.Options{Last: last, LeaveOut: true})
 	if err == nil || !strings.Contains(err.Error(), "version 1.4.0: the package says it is tracker 1.5.0") {
 		t.Errorf("it says %v", err)
 	}
@@ -194,9 +194,9 @@ func TestWhatIsGoneKeepsNothingElseFromTheList(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		s := newShelf()
-		folder := store("1.6.0", "sha256:"+strings.Repeat("0", 64), "1.5.0", s.published(t, "1.5.0"), "1.4.0", s.published(t, "1.4.0"))
+		folder := catalog("1.6.0", "sha256:"+strings.Repeat("0", 64), "1.5.0", s.published(t, "1.5.0"), "1.4.0", s.published(t, "1.4.0"))
 		from, began := &flaky{shelf: s, says: registry.ErrNotFound, away: 5}, time.Now()
-		index, err := storeindex.Build(t.Context(), folder, from, programs{}, monday, storeindex.Options{LeaveOut: true})
+		index, err := modulecatalog.Build(t.Context(), folder, from, programs{}, monday, modulecatalog.Options{LeaveOut: true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -213,15 +213,15 @@ func TestWhatIsGoneKeepsNothingElseFromTheList(t *testing.T) {
 func TestARegistryThatIsAwayTakesNothingOffTheList(t *testing.T) {
 	t.Parallel()
 	s := newShelf()
-	folder := store("1.5.0", s.published(t, "1.5.0"), "1.4.0", s.published(t, "1.4.0"))
+	folder := catalog("1.5.0", s.published(t, "1.5.0"), "1.4.0", s.published(t, "1.4.0"))
 	last, down := lastList(t, s, folder), errors.New("the registry answered 503")
 	s.away = down
-	for name, from := range map[string]storeindex.Packages{
+	for name, from := range map[string]modulecatalog.Packages{
 		"to every question":       s,
 		"after it said not found": &twoFaced{shelf: s, find: registry.ErrNotFound},
 	} {
 		synctest.Test(t, func(t *testing.T) {
-			index, err := storeindex.Build(t.Context(), folder, from, programs{}, tuesday, storeindex.Options{Last: last, LeaveOut: true})
+			index, err := modulecatalog.Build(t.Context(), folder, from, programs{}, tuesday, modulecatalog.Options{Last: last, LeaveOut: true})
 			if err != nil || !reflect.DeepEqual(index.Modules, last.Modules) {
 				t.Errorf("away %s: it says %v, and lists %+v", name, err, index)
 			}
@@ -236,12 +236,12 @@ func TestAMomentTakesNothingOffTheList(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newShelf()
 		newest := s.published(t, "1.5.0")
-		folder := store("1.5.0", newest, "1.4.0", s.published(t, "1.4.0"))
+		folder := catalog("1.5.0", newest, "1.4.0", s.published(t, "1.4.0"))
 		last := lastList(t, s, folder)
 		delete(s.files, newest)
 		not := registry.ErrNotFound
 		from := &twoFaced{shelf: s, fetch: []error{not, not, not, not, not}}
-		index, err := storeindex.Build(t.Context(), folder, from, programs{}, tuesday, storeindex.Options{Last: last, LeaveOut: true})
+		index, err := modulecatalog.Build(t.Context(), folder, from, programs{}, tuesday, modulecatalog.Options{Last: last, LeaveOut: true})
 		if err != nil || !slices.Equal(versions(index), []string{"1.4.0"}) {
 			t.Errorf("it says %v, and lists %+v", err, index)
 		}
@@ -255,8 +255,8 @@ func TestABuildThatIsCutOffMakesNoList(t *testing.T) {
 		s := newShelf()
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
-		folder := store("1.5.0", "sha256:"+strings.Repeat("0", 64), "1.4.0", s.published(t, "1.4.0"))
-		if index, err := storeindex.Build(ctx, folder, s, programs{}, monday, storeindex.Options{LeaveOut: true}); !errors.Is(err, context.DeadlineExceeded) {
+		folder := catalog("1.5.0", "sha256:"+strings.Repeat("0", 64), "1.4.0", s.published(t, "1.4.0"))
+		if index, err := modulecatalog.Build(ctx, folder, s, programs{}, monday, modulecatalog.Options{LeaveOut: true}); !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("it says %v, and lists %+v", err, index)
 		}
 	})
@@ -267,8 +267,8 @@ func TestABuildThatIsCutOffMakesNoList(t *testing.T) {
 func TestAListIsSignedOnlyAsTheFolderHasIt(t *testing.T) {
 	t.Parallel()
 	s := newShelf()
-	folder := store("1.5.0", s.published(t, "1.5.0"), "1.4.0", s.published(t, "1.4.0"))
-	index, err := storeindex.Build(t.Context(), folder, s, programs{}, monday.AddDate(99, 0, 0), storeindex.Options{})
+	folder := catalog("1.5.0", s.published(t, "1.5.0"), "1.4.0", s.published(t, "1.4.0"))
+	index, err := modulecatalog.Build(t.Context(), folder, s, programs{}, monday.AddDate(99, 0, 0), modulecatalog.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,44 +276,44 @@ func TestAListIsSignedOnlyAsTheFolderHasIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := storeindex.Unsigned(file, folder, tuesday)
+	got, err := modulecatalog.Unsigned(file, folder, tuesday)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !got.IssuedAt.Equal(tuesday) || !reflect.DeepEqual(got.Modules, index.Modules) {
 		t.Errorf("it is\n%+v\nof %s, and was made as\n%+v", got.Modules, got.IssuedAt, index.Modules)
 	}
-	for says, spoil := range map[string]func(*storeindex.Index){
-		`lists no module named "notes"`:         func(x *storeindex.Index) { x.Modules[0].Name = "notes" },
-		`its publisher is "Acme", and "Evil"`:   func(x *storeindex.Index) { x.Modules[0].Publisher = "Evil" },
-		`it doesn't list "1.5.0" of 2026-12-14`: func(x *storeindex.Index) { x.Modules[0].Versions[0].Digest = x.Modules[0].Versions[1].Digest },
-		`at "registry.example.com/evil/tracker"`: func(x *storeindex.Index) {
+	for says, spoil := range map[string]func(*modulecatalog.Index){
+		`lists no module named "notes"`:         func(x *modulecatalog.Index) { x.Modules[0].Name = "notes" },
+		`its publisher is "Acme", and "Evil"`:   func(x *modulecatalog.Index) { x.Modules[0].Publisher = "Evil" },
+		`it doesn't list "1.5.0" of 2026-12-14`: func(x *modulecatalog.Index) { x.Modules[0].Versions[0].Digest = x.Modules[0].Versions[1].Digest },
+		`at "registry.example.com/evil/tracker"`: func(x *modulecatalog.Index) {
 			x.Modules[0].Versions[0].Source = "registry.example.com/evil/tracker"
 		},
-		`it doesn't list "1.5.0" of 2026-12-15`: func(x *storeindex.Index) {
+		`it doesn't list "1.5.0" of 2026-12-15`: func(x *modulecatalog.Index) {
 			x.Modules[0].Versions[0].Published = x.Modules[0].Versions[0].Published.AddDate(0, 0, 1)
 		},
-		`it doesn't list "9.9.9"`:     func(x *storeindex.Index) { x.Modules[0].Versions[0].Version = "9.9.9" },
-		"is in format 99 on the list": func(x *storeindex.Index) { x.Modules[0].Versions[0].Format = 99 },
-		"is not one line":             func(x *storeindex.Index) { x.Modules[0].Title = "x\n::error::forged" },
-		"the list is empty":           func(x *storeindex.Index) { x.Modules = nil },
-		"in another order":            func(x *storeindex.Index) { slices.Reverse(x.Modules[0].Versions) },
-		"to be listed once": func(x *storeindex.Index) {
+		`it doesn't list "9.9.9"`:     func(x *modulecatalog.Index) { x.Modules[0].Versions[0].Version = "9.9.9" },
+		"is in format 99 on the list": func(x *modulecatalog.Index) { x.Modules[0].Versions[0].Format = 99 },
+		"is not one line":             func(x *modulecatalog.Index) { x.Modules[0].Title = "x\n::error::forged" },
+		"the list is empty":           func(x *modulecatalog.Index) { x.Modules = nil },
+		"in another order":            func(x *modulecatalog.Index) { slices.Reverse(x.Modules[0].Versions) },
+		"to be listed once": func(x *modulecatalog.Index) {
 			x.Modules[0].Versions = append(x.Modules[0].Versions[:1:1], x.Modules[0].Versions...)
 		},
-		`is offered asks for, and no other's: "1.5.0"`: func(x *storeindex.Index) { x.Modules[0].Versions[0].Asks = nil },
-		`is offered asks for, and no other's: "1.4.0"`: func(x *storeindex.Index) {
+		`is offered asks for, and no other's: "1.5.0"`: func(x *modulecatalog.Index) { x.Modules[0].Versions[0].Asks = nil },
+		`is offered asks for, and no other's: "1.4.0"`: func(x *modulecatalog.Index) {
 			x.Modules[0].Versions[1].Asks = x.Modules[0].Versions[0].Asks
 		},
-		"listed twice":              func(x *storeindex.Index) { x.Modules = append(x.Modules, x.Modules[0]) },
-		"needs a name, a title":     func(x *storeindex.Index) { x.Modules[0].Title = "" },
-		"the list needs its format": func(x *storeindex.Index) { x.Format++ },
-		"is not on the list, which ha": func(x *storeindex.Index) {
+		"listed twice":              func(x *modulecatalog.Index) { x.Modules = append(x.Modules, x.Modules[0]) },
+		"needs a name, a title":     func(x *modulecatalog.Index) { x.Modules[0].Title = "" },
+		"the list needs its format": func(x *modulecatalog.Index) { x.Format++ },
+		"is not on the list, which ha": func(x *modulecatalog.Index) {
 			had := x.Modules[0].Versions
 			had[1].Asks, x.Modules[0].Versions = had[0].Asks, had[1:]
 		},
 	} {
-		var spoiled storeindex.Index
+		var spoiled modulecatalog.Index
 		if err := json.Unmarshal(file, &spoiled); err != nil {
 			t.Fatal(err)
 		}
@@ -322,7 +322,7 @@ func TestAListIsSignedOnlyAsTheFolderHasIt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err := storeindex.Unsigned(changed, folder, tuesday)
+		got, err := modulecatalog.Unsigned(changed, folder, tuesday)
 		if err == nil {
 			err = got.Whole(folder, "Acme")
 		}
@@ -332,7 +332,7 @@ func TestAListIsSignedOnlyAsTheFolderHasIt(t *testing.T) {
 	}
 	// The same day said from elsewhere is signed as the folder says it.
 	elsewhere := strings.ReplaceAll(string(file), "2026-12-14T00:00:00Z", "2026-12-13T12:00:00-12:00")
-	if got, err := storeindex.Unsigned([]byte(elsewhere), folder, tuesday); err != nil || elsewhere == string(file) || !reflect.DeepEqual(got.Modules, index.Modules) {
+	if got, err := modulecatalog.Unsigned([]byte(elsewhere), folder, tuesday); err != nil || elsewhere == string(file) || !reflect.DeepEqual(got.Modules, index.Modules) {
 		t.Errorf("a day said from elsewhere: %v, %+v", err, got)
 	}
 	for says, file := range map[string]string{
@@ -340,7 +340,7 @@ func TestAListIsSignedOnlyAsTheFolderHasIt(t *testing.T) {
 		"unknown field":        strings.Replace(string(file), `"format"`, `"flavour":1,"format"`, 1),
 		"is no list":           "",
 	} {
-		if _, err := storeindex.Unsigned([]byte(file), folder, tuesday); err == nil || !strings.Contains(err.Error(), says) {
+		if _, err := modulecatalog.Unsigned([]byte(file), folder, tuesday); err == nil || !strings.Contains(err.Error(), says) {
 			t.Errorf("a file that should say %q says %v", says, err)
 		}
 	}
@@ -360,8 +360,8 @@ func TestALicenceOfAnyFirstLineIsSigned(t *testing.T) {
 		"\x1b[1mMIT\u0085License\n":               "[1mMIT License",
 	} {
 		s := newShelf()
-		folder := store("1.4.0", s.packed(t, "1.4.0", pack.Files{Definition: definition, Licence: []byte(licence)}))
-		index, err := storeindex.Build(t.Context(), folder, s, programs{}, monday, storeindex.Options{})
+		folder := catalog("1.4.0", s.packed(t, "1.4.0", pack.Files{Definition: definition, Licence: []byte(licence)}))
+		index, err := modulecatalog.Build(t.Context(), folder, s, programs{}, monday, modulecatalog.Options{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -369,7 +369,7 @@ func TestALicenceOfAnyFirstLineIsSigned(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got, err := storeindex.Unsigned(file, folder, tuesday); err != nil || got.Modules[0].Licence != named {
+		if got, err := modulecatalog.Unsigned(file, folder, tuesday); err != nil || got.Modules[0].Licence != named {
 			t.Errorf("%q: %v, signed as %+v, want %q", licence, err, got, named)
 		}
 	}
@@ -381,9 +381,9 @@ func TestAListPastWhatAnEngineFetchesIsNotSigned(t *testing.T) {
 	t.Parallel()
 	s := newShelf()
 	_, private := newKey(t)
-	index := lastList(t, s, store("1.4.0", s.published(t, "1.4.0")))
+	index := lastList(t, s, catalog("1.4.0", s.published(t, "1.4.0")))
 	index.Modules[0].Readme = strings.Repeat("<", pack.MaxArchive/6)
-	if _, err := storeindex.Seal(index, private); err == nil || !strings.Contains(err.Error(), "32768 KB is the most an engine fetches") {
+	if _, err := modulecatalog.Seal(index, private); err == nil || !strings.Contains(err.Error(), "32768 KB is the most an engine fetches") {
 		t.Errorf("signing says %v", err)
 	}
 }
@@ -391,8 +391,8 @@ func TestAListPastWhatAnEngineFetchesIsNotSigned(t *testing.T) {
 func TestAListIsWholeWithEveryVersionOfThePublishers(t *testing.T) {
 	t.Parallel()
 	s := newShelf()
-	folder := store("1.5.0", s.published(t, "1.5.0"), "1.4.0", s.published(t, "1.4.0"))
-	index, err := storeindex.Build(t.Context(), folder, s, programs{}, monday, storeindex.Options{})
+	folder := catalog("1.5.0", s.published(t, "1.5.0"), "1.4.0", s.published(t, "1.4.0"))
+	index, err := modulecatalog.Build(t.Context(), folder, s, programs{}, monday, modulecatalog.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,7 +6,7 @@ description: >
   schedules, integrations) and the Tier A crewlet.yaml bootstrap. Use
   when someone wants to set up, design, extend, or restructure a Crewlet
   AI agent company, add or remove a seat or team, wire in an integration
-  (an app from the integration store, SSH, the code sandbox), or
+  (an app from Crewlet Hub, SSH, the code sandbox), or
   when they hand you a company.yaml to review, fix, or explain.
 ---
 

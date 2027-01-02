@@ -1294,7 +1294,7 @@ jobs:
           GOOS: linux
           GOARCH: ${{ matrix.goarch }}
 
-  # EVERY MODULE VERSION THE STORE LISTS, read and compiled by this change's
+  # EVERY MODULE VERSION THE CATALOG LISTS, read and compiled by this change's
   # engine: one it refuses is one that companies run today and could not run
   # after the merge. The Makefile's `listed-modules` says how. What it prints says
   # whether a version was refused or only not fetched, and in which order a

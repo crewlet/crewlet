@@ -108,12 +108,12 @@ func TestEveryFaultOfAModuleIsNamedAtOnce(t *testing.T) {
 func TestAModulesNameIsJudgedOnlyWhenItIsWritten(t *testing.T) {
 	t.Parallel()
 	c := withModules(t, `  ssh: {version: 1.0.0, digest: `+otherDigest+`}
-  store: {version: 1.0.0, digest: `+otherDigest+"}\n")
+  catalog: {version: 1.0.0, digest: `+otherDigest+"}\n")
 	if err := c.JudgeModules(t.Context(), packages{otherDigest: {Version: "1.0.0"}},
 		(*config.Company).ValidateRunnable); err != nil {
 		t.Errorf("a stored company does not run: %v", err)
 	}
-	if err := c.Validate(); !slices.Equal(moduleFaults(err), []string{"modules.ssh", "modules.store"}) {
+	if err := c.Validate(); !slices.Equal(moduleFaults(err), []string{"modules.catalog", "modules.ssh"}) {
 		t.Errorf("a written one says %v", err)
 	}
 }

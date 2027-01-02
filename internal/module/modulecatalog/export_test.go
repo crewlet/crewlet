@@ -1,4 +1,4 @@
-package storeindex
+package modulecatalog
 
 import "time"
 

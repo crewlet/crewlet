@@ -1,6 +1,6 @@
 /**
  * How agents' email stands, read once for every place that draws it: its line in the list, its
- * card, its tile in the store and its own page.
+ * card, its tile in the Hub and its own page.
  */
 
 import { useCallback, useMemo, useState } from "react";

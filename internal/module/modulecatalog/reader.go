@@ -1,4 +1,4 @@
-package storeindex
+package modulecatalog
 
 import (
 	"context"
@@ -33,7 +33,7 @@ const (
 	// words and drawings: a few thousand logos, or some hundred modules' details.
 	keptBytes = 16 << 20
 
-	// filesAtOnce bounds the requests of one who reads every file of a store.
+	// filesAtOnce bounds the requests of one who reads every file of a catalog.
 	filesAtOnce = 8
 )
 
@@ -105,7 +105,7 @@ func NewReader(address string, keys []ed25519.PublicKey, from Registry) (*Reader
 	return r, nil
 }
 
-// Tag is what a store publishes its list under.
+// Tag is what a catalog publishes its list under.
 const Tag = "latest"
 
 // Read answers the list, asking for it where the one held is older than an

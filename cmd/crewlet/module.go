@@ -27,9 +27,9 @@ import (
 	"github.com/crewlet/crewlet/internal/module"
 	moduleasks "github.com/crewlet/crewlet/internal/module/asks"
 	modulehost "github.com/crewlet/crewlet/internal/module/host"
+	"github.com/crewlet/crewlet/internal/module/modulecatalog"
 	"github.com/crewlet/crewlet/internal/module/pack"
 	"github.com/crewlet/crewlet/internal/module/registry"
-	"github.com/crewlet/crewlet/internal/module/storeindex"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -42,14 +42,14 @@ import (
 const (
 	registryUserEnv  = "CREWLET_REGISTRY_USER"
 	registryTokenEnv = "CREWLET_REGISTRY_TOKEN"
-	storeKeyEnv      = "CREWLET_STORE_SIGNING_KEY"
+	catalogKeyEnv    = "CREWLET_CATALOG_SIGNING_KEY"
 )
 
 const moduleUsage = `crewlet module: integrations from outside the engine
 
 Usage:
   crewlet module list                      What this company installed
-  crewlet module add NAME                  Install one from the store, or update it
+  crewlet module add NAME                  Install one from the catalog, or update it
   crewlet module add ADDRESS[:VERSION]     Install one from a public registry, or update it
   crewlet module add FILE                  Install one from a package file
   crewlet module remove NAME               Remove one
@@ -58,9 +58,9 @@ Usage:
   crewlet module try DIR -delivery FILE    Show whom a recorded delivery would wake; keeps nothing
   crewlet module push FILE|DIR ADDRESS     Publish a module to a registry, under its version;
                                            with -check, only say whether it could be
-  crewlet module store DIR                 Check every version that a store's folder lists
-  crewlet module store DIR -unsigned       Write its list, unsigned, to the standard output
-  crewlet module store DIR ADDRESS -list FILE
+  crewlet module catalog DIR               Check every version that a catalog's folder lists
+  crewlet module catalog DIR -unsigned     Write its list, unsigned, to the standard output
+  crewlet module catalog DIR ADDRESS -list FILE
                                            Sign that list and publish it
 
 Flags of list, add and remove:
@@ -69,15 +69,15 @@ Flags of list, add and remove:
   -name NAME     add: the name to connect it by, instead of its own
   -yes           add, remove: don't ask
 
-Flags of store:
+Flags of catalog:
   -since ADDRESS   -unsigned: take over from the list published there, and read what is new
   -list FILE       ADDRESS: the list to sign, which -unsigned wrote; no package is opened
   -all-of NAME     refuse a list without every version of this publisher's
 
 add prints what the module asks for, and asks before it changes the company's
 settings. The node's token comes from ` + apiTokenEnv + `. push signs in to the
-registry with ` + registryUserEnv + ` and ` + registryTokenEnv + `, and so does store, which
-signs with ` + storeKeyEnv + `.
+registry with ` + registryUserEnv + ` and ` + registryTokenEnv + `, and so does catalog, which
+signs with ` + catalogKeyEnv + `.
 `
 
 func runModule(environ config.Source, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
@@ -95,8 +95,8 @@ func runModule(environ config.Source, args []string, stdin io.Reader, stdout, st
 		return moduleTry(rest, stdout, stderr)
 	case "push":
 		return modulePush(environ, rest, stdout, stderr)
-	case "store":
-		return moduleStore(environ, rest, stdout, stderr)
+	case "catalog":
+		return moduleCatalog(environ, rest, stdout, stderr)
 	case "", "help":
 		fmt.Fprint(stderr, moduleUsage)
 		return flag.ErrHelp
@@ -134,7 +134,7 @@ func moduleList(environ config.Source, args []string, stdout, stderr io.Writer) 
 func moduleAdd(environ config.Source, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	from, args := splitSubject(args)
 	if from == "" {
-		return errors.New("name a module of the store, a module's address, such as ghcr.io/acme/crewlet-stripe, or its package file")
+		return errors.New("name a module of the catalog, a module's address, such as ghcr.io/acme/crewlet-stripe, or its package file")
 	}
 	var name string
 	var yes bool
@@ -184,7 +184,7 @@ func moduleAdd(environ config.Source, args []string, stdin io.Reader, stdout, st
 }
 
 // offered has the node look at what from names, a file here, an address, or, as
-// one word, a module of the store, to be installed under the name as, or under
+// one word, a module of the catalog, to be installed under the name as, or under
 // its own.
 func offered(ctx context.Context, client *nodeClient, from, as string) (modulesapi.Offer, error) {
 	var offer modulesapi.Offer
@@ -230,9 +230,9 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 	fmt.Fprintf(w, "%s %s: %s\nFrom %s\n%s\n", m.Title, m.Version, m.Summary, cmp.Or(m.Source, "a file"), m.Digest)
 	switch by := offer.Publisher; {
 	case by == nil:
-		fmt.Fprintln(w, "The node can't read the store now, so nobody says who made it.")
+		fmt.Fprintln(w, "The node can't read the catalog now, so nobody says who made it.")
 	case *by == "":
-		fmt.Fprintln(w, "It isn't in the store, so nobody says who made it.")
+		fmt.Fprintln(w, "It isn't in the catalog, so nobody says who made it.")
 	default:
 		fmt.Fprintf(w, "Made by %s\n", *by)
 	}
@@ -755,21 +755,21 @@ const uncheckedNote = "A version that could not be fetched was not checked, whic
 const refusedOrder = `A company that runs a refused version could not run it on this engine.
 If a change to the engine is why, and it is meant to be, land it in this order:
   1. publish a version of the module that the engine reads before and after the change, and list it
-  2. take the refused version off the store's list
+  2. take the refused version off the catalog
   3. merge the engine's change`
 
 // filesAtOnce bounds how many modules' files are published at one time.
 const filesAtOnce = 8
 
-// storeOptions are the flags of the store command.
-type storeOptions struct {
+// catalogOptions are the flags of the catalog command.
+type catalogOptions struct {
 	dir, address string
 
 	unsigned           bool
 	since, list, allOf string
 }
 
-func (o storeOptions) check() error {
+func (o catalogOptions) check() error {
 	switch {
 	case o.dir == "":
 		return errors.New("name the folder with one file for each module")
@@ -785,27 +785,27 @@ func (o storeOptions) check() error {
 	return nil
 }
 
-// storeRegistry is where a store's packages, its list and the files that it names are.
-type storeRegistry interface {
-	storeindex.Packages
-	storeindex.Registry
+// catalogRegistry is where a catalog's packages, its list and the files that it names are.
+type catalogRegistry interface {
+	modulecatalog.Packages
+	modulecatalog.Registry
 	window
 	Replace(ctx context.Context, r registry.Reference, list []byte, login registry.Login) error
 	ReplaceListed(ctx context.Context, r registry.Reference, details, logo []byte, login registry.Login) error
 }
 
-func moduleStore(environ config.Source, args []string, stdout, stderr io.Writer) error {
-	return runStore(environ, args, stdout, stderr, registry.New())
+func moduleCatalog(environ config.Source, args []string, stdout, stderr io.Writer) error {
+	return runCatalog(environ, args, stdout, stderr, registry.New())
 }
 
-// runStore makes the signed list of modules a store's folder names, in two halves that need
+// runCatalog makes the signed list of modules a catalog's folder names, in two halves that need
 // not run on one machine: -unsigned opens the packages and has no key, -list has the key and
 // opens none. With neither it only checks the folder.
-func runStore(environ config.Source, args []string, stdout, stderr io.Writer, client storeRegistry) error {
-	var o storeOptions
+func runCatalog(environ config.Source, args []string, stdout, stderr io.Writer, client catalogRegistry) error {
+	var o catalogOptions
 	o.dir, args = splitSubject(args)
 	o.address, args = splitSubject(args)
-	fs := flag.NewFlagSet("module store", flag.ContinueOnError)
+	fs := flag.NewFlagSet("module catalog", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.BoolVar(&o.unsigned, "unsigned", false, "write the list, unsigned, to the standard output")
 	fs.StringVar(&o.since, "since", "", "with -unsigned: the address of the list to take over from, so that only what is new is read")
@@ -832,11 +832,11 @@ func runStore(environ config.Source, args []string, stdout, stderr io.Writer, cl
 		return err
 	}
 	ctx, folder := context.Background(), os.DirFS(o.dir)
-	index, err := storeList(ctx, o, folder, stderr, client)
+	index, err := catalogList(ctx, o, folder, stderr, client)
 	if err == nil && o.allOf != "" {
 		err = index.Whole(folder, o.allOf)
 	}
-	var missing []storeindex.Missing
+	var missing []modulecatalog.Missing
 	if err == nil && o.list != "" {
 		missing, err = index.Missing(folder)
 	}
@@ -862,26 +862,26 @@ func runStore(environ config.Source, args []string, stdout, stderr io.Writer, cl
 	return nil
 }
 
-// storeList is the list that o asks for: one that is written already, or one made now.
-func storeList(ctx context.Context, o storeOptions, folder fs.FS, stderr io.Writer, client storeRegistry) (*storeindex.Index, error) {
+// catalogList is the list that o asks for: one that is written already, or one made now.
+func catalogList(ctx context.Context, o catalogOptions, folder fs.FS, stderr io.Writer, client catalogRegistry) (*modulecatalog.Index, error) {
 	if o.list != "" {
 		file, err := os.ReadFile(o.list)
 		if err != nil {
 			return nil, err
 		}
-		return storeindex.Unsigned(file, folder, time.Now())
+		return modulecatalog.Unsigned(file, folder, time.Now())
 	}
 	programs, done, err := compiler()
 	if err != nil {
 		return nil, err
 	}
 	defer done()
-	made := storeindex.Options{LeaveOut: o.unsigned}
+	made := modulecatalog.Options{LeaveOut: o.unsigned}
 	if o.unsigned {
 		made.Log = func(line string) { fmt.Fprintln(stderr, line) }
 	}
 	if o.since != "" {
-		keys, keysErr := storeindex.Keys()
+		keys, keysErr := modulecatalog.Keys()
 		if keysErr != nil {
 			return nil, keysErr
 		}
@@ -889,19 +889,19 @@ func storeList(ctx context.Context, o storeOptions, folder fs.FS, stderr io.Writ
 			fmt.Fprintf(stderr, "every version is read, since none can be taken over: %v\n", err)
 		}
 	}
-	index, err := storeindex.Build(ctx, folder, client, programs, time.Now(), made)
-	if unfetched := (*storeindex.Unfetched)(nil); errors.As(err, &unfetched) {
+	index, err := modulecatalog.Build(ctx, folder, client, programs, time.Now(), made)
+	if unfetched := (*modulecatalog.Unfetched)(nil); errors.As(err, &unfetched) {
 		err = fmt.Errorf("%w\n\n%s", err, uncheckedNote)
 	}
-	if refused := (*storeindex.Refusal)(nil); errors.As(err, &refused) {
+	if refused := (*modulecatalog.Refusal)(nil); errors.As(err, &refused) {
 		err = fmt.Errorf("%w\n\n%s", err, refusedOrder)
 	}
 	return index, err
 }
 
-// published is the store at address, where one of keys signed its list.
-func published(ctx context.Context, address string, keys []ed25519.PublicKey, client storeRegistry, log func(string)) (*storeindex.Index, error) {
-	reader, err := storeindex.NewReader(address, keys, client)
+// published is the catalog at address, where one of keys signed its list.
+func published(ctx context.Context, address string, keys []ed25519.PublicKey, client catalogRegistry, log func(string)) (*modulecatalog.Index, error) {
+	reader, err := modulecatalog.NewReader(address, keys, client)
 	if err != nil {
 		return nil, err
 	}
@@ -910,24 +910,24 @@ func published(ctx context.Context, address string, keys []ed25519.PublicKey, cl
 
 // publishList signs the list and publishes it at address, in place of the one there, with
 // the files it names beside it: each module's under its own name.
-func publishList(ctx context.Context, environ config.Source, index *storeindex.Index, address string, stdout io.Writer, client storeRegistry) error {
+func publishList(ctx context.Context, environ config.Source, index *modulecatalog.Index, address string, stdout io.Writer, client catalogRegistry) error {
 	r, err := registry.ParseReference(address)
 	if err != nil {
 		return err
 	}
-	r.Version = cmp.Or(r.Version, storeindex.Tag)
-	if slices.ContainsFunc(index.Modules, func(e storeindex.Entry) bool { return e.Name == r.Version }) {
+	r.Version = cmp.Or(r.Version, modulecatalog.Tag)
+	if slices.ContainsFunc(index.Modules, func(e modulecatalog.Entry) bool { return e.Name == r.Version }) {
 		return fmt.Errorf("the list can't be published at %s: a module is named %s, and its files go there", r, r.Version)
 	}
-	written, _ := environ.Lookup(storeKeyEnv)
+	written, _ := environ.Lookup(catalogKeyEnv)
 	if written == "" {
-		return fmt.Errorf("%s is not set; it holds the store's private key, as openssl genpkey -algorithm ed25519 writes it", storeKeyEnv)
+		return fmt.Errorf("%s is not set; it holds the catalog's private key, as openssl genpkey -algorithm ed25519 writes it", catalogKeyEnv)
 	}
-	key, err := storeindex.ParseSigningKey([]byte(written))
+	key, err := modulecatalog.ParseSigningKey([]byte(written))
 	if err != nil {
-		return fmt.Errorf("%s: %w", storeKeyEnv, err)
+		return fmt.Errorf("%s: %w", catalogKeyEnv, err)
 	}
-	sealed, err := storeindex.Seal(index, key)
+	sealed, err := modulecatalog.Seal(index, key)
 	if err != nil {
 		return err
 	}

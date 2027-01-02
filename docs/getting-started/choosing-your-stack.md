@@ -108,7 +108,7 @@ Engineer roles read, review and track code through per-role MCP tools, and autho
 
 ### Option A: GitHub or GitLab, from a module
 
-GitHub and GitLab are apps of the integration store: open **Integrations › Add integration**. Their own pages ([GitHub](https://github.com/crewlet/integrations/tree/main/modules/github), [GitLab](https://github.com/crewlet/integrations/tree/main/modules/gitlab)) have the rest. Each agent has an app or account of its own there, its tools, and git signed in as it in its box. A company can run several hosts, with different repositories on each.
+GitHub and GitLab are apps of [Crewlet Hub](https://hub.crewlet.com): open **Integrations › Add integration**. Their own pages ([GitHub](https://github.com/crewlet/integrations/tree/main/modules/github), [GitLab](https://github.com/crewlet/integrations/tree/main/modules/gitlab)) have the rest. Each agent has an app or account of its own there, its tools, and git signed in as it in its box. A company can run several hosts, with different repositories on each.
 
 ### Option B: Gitlet — `code.backend: gitlet`
 

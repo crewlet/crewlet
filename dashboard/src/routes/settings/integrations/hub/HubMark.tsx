@@ -1,9 +1,9 @@
-/** The logo of a module in the store, read once it is on screen. */
+/** The logo of a module in the Hub, read once it is on screen. */
 
 import { useState } from "react";
 import { cssLength, type GlyphSize } from "@crewlethq/icons/glyphs";
 import { ModuleLogo } from "~/components/AppMark.tsx";
-import type { StoreLogo, StoreModule } from "~/contract/modules.ts";
+import type { CatalogLogo, CatalogModule } from "~/contract/modules.ts";
 import { useOnScreen } from "~/lib/useOnScreen.ts";
 import { useRest } from "~/lib/useRest.ts";
 import { pathSegment, rest } from "~/protocol/rest.ts";
@@ -11,11 +11,11 @@ import { pathSegment, rest } from "~/protocol/rest.ts";
 /** Every logo read since the page was loaded, by the digest that says what is in it. */
 const read = new Map<string, string>();
 
-export function StoreMark({
+export function HubMark({
   module,
   size,
 }: {
-  module: Pick<StoreModule, "name" | "logo">;
+  module: Pick<CatalogModule, "name" | "logo">;
   size: GlyphSize;
 }) {
   const [place, setPlace] = useState<HTMLElement | null>(null);
@@ -25,12 +25,12 @@ export function StoreMark({
   if (onScreen && !seen) setSeen(true);
   const had = read.get(module.logo);
   const { data, error } = useRest(
-    seen && had === undefined ? `store-logo:${module.logo}` : null,
+    seen && had === undefined ? `catalog-logo:${module.logo}` : null,
     async (signal) => {
       const { digest, logo } = (await rest.get(
-        `/modules/store/${pathSegment(module.name)}/logo`,
+        `/modules/catalog/${pathSegment(module.name)}/logo`,
         signal,
-      )) as StoreLogo;
+      )) as CatalogLogo;
       // KEPT AS WHAT IT IS: the node that answered may have a newer list than this page.
       read.set(digest, logo);
       return logo;

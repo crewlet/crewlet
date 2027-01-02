@@ -36,7 +36,7 @@ const (
 	// 156.
 	programRoom = 256 << 20
 
-	// compileRoom is what a compile may map at first. On two processors each of the store's
+	// compileRoom is what a compile may map at first. On two processors each of the catalog's
 	// fourteen modules took 251 to 339 MiB. It leaves a node that keeps the least one loaded
 	// program with a run, and one of 7 GiB the first start of a program that never ran there.
 	compileRoom = 352 << 20

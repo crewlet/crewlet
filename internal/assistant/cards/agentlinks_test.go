@@ -57,7 +57,7 @@ func TestAnAgentOnTheAgentsTabIsAddressable(t *testing.T) {
 		"an unknown action":      {"kind": "ssh", "handle": "sre", "action": "delete"},
 		"a removal":              {"kind": "ssh", "handle": "sre", "action": "remove"},
 		"no integration's name":  {"kind": "Git Hub", "handle": "sre", "action": "scope"},
-		"another page's name":    {"kind": "store", "handle": "sre", "action": "scope"},
+		"another page's name":    {"kind": "catalog", "handle": "sre", "action": "scope"},
 	} {
 		if _, err := cards.Link("integration-agent-action", params, ""); !errors.Is(err, cards.ErrNoLink) {
 			t.Errorf("%s: Link = %v, want ErrNoLink", name, err)
@@ -117,7 +117,7 @@ func TestAConnectionToAModuleHasTheIntegrationsPages(t *testing.T) {
 			t.Errorf("%s read back as %s %v (%v), want itself", link.Href, screen, params, ok)
 		}
 	}
-	for _, kind := range []string{"ssh", "store", ""} {
+	for _, kind := range []string{"ssh", "catalog", ""} {
 		params := map[string]string{"kind": kind, "handle": "ada"}
 		if link, err := cards.Link("integration-agent-form", params, ""); !errors.Is(err, cards.ErrNoLink) {
 			t.Errorf("%q, which is no module's connection, has an agent's form at %q (%v)", kind, link.Href, err)

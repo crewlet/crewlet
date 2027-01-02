@@ -144,10 +144,10 @@ Read these first, in this order: `org`, `config`, `events`, `queue`, `coord`, `s
 | `meet` | A meet between agent seats: its record (who is in it and in which run, its budget, how it closed; no words but its title), the transitions that return each change with its row, and the store over the fleet's. |
 | `modelnote` | Carries, in process only, the sentence a tool call answered a model with, from the answering route to an in-process caller whose own model made the request (the Dashboard Assistant). |
 | `module/asks` | What a module asks of the company that installs it: its hosts, secrets, box entries, tools and every sentence an agent is told, and what an update adds. |
+| `module/modulecatalog` | The signed list of modules a company can browse, and the files it names, each module's details and logo: read from a registry and kept, built and signed for whoever publishes them. |
 | `module/modulekeep` | Finds the package of a module the settings name: this node's folder, then the company's object store, then its registry; and has the company keep it. |
 | `module/pack` | A module as one file: the archive its author publishes, written the same each time and read with every bound held before a byte is unpacked, and the digest that names it. |
 | `module/registry` | Fetches a module's package from the container registry it was published to: one request for a pinned digest, the manifest only for a version somebody typed, public packages only. |
-| `module/storeindex` | The signed list of modules a company can browse, and the files it names, each module's details and logo: read from a registry and kept, built and signed for the store that publishes them. |
 | `nativelib` | The native-library cache a library the binary embeds is unpacked into (Turso's, the speech recognizer's), its cross-process lock and the verified archive extraction. |
 | `nodebudget` | The lines of a node's memory budget beside Gitlet's lanes (the Go runtime's share, the page cache, the read lane), which Gitlet's reserve and the Go memory limit both read. |
 | `nodebudget/nodeshape` | What a node of a given configuration holds memory for, which the engine sizes its lines from, and the memory reference page generated from it. |

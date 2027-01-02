@@ -1,7 +1,7 @@
 /**
- * The modules a company installed and what the store offers, as `/modules`
- * answers them: `GET /modules`, `GET /modules/store` and what it has of one
- * module under `/modules/store/{name}`, and an offer, which
+ * The modules a company installed and what the catalog offers, as `/modules`
+ * answers them: `GET /modules`, `GET /modules/catalog` and what it has of one
+ * module under `/modules/catalog/{name}`, and an offer, which
  * `POST /modules/look` and `POST /modules` answer alike.
  *
  * EXACTLY WHAT THE ENGINE SENDS, held in both directions by
@@ -227,7 +227,7 @@ export interface ModuleRewording {
 /** A module that was looked up or handed over, and what installing it would ask for. */
 export interface ModuleOffer {
   module: ModuleRow;
-  /** Who the store's list says made it: empty where it isn't listed, null where the node can't read that. */
+  /** Who the catalog says made it: empty where it isn't listed, null where the node can't read that. */
   publisher: string | null;
   /** The version installed under the same name. */
   installed: ModuleRow | null;
@@ -250,8 +250,8 @@ export interface ModuleAnswer {
   label: string;
 }
 
-/** One version in the store's list. */
-interface StoreVersion {
+/** One version in the catalog. */
+interface CatalogVersion {
   version: string;
   source: string;
   digest: string;
@@ -259,31 +259,31 @@ interface StoreVersion {
   format: number;
 }
 
-/** One product of a module in the store's list. */
-interface StoreProduct {
+/** One product of a module in the catalog. */
+interface CatalogProduct {
   name: string;
   title: string;
   summary: string;
   category: ModuleCategory;
 }
 
-/** One module in the store's list: what it is found and told apart by. */
-export interface StoreModule {
+/** One module in the catalog: what it is found and told apart by. */
+export interface CatalogModule {
   name: string;
   title: string;
   summary: string;
   category: ModuleCategory;
   publisher: string;
   /** What comes with `newest`. */
-  products: StoreProduct[];
-  /** The digest of its logo, which `/modules/store/{name}/logo` answers. */
+  products: CatalogProduct[];
+  /** The digest of its logo, which `/modules/catalog/{name}/logo` answers. */
   logo: string;
   /** The newest version this engine runs, null where every one needs a newer engine. */
-  newest: StoreVersion | null;
+  newest: CatalogVersion | null;
 }
 
-/** What the page of one module in the store shows: all that the list has of it, and the rest. */
-export interface StoreModulePage extends StoreModule {
+/** What the page of one module in the catalog shows: all that the list has of it, and the rest. */
+export interface CatalogModulePage extends CatalogModule {
   /** Markdown. */
   readme: string;
   licence: string;
@@ -291,18 +291,18 @@ export interface StoreModulePage extends StoreModule {
   asks: ModuleAsks | null;
 }
 
-export interface StoreLogo {
+export interface CatalogLogo {
   /** Which logo this is, by what is in it. */
   digest: string;
   /** An SVG file, its author's: shown as an image, never put into the page. */
   logo: string;
 }
 
-export interface StoreAnswer {
+export interface CatalogAnswer {
   /** The node reads no list. */
   off: boolean;
   /** Why there is no list, or why the one shown is not the newest. */
   problem: string;
   read_at: string | null;
-  modules: StoreModule[];
+  modules: CatalogModule[];
 }

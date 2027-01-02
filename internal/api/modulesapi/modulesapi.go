@@ -4,7 +4,7 @@
 // # Installing is a change of the settings
 //
 // Nothing here installs, updates or removes a module. A person looks one up
-// (`POST /modules/look`), from the store's list or by its address, or hands a file over (`POST /modules`), reads what it
+// (`POST /modules/look`), from the catalog or by its address, or hands a file over (`POST /modules`), reads what it
 // asks for, and then changes `modules` in the company's settings through
 // `/config`, under every rule a settings change is under.
 //
@@ -33,10 +33,10 @@ import (
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/asks"
+	"github.com/crewlet/crewlet/internal/module/modulecatalog"
 	"github.com/crewlet/crewlet/internal/module/modulekeep"
 	"github.com/crewlet/crewlet/internal/module/pack"
 	"github.com/crewlet/crewlet/internal/module/registry"
-	"github.com/crewlet/crewlet/internal/module/storeindex"
 )
 
 var log = logging.Get("api.modules")
@@ -49,18 +49,18 @@ type Packages interface {
 	Page(ctx context.Context, m config.Module) (modulekeep.Page, error)
 }
 
-// Store lists what there is to install, and has what the page of one module shows
-// beside that ([storeindex.Reader]).
-type Store interface {
-	Read(ctx context.Context) (storeindex.Listing, error)
-	Details(ctx context.Context, of storeindex.Item) (*storeindex.Details, error)
-	Logo(ctx context.Context, of storeindex.Item) (string, error)
+// Catalog lists what there is to install, and has what the page of one module shows
+// beside that ([modulecatalog.Reader]).
+type Catalog interface {
+	Read(ctx context.Context) (modulecatalog.Listing, error)
+	Details(ctx context.Context, of modulecatalog.Item) (*modulecatalog.Details, error)
+	Logo(ctx context.Context, of modulecatalog.Item) (string, error)
 }
 
 // Options wire the surface.
 type Options struct {
 	Packages Packages
-	Store    Store
+	Catalog  Catalog
 
 	// Company is the company this node runs, nil while it runs none.
 	Company func() *config.Company
@@ -74,8 +74,8 @@ type Service struct{ Options }
 
 // New builds the surface, refusing a missing dependency by name.
 func New(opts Options) (*Service, error) {
-	if opts.Packages == nil || opts.Store == nil || opts.Company == nil || opts.Clock.IsZero() {
-		return nil, errors.New("modulesapi: Options.Packages, Options.Store, Options.Company and Options.Clock are required")
+	if opts.Packages == nil || opts.Catalog == nil || opts.Company == nil || opts.Clock.IsZero() {
+		return nil, errors.New("modulesapi: Options.Packages, Options.Catalog, Options.Company and Options.Clock are required")
 	}
 	return &Service{opts}, nil
 }
@@ -86,9 +86,9 @@ func (s *Service) Routes(mux authz.Mux) error {
 	read, write := authz.Policy{Action: authz.ActionConfigRead}, authz.Policy{Action: authz.ActionConfigWrite}
 	return errors.Join(
 		router.Handle("GET /modules", read, http.HandlerFunc(s.list)),
-		router.Handle("GET /modules/store", read, http.HandlerFunc(s.store)),
-		router.Handle("GET /modules/store/{name}", read, http.HandlerFunc(s.details)),
-		router.Handle("GET /modules/store/{name}/logo", read, http.HandlerFunc(s.logo)),
+		router.Handle("GET /modules/catalog", read, http.HandlerFunc(s.catalog)),
+		router.Handle("GET /modules/catalog/{name}", read, http.HandlerFunc(s.details)),
+		router.Handle("GET /modules/catalog/{name}/logo", read, http.HandlerFunc(s.logo)),
 		router.Handle("POST /modules/look", write.Reading(), http.HandlerFunc(s.look)),
 		router.Handle("POST /modules", write.Creating(), http.HandlerFunc(s.take)))
 }
@@ -151,8 +151,8 @@ type Installed struct {
 type Offer struct {
 	Module Module `json:"module"`
 
-	// Publisher is who made it, by the store, whichever of the listed
-	// versions it is. It is empty where the store doesn't have this package, and
+	// Publisher is who made it, by the catalog, whichever of the listed
+	// versions it is. It is empty where the catalog doesn't have this package, and
 	// null where this node can't ask it.
 	Publisher *string `json:"publisher"`
 
@@ -224,7 +224,7 @@ func (s *Service) installed(ctx context.Context) []Module {
 	return out
 }
 
-// Shelf is what the store offers.
+// Shelf is what the catalog offers.
 type Shelf struct {
 	// Off is a node set to read no list.
 	Off bool `json:"off"`
@@ -248,19 +248,19 @@ type Offered struct {
 	Publisher string          `json:"publisher"`
 
 	// Products are what come with Newest.
-	Products []storeindex.Product `json:"products"`
+	Products []modulecatalog.Product `json:"products"`
 
 	// Logo is the digest of its logo, which has a route of its own.
 	Logo string `json:"logo"`
 
 	// Newest is the newest version this engine can run, and null where every
 	// one needs a newer engine.
-	Newest *storeindex.Release `json:"newest"`
+	Newest *modulecatalog.Release `json:"newest"`
 }
 
-func offeredOf(i storeindex.Item) Offered {
+func offeredOf(i modulecatalog.Item) Offered {
 	o := Offered{Name: i.Name, Title: i.Title, Summary: i.Summary, Category: i.Category, Publisher: i.Publisher,
-		Products: []storeindex.Product{}, Logo: i.Logo.Digest}
+		Products: []modulecatalog.Product{}, Logo: i.Logo.Digest}
 	if newest, ok := i.Newest(); ok {
 		o.Newest, o.Products = &newest.Release, append(o.Products, newest.Products...)
 	}
@@ -290,11 +290,11 @@ type Logo struct {
 	Logo string `json:"logo"`
 }
 
-func (s *Service) store(w http.ResponseWriter, r *http.Request) {
+func (s *Service) catalog(w http.ResponseWriter, r *http.Request) {
 	shelf := Shelf{Modules: []Offered{}}
-	listing, err := s.Store.Read(r.Context())
+	listing, err := s.Catalog.Read(r.Context())
 	switch {
-	case errors.Is(err, storeindex.ErrNone):
+	case errors.Is(err, modulecatalog.ErrNone):
 		shelf.Off = true
 	case err != nil:
 		shelf.Problem = err.Error()
@@ -307,17 +307,17 @@ func (s *Service) store(w http.ResponseWriter, r *http.Request) {
 			shelf.Modules = append(shelf.Modules, offeredOf(i))
 		}
 	}
-	// A STORE THAT CAN'T BE READ is an answer: the page still adds a module
+	// A CATALOG THAT CAN'T BE READ is an answer: the page still adds a module
 	// from an address or a file.
 	httpjson.Write(w, http.StatusOK, shelf)
 }
 
 // item is the module of the list that the path names, and false where the answer was given.
-func (s *Service) item(w http.ResponseWriter, r *http.Request) (storeindex.Item, bool) {
-	listing, err := s.Store.Read(r.Context())
-	if err != nil && !errors.Is(err, storeindex.ErrNone) {
+func (s *Service) item(w http.ResponseWriter, r *http.Request) (modulecatalog.Item, bool) {
+	listing, err := s.Catalog.Read(r.Context())
+	if err != nil && !errors.Is(err, modulecatalog.ErrNone) {
 		unread(w, err)
-		return storeindex.Item{}, false
+		return modulecatalog.Item{}, false
 	}
 	if listing.List != nil {
 		if item, ok := listing.Module(r.PathValue("name")); ok {
@@ -325,7 +325,7 @@ func (s *Service) item(w http.ResponseWriter, r *http.Request) (storeindex.Item,
 		}
 	}
 	httpjson.Fail(w, http.StatusNotFound, httpjson.CodeNotFound)
-	return storeindex.Item{}, false
+	return modulecatalog.Item{}, false
 }
 
 // unread answers for a list, or a file of it, that can't be read just now. One the registry
@@ -343,7 +343,7 @@ func (s *Service) details(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	d, err := s.Store.Details(r.Context(), item)
+	d, err := s.Catalog.Details(r.Context(), item)
 	if err != nil {
 		unread(w, err)
 		return
@@ -360,7 +360,7 @@ func (s *Service) logo(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	logo, err := s.Store.Logo(r.Context(), item)
+	logo, err := s.Catalog.Logo(r.Context(), item)
 	if err != nil {
 		unread(w, err)
 		return
@@ -368,16 +368,16 @@ func (s *Service) logo(w http.ResponseWriter, r *http.Request) {
 	httpjson.Write(w, http.StatusOK, Logo{Digest: item.Logo.Digest, Logo: logo})
 }
 
-// listed reads the package the store's list names by name, at its digest: what
+// listed reads the package the catalog names by name, at its digest: what
 // a registry has under the version since is not asked.
 func (s *Service) listed(ctx context.Context, name string) (config.Module, *module.Definition, error) {
-	listing, err := s.Store.Read(ctx)
+	listing, err := s.Catalog.Read(ctx)
 	if err != nil {
 		return config.Module{}, nil, err
 	}
 	item, ok := listing.Module(name)
 	if !ok {
-		return config.Module{}, nil, fmt.Errorf("the store has no module named %q", name)
+		return config.Module{}, nil, fmt.Errorf("the catalog has no module named %q", name)
 	}
 	v, ok := item.Newest()
 	if !ok {
@@ -391,25 +391,25 @@ func (s *Service) listed(ctx context.Context, name string) (config.Module, *modu
 // publisher is [Offer.Publisher] of the package with that digest, which says of itself that
 // it is the module named name.
 func (s *Service) publisher(ctx context.Context, name, digest string) *string {
-	listing, err := s.Store.Read(ctx)
+	listing, err := s.Catalog.Read(ctx)
 	if err != nil {
-		return nil // The page of the store says why.
+		return nil // The Hub's page says why.
 	}
 	var nobody string
 	item, ok := listing.Module(name)
 	if !ok {
 		return &nobody
 	}
-	if slices.ContainsFunc(item.Releases, func(o storeindex.Offer) bool { return o.Digest == digest }) {
+	if slices.ContainsFunc(item.Releases, func(o modulecatalog.Offer) bool { return o.Digest == digest }) {
 		return &item.Publisher
 	}
 	// The list has only what it offers; an older version is in the details.
-	details, err := s.Store.Details(ctx, item)
+	details, err := s.Catalog.Details(ctx, item)
 	switch {
 	case err != nil:
 		log.WarnContext(ctx, "module_details_unread", "module", name, "error", err)
 		return nil
-	case slices.ContainsFunc(details.Versions, func(v storeindex.Version) bool { return v.Digest == digest }):
+	case slices.ContainsFunc(details.Versions, func(v modulecatalog.Version) bool { return v.Digest == digest }):
 		return &item.Publisher
 	}
 	return &nobody
@@ -437,7 +437,7 @@ func (s *Service) look(w http.ResponseWriter, r *http.Request) {
 	}
 	if (body.Address == "") == (body.Name == "") {
 		httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalidBody,
-			map[string]string{"detail": "give a package's address, or the name of a module in the store"})
+			map[string]string{"detail": "give a package's address, or the name of a module in the catalog"})
 		return
 	}
 	from, what := s.Packages.Look, body.Address
@@ -494,6 +494,6 @@ func (s *Service) answer(w http.ResponseWriter, r *http.Request, as string, m co
 	httpjson.Write(w, http.StatusOK, offer)
 }
 
-// retryAfter is when to hand a file over again, or ask for one of the store's, in seconds:
+// retryAfter is when to hand a file over again, or ask for one of the catalog's, in seconds:
 // a bucket or a registry that is away is rarely back sooner.
 const retryAfter = 10

@@ -23,13 +23,13 @@ type Login struct{ User, Token string }
 func (c *Client) as(login Login) *Client { return &Client{http: c.http, login: login} }
 
 // The image a module travels as: one layer, and the empty configuration the
-// protocol names for an artifact that has none. A store's list travels the same
+// protocol names for an artifact that has none. A catalog's list travels the same
 // way, and the files it names of one module are the two layers of another.
 const (
 	manifestKind = "application/vnd.oci.image.manifest.v1+json"
 	moduleKind   = "application/vnd.crewlet.module.v1"
-	storeKind    = "application/vnd.crewlet.store.v1"
-	listedKind   = "application/vnd.crewlet.store.module.v1"
+	catalogKind  = "application/vnd.crewlet.catalog.v1"
+	listedKind   = "application/vnd.crewlet.catalog.module.v1"
 	logoKind     = "image/svg+xml"
 	emptyKind    = "application/vnd.oci.empty.v1+json"
 	emptyConfig  = "{}"
@@ -69,18 +69,18 @@ func (c *Client) Published(ctx context.Context, r Reference, login Login) (strin
 	return digest, err
 }
 
-// Replace publishes a store's list at r in place of the one there: nobody
+// Replace publishes a catalog's list at r in place of the one there: nobody
 // names a list by its digest, and everybody wants the newest.
 func (c *Client) Replace(ctx context.Context, r Reference, list []byte, login Login) error {
 	ctx, cancel := context.WithTimeoutCause(ctx, fetchWithin, errSlow)
 	defer cancel()
-	if err := c.push(ctx, r, storeKind, login, layer{storeKind + "+json", list}); err != nil {
+	if err := c.push(ctx, r, catalogKind, login, layer{catalogKind + "+json", list}); err != nil {
 		return fmt.Errorf("%s: %w", r, err)
 	}
 	return nil
 }
 
-// ReplaceListed publishes at r the two files that a store's list names of one module, in
+// ReplaceListed publishes at r the two files that a catalog's list names of one module, in
 // place of those there. A node asks for each by its digest. The image is what keeps them in
 // the registry, and one that lost its tag to this keeps them for as long as it is there.
 func (c *Client) ReplaceListed(ctx context.Context, r Reference, details, logo []byte, login Login) error {

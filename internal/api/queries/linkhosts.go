@@ -19,7 +19,7 @@ type LinkHost struct {
 
 // LinkApp is an app that a module connects, as links to it are drawn: its name
 // and logo, and how its addresses are written, which no reader of links knows.
-// The module's definition publishes all of it to whoever reads the store.
+// The module's definition publishes all of it to whoever reads the catalog.
 type LinkApp struct {
 	Title string `json:"title"`
 	// Logo is an SVG file, the module's author's: shown as an image, never put
