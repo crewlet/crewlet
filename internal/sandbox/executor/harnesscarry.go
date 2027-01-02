@@ -823,14 +823,27 @@ const memoryReached = `reached() { a=$1; while [ ! -e "$a" ] && [ ! -L "$a" ]; d
 // a reader knows what each needs before it reads the first ([shareListing]). A
 // part of a scope at a link, `part`'s argument, is a `Q`, and one that reached
 // the bound is dropped: what a person's tree happened to list first is not the
-// seat's memory.
+// seat's memory. The function `said` adds a part of words the script knows
+// itself ([memorySaid]).
 func memoryPart(out, part, lens, body string) (cut, shell string) {
 	return ` | head -c ` + strconv.Itoa(memoryListingMaxBytes) + ` > ` + part + `; `,
-		`part() { k=P; n=$(wc -c < ` + part + ` | tr -d ' ') || exit 1; if [ -L "$1" ]; then k=Q; ` +
+		`part() { k=P; n=$(wc -c < ` + part + `) || exit 1; n=${n##* }; if [ -L "$1" ]; then k=Q; ` +
 			sizeWithin("n", memoryListingMaxBytes-1) + ` || return 0; fi; printf "$k"'%s\0' "$n" >> ` + lens +
 			` && cat -- ` + part + ` >> ` + body + ` || exit 1; }
+said() { printf 'P%s\0' "$1" >> ` + lens + ` || exit 1; shift; [ "$#" = 0 ] || printf '%s\0' "$@" >> ` + body + ` || exit 1; }
 parts() { { cat -- ` + lens + ` && printf 'T\0' && cat -- ` + body + `; } > ` + out + ` || exit 1; }
 `
+}
+
+// memorySaid is a listing's part of these records alone, which starts no program:
+// most of a seat's scopes are missing, and each was four programs and a pipe.
+func memorySaid(records ...string) string {
+	n, words := 0, ""
+	for _, record := range records {
+		n += len(record) + 1
+		words += " " + shellword.Quote(record)
+	}
+	return `said ` + strconv.Itoa(n) + words
 }
 
 // memoryListCommand writes into out a record of every file in scopes under
@@ -846,29 +859,30 @@ parts() { { cat -- ` + lens + ` && printf 'T\0' && cat -- ` + body + `; } > ` + 
 func memoryListCommand(root, within, out string, scopes []memoryListScope, each string,
 	bounds memoryBounds) string {
 	q, piece, tmp := shellword.Quote, out+".part", memoryListTmp(out)
-	ends, hides, reached := "", "", ""
+	var ends, hides []string
+	unreached := "" // where what is above a missing root hides it
 	for _, s := range scopes {
 		if s.parent != "" {
-			ends += ` D` + q(s.stored)
+			ends = append(ends, "D"+s.stored)
 		}
 		if !s.besideAlone {
-			ends += ` E` + q(s.stored)
+			ends = append(ends, "E"+s.stored)
 		}
 		if s.above {
-			reached = `reached ` + q(root) + ` || exit 0; `
+			unreached = `exit 0`
 		} else {
-			hides += ` H` + q(s.stored)
+			hides = append(hides, "H"+s.stored)
 		}
 	}
-	if hides != "" {
-		hides = `reached ` + q(root) + ` || printf '%s\0'` + hides + `; `
+	if unreached == "" {
+		unreached = memorySaid(append(hides, ends...)...)
 	}
 	lens, body := q(path.Join(tmp, "lengths")), q(path.Join(tmp, "parts"))
 	bounded, part := memoryPart(q(out), q(piece), lens, body)
 	cmd := `LC_ALL=C; export LC_ALL; ` + memoryReached + part + `each=` + q(each) + `; ` +
 		clearLaunchFiles(within, out, piece, tmp) + `; mkdir -p -- ` + q(tmp) + ` && : > ` + q(out) + ` && : > ` + lens + ` && : > ` + body + ` || exit 1
 ` + memoryFiles(tmp, bounds) + `cd -- ` +
-		q(root) + ` 2>/dev/null || { ` + reached + `{ ` + hides + `printf '%s\0'` + ends + `; } > ` + q(piece) + `; part ""; parts; exit; }`
+		q(root) + ` 2>/dev/null || { if reached ` + q(root) + `; then ` + memorySaid(ends...) + `; else ` + unreached + `; fi; parts; exit; }`
 	find := func(s memoryListScope) string {
 		if s.enter {
 			return `-H `
@@ -886,8 +900,9 @@ func memoryListCommand(root, within, out string, scopes []memoryListScope, each 
 	}
 	for _, s := range scopes {
 		if s.parent != "" {
-			cmd += `; { if [ -d ` + q(s.parent) + ` ]; then ` + files("", `'shift; printf "S%s\0" "$@"'`) + find(s) + q(s.parent) +
-				` -mindepth 1 -maxdepth 1 ! -name ` + q(s.key) + `; fi && printf 'D%s\0' ` + q(s.stored) + `; }` + bounded + `part ""`
+			cmd += `; if [ -d ` + q(s.parent) + ` ]; then { ` + files("", `'shift; printf "S%s\0" "$@"'`) + find(s) + q(s.parent) +
+				` -mindepth 1 -maxdepth 1 ! -name ` + q(s.key) + ` && printf 'D%s\0' ` + q(s.stored) + `; }` + bounded + `part ""; else ` +
+				memorySaid("D"+s.stored) + `; fi`
 		}
 	}
 	for _, s := range scopes {
@@ -898,13 +913,12 @@ func memoryListCommand(root, within, out string, scopes []memoryListScope, each 
 		// entered, or something above hides it ([memoryListScope]).
 		later -= bounds.left(s.file)
 		itself := files("", `"$each"`) + q(s.dir) + ` -prune`
-		linked, missing := itself, `; elif [ -e `+q(s.dir)+` ]; then `+itself+`; else reached `+q(s.dir)+
-			` || printf 'H%s\0' `+q(s.stored)
+		linked, other, hidden := itself, itself, memorySaid("H"+s.stored, "E"+s.stored)
 		if s.enter {
 			linked = `false`
 		}
 		if s.above {
-			missing = `; else reached ` + q(s.dir)
+			other, hidden = `false`, memorySaid()
 		}
 		// A COPIED SKILL IS NOT WALKED: it is no owner's here, and as many as other
 		// runs' repositories hold would take the bounds from the seat's.
@@ -921,15 +935,16 @@ func memoryListCommand(root, within, out string, scopes []memoryListScope, each 
 		}
 		list := `if [ -d ` + q(s.dir) + ` ]; then ` + passing + files(s.dir, `"$each"`) + find(s) +
 			shellQuoteAll(slices.Concat([]string{s.dir}, s.links)) + passed + s.walk + ` ! -type d` +
-			`; elif [ -L ` + q(s.dir) + ` ]; then ` + linked + missing + `; fi`
+			`; elif [ -L ` + q(s.dir) + ` ]; then ` + linked + `; else ` + other + `; fi`
 		if s.file {
 			// A FILE SCOPE IS ITS ONE PATH, never walked: what stands there is
 			// read, a directory or a link as no file.
-			list = `if [ -e ` + q(s.dir) + ` ] || [ -L ` + q(s.dir) + ` ]; then ` + itself + missing + `; fi`
+			list = itself
 		}
-		list = `{ ` + list + ` && printf 'E%s\0' ` + q(s.stored) + `; }` + bounded + `part ` + q(s.dir)
+		list = `if [ -e ` + q(s.dir) + ` ] || [ -L ` + q(s.dir) + ` ]; then { ` + list + ` && printf 'E%s\0' ` + q(s.stored) + `; }` +
+			bounded + `part ` + q(s.dir) + `; elif reached ` + q(s.dir) + `; then ` + memorySaid("E"+s.stored) + `; else ` + hidden + `; fi`
 		if s.checkout != "" {
-			list = `if ` + s.checkout + `; then printf 'C%s\0' ` + q(s.stored) + ` > ` + q(piece) + `; part ""; else ` + list + `; fi`
+			list = `if ` + s.checkout + `; then ` + memorySaid("C"+s.stored) + `; else ` + list + `; fi`
 		}
 		cmd += "; " + list
 	}
@@ -1914,7 +1929,8 @@ func setAsideRecord(paths Paths) string {
 // locked. It opens nothing through a link and removes a link at a path, never
 // its target; a link a run left in a parent it did not open is still followed
 // by `rm`, as the box's own user, so with nothing gained. It removes every one
-// it can, then exits 1 where one stayed.
+// it can, starting nothing for one that is not there ([mayStand]), then exits 1
+// where one stayed.
 func clearLaunchFiles(within string, files ...string) string {
 	q := shellword.Quote
 	quoted := make([]string, len(files))
@@ -1925,7 +1941,7 @@ func clearLaunchFiles(within string, files ...string) string {
 		q(within) + `; clr=${f#"$clp"/}; while [ -d "$clp" ] && [ ! -L "$clp" ]; do case $clo in *"|$clp|"*) ;; ` +
 		`*) chmod u+rwx -- "$clp" 2>/dev/null; clo="$clo|$clp|" ;; esac; case $clr in */*) ` +
 		`clp=$clp/${clr%%/*}; clr=${clr#*/} ;; *) break ;; esac; done ;; esac; ` +
-		`if [ -d "$f" ] && [ ! -L "$f" ]; then chmod -R u+rwx -- "$f" 2>/dev/null; fi; rm -rf -- "$f" || cl=1; done; ` +
+		`if [ -d "$f" ] && [ ! -L "$f" ]; then chmod -R u+rwx -- "$f" 2>/dev/null; fi; hdf=$f; ! ` + mayStand + ` || rm -rf -- "$f" || cl=1; done; ` +
 		`[ "$cl" = 0 ] || exit 1`
 }
 

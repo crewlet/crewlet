@@ -393,6 +393,47 @@ func TestAMemoryListingReadsOnlyItsRowsScopes(t *testing.T) {
 	}
 }
 
+// A LISTING STARTS NO PROGRAM FOR WHAT IS NOT THERE, under every shell a box may have: a seat has over a dozen
+// scopes, most of them missing, and a run's launch and its take list them several times.
+//
+// Mutations, each red: hand a missing scope to the walk as well; have [clearLaunchFiles] start rm whatever stands.
+func TestAListingStartsNoProgramForAMissingScope(t *testing.T) {
+	t.Parallel()
+	underEveryShell(t, func(t *testing.T, argv []string) {
+		programs := func(missing int) []string {
+			paths, started, numbers := Paths{Home: t.TempDir()}, t.TempDir()+"/started", t.TempDir()
+			put(t, paths.Home, "kept/a.md", "a")
+			put(t, paths.WorkDir(), "launched", "") // as in every box by then
+			scopes := []memoryListScope{{dir: "kept", stored: "kept"}}
+			for i := range missing {
+				gone := fmt.Sprintf("gone%d", i)
+				scopes = append(scopes, memoryListScope{dir: gone, stored: gone, above: i%2 == 1, file: i%4 > 1})
+			}
+			told := numberedPrograms(t, strings.Fields("cat chmod find head mkdir mv rm sed tr wc xargs"), numbers, ":", `echo "$name" >> `+started)
+			code, _, said := saidUnder(t, argv, "", told+memoryListCommand(paths.Home, paths.WorkDir(), paths.memoryListing(),
+				scopes, memoryListEach(memoryListBounds), memoryListBounds))
+			if code != 0 {
+				t.Fatalf("the listing exited %d saying %q", code, said)
+			}
+			for _, s := range scopes {
+				if listing := readAt(paths.memoryListing()); !strings.Contains(listing, "E"+s.stored+"\x00") {
+					t.Errorf("the listing does not end %s: %q", s.stored, listing)
+				}
+			}
+			all := strings.Fields(readAt(started))
+			slices.Sort(all)
+			return all
+		}
+		none, many := programs(0), programs(12)
+		if !slices.Equal(none, many) {
+			t.Errorf("with twelve scopes missing a listing starts %q, with none %q", many, none)
+		}
+		if removals := len(many) - len(slices.DeleteFunc(slices.Clone(many), func(name string) bool { return name == "rm" })); removals != 1 {
+			t.Errorf("a first listing starts rm %d times, want once, for what it staged", removals)
+		}
+	})
+}
+
 // A RESTORED FILE IS AS OLD AS THE SEAT'S LAST WRITE OF IT, under every shell and touch a box
 // may have and in a box of any time zone: Claude Code and Qwen Code tell their model a note's
 // age by its file's time and warn of an old one, so files as new as each launch would have no
