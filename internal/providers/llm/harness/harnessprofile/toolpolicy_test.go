@@ -161,3 +161,30 @@ func TestAPolicysFilesAreHeldToOneDirectory(t *testing.T) {
 		}
 	}
 }
+
+// AN ENTRY WITH A MODEL SERVER OF ITS OWN SERVES A SEAT AND A HELPER: the server is
+// declared in the file that a seat's calls are given and in the one of a call whose web
+// is denied, and each run gets its own. Writing the first alone is refused, since the
+// denial's file would take its place without a word.
+//
+// Mutation: refuse the first whenever the web is denied.
+func TestAnEntrySaysWhatASeatsRunAndAHelpersAreGiven(t *testing.T) {
+	t.Parallel()
+	seed := func(policy string) []any {
+		return []any{map[string]any{"path": ".crewlet-config/opencode.json", "in": "work",
+			"content": `{"plugins":["-opencode.tools","-opencode.tool.skill"],"permissions":[` + policy + `],"providers":{"local":{}}}`}}
+	}
+	const deny = `{"action":"*","resource":"*","effect":"deny"}`
+	entry := map[string]any{"seed_files": seed(deny + `,{"action":"websearch","resource":"*","effect":"allow"}`),
+		"web_denial": map[string]any{"seed_files": seed(deny)}}
+	for stance, off := range map[string]bool{"allowed": false, "denied": true} {
+		entry["web_tools"] = stance
+		p, err := Load("opencode", entry)
+		if err != nil {
+			t.Fatalf("%s: %v", stance, err)
+		}
+		if problem := p.ToolsOffProblem(nil); (problem == "") != off || !strings.Contains(p.SeedFiles[0].Content, `"local"`) {
+			t.Errorf("web %s: judged %q with %s", stance, problem, p.SeedFiles[0].Content)
+		}
+	}
+}

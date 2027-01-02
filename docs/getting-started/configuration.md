@@ -336,7 +336,9 @@ profile declares `local_tools: denied`, a measured web denial and a measured
 `claude-code`, `opencode` and `pi`; `codex` keeps `apply_patch`, which has no
 switch, and a harness with no measured web denial cannot run without its web
 tools ([Tool calls on this host](../concepts/llm-backends.md#tool-calls-on-this-host)).
-An entry whose own `overrides` or `env` bring a tool back is refused too.
+An entry whose own `overrides` or `env` bring a tool back is refused too. One that
+[declares a server of its own](../concepts/llm-backends.md#open-models-openrouter-and-local-servers-opencode)
+for OpenCode declares it for that run as well.
 
 A document whose model breaks this is refused by `crewlet validate` and by
 every `/config` write, naming `assistant.model` and why. A stored revision
