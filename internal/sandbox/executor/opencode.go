@@ -1467,6 +1467,14 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 	// NO AUTOMATIONS, whatever a home's or a repository's document beneath this
 	// one says: OpenCode offers the run no scheduling tool and fires no schedule.
 	openCodeAutomationsOff(cfg)
+	// THE RUN'S MODEL FOR WHATEVER WORKS BESIDE IT, a session that OpenCode or a
+	// plugin opens and names no model for. Left out, such a one asks the newest model
+	// OpenCode has at hand, its own free hosted ones among them, or on 2.7.0 the one
+	// the box's last conversation ran on: none that the entry named. Without the
+	// entry's effort, which OpenCode gives no session that goes by this one.
+	if req.Model != "" {
+		cfg["model"] = req.Model
+	}
 	// THE RUN'S AGENT STATED ON, for the reason its servers are; a home's or a
 	// repository's switching it off refuses the run instead ([openCodePolicy]).
 	agent := map[string]any{"disabled": false}

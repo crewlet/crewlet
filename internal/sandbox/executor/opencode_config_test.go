@@ -410,6 +410,33 @@ func TestTheEntriesTheRunOwnsStateDisabledFalse(t *testing.T) {
 	}
 }
 
+// WHATEVER WORKS BESIDE AN OPENCODE RUN ASKS THE RUN'S MODEL, which its document names for a
+// session that OpenCode or a plugin opens without one: left to OpenCode, that goes by any model
+// it has at hand, its own free hosted ones among them. The entry's effort is not in it, since
+// OpenCode gives such a session none; and an entry that names no model leaves both to OpenCode.
+//
+// Mutations, each red: name none in the document; name its effort with it, or an empty one.
+func TestWhateverWorksBesideAnOpenCodeRunAsksItsModel(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		model, effort string
+		want          any
+	}{
+		"a model":               {"openrouter/anthropic/claude-sonnet-5", "", "openrouter/anthropic/claude-sonnet-5"},
+		"a model and an effort": {"anthropic/claude-sonnet-5", "high", "anthropic/claude-sonnet-5"},
+		"none":                  {"", "high", nil},
+	} {
+		_, raw := writeOpenCodeConfig(t, sandbox.RunRequest{Brief: "x", Model: c.model, Effort: c.effort})
+		var document map[string]any
+		if err := json.Unmarshal([]byte(raw), &document); err != nil {
+			t.Fatalf("%s: the document: %v", name, err)
+		}
+		if got, named := document["model"]; got != c.want || named != (c.want != nil) {
+			t.Errorf("%s: the document names the model %v (%v), want %v", name, got, named, c.want)
+		}
+	}
+}
+
 // A RUN FIRES NO OPENCODE AUTOMATION, its model's or a person's: a prompt, a
 // script or a shell command on a timer, kept in the box's database and fired by
 // its next server, with no turn behind it. The run's document turns them off, and
