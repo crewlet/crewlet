@@ -125,12 +125,13 @@ func TestTheCompanysOwnSurfacesAreGuardedEvenForReads(t *testing.T) {
 // and they are the only thing that does.
 func TestOnlyTheDeclaredExemptionsAreUnguarded(t *testing.T) {
 	t.Parallel()
-	for _, path := range []string{"/health", "/ready", "/", "/webhooks/slack", "/fleet/link"} {
+	for _, path := range []string{"/health", "/ready", "/", "/webhooks/slack", "/fleet/link", "/fleet/join/000g40r4"} {
 		if !auth.Unguarded(path) {
 			t.Errorf("%s is declared exempt and was guarded anyway", path)
 		}
 	}
-	for _, path := range []string{"/events", "/fleet", "/fleet/link/all", "/fleet/nodes"} {
+	for _, path := range []string{"/events", "/fleet", "/fleet/link/all", "/fleet/nodes", "/fleet/join", "/fleet/joins",
+		"/fleet/joins/000g40r4"} {
 		if auth.Unguarded(path) {
 			t.Errorf("%s is not exempt and was served without a credential", path)
 		}

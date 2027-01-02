@@ -66,6 +66,7 @@ const ANSWER: FleetAnswer = {
   unmanned_roles: [],
   away: [],
   removals: [],
+  joins: [],
   this_node: "harness-10",
   target_epoch: 3,
 };
