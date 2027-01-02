@@ -173,7 +173,7 @@ const plural = (word: string) =>
  * (`-seat`) or a selector (`.seat-row`, `[data-seat]`). "Seat/agent" is two words.
  */
 const isName = (run: string) =>
-  /^[("'`]*(?:[~.]*\/|-|[.#]\w|\[[\w-]+[\]=])/.test(run) || /\w\.\w/.test(run);
+  /^[("'`]*(?:[~.]*\/|-|[.#]\w|\[\w+[-=])/.test(run) || /\w\.\w/.test(run);
 
 /** Every older word a text says, each as what to say instead. */
 function oldWords(
@@ -272,6 +272,7 @@ test("an older word counts in prose, and in no identifier", () => {
     ["a seat/agent/person list", 1],
     [".seat-row .chip", 0],
     ["[data-seat] button", 0],
+    ["[company] name", 1],
   ] as const) {
     expect(oldWords(text, held).length, text).toBe(want);
   }

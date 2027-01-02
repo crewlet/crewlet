@@ -98,8 +98,7 @@ func TestNoFlagCommandOrQuestionIsNamedWithAnOldWord(t *testing.T) {
 	t.Parallel()
 	w := walkModule(t)
 	for _, place := range w.untraced {
-		t.Errorf("%s: write the name as a constant, or as an element of a literal the loop ranges over, "+
-			"so that this gate can read it", place)
+		t.Error(place)
 	}
 	wordstest.Hold(t, w.names, map[wordstest.Kind]int{wordstest.Flag: 224, wordstest.Command: 204,
 		wordstest.Question: 177, wordstest.Parameter: 1220})
@@ -402,7 +401,8 @@ func (r *packageNames) calls(file *ast.File) {
 				// call comes first in this walk, so what is left here is a value.
 				for _, reads := range r.readers(node) {
 					if !r.called[node] && (reads.kind != wordstest.Flag || r.command) {
-						r.lost = append(r.lost, fmt.Sprintf("%s hands on %s, which reads a %s", r.at(node), node.Name, reads.kind))
+						r.lost = append(r.lost, fmt.Sprintf("%s hands on %s, which reads a %s: call it where it is named, so that "+
+							"this gate sees what it reads", r.at(node), node.Name, reads.kind))
 					}
 				}
 			}
@@ -452,7 +452,8 @@ func (r *packageNames) answered(register *ast.CallExpr) {
 			}
 			_, isFunc := held.Type().Underlying().(*types.Signature)
 			if _, written := ast.Unparen(r.values[held]).(*ast.FuncLit); isFunc && !written {
-				r.lost = append(r.lost, fmt.Sprintf("%s answers a question with %s", r.at(id), id.Name))
+				r.lost = append(r.lost, fmt.Sprintf("%s answers a question with %s: name the function in the call of Register, "+
+					"so that this gate finds the parameters it takes", r.at(id), id.Name))
 			}
 			return true
 		})
@@ -528,7 +529,8 @@ func (r *packageNames) takeKeys(where place, in ast.Expr) {
 		tables = []*ast.CompositeLit{table}
 	}
 	if len(tables) == 0 {
-		r.lost = append(r.lost, fmt.Sprintf("%s looks a command up in %s", r.at(in), types.ExprString(in)))
+		r.lost = append(r.lost, fmt.Sprintf("%s looks a command up in %s: look it up in a map written as a literal, so that "+
+			"this gate can read its keys", r.at(in), types.ExprString(in)))
 	}
 	for _, table := range tables {
 		for _, element := range table.Elts {
@@ -609,7 +611,8 @@ func (r *packageNames) take(kind wordstest.Kind, where place, expr ast.Expr) {
 			return
 		}
 	}
-	r.lost = append(r.lost, fmt.Sprintf("%s reads the %s %s", r.at(expr), kind, types.ExprString(expr)))
+	r.lost = append(r.lost, fmt.Sprintf("%s reads the %s %s: write the name as a constant, or as an element of a "+
+		"literal the loop ranges over, so that this gate can read it", r.at(expr), kind, types.ExprString(expr)))
 }
 
 // constantsOf is every constant of a named type of text.
@@ -786,8 +789,8 @@ func register(r *Registry) {
 		r.Register("items", q.answer)
 	}
 }`), func(ast.Expr) string { return "here" })
-	if want := []string{"here answers a question with answer"}; !slices.Equal(n.untraced, want) {
-		t.Errorf("untraced %q, want %q", n.untraced, want)
+	if len(n.untraced) != 1 || !strings.Contains(n.untraced[0], "answers a question with answer: name the function") {
+		t.Errorf("untraced %q, want the answer and what to do", n.untraced)
 	}
 }
 

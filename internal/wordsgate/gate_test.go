@@ -148,7 +148,7 @@ func walkFrom(root string) walked {
 	w.names, w.untraced = names.names(), names.untraced
 	for call, why := range computed {
 		if !names.made[call] {
-			w.untraced = append(w.untraced, fmt.Sprintf("computed says %s makes %s, and no name is made so", call, why))
+			w.untraced = append(w.untraced, fmt.Sprintf("computed says %s makes %s, and no name is made so: take it out", call, why))
 		}
 	}
 	return w
