@@ -991,7 +991,7 @@ whose brief says which session it continues and how earlier turns ended
 ([Conversation Sessions](conversation-sessions.md)). A seat's executor
 whose harness keeps a memory of its own in the box carries that memory too:
 restored into every box its turns run in and merged back at each job's end. A
-memory the harness's vendor keeps off the box, as GitHub keeps Copilot's, is
+memory the harness's vendor keeps off the box, as GitHub keeps Copilot Memory, is
 never carried, and the seat is told where it lives and who reads it
 ([Where a seat's harness files are kept](code-sandbox.md#where-a-seats-harness-files-are-kept)).
 

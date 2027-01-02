@@ -235,6 +235,10 @@
   - `internal/sandbox/executor.TestOpenCodeIsAskedOfWhatTheSeatsSettingsStart`
   - `internal/sandbox/executor.TestAnOpenCodeSettingThatWouldStopARunIsWithheldFromItAndStands`
   - `internal/sandbox/executor.TestAnOpenCodeSettingsFileIsReadAsOpenCodeReadsIt`
+  - `internal/sandbox/executor.TestWhatACopilotRunWritesForItselfIsInItsNextBox`
+  - `internal/sandbox/executor.TestTheNamesCopilotKeepsForItselfAreItsPrograms`
+  - `internal/sandbox/executor.TestWhatCopilotReadsInARepositoryIsTheRepositorys`
+  - `internal/sandbox/executor.TestASkillFileThatHidesACopilotRunsOthersIsNotKept`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -318,13 +322,12 @@ never carried (the row's `Vendor`, beside what the box keeps), and no Crewlet
 surface lists or deletes it. The seat is told instead: its note says
 where the store lives, who reads, deletes and administers what is saved
 there, and who wrote what it recalls, so the seat judges what to save. It is
-named last in `## Your memory`, keepers or none, for a member whose run is
+named last in `## Your memory`, after what the box keeps, for a member whose run is
 offered it, judged on its model and on the env the run gets (`OffWhen`,
 `OffModel`), and a person reading the seat's memory is told where it lives
 (`Kept`) for the same members. The prompt's save rule holds there as in a
-carried store, so a chain whose only memory is a vendor's is told it too. A
-person's setting that turns the store off wins where the run's switch would
-outrank it.
+carried store. A person's setting that turns the store off wins where the run's
+switch would outrank it.
 
 ## Why the obvious alternative is wrong
 
@@ -904,6 +907,13 @@ a stored one that stands in a run's way is refused by name, never met as a run t
 nothing. The memory OpenCode keeps of its own, where a seat has switched it on, is a folder
 beside these. The day it was last tidied up is not kept: OpenCode holds that with the
 conversations it reads for it, in its database, and a new box has neither.
+
+**Copilot CLI's `~/.copilot` is the fifth**, beside the memory GitHub keeps for it, its
+program's own names found in what it asked for there and read in its package. A bad file
+costs itself, so a take asks the box nothing of one. A hook or an extension that refuses a run
+or holds it is the seat's all the same: each later run says so, and a person deletes it. Of
+where a run starts, only what Copilot loads of a directory nobody trusts is the seat's, since
+no launch trusts that one.
 
 **A skill's name is one across the folders its harness reads.** A harness that reads
 several starts the first skill it lists by a name, so a seat's in one could stand in for

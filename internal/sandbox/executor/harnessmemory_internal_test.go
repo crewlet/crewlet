@@ -23,18 +23,17 @@ import (
 	"github.com/crewlet/crewlet/internal/toolname/toolnametest"
 )
 
-// EVERY REGISTERED RUNNER DECLARES ITS MEMORY STORE ([harnessMemory]): what
-// was measured or read; an on row's root, scopes and a kept format
-// ([executorkeep.BuiltinFormats]), no other row any; an on or vendor row's pins
-// or why none (Unswitched), an off row's pins; a vendor row's Told, and only a
-// vendor row OffWhen and Kept; its memory's own calls (a counted one its
-// reader); each pin's layer and what is above it; a carried path a Never glob
-// names; an on row's web marks, no other row any; a file scope never keyed,
-// placed, shared, stated, announced or the root ([memoryScope.File]).
-// Mutations, each red: drop a row; empty a Why or an on row's Name; name an
-// unkept format; scope a none or vendor row; leave a background unsaid; give an
-// on or vendor row neither pins nor Unswitched, or both, or an off row one; drop
-// WebMarks, Told or Kept; carry a path no glob names; share a file scope.
+// EVERY REGISTERED RUNNER DECLARES ITS MEMORY STORE ([harnessMemory]): what was measured
+// or read; an on row's root, scopes, web marks and a kept format
+// ([executorkeep.BuiltinFormats]), no other row any; an on row's pins or why none
+// (Unswitched), an off row's pins; a vendor's memory beside files every home keeps; its
+// memory's own calls; each pin's layer and what is above it; a carried path a Never glob
+// names; a file scope never keyed, placed, shared or the root ([memoryScope.File]).
+// Mutations, each red: drop a row; empty a Why or an on row's Name; name an unkept format;
+// scope a none row; leave a background unsaid; give an on row neither pins nor Unswitched,
+// or both, or an off row one; drop WebMarks or Told; name a vendor's memory where no file is
+// kept, in some home or in any, or leave out its Kept; carry a path no glob names; share a
+// file scope.
 func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 	t.Parallel()
 	formats := executorkeep.BuiltinFormats()
@@ -75,6 +74,10 @@ func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 			t.Errorf("%s's vendor keeps a memory of which its row leaves something out: the switch that turns it on, what is "+
 				"read of it into a run, what the seat and who reads its memory are told of where it is, the tools that are "+
 				"the one way to it, and what was measured: %+v", name, *v)
+		}
+		if row.Vendor != nil && (!on || row.HomeOff != nil) {
+			t.Errorf("%s's vendor keeps a memory, and its %s row keeps no file in every home: the seat's prompt tells of such a "+
+				"memory beside what the box keeps (prompts.SeatMemory)", name, row.State)
 		}
 		if on != (len(row.WebMarks) > 0) {
 			t.Errorf("%s's %s row names %d web marks: an on row names how its stream shows its harness's web "+
