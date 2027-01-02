@@ -9990,14 +9990,15 @@ DELETE /fleet/joins/{id}
     "operator_id": "session:0192f0aa-61c2-7d1e-9b40-3c5d7e8f9a01",
     "at": "2026-09-23T08:02:11Z", "until": "2026-09-23T09:02:11Z"
   },
-  "command": "crewlet join https://crewlet.example.com 7k3m9qxv-…",
+  "command": "curl -fsS https://crewlet.example.com/join.sh | sh -s -- 7k3m9qxv-…",
+  "installs": "x86_64",
   "address": "https://crewlet.example.com",
   "code": "7k3m9qxv-…",
   "warnings": []
 }
 ```
 
-`join` is its entry in [`GET /fleet`](#get-fleet)'s `joins`, which says how far it is. `command` is the line to run on the server, which asks with `code` at `address`: that is `api.external_url`. **The code is in no other answer**, and the company keeps no copy. `warnings` are sentences on what would keep a server from joining with it, or from its work once it has, such as a `${VAR}` of the company's that only this server's own environment holds.
+`join` is its entry in [`GET /fleet`](#get-fleet)'s `joins`, which says how far it is. `command` is the line to run on the server, which asks with `code` at `address`: that is `api.external_url`. `installs` is the processor of the Linux machines that the line installs Crewlet on, as `uname -m` says it. It is left out where the node has no program to give, and `command` is then a [`crewlet join`](cli.md#crewlet-join) for a machine that has Crewlet. **The code is in no other answer**, and the company keeps no copy. `warnings` are sentences on what would keep a server from joining with it, or from its work once it has, such as a `${VAR}` of the company's that only this server's own environment holds.
 
 **`POST /fleet/joins/{id}/approve`** lets the server in that asked with the code, as the node that the body names, and answers `200` with the entry. The server is then given its settings file with the company's keys in it, sealed so that no other machine can open it. Asked again with the same name, it changes nothing.
 
@@ -10035,6 +10036,23 @@ Crewlet on the new server makes this request every 5 seconds, until it is given 
 | `409` | `join_code_used` | Another machine asked with that code first |
 | `409` | `join_no_settings` | No settings can be written for what it asked |
 | `503` | `unavailable` | The store gave no answer, or no record could be made of the settings going out. It asks again |
+
+#### What the line gets
+
+```
+GET /join.sh
+GET /fleet/join/{id}/programs/{sum}
+```
+
+Neither takes a credential, since the new server has none. **The script** holds no secret: where the dashboard is opened, and the SHA-256 of each program that it gets. **A program** is given for the `id` of a code that isn't over, `gzip`ped where the request accepts that: the `crewlet` that this node runs, and the note helpers beside it. At most four are sent at once.
+
+| Status | `error` | When |
+|---|---|---|
+| `404` | `join_no_program` | This node has no program with that sum, as one of another release hasn't, or none at all for another server |
+| `404` | `join_unknown` | Nobody made that code, or its time is over |
+| `503` | `join_programs_busy` | Four are being sent. `Retry-After` says when to ask again |
+| `503` | `unavailable` | The store gave no answer |
+| `500` | `join_failed` | Anything else |
 
 ### The settings there are
 

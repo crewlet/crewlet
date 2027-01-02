@@ -214,8 +214,11 @@ type NodeJoinStarted struct {
 	Join NodeJoinView `json:"join"`
 	// Command is the line to run on that machine. It asks at Address with Code, which is the whole of it: NOBODY CAN READ EITHER AGAIN.
 	Command string `json:"command"`
-	Address string `json:"address"`
-	Code    string `json:"code"`
+	// Installs is the processor of the Linux machines that Command installs Crewlet on, as `uname -m` says it. Without one, Command is for a
+	// machine that has Crewlet.
+	Installs string `json:"installs,omitempty"`
+	Address  string `json:"address"`
+	Code     string `json:"code"`
 	// Warnings are sentences on what keeps a machine from joining with it.
 	Warnings []string `json:"warnings"`
 }
@@ -253,9 +256,15 @@ func (j *NodeJoins) Start(ctx context.Context, by iam.Actor) (NodeJoinStarted, e
 		case ok:
 			log.InfoContext(ctx, "node_join_code_made", "join", kept.ID, "by", kept.By, "by_kind", string(kept.ByKind), "operator_id",
 				kept.OperatorID)
-			return NodeJoinStarted{Join: viewOfJoin(kept), Code: code.Text(), Address: boot.API.ExternalURL,
+			made := NodeJoinStarted{Join: viewOfJoin(kept), Code: code.Text(), Address: boot.API.ExternalURL,
 				Command:  "crewlet join " + shellword.Word(boot.API.ExternalURL) + " " + code.Text(),
-				Warnings: joinWarnings(j.e.backends.Over(boot), here, j.e.everyAgentPinned())}, nil
+				Warnings: joinWarnings(j.e.backends.Over(boot), here, j.e.everyAgentPinned())}
+			if programs, err := j.e.joinPrograms(); err != nil {
+				log.InfoContext(ctx, "node_join_gives_no_program", "join", kept.ID, "error", err)
+			} else {
+				made.Command, made.Installs = programs.Line(made.Address, made.Code), programs.Machine
+			}
+			return made, nil
 		}
 	}
 	return NodeJoinStarted{}, fmt.Errorf("%w: no id was free for the code", ErrJoinUnanswered)

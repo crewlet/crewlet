@@ -1,6 +1,6 @@
 # Adding a Server
 
-Another server gives your agents more room, or a place that has what they need: a GPU, a private network, a licensed program. You run one line on it, let it in from the dashboard, and start it. There is no settings file to write and no key to copy, and it takes no SSH, no root and no open port.
+Another server gives your agents more room, or a place that has what they need: a GPU, a private network, a licensed program. You run one line on it and let it in from the dashboard. The line installs Crewlet, and has it start with the machine. There is no settings file to write and no key to copy, and it takes no SSH, no root and no open port.
 
 **Such a server runs agents and nothing else.** It keeps no copy of the company's data, so it can go at any time. To keep the data on several servers, see [Running a Fleet](fleet.md#from-one-node-to-several).
 
@@ -12,29 +12,62 @@ Another server gives your agents more room, or a place that has what they need: 
 
 **The server needs:**
 
-- **Crewlet**, in [the release](versions-and-upgrades.md) that your other servers run. See [Installation](../getting-started/installation.md).
+- **Linux with glibc and systemd**, such as Debian, Ubuntu or Fedora, **on the processor that your other servers have**. For any other machine, see [Installing Crewlet yourself](#installing-crewlet-yourself).
+- **`curl`**, which most systems come with.
 - **A way out to the address that you open the dashboard at.** Nothing has to reach the server itself, so it may stand behind NAT.
 - **What its agents work with**, such as [the harness of their models](../getting-started/installation.md#a-harness). You can install that later: [no agent goes to a server without what it needs](fleet.md#what-an-agent-needs-of-its-node), and the server's page says what it lacks.
 
 ## Adding it
 
 1. **Get the line.** Under **Settings › Nodes**, press **Add a server**, then **Get the line**, and copy it. You see it once. If something would keep the server from joining, or from its work later, it says so there.
-2. **Run it on the new server**, in a directory of its own and as the user that is to run Crewlet, not as root:
+2. **Run it on the new server**, as the user that is to run Crewlet, not as root:
 
    ```sh
-   mkdir ~/crewlet && cd ~/crewlet
-   crewlet join https://crewlet.example.com 7k3m9qxv-…
+   curl -fsS https://crewlet.example.com/join.sh | sh -s -- 7k3m9qxv-…
    ```
 
-   It shows eight characters and waits. If you stop it, the same line goes on where it was.
+   It installs the release that your company runs, from the company's own server. Then it shows eight characters and waits. If you stop it, the same line goes on where it was. Where you open the dashboard over `http`, the line is longer: it checks that nobody changed the script on its way.
 3. **Let it in.** The server now stands under **New servers** on that page, and in every administrator's Inbox. Compare the characters there with those on its own screen. If they are the same, press **Let it in** and give it a name. It keeps this name among the nodes.
-4. **Start it** with the command that it shows then:
 
-   ```sh
-   crewlet run /home/crewlet/crewlet/crewlet.yaml
-   ```
+The line then writes its settings, starts it, and says so. It is one of the nodes within a minute, and agents go to it as to any other. To keep it for certain agents, [change its settings](node-settings.md) to give it a label, and [pin their role to that](satellite-nodes.md#2-pin-the-role).
 
-It is one of the nodes within a minute, and agents go to it as to any other. Have it start with the machine the way your other nodes do. To keep it for certain agents, [change its settings](node-settings.md) to give it a label, and [pin their role to that](satellite-nodes.md#2-pin-the-role).
+### From a cloud provider's start-up script
+
+Most providers run a script of yours on a new server, often called *user data*. Put the line at its end, after whatever installs what your agents work with:
+
+```sh
+#!/bin/sh
+curl -fsS https://crewlet.example.com/join.sh | sh -s -- 7k3m9qxv-…
+```
+
+Such a script runs as root. The line then makes an ordinary user, `crewlet`, and Crewlet runs as that one and never as root. The eight characters are in the script's output, which most providers show as the server's console, and which cloud-init keeps in `/var/log/cloud-init-output.log`.
+
+### What the line leaves on the machine
+
+| | Run as an ordinary user | Run as root |
+|---|---|---|
+| Crewlet, its settings and its data | `~/crewlet` | `/var/lib/crewlet` |
+| What has systemd run it | `~/.config/systemd/user/crewlet.service` | `/etc/systemd/system/crewlet.service` |
+| What it says | `journalctl --user -u crewlet` | `journalctl -u crewlet` |
+
+**An ordinary user's programs end when that user signs out**, unless the machine lets them stay. The line asks for that. Where only an administrator may allow it, the line says so, with the command.
+
+**What an agent's run finds is what your shell found when you ran the line**: the service keeps that `PATH`, with `~/.local/bin` before it, and the proxy that your shell was set to. After you install something in another place, run the line once more.
+
+**Run once more, the line does what is left to do.** With a new line from the dashboard, it also brings a server to the release that the company runs by then. That restarts Crewlet, which has its agents finish first.
+
+**To take Crewlet off the machine**, [remove the node](fleet.md#removing-a-node), stop it with `systemctl --user disable --now crewlet`, and delete both of the above. As root, leave `--user` out.
+
+### Installing Crewlet yourself
+
+The line brings programs for the system and the processor of the server that makes it. On any other machine, such as a Mac or an ARM server beside Intel ones, [install Crewlet](../getting-started/installation.md) in [the release](versions-and-upgrades.md) that your other servers run. Then give it the same code, which is the last word of the line, in a directory of its own:
+
+```sh
+mkdir ~/crewlet && cd ~/crewlet
+crewlet join https://crewlet.example.com 7k3m9qxv-…
+```
+
+It asks to be let in as above, and then shows the command that starts it. Have it start with the machine the way your other nodes do. Where the company's server has nothing to give, because it isn't a Linux one, the dashboard shows this command itself.
 
 ## What it is given
 

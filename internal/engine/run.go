@@ -70,6 +70,7 @@ import (
 	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/nodelog"
 	"github.com/crewlet/crewlet/internal/nodememory"
+	"github.com/crewlet/crewlet/internal/nodeprogram"
 	"github.com/crewlet/crewlet/internal/nodestart"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/objectives"
@@ -1342,6 +1343,9 @@ type Engine struct {
 
 	// joinCodes is the keys that the codes are made of with which servers join (nodejoin.go).
 	joinCodes *keyring.Derived[runtoken.Material, runtoken.DomainKeys]
+	// joinPrograms is what this node gives a server that joins to run, opened and summed up the first time that a code is made, or why it has none
+	// (nodejoinprogram.go).
+	joinPrograms func() (*nodeprogram.Programs, error)
 
 	// presenceWire seals this node's presence frames and opens its peers', and
 	// presence is the hub holding its rooms; peopleWire and people are the same

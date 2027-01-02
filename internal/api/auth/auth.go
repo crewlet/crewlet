@@ -127,6 +127,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/nodejoin"
+	"github.com/crewlet/crewlet/internal/nodeprogram"
 )
 
 var log = logging.Get("api.auth")
@@ -149,6 +150,8 @@ var unguardedExact = map[string]struct{}{
 	PathAuthOIDCStart: {}, PathAuthOIDCCallback: {}, PathAuthOIDCFactor: {}, PathAuthOIDCKeys: {},
 	// Another node of the company, which proves on the link that it has the keys.
 	fleetlink.Path: {},
+	// The script that a new server runs, which has no token of the company's. It holds no secret.
+	nodeprogram.ScriptPath: {},
 }
 
 // unguardedPrefixes is DERIVED from [publicPrefixes] rather than listed beside

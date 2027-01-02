@@ -939,6 +939,10 @@ const (
 	CodeJoinNoSettings Code = "join_no_settings"
 	// CodeJoinTooMany is one more than may be under way at once. 409.
 	CodeJoinTooMany Code = "join_too_many"
+	// CodeJoinNoProgram is a program asked for, or the script that gets them, which this node doesn't have for another server. 404.
+	CodeJoinNoProgram Code = "join_no_program"
+	// CodeJoinProgramsBusy is one asked for while as many are being sent as may at once. 503.
+	CodeJoinProgramsBusy Code = "join_programs_busy"
 	// CodeJoinFailed is a request about a join that failed otherwise. 500.
 	CodeJoinFailed Code = "join_failed"
 
@@ -1716,7 +1720,10 @@ var codes = map[Code]string{
 		"them with a code.",
 	CodeJoinNoSettings: "No settings can be written here that another server would start " +
 		"with, so no code was made. The detail says why.",
-	CodeJoinTooMany: "As many servers are joining as may at once, so no code was made.",
+	CodeJoinTooMany:   "As many servers are joining as may at once, so no code was made.",
+	CodeJoinNoProgram: "This node has no such program to give another server.",
+	CodeJoinProgramsBusy: "As many servers are getting Crewlet from this node as may at " +
+		"once. Ask again in a few seconds.",
 	CodeJoinFailed: "The request failed, and this node's log says why. Read the fleet's " +
 		"joins before asking again.",
 

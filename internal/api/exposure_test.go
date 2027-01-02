@@ -28,6 +28,8 @@ var apiOwnUnguarded = []string{
 	"GET /fleet/link",
 	// A dispatcher to the engine, which hears nobody whom no code of the company's signed for.
 	"POST /fleet/join/{id}",
+	// What that machine runs to ask: the script, which holds no secret, and for whoever has a code the programs.
+	"GET /join.sh", "GET /fleet/join/{id}/programs/{sum}",
 	"POST /otlp/{token}/v1/{signal}",
 	// Dispatchers to Gitlet, which checks the box's token itself.
 	host.PatternBoxInfoRefs, host.PatternBoxUploadPack, host.PatternBoxReceivePack,

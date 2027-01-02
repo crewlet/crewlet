@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/nodejoin"
+	"github.com/crewlet/crewlet/internal/nodeprogram"
 	"github.com/crewlet/crewlet/internal/queue"
 	queuememory "github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/runtoken"
@@ -94,6 +95,7 @@ func joiningFleet(t *testing.T) *joining {
 	b.API.Port, b.API.ExternalURL = config.DefaultAPIPort, "https://crewlet.example.com"
 	e.boot, e.backends.Fleet = &b, f.store
 	f.usesKeys(t, runtoken.OneKey("k1", "the company's first key"))
+	f.joinPrograms = func() (*nodeprogram.Programs, error) { return nil, errors.New("this node has none to give") }
 	return f
 }
 
@@ -669,7 +671,7 @@ func TestACodeIsMadeWhereAServerCanJoin(t *testing.T) {
 	joins, boot := f.NodeJoins(), f.boot
 	made, err := joins.Start(t.Context(), ada)
 	if err != nil || len(made.Warnings) != 0 || made.Address != boot.API.ExternalURL || !strings.HasPrefix(made.Code, made.Join.ID+"-") ||
-		made.Command != "crewlet join "+boot.API.ExternalURL+" "+made.Code {
+		made.Command != "crewlet join "+boot.API.ExternalURL+" "+made.Code || made.Installs != "" {
 		t.Fatalf("a code is %+v, %v", made, err)
 	}
 	if raw, err := json.Marshal(made.Join); err != nil || bytes.Contains(raw, []byte(strings.TrimPrefix(made.Code, made.Join.ID+"-"))) {
