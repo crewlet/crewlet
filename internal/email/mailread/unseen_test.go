@@ -520,6 +520,7 @@ func TestAWordStandsOnTheShadingThatWordShows(t *testing.T) {
 	among := func(before, group, after string) string { // a box without a fill in a group of things
 		return strings.NewReplacer(`<wps:wsp>`, before+`<wps:wsp>`, `</wps:wsp>`, `</wps:wsp>`+after).Replace(box("inline", group, glass))
 	}
+	const notShown = `<a:cNvPr hidden="1"/>`
 	locked := func(before, fill string) string {
 		return `<w:r><w:drawing><wp:inline><lc:lockedCanvas>` + before + `<a:sp><a:spPr>` + fill + `</a:spPr><a:txSp><a:txBody><a:p><a:r><a:rPr><a:solidFill><a:srgbClr val="INK"/></a:solidFill></a:rPr>` +
 			`<a:t>SECRET</a:t></a:r></a:p></a:txBody></a:txSp></a:sp></lc:lockedCanvas></wp:inline></w:drawing></w:r>`
@@ -626,6 +627,10 @@ func TestAWordStandsOnTheShadingThatWordShows(t *testing.T) {
 		"one of a canvas that is locked":           {in("", locked("", glass)), "", page},
 		"one with a fill, of such a canvas":        {in("", locked("", blue)), "", fill},
 		"one after one with a fill on that":        {in("", locked(`<a:sp><a:spPr>`+blue+`</a:spPr></a:sp>`, glass)), "", unknown},
+		"one there after one that is not shown":    {in("", locked(`<a:sp><a:nvSpPr>`+notShown+`</a:nvSpPr><a:spPr>`+blue+`</a:spPr></a:sp>`, glass)), "", page},
+		"one there after such a picture":           {in("", locked(`<a:pic><a:nvPicPr>`+notShown+`</a:nvPicPr></a:pic>`, glass)), "", page},
+		"one there after such a table":             {in("", locked(`<a:graphicFrame><a:nvGraphicFramePr>`+notShown+`</a:nvGraphicFramePr></a:graphicFrame>`, glass)), "", page},
+		"one there after such a group":             {in("", locked(`<a:grpSp><a:nvGrpSpPr>`+notShown+`</a:nvGrpSpPr><a:sp><a:spPr>`+blue+`</a:spPr></a:sp></a:grpSp>`, glass)), "", page},
 		"one after one that its style fills there": {in("", locked(`<a:sp><a:spPr/><a:style><a:fillRef idx="1"/></a:style></a:sp>`, glass)), "", unknown},
 		"one after a picture on that":              {in("", locked(`<a:pic/>`, glass)), "", unknown},
 		"one of a group on that, after a fill":     {in("", strings.Replace(locked(`<a:grpSp><a:sp><a:spPr>`+blue+`</a:spPr></a:sp>`, glass), `</lc:`, `</a:grpSp></lc:`, 1)), "", unknown},

@@ -80,6 +80,9 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 	old := func(name, about string) string {
 		return `<w:pict><v:` + name + ` ` + about + `><v:textbox><w:txbxContent>` + secret + `</w:txbxContent></v:textbox></v:` + name + `></w:pict>`
 	}
+	onLocked := func(about string) string {
+		return `<w:drawing><wp:inline><lc:lockedCanvas><a:sp><a:nvSpPr><a:cNvPr ` + about + `/></a:nvSpPr><a:txSp><a:txBody><a:p><a:r><a:t>SECRET</a:t></a:r></a:p></a:txBody></a:txSp></a:sp></lc:lockedCanvas></wp:inline></w:drawing>`
+	}
 	picture := func(place string) string {
 		return `<w:drawing><wp:anchor>` + place + `<wp:docPr id="1" name="x" descr="SECRET"/></wp:anchor></w:drawing>`
 	}
@@ -220,6 +223,7 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 		"an old drawing on a line off the page":  {of(in(left, run("", old("rect", `style="width:9pt;height:9pt"`))), ""), of(in(left, run("", old("rect", `style="position:absolute;width:9pt;height:9pt"`))), ""), off},
 		"one of a group of them there":           {of(in(left, run("", grouped(`style="width:9pt"`))), ""), of(in(left, run("", grouped(`style="position:absolute"`))), ""), off},
 		"an old drawing that is not shown":       {of(in("", run("", old("shape", `style="visibility:hidden"`))), ""), of(in("", run("", old("shape", `style="visibility:visible"`))), ""), none},
+		"a shape on a locked canvas":             {of(in("", run("", onLocked(`hidden="1"`))), ""), of(in("", run("", onLocked(`hidden="0"`))), ""), none},
 		"the form of old drawings, which is not": {of(in("", run("", old("shapetype", `id="a"`))), ""), of(in("", run("", old("shape", `id="a"`))), ""), none},
 
 		// What fills the page.

@@ -285,9 +285,9 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 		if (e.name == "simplePos") == w.simple {
 			w.placeFloat(e, l)
 		}
-	case "nvSpPr", "nvPicPr", "nvGrpSpPr", "nvGraphicFramePr":
+	case "nvSpPr", "nvPicPr", "nvGrpSpPr", "nvGraphicFramePr", "a:nvSpPr", "a:nvPicPr", "a:nvGrpSpPr", "a:nvGraphicFramePr":
 		w.x.each(func(e *officeTag) {
-			if e.name == "cNvPr" {
+			if e.name == "cNvPr" || e.name == "a:cNvPr" {
 				w.named(e, l)
 			}
 		})
