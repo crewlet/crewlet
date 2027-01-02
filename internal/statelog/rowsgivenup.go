@@ -76,7 +76,7 @@ func WhoGaveUp(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnc
 //
 // ONLY WHAT IT HELD BY THEN. An evicted node reads on for as long as it runs, and whoever evicted it agreed to lose none of that. So
 // one that these rows read goes by their order: a record above it came later. One they didn't read goes by where it says that node
-// stood, or by the broker's instants ([Standings.stoodPast]).
+// stood, or by the broker's instants, and one that was brought along by neither ([Standings.stoodPast]).
 //
 // NOR ONE THESE ROWS HOLD THE READMISSION OF: a restore can take the readmission off the
 // log and leave the eviction, and what was written since is what the restore lost.
@@ -174,11 +174,12 @@ func (s *Standings) namesPast(word standingRecord, row EvictionRow) bool {
 // BY THE PLACE IT NAMES, whatever the clock says: that and newest are both places in the node's own log, whichever log the eviction is
 // on. AN EARLIER ONE IS NO SIGN THAT THE NODE READ ON, since the register may have said no more: it is a heartbeat behind, and older
 // still where the broker was restored. The eviction then came later all the same where it is [UnplacedRoom] later by the broker's
-// instants. Rows that a reanchor of their own moved on stand past all they held before it.
+// instants. THOSE SAY WHEN A RECORD WAS WRITTEN, NOT READ: one read only after the eviction goes unasked, on a second broker, or where
+// the node stopped halfway to it and the log then lost that record alone. Rows that a reanchor of their own moved on stand past all
+// they held before it.
 //
-// ONE THAT A REANCHOR BROUGHT ALONG isn't: a generation record says who was evicted and when, and not where that node stood. ONE THAT
-// NAMES NO PLACE, of a node without a row or whose last word was all that could be read ([PeerStands.SaidAt]), needs no room, since
-// nothing it says speaks against the instants. Left open is a clock that ran ahead there, which makes an old eviction pass for a later.
+// ONE THAT A REANCHOR BROUGHT ALONG isn't: a generation record doesn't say where that node stood. ONE THAT NAMES NO PLACE, or only a
+// last word ([PeerStands.SaidAt]), needs no room, since nothing it says speaks against the instants. A clock that ran ahead passes for later.
 func (s *Standings) stoodPast(word standingRecord, newest ConsumedRecord) bool {
 	at := word.names
 	if at == nil && (word.carried || word.listed) {
