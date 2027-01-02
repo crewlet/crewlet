@@ -167,6 +167,12 @@ const (
 	copilotDeniedBy = "Denied by "
 )
 
+// copilotHookLost is what it says of a call whose extension ended before it answered
+// its hook, by itself or ended by the run's own (copilot_hooks.mjs). NO HOOK REFUSED IT:
+// Copilot refuses that one call and asks that extension no more, so the agent may make
+// it again. A hook that throws refuses none (both measured on 1.0.129).
+const copilotHookLost = `Denied by preToolUse hook from "SDK" (hook errored)`
+
 // The session errors read as a spent plan or rate limit (`errorType`,
 // session-events.d.ts on 1.0.129), and as a conversation past its model's
 // context (measured: a provider's 400 "prompt is too long").
@@ -543,6 +549,8 @@ func (d *copilotEvents) Line(line []byte) {
 			d.armed = true
 		case data.Message == copilotUnkeptMessage:
 			d.unkept = strings.TrimPrefix(data.Message, "crewlet: ")
+		case strings.HasPrefix(data.Message, copilotWaitedMessage):
+			d.transcript.add(activityline.Words(activityline.TagNote, strings.TrimPrefix(data.Message, "crewlet: ")))
 		}
 	case copilotCapMark:
 		d.capTurns = data.Turns
@@ -735,7 +743,8 @@ func (d *copilotEvents) completed(data copilotData, root bool) {
 	_ = json.Unmarshal(data.Error, &failed)
 	why := firstNonBlank(failed.Message, errorText(data.Error), "failed")
 	d.transcript.failed(call.seq, why, activityline.Took{})
-	if !call.seat || failed.Code != copilotDenied || !strings.HasPrefix(failed.Message, copilotDeniedBy) {
+	if !call.seat || failed.Code != copilotDenied || !strings.HasPrefix(failed.Message, copilotDeniedBy) ||
+		failed.Message == copilotHookLost {
 		return
 	}
 	denied := fmt.Sprintf("a hook refused the seat's tool %s, so the run could not do its work through it: %s",
