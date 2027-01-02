@@ -374,6 +374,10 @@ const UnreadOAuthGrants = "oauth_grants"
 // emails, so whether an email budget is used up could not be said.
 const UnreadEmails = "emails"
 
+// UnreadNodeJoins is the unread word of a node that could not read the servers
+// that join, so whether one waits for somebody to let it in could not be said.
+const UnreadNodeJoins = "node_joins"
+
 // OAuthClientReader reads the OAuth clients a person registered at their
 // vendors, each with the redirect its last grant came back through, and the
 // callback a sign-in comes back to now, "" with no public address.
@@ -395,6 +399,30 @@ func (s Sources) redirectNotices(ctx context.Context) ([]notice.Notice, bool) {
 		return nil, false
 	}
 	return notice.FromRedirects(s.OAuthClients.CallbackURL(), clients), true
+}
+
+// joinNotices is the notice of every server that waits for somebody to let it in
+// ([notice.FromNodeJoins]); false where the joins cannot be read.
+func (s Sources) joinNotices(ctx context.Context) ([]notice.Notice, bool) {
+	if s.NodeJoins == nil {
+		return nil, true
+	}
+	waiting, err := s.NodeJoins.Waiting(ctx)
+	if err != nil {
+		log.Log(ctx, logging.UnreadLevel(ctx), "advisor_node_joins_unread", "error", err.Error())
+		return nil, false
+	}
+	servers := make([]notice.WaitingServer, len(waiting))
+	for i, is := range waiting {
+		servers[i] = notice.WaitingServer{Join: is.ID, Characters: is.Characters}
+		if is.Machine != nil {
+			servers[i].Name = is.Machine.Name
+		}
+		if is.AskedAt != nil {
+			servers[i].Since = *is.AskedAt
+		}
+	}
+	return notice.FromNodeJoins(servers), true
 }
 
 // clockNotices is the notice of every live node's clock that a connected app refuses,
@@ -553,8 +581,12 @@ func (s Sources) platformNotices(ctx context.Context) (out AdvisorNotices, whole
 	if !emailsKnown {
 		out.Unread = append(out.Unread, UnreadEmails)
 	}
-	out.Notices = notice.WithFindings(notice.Read(findings, alarms, held, vendors, redirects, emails, now), listed)
-	return out, err == nil && alarmsKnown && heldKnown && clocksKnown && redirectsKnown && emailsKnown
+	joins, joinsKnown := s.joinNotices(ctx)
+	if !joinsKnown {
+		out.Unread = append(out.Unread, UnreadNodeJoins)
+	}
+	out.Notices = notice.WithFindings(notice.Read(findings, alarms, held, vendors, redirects, emails, joins, now), listed)
+	return out, err == nil && alarmsKnown && heldKnown && clocksKnown && redirectsKnown && emailsKnown && joinsKnown
 }
 
 // noticeable is every live finding a notice may be raised for: open, and

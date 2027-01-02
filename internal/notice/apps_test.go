@@ -90,7 +90,7 @@ func TestTheAppsNoticesAreReadWithEveryOther(t *testing.T) {
 		notice.FromClocks([]notice.RefusedClock{{Node: "n1", App: "Acme Stores",
 			RefusedClock: coord.RefusedClock{Connection: "stores", Ahead: time.Minute, Since: notedAt}}})...)
 	var got []string
-	for _, n := range notice.Read(nil, notice.Alarms{}, nil, apps, nil, nil, notedAt) {
+	for _, n := range notice.Read(nil, notice.Alarms{}, nil, apps, nil, nil, nil, notedAt) {
 		got = append(got, n.Class)
 	}
 	slices.Sort(got)

@@ -269,9 +269,12 @@ function FleetScreen() {
 
   return (
     <>
-      <PageActions>
-        <AddServer onTold={told} />
-      </PageActions>
+      {/* ONCE THE FLEET IS READ: whoever is refused it has nothing to add to. */}
+      {data && (
+        <PageActions>
+          <AddServer onTold={told} />
+        </PageActions>
+      )}
 
       {/* TWO DIFFERENT FAILURES. A poll that failed AFTER one succeeded
           leaves a reading on screen, and the banner says it is old. One that

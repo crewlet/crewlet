@@ -329,9 +329,11 @@ type RemovalLister interface {
 	All(ctx context.Context) ([]engine.NodeRemovalView, error)
 }
 
-// JoinLister is every server that joins as the fleet question reads it — see [engine.NodeJoins.All].
+// JoinLister is the servers that join: every one as the fleet question reads it ([engine.NodeJoins.All]), and those that wait for somebody
+// as the platform notices do ([engine.NodeJoins.Waiting]).
 type JoinLister interface {
 	All(ctx context.Context) ([]engine.NodeJoinView, error)
+	Waiting(ctx context.Context) ([]engine.NodeJoinView, error)
 }
 
 // fleetBroker answers the fleet_broker question.

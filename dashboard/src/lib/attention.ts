@@ -421,25 +421,28 @@ function alarmRow(kind: string, n: AdvisorNoticesAnswer["notices"][number]): Att
 
 /**
  * A notice no finding or alarm stands behind, in the words the engine gave it: an API a
- * connected module calls that its vendor is retiring, a server's clock that an app refuses.
+ * connected module calls that its vendor is retiring, a server's clock that an app refuses, a
+ * server that asks to join.
  * NO CLASS IS NAMED HERE, so one a later engine words is said rather than dropped.
  */
 function wordedRow(title: string, n: AdvisorNoticesAnswer["notices"][number]): Attention {
   const name = n.subject.name ?? "";
-  const opens: Destination =
-    n.subject.kind === "integration" && name
+  const server = n.subject.kind === "node";
+  const opens: Destination = server
+    ? { path: ["settings", "nodes"], action: "Open nodes" }
+    : n.subject.kind === "integration" && name
       ? { path: ["company", "integrations", name], action: "Open the integration" }
       : {};
   return {
     id: `notice-${n.class}${name ? `-${name}` : ""}`,
     severity: "caution",
     subject: "setup",
-    icon: "plug",
+    icon: server ? "server" : "plug",
     title,
     detail: n.person ?? "",
     ...(n.nodes?.length ? { technical: `Standing on ${n.nodes.join(", ")}.` } : {}),
     ...opens,
-    clears: "Clears on its own once the engine no longer finds it.",
+    clears: "Clears once the engine no longer finds it.",
     spread: n.nodes?.length ?? 0,
     ...(n.since ? { at: n.since } : {}),
   };

@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	apiOperator "github.com/crewlet/crewlet/internal/api/operator"
+	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -27,7 +28,7 @@ import (
 
 // NodeJoinControl is how servers join the fleet ([engine.NodeJoins]). Every engine has one, so it is required like [NodeRemovalControl].
 type NodeJoinControl interface {
-	All(ctx context.Context) ([]engine.NodeJoinView, error)
+	queries.JoinLister
 	Start(ctx context.Context, by iam.Actor) (engine.NodeJoinStarted, error)
 	Approve(ctx context.Context, id, node string, by iam.Actor) (engine.NodeJoinView, error)
 	End(ctx context.Context, id string, by iam.Actor) (engine.NodeJoinView, error)
@@ -186,37 +187,39 @@ func (h *heldAnswer) Header() http.Header            { return h.header }
 func (h *heldAnswer) WriteHeader(status int)         { h.status = status }
 func (h *heldAnswer) Write(said []byte) (int, error) { return h.body.Write(said) }
 
-// RenderJoinRefusal renders err, for which nothing came of a request about a server that joins. EXPORTED so that the command's tests are served
-// what a node answers.
+// RenderJoinRefusal renders err, for which nothing came of a request about a server that joins. ITS CODE'S OWN SENTENCE STANDS where there is no
+// more to say of this one, since a detail is read in that one's place (ADR-0060). EXPORTED so that the command's tests are served what a node
+// answers.
 func RenderJoinRefusal(err error) FleetRefusal {
 	const another = "make another code under Settings › Nodes"
+	plainly := func(status int, code httpjson.Code, hint string) FleetRefusal {
+		return FleetRefusal{Status: status, Code: code, Fields: httpjson.Detail{"hint": hint}}
+	}
+	none, noSettings := errors.AsType[*engine.NoJoinSettings](err)
 	switch {
 	case err == nil:
 		return FleetRefusal{}
 	case errors.Is(err, engine.ErrNoJoin):
-		return refusedFor(http.StatusNotFound, httpjson.CodeJoinUnknown, "nobody made that code, or its time is over", another)
+		return plainly(http.StatusNotFound, httpjson.CodeJoinUnknown, another)
 	case errors.Is(err, engine.ErrJoinUsed):
-		return refusedFor(http.StatusConflict, httpjson.CodeJoinCodeUsed, "a code is good for one machine, which another was",
-			"turn the other machine away if nobody knows it, and "+another)
+		return plainly(http.StatusConflict, httpjson.CodeJoinCodeUsed, "turn the other machine away if nobody knows it, and "+another)
 	case errors.Is(err, nodejoin.ErrNoAsk):
 		return refusedFor(http.StatusBadRequest, httpjson.CodeInvalidBody, err.Error(), "ask with `crewlet join`, of the release that the company runs")
 	case errors.Is(err, engine.ErrJoinNotWaiting):
-		return refusedFor(http.StatusConflict, httpjson.CodeJoinNotWaiting, "either none has asked with that code yet, or somebody has decided",
-			"read GET /fleet, whose `joins` say how far each is")
+		return plainly(http.StatusConflict, httpjson.CodeJoinNotWaiting, "look at how far it is: none has asked yet, or somebody has decided")
 	case errors.Is(err, engine.ErrJoinNodeID):
-		return refusedFor(http.StatusBadRequest, httpjson.CodeInvalidNodeID, "a node's id is 1 to 64 letters, digits, dots, underscores and "+
-			"hyphens, the first of them a letter or a digit, and not one that the engine uses itself", "name another")
+		return plainly(http.StatusBadRequest, httpjson.CodeInvalidNodeID, "name another: 1 to 64 letters, digits, dots, underscores and hyphens, the "+
+			"first of them a letter or a digit, and none that the engine uses itself")
 	case errors.Is(err, engine.ErrJoinNodeTaken):
-		return refusedFor(http.StatusConflict, httpjson.CodeJoinNodeTaken, "what the fleet keeps of a node goes by its id, so no second one may have it",
-			"name another")
+		return plainly(http.StatusConflict, httpjson.CodeJoinNodeTaken, "name another, since what the fleet keeps of a node goes by its id")
 	case errors.Is(err, engine.ErrJoinKeysInVault):
-		return refusedFor(http.StatusConflict, httpjson.CodeJoinKeysInVault, "a server that joins with a code is given the keys in its settings file, "+
-			"and these may be in none", "write that server's file by hand, with secrets.vault as this node's has it")
-	case errors.Is(err, engine.ErrJoinNoSettings):
-		return refusedFor(http.StatusConflict, httpjson.CodeJoinNoSettings, err.Error(), "put that right in this node's settings file, or write the "+
-			"new server's by hand")
+		return plainly(http.StatusConflict, httpjson.CodeJoinKeysInVault, "write that server's settings file by hand, with secrets.vault as this "+
+			"node's has it")
+	case noSettings:
+		return refusedFor(http.StatusConflict, httpjson.CodeJoinNoSettings, "no settings can be made for another server here: "+none.Why.Error(),
+			"put that right in this node's settings file, or write the new server's by hand")
 	case errors.Is(err, engine.ErrJoinTooMany):
-		return refusedFor(http.StatusConflict, httpjson.CodeJoinTooMany, err.Error(), "end those that nobody waits for")
+		return plainly(http.StatusConflict, httpjson.CodeJoinTooMany, "end those that nobody waits for")
 	case errors.Is(err, engine.ErrJoinUnanswered):
 		return refusedFor(http.StatusServiceUnavailable, httpjson.CodeUnavailable, "the store gave no answer to it, so it may have been kept all "+
 			"the same", "read GET /fleet before you ask again")

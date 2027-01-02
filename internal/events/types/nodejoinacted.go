@@ -1,6 +1,10 @@
 package types
 
-import "github.com/crewlet/crewlet/internal/events"
+import (
+	"cmp"
+
+	"github.com/crewlet/crewlet/internal/events"
+)
 
 func init() { events.Register[NodeJoinActed]() }
 
@@ -60,34 +64,28 @@ func (NodeJoinActed) EventType() string { return "node_join_acted" }
 // Actor is who did it.
 func (e NodeJoinActed) Actor() string { return e.ActorName }
 
-// SummaryFor says what was done, and what became of it where it wasn't.
+// SummaryFor says what was done, and what became of it where it wasn't. WITHOUT WHAT THE SERVER CALLS ITSELF, which anybody with the code may
+// have chosen: a summary is read as the company's own words.
 func (e NodeJoinActed) SummaryFor(actor string) string {
-	machine, said := "a server", ""
-	if e.Machine != "" {
-		machine = e.Machine
-	}
-	switch e.Action {
-	case NodeJoinMake:
+	said := ""
+	switch {
+	case e.Action == NodeJoinMake:
 		said = "made a code for a server to join with"
-	case NodeJoinApprove:
-		said = "let " + machine + " join"
+	case e.Action == NodeJoinApprove:
+		said = "let a server join"
 		if e.Node != "" {
 			said += " as " + e.Node
 		}
-	case NodeJoinGive:
-		said = "gave " + machine + " its settings, with the company's keys"
-		if e.Node != "" {
-			said += ", as " + e.Node
-		}
+	case e.Action == NodeJoinGive:
+		said = "gave " + cmp.Or(e.Node, "a server") + " its settings, with the company's keys"
+	case e.Machine == "":
+		said = "took back a code for a server to join with"
+	case e.Node == "":
+		said = "turned a server away that asked to join"
+	case e.Was == "approved":
+		said = "turned a server away that was let in as " + e.Node
 	default:
-		switch {
-		case e.Machine == "":
-			said = "took back a code for a server to join with"
-		case e.Node == "" || e.Was == "approved":
-			said = "turned " + machine + " away"
-		default:
-			said = "gave up on " + machine + ", which has its settings as " + e.Node
-		}
+		said = "gave up on " + e.Node + ", which has its settings"
 	}
 	if e.Outcome != AuditApplied {
 		said += ": " + outcomeWords(e.Outcome, e.Refusal)

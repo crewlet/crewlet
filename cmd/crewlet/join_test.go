@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api"
+	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
@@ -71,7 +72,7 @@ func (c *joinedCompany) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		c.refused = err
 	}
 	answers := c.replies[min(len(c.heard), len(c.replies)-1)]
-	c.heard, c.at = append(c.heard, is), append(c.at, time.Since(c.began))
+	c.heard, c.at = append(c.heard, is), append(c.at, time.Since(c.began)) //fixedwait:simulated each case's bubble has its own clock
 	c.mu.Unlock()
 	answers(w, is, func(status int, body []byte) string { return c.code.Answers(signature, status, body) })
 }
@@ -87,7 +88,7 @@ func (c *joinedCompany) asked(t *testing.T) ([]nodejoin.Ask, []time.Duration) {
 	return slices.Clone(c.heard), slices.Clone(c.at)
 }
 
-// says is an answer as a node gives it, signed.
+// says is an answer as a node gives it: marked as the engine's, and signed.
 func says(answer nodejoin.Answer) joinReply {
 	return written(func(w http.ResponseWriter, _ nodejoin.Ask) {
 		_ = json.NewEncoder(w).Encode(answer)
@@ -115,10 +116,11 @@ func gives(t *testing.T, id, node string, settings nodejoin.Settings) joinReply 
 	})
 }
 
-// written is an answer that is signed once it is whole.
+// written is a node's answer, which is signed once it is whole.
 func written(write func(w http.ResponseWriter, is nodejoin.Ask)) joinReply {
 	return func(w http.ResponseWriter, is nodejoin.Ask, signs func(int, []byte) string) {
 		whole := httptest.NewRecorder()
+		whole.Header().Set(httpjson.EngineHeader, httpjson.EngineHeaderValue)
 		write(whole, is)
 		for name, values := range whole.Header() {
 			w.Header()[name] = values
@@ -260,7 +262,7 @@ func TestTheSameLineGoesOnWhereItWasStopped(t *testing.T) {
 // ONLY THE COMPANY IS BELIEVED, whoever answers at its address. What it didn't sign, or signed for another request, neither lets the machine in
 // nor turns it away.
 //
-// Mutations, each red: believe an answer whoever signed it; end at the first refusal of anybody's.
+// Mutations, each red: believe an answer whoever signed it; end at the first refusal of anybody's; repeat what came back unsigned.
 func TestOnlyTheCompanyIsBelieved(t *testing.T) {
 	t.Parallel()
 	asked := says(nodejoin.Answer{Step: nodejoin.Asked})
@@ -296,6 +298,9 @@ func TestOnlyTheCompanyIsBelieved(t *testing.T) {
 				if !strings.Contains(said.String(), "asked to join the company") {
 					t.Errorf("it never said that it waits to be let in:\n%s", said)
 				}
+				if strings.Contains(said.String(), `"sealed"`) {
+					t.Errorf("it repeats what nobody of the company's signed:\n%s", said)
+				}
 				if got := inDir(t, j.dir); len(got) != 1 {
 					t.Errorf("it wrote %q, want its own key alone", got)
 				}
@@ -313,10 +318,10 @@ func TestARefusalOfTheCompanysEndsTheCommand(t *testing.T) {
 		said joinReply
 		want string
 	}{
-		"another machine has the code": {saysNo(engine.ErrJoinUsed), "a code is good for one machine"},
-		"the code is over":             {saysNo(engine.ErrNoJoin), "make another code under Settings › Nodes"},
+		"another machine has the code": {saysNo(engine.ErrJoinUsed), "Another machine asked with that code already"},
+		"the code is over":             {saysNo(engine.ErrNoJoin), "Make another code under Settings › Nodes"},
 		"somebody turned it away":      {says(nodejoin.Answer{Step: nodejoin.Refused}), "turned away"},
-		"no settings can be made": {saysNo(fmt.Errorf("%w: the broker is on a loopback address", engine.ErrJoinNoSettings)),
+		"no settings can be made": {saysNo(&engine.NoJoinSettings{Why: errors.New("the broker is on a loopback address")}),
 			"the broker is on a loopback address"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -366,7 +371,7 @@ func TestAMachineGivesUpAfterADayOfSilence(t *testing.T) {
 		if err := j.join(t.Context()); err == nil || !strings.Contains(err.Error(), "hasn't answered this machine for a day") {
 			t.Errorf("it ended with %v, want that nobody answered\n%s", err, said)
 		}
-		if ran, want := time.Since(c.began), 25*time.Hour; ran < want || ran > want+2*nodejoin.AskEvery { //fixedwait:simulated the bubble's clock
+		if ran, want := time.Since(c.began), 25*time.Hour; ran < want || ran > want+2*nodejoin.AskEvery {
 			t.Errorf("it gave up after %v, want a day after the last answer, which came after an hour", ran)
 		}
 	})
@@ -512,14 +517,14 @@ api:
 	})
 
 	status, _, made := askNode(t, client, http.MethodPost, base+"/fleet/joins", drainProbeToken)
-	code, _ := made["code"].(string)
-	address, _ := made["address"].(string)
-	if status != http.StatusCreated || code == "" || address != base {
+	command, _ := made["command"].(string)
+	line := strings.Fields(command)
+	if status != http.StatusCreated || len(line) != 4 || line[0] != "crewlet" || line[2] != base {
 		t.Fatalf("making a code answers %d %v", status, made)
 	}
 	dir, said, ended := filepath.Join(home, "new server"), &lockedBuffer{}, make(chan error, 1)
 	go func() {
-		ended <- runIn(invocation{environ: noEnviron}, []string{"join", address, code, "-dir", dir}, said, said)
+		ended <- runIn(invocation{environ: noEnviron}, append(line[1:], "-dir", dir), said, said)
 	}()
 
 	// WHO ASKS IS SHOWN WITH THE CHARACTERS THAT THE MACHINE SHOWS, and with an id that it can have.
@@ -583,7 +588,7 @@ api:
 		_, _, fleet := askNode(t, client, http.MethodGet, base+"/fleet", drainProbeToken)
 		nodes, _ := fleet["nodes"].([]any)
 		joins, _ := fleet["joins"].([]any)
-		there := slices.ContainsFunc(nodes, func(n any) bool { is, _ := n.(map[string]any); return is["node_id"] == "agents-1" })
+		there := slices.ContainsFunc(nodes, func(n any) bool { is, _ := n.(map[string]any); return is["id"] == "agents-1" })
 		return there && len(joins) == 0
 	})
 }

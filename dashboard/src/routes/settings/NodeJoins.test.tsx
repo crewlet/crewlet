@@ -122,7 +122,9 @@ describe("adding a server", () => {
     expect(asked).toEqual([["POST /fleet/joins", {}]]);
     expect(within(dialog()).getByText(LINE)).toBeDefined();
     expect(within(dialog()).getByText(warning)).toBeDefined();
-    expect(dialog().textContent).toContain("You won’t see it again. One server can join with it, until");
+    expect(dialog().textContent).toContain(
+      "You won’t see it again. One server can join with it, until",
+    );
     expect(reads()).toBeGreaterThan(before);
 
     await press(button("Done", dialog()));
@@ -159,7 +161,11 @@ describe("a server that joins", () => {
   // Mutations: list them as the engine does; list one that was turned away; leave out the characters or
   // where it asked from; draw the list with nobody in it.
   test("is listed with what tells it from another", async () => {
-    await open(join("open", { id: "aaaaaaaa" }), join("refused", { id: "bbbbbbbb" }), join("asked"));
+    await open(
+      join("open", { id: "aaaaaaaa" }),
+      join("refused", { id: "bbbbbbbb" }),
+      join("asked"),
+    );
     const [asks, waits, ...more] = listed();
     expect(more).toEqual([]);
     expect(asks).toMatch(/^build-boxLinux arm64, 8 cores, 32 GiB, Crewlet 0.1.0/);

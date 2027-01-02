@@ -119,7 +119,7 @@ func TestARuntimeAuditRecordIsItsAuthors(t *testing.T) {
 		payload: NewNodeJoinActed(NodeJoinActed{ActorName: "jane-founder", ActorKind: "human", OperatorID: "session:0f3c",
 			Action: NodeJoinApprove, Join: "000g40r4", Machine: "build-box", Node: "node-d", Outcome: AuditApplied}),
 		actor:   "jane-founder",
-		summary: "jane-founder let build-box join as node-d",
+		summary: "jane-founder let a server join as node-d",
 	}, {
 		name: "one let in under an id that another has",
 		payload: NewNodeJoinActed(NodeJoinActed{ActorName: "jane-founder", ActorKind: "human", OperatorID: "session:0f3c",
@@ -131,7 +131,7 @@ func TestARuntimeAuditRecordIsItsAuthors(t *testing.T) {
 		payload: NewNodeJoinActed(NodeJoinActed{ActorName: "Crewlet", ActorKind: "system",
 			Action: NodeJoinGive, Join: "000g40r4", Machine: "build-box", Node: "node-d", Outcome: AuditApplied}),
 		actor:   "Crewlet",
-		summary: "Crewlet gave build-box its settings, with the company's keys, as node-d",
+		summary: "Crewlet gave node-d its settings, with the company's keys",
 	}, {
 		name: "a code that no server had asked with, taken back",
 		payload: NewNodeJoinActed(NodeJoinActed{ActorName: "jane-founder", ActorKind: "human", OperatorID: "session:0f3c",
@@ -143,19 +143,19 @@ func TestARuntimeAuditRecordIsItsAuthors(t *testing.T) {
 		payload: NewNodeJoinActed(NodeJoinActed{ActorName: "jane-founder", ActorKind: "human", OperatorID: "session:0f3c",
 			Action: NodeJoinEnd, Join: "000g40r4", Was: "asked", Machine: "build-box", Outcome: AuditApplied}),
 		actor:   "jane-founder",
-		summary: "jane-founder turned build-box away",
+		summary: "jane-founder turned a server away that asked to join",
 	}, {
 		name: "one turned away that was let in and hadn't come",
 		payload: NewNodeJoinActed(NodeJoinActed{ActorName: "jane-founder", ActorKind: "human", OperatorID: "session:0f3c",
 			Action: NodeJoinEnd, Join: "000g40r4", Was: "approved", Machine: "build-box", Node: "node-d", Outcome: AuditApplied}),
 		actor:   "jane-founder",
-		summary: "jane-founder turned build-box away",
+		summary: "jane-founder turned a server away that was let in as node-d",
 	}, {
 		name: "one that never started",
 		payload: NewNodeJoinActed(NodeJoinActed{ActorName: "jane-founder", ActorKind: "human", OperatorID: "session:0f3c",
 			Action: NodeJoinEnd, Join: "000g40r4", Was: "given", Machine: "build-box", Node: "node-d", Outcome: AuditApplied}),
 		actor:   "jane-founder",
-		summary: "jane-founder gave up on build-box, which has its settings as node-d",
+		summary: "jane-founder gave up on node-d, which has its settings",
 	}, {
 		name: "what the whole fleet has one value of, changed",
 		payload: NewFleetSettingsChanged(FleetSettingsChanged{ActorName: "jane-founder", ActorKind: "human",

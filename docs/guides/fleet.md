@@ -592,7 +592,8 @@ node: {id: sat-eu-1, roles: [seats], labels: {zone: eu}}
 The last is the shape for a *single* agent that must be somewhere specific (a
 host that sees an internal API, a licensed binary, a GPU) while the rest of the
 company stays put. **[Running One Agent Somewhere Else](satellite-nodes.md)**
-walks it end to end.
+walks it end to end. It is also the quickest way to more room for agents:
+**[Adding a Server](adding-a-server.md)** takes one line, and writes that file.
 
 ## Placement
 

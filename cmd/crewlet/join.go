@@ -86,13 +86,9 @@ func runJoin(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("find the directory of this server: %w", err)
 	}
-	client := *fleetlink.Client()
-	// WHERE AN ADDRESS SENDS ELSEWHERE, that one is for a person to name: it is what this server dials from now on.
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return (&joiner{address: address, code: code, dir: whole, client: &client, every: nodejoin.AskEvery, out: stdout}).join(ctx)
+	return (&joiner{address: address, code: code, dir: whole, client: fleetlink.Client(), every: nodejoin.AskEvery, out: stdout}).join(ctx)
 }
 
 // joinAddress is the address that a person named, as the paths of the company's API go behind it.
@@ -145,6 +141,10 @@ func (j *joiner) join(ctx context.Context) error {
 		return err
 	}
 	j.key, j.ask = key, nodejoin.Ask{Key: key.Public(), Machine: thisMachine(ctx), Wants: nodejoin.Wants{Address: j.address, Dir: j.dir, Port: port}}
+	// WHERE AN ADDRESS SENDS ELSEWHERE, that one is for a person to name: it is what this server dials from now on.
+	client := *j.client
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	j.client = &client
 	answer, err := j.waits(ctx)
 	if err != nil {
 		return err
@@ -311,6 +311,10 @@ func (j *joiner) asks(ctx context.Context) (nodejoin.Answer, bool, error) {
 		return answer, true, nil
 	case signed:
 		return nodejoin.Answer{}, true, nodeError(resp.StatusCode, said, false)
+	case resp.StatusCode == http.StatusOK && httpjson.Marked(resp.Header):
+		// WITHOUT WHAT CAME BACK, which may be somebody's settings.
+		return nodejoin.Answer{}, false, fmt.Errorf("what came back isn't as the company signed it, so something between this machine and %s "+
+			"changes it", j.address)
 	case resp.StatusCode == http.StatusNotFound && engineCode(resp.Header, said) == string(httpjson.CodeJoinUnknown):
 		return nodejoin.Answer{}, false, &nodeRefusal{Status: resp.StatusCode, Code: string(httpjson.CodeJoinUnknown),
 			msg: "no server of the company at " + j.address + " made that code: paste the whole line again, as it is shown under Settings › Nodes"}

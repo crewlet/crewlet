@@ -24,13 +24,17 @@ const settingsHead = `# What Crewlet goes by on this server, as the company gave
 # THE COMPANY'S KEYS ARE IN HERE: only the user that runs Crewlet may read it.
 `
 
-var (
-	// ErrJoinKeysInVault is that no file of a node may hold the keys ([config.Secrets.FromVault]), so that none can be made for another.
-	ErrJoinKeysInVault = errors.New("engine: the company keeps its keys in Vault, so a server that joins can't be given them")
+// ErrJoinKeysInVault is that no file of a node may hold the keys ([config.Secrets.FromVault]), so that none can be made for another.
+var ErrJoinKeysInVault = errors.New("engine: the company keeps its keys in Vault, so a server that joins can't be given them")
 
-	// ErrJoinNoSettings is that what this node goes by makes no file that another machine could start with.
-	ErrJoinNoSettings = errors.New("engine: no settings can be made for a server that joins")
-)
+// NoJoinSettings is that what this node goes by makes no file that another machine could start with, and why.
+type NoJoinSettings struct{ Why error }
+
+func (e *NoJoinSettings) Error() string {
+	return "engine: no settings can be made for a server that joins: " + e.Why.Error()
+}
+
+func (e *NoJoinSettings) Unwrap() error { return e.Why }
 
 // settingsFor is what makes the machine that wants it the node called id, in a fleet whose nodes go by of.
 func settingsFor(id string, of *config.Bootstrap, want nodejoin.Wants) (nodejoin.Settings, error) {
@@ -61,19 +65,19 @@ func settingsFor(id string, of *config.Bootstrap, want nodejoin.Wants) (nodejoin
 		file.Stream.Leaf.URLs = []string{want.Address}
 	}
 	if err != nil {
-		return nodejoin.Settings{}, fmt.Errorf("%w: %w", ErrJoinNoSettings, err)
+		return nodejoin.Settings{}, &NoJoinSettings{Why: err}
 	}
 	text, err := config.EncodeBootstrapYAML(&file)
 	if err != nil {
-		return nodejoin.Settings{}, fmt.Errorf("%w: %w", ErrJoinNoSettings, err)
+		return nodejoin.Settings{}, &NoJoinSettings{Why: err}
 	}
 	if named := envref.Names(string(text)); len(named) > 0 {
 		// This node's own variables have been put in already, so the machine would look for one that a value happens to spell.
-		return nodejoin.Settings{}, fmt.Errorf("%w: one of this node's holds ${%s} in its value, which the machine would take for a "+
-			"variable of its own", ErrJoinNoSettings, named[0])
+		return nodejoin.Settings{}, &NoJoinSettings{Why: fmt.Errorf("one of this node's holds ${%s} in its value, which the machine would "+
+			"take for a variable of its own", named[0])}
 	}
 	if _, err := config.ParseBootstrap(text, config.EnvOnly()); err != nil {
-		return nodejoin.Settings{}, fmt.Errorf("%w: %w", ErrJoinNoSettings, err)
+		return nodejoin.Settings{}, &NoJoinSettings{Why: err}
 	}
 	return nodejoin.Settings{File: settingsHead + string(text), Beside: beside}, nil
 }

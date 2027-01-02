@@ -421,7 +421,7 @@ func TestAServerIsLetInUnderAnIdOfItsOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, _, err := f.store.SetNodeRemoval(t.Context(), coord.NodeRemoval{Node: "box-2", By: ada.Name, ByKind: ada.Kind, At: f.now(),
-		OpID: "op", Step: coord.RemovalOut, Since: f.FleetTime().Started()}); err != nil {
+		OpID: "op", Step: coord.RemovalOut, StaysOut: true, Since: f.FleetTime().Started()}); err != nil {
 		t.Fatal(err)
 	}
 	first, one, two, reserved := f.joins(t, "box-3"), f.joins(t, "Box"), f.joins(t, "box.example.com"), f.joins(t, coord.OperatorBackupOwner)
@@ -447,6 +447,37 @@ func TestAServerIsLetInUnderAnIdOfItsOwn(t *testing.T) {
 		t.Errorf("after each refusal it is at %q, want it to wait on", is.Step)
 	}
 	f.lets(t, one, "box-4")
+}
+
+// WHO WAITS FOR SOMEBODY IS READ OFF THE JOINS ALONE, and is none that asked with no code yet, was let in or was turned away.
+//
+// Mutations, each red: list every join; propose an id; answer that nobody waits where the store can't be read.
+func TestWhoWaitsToBeLetInIsReadOffTheJoinsAlone(t *testing.T) {
+	t.Parallel()
+	f := joiningFleet(t)
+	f.joins(t, "hasn't asked")
+	waits, in, out := f.joins(t, "build-box"), f.joins(t, "let in"), f.joins(t, "turned away")
+	for _, box := range []*newcomer{waits, in, out} {
+		box.asks(t, nodejoin.Asked)
+	}
+	f.lets(t, in, "box-1")
+	f.ends(t, out)
+	before := f.store.looks
+	got, err := f.NodeJoins().Waiting(t.Context())
+	if err != nil || len(got) != 1 {
+		t.Fatalf("%+v wait (%v), want %s alone", got, err, waits.name)
+	}
+	if is := got[0]; is.ID != waits.code.ID() || is.Machine.Name != waits.name || is.Characters != nodejoin.Characters(waits.key.Public()) ||
+		is.AskedAt == nil || is.Node != "" {
+		t.Errorf("it is shown as %+v, want what it says of itself and no id", is)
+	}
+	if looks := f.store.looks - before; looks != 1 {
+		t.Errorf("the joins were read %d times, want once", looks)
+	}
+	f.store.unread = errors.New("the store blinked")
+	if got, err := f.NodeJoins().Waiting(t.Context()); !errors.Is(err, f.store.unread) {
+		t.Errorf("with a store that can't be read %+v wait (%v), want why nobody can tell", got, err)
+	}
 }
 
 // TWO SERVERS LET IN UNDER ONE ID AT ONCE ARE NOT BOTH LET IN, though each found it free: the later waits on, as it did before.
@@ -628,7 +659,8 @@ func TestACodeIsMadeWhereAServerCanJoin(t *testing.T) {
 	goesBy(func(b *config.Bootstrap) {
 		b.Stream = config.Stream{Type: config.StreamNATS, URL: "nats://127.0.0.1:4222", Token: "t"}
 	})
-	if _, err := joins.Start(t.Context(), ada); !errors.Is(err, ErrJoinNoSettings) {
+	_, err = joins.Start(t.Context(), ada)
+	if _, none := errors.AsType[*NoJoinSettings](err); !none {
 		t.Errorf("with a broker that only this machine reaches: %v", err)
 	}
 	for what, change := range map[string]func(b *config.Bootstrap){
@@ -672,6 +704,7 @@ func TestWhatOnlyThisMachinesEnvironmentHasIsSaidWithACode(t *testing.T) {
 	f.epoch.current.Store(companyFor(t, `
 name: Acme
 providers:
+  sandbox: {fake: true}
   llm:
     zulu:
       model: claude-sonnet-5

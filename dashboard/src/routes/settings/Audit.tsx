@@ -388,7 +388,7 @@ const RUNTIME_ROW: Record<
     noSubject: "No node recorded",
   }),
   // WHAT WAS DONE ABOUT A SERVER THAT JOINS NAMES THE NODE THAT IT BECAME, once somebody let it in:
-  // until then it has no page, and what it calls itself is the detail.
+  // until then it has no page.
   node_join_acted: (row) => ({
     kind: "server joining",
     subject: row.tags?.ordered_node ?? "",
