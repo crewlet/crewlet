@@ -1187,6 +1187,8 @@ func (r *Runner) verifyCheckpoint(ctx context.Context, ends *LogEnds) (establish
 // about a file a reanchor or adoption replaced, and is removed: those alone end
 // a divergence, never a reading of the log. ROWS THAT CAN'T SAY WHERE THEY ARE
 // tell neither, so beside them it is left as it is.
+//
+// WHERE THE DATABASE FAILS IT, nobody has compared the rows ([ErrUncompared]), but for a held verdict: that did.
 func (r *Runner) recallDiverged(ctx context.Context) (*divergedLog, error) {
 	r.mu.Lock()
 	cp, held, stored, rows, unplaced := r.checkpointLocked(), r.diverged, r.divergedStored, r.rows, r.unplaced != nil
@@ -1209,13 +1211,19 @@ func (r *Runner) recallDiverged(ctx context.Context) (*divergedLog, error) {
 		return nil, nil
 	}
 	recorded, found, err := readDiverged(ctx, r.node, r.spec.Name)
-	if err != nil || !found {
-		return nil, err
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf("%w: %w", ErrUncompared, err)
+	case !found:
+		return nil, nil
 	}
 	// A verdict is only reached against a checkpoint naming a record, so a row
 	// naming another, or none, is another file's.
 	if !recorded.about(cp) {
-		return nil, clearDiverged(ctx, r.node, r.spec.Name, recorded)
+		if err := clearDiverged(ctx, r.node, r.spec.Name, recorded); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrUncompared, err)
+		}
+		return nil, nil
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
