@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -404,12 +405,21 @@ func TestABeatThatASwapOvertakesTakesNoQuestionBack(t *testing.T) {
 		}()
 		<-inPlace
 	})
-	s.judgesReadAgain(onRead(t.Context(), swaps), running, running.runner.Stance())
+	look := looksAt(t.Context(), []*runningLog{running}, nil)[0]
+	if look.err != nil {
+		t.Fatal(look.err)
+	}
+	s.judgesReadAgain(onRead(t.Context(), swaps), running, look.stance)
 	swaps()
 	if running.runner.LostRead() == nil {
 		t.Errorf("a beat took the question back, and nothing had held the new rows to the log: it refuses with %v", running.runner.StreamIdentity())
 	}
 	if len(s.heartbeatNudge) != 1 {
 		t.Error("no beat is asked for, so the question stands to the next tick")
+	}
+	// And a beat that looked at the log before the swap and comes to the question after it.
+	s.beatOn(t.Context(), running, look, beatReading{at: time.Now(), rowsErr: errors.New("not asked for here")})
+	if running.runner.LostRead() == nil {
+		t.Error("a beat that had looked at the log before the swap took the question back")
 	}
 }
