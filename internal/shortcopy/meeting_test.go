@@ -48,6 +48,7 @@ func TestCopiesProveEachOtherOnlyWhereTheyMeet(t *testing.T) {
 		"the entry of another term": func(c *streamCopy) { c.place.term, c.ends = c.place.term+1, c.ends+1 },
 		"a letter more":             func(c *streamCopy) { c.msgs++ },
 		"another first letter":      func(c *streamCopy) { c.first++ },
+		"as many of other sizes":    func(c *streamCopy) { c.bytes++ }, // One is lost, and one is there that the other doesn't hold.
 	} {
 		mine, theirs := mail("a", 990), with(mail("c", 990), change)
 		if got := theirs.meets(mine); got != (name == "they meet") || mine.meets(theirs) != got {

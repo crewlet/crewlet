@@ -35,10 +35,12 @@ func between(from, to raftLog) place {
 
 // meets is whether c and other hold the same letters: both were counted behind the same entry of the same log, and are
 // alike. WRITES AND DROPS ARE BOTH ENTRIES OF THAT LOG, so by then the two were told the same, and a letter that one of
-// them lacks shows, wherever it was (the package doc). When each was counted doesn't matter, nor who reads the stream: what
-// a removed reader leaves behind goes by an entry too.
+// them lacks shows, wherever it was (the package doc). When each was counted doesn't matter, nor who reads the stream.
+//
+// TOLD THE SAME ISN'T DONE THE SAME: a server can come back with a copy that holds more than the others. One letter
+// more beside one that is lost makes as many, and only the bytes tell them apart, unless the two are as long.
 func (c streamCopy) meets(other streamCopy) bool {
-	return c.level(other) && c.msgs == other.msgs && c.first == other.first && c.last == other.last
+	return c.level(other) && c.msgs == other.msgs && c.bytes == other.bytes && c.first == other.first && c.last == other.last
 }
 
 // level is whether both were counted behind the same entry, so that they are alike or one lacks something.

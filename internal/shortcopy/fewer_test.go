@@ -82,7 +82,7 @@ func lacking(lost uint64) func(int) uint64 { return func(int) uint64 { return lo
 // Mutation: take one asking; forget none once the copy held everything, or once it met the other; or call a copy whole that nothing is said of.
 func TestOneAskingThatShowsFewerDecidesNothing(t *testing.T) {
 	t.Parallel()
-	slow, quick, holdsMore := time.Second, 10*time.Millisecond, ^uint64(400)+1
+	slow, quick := time.Second, 10*time.Millisecond
 	for name, tc := range map[string]struct {
 		mailbox steadyMail
 		way     time.Duration
@@ -93,7 +93,6 @@ func TestOneAskingThatShowsFewerDecidesNothing(t *testing.T) {
 		"twice, and not the same":                 {mailbox: 40, way: slow, lost: map[int]uint64{10: 200, 20: 400}},
 		"twice, and everything was there between": {mailbox: 40, way: quick, lost: map[int]uint64{0: 200, 2: 200}},
 		"never, and the two meet":                 {mailbox: 2, way: quick, whole: true},
-		"twice, and it held more between":         {mailbox: 40, way: slow, lost: map[int]uint64{10: 200, 15: holdsMore, 20: 200}},
 	} {
 		b := besideC(tc.mailbox)
 		if took, short := b.looks(time.Minute, tc.way, copyLacking, func(n int) uint64 { return tc.lost[n] }); short {
@@ -282,6 +281,8 @@ func TestWhatACopyLacksByTheLog(t *testing.T) {
 		"nobody knows where the first one stood": {at("c", 98, 3, 1003, 55, 55), with(before, func(c *streamCopy) { c.least, c.most = 0, 0 }), after, span{}},
 		"it holds more":                          {at("c", 104, 1, 1003, 53, 53), before, after, span{0, 0, 53, 1, false, true}},
 		"as many, but other ones":                {at("c", 103, 2, 1003, 53, 53), before, after, span{}},
+		"as many behind one entry":               {sized(at("c", 100, 1, 1000, 50, 50), 5000), sized(before, 5000), after, span{0, 0, 50, 1, true, false}},
+		"as many behind one entry, other bytes":  {sized(at("c", 100, 1, 1000, 50, 50), 5001), sized(before, 5000), after, span{}},
 		"a log that ends in another term":        {with(at("c", 98, 3, 1003, 55, 55), func(c *streamCopy) { c.ends = 2 }), before, after, span{}},
 		"the second count's log does":            {at("c", 98, 3, 1003, 55, 55), before, with(after, func(c *streamCopy) { c.ends = 2 }), span{0, 5, 55, 1, true, false}},
 		"nobody knows where the logs end":        {with(at("c", 98, 3, 1003, 55, 55), func(c *streamCopy) { c.ends = 0 }), with(before, func(c *streamCopy) { c.ends = 0 }), after, span{}},
@@ -941,4 +942,32 @@ func TestTheOwnCopyIsCalledShortByTheShareAlone(t *testing.T) {
 			t.Fatal("the look doesn't end")
 		}
 	}
+}
+
+// A LOSS THAT WAS SEEN STAYS SEEN when an asking shows more letters than there should be: that copy holds some that the others don't, which
+// says nothing of the ones it lost. One by which as many are there ends it.
+//
+// Mutation: have more end it as well.
+func TestMoreLettersEndNoLoss(t *testing.T) {
+	t.Parallel()
+	of := versus{pair{"S", idOf("c")}, idOf("a")}
+	for name, tc := range map[string]struct {
+		by   span
+		kept bool
+	}{
+		"more":    {span{at: 2010, ends: 1, more: true}, true},
+		"as many": {span{at: 2010, ends: 1, tells: true}, false},
+	} {
+		r := recordOf("a")
+		r.loses(of, span{least: 1, most: 1, at: 2000, ends: 1, tells: true}, noon)
+		r.loses(of, tc.by, noon.Add(closeEvery))
+		if _, kept := r.fewer[of]; kept != tc.kept {
+			t.Errorf("after an asking that shows %s, the loss is kept: %t, want %t", name, kept, tc.kept)
+		}
+	}
+}
+
+// sized is at with its messages taking that many bytes.
+func sized(at streamCopy, bytes uint64) streamCopy {
+	return with(at, func(c *streamCopy) { c.bytes = bytes })
 }

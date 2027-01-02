@@ -74,10 +74,12 @@ type span struct {
 // entry of it, as a write is. All that the first count had is settled in c too, so what was written since and isn't in c was dropped
 // by then or is lost. At most all of it is, and at least what is more than that other copy dropped between its two counts, which has
 // c's whole log behind it at the second. TWO COUNTS ALONE SAY NEITHER: the member that is further on has dropped more.
+// AS MANY IN OTHER BYTES says nothing: a letter that no other copy holds hides one that is lost ([streamCopy.meets]).
 func (c streamCopy) lacks(before, after streamCopy) span {
 	held := before.msgs + c.last - before.last
+	same, told := c.sameBytes(before, after)
 	if c.group != before.group || before.most == 0 || c.least < before.most || c.last < before.last ||
-		c.ends == 0 || c.ends != before.ends || c.msgs == held && c.first != before.first {
+		c.ends == 0 || c.ends != before.ends || c.msgs == held && (c.first != before.first || told && !same) {
 		return span{}
 	}
 	if c.msgs > held {
@@ -95,10 +97,23 @@ func (c streamCopy) lacks(before, after streamCopy) span {
 	return out
 }
 
+// sameBytes is whether c's messages take as many bytes as they should beside another copy, counted just before and just after, which
+// holds as many. told is whether that can be said: one of those counts has to end at the same message and hold as many. TWO COPIES THAT TAKE
+// DIFFERENT BYTES HOLD DIFFERENT LETTERS, as where one lost a letter and holds one that the other doesn't. Equal bytes prove nothing by
+// themselves, for two letters may be as long.
+func (c streamCopy) sameBytes(before, after streamCopy) (same, told bool) {
+	for _, other := range []streamCopy{before, after} {
+		if c.group == other.group && c.last == other.last && c.msgs == other.msgs {
+			return c.bytes == other.bytes, true
+		}
+	}
+	return false, false
+}
+
 // trails is how much c, this member's own copy, lacks of what other held just after, and after is c counted again after that. What other
 // holds beyond all that c had and all that was written since is lacking here, AT LEAST, and with all that c dropped until after, AT MOST.
-// Where other and after stood behind one entry, whatever after has fewer is. LACKING IS LOST, BUT FOR LETTERS READ LONG AGO that other
-// may still hold: a member that came back from a crash drops them some seconds later. What c's age limit may have taken doesn't count.
+// Where other and after stood behind one entry, whatever after has fewer is. LACKING IS LOST, BUT FOR LETTERS THAT ONLY other
+// holds: the copy of a member that came back may hold more than the others until it leads. What c's age limit may have taken doesn't count.
 func (c streamCopy) trails(other, after streamCopy) span {
 	if c.group != other.group || c.most == 0 || other.least < c.most || other.last < c.last ||
 		c.ends == 0 || c.ends != other.ends {
@@ -125,13 +140,14 @@ type fewer struct {
 // loses takes what an asking said of a copy of a mailbox. ONE DECIDES NOTHING: a loss is one that the next asking that
 // can tell shows too, behind another entry of the log, or behind the same one dropsWithin later. IT MAY HAVE SHRUNK, by one letter for
 // each entry between the two at most: what is lost here is read and dropped at the others. It is kept from look to look, since few can
-// tell while mail comes, until the log ends in another term or the copy is seen to hold as many as the other did, or more. THAT DOESN'T
+// tell while mail comes, until the log ends in another term or the copy is seen to hold as many as the other did. THAT DOESN'T
 // PROVE IT WHOLE, since letters read long ago may stand in for lost ones. But those only get fewer, so where one asking showed a loss
 // they hide it later only once it has shrunk to as many, and then none shows it until they are fewer than that, and two do after that.
+// MORE THAN THE OTHER DID END NOTHING: then there are such letters, and they say nothing of the lost one.
 func (r *record) loses(of versus, by span, now time.Time) {
 	was, seen := r.fewer[of]
 	switch {
-	case by.more, by.tells && by.most == 0:
+	case by.tells && by.most == 0:
 		delete(r.fewer, of)
 	case !by.tells || by.least == 0:
 	case !seen || by.ends != was.ends || by.least > was.most || was.least > by.most+by.at-min(by.at, was.at):
