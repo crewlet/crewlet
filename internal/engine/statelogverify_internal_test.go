@@ -133,3 +133,38 @@ func TestAStartServesNoRowsThatNobodyHeldAtTheirCheckpoint(t *testing.T) {
 		})
 	}
 }
+
+// WHAT A BEAT'S QUESTION ENDED WITH KEEPS THE ROWS BACK ONLY WHERE NO LEADER ANSWERED IT, the beat's own end included, which
+// a start's caller sees first. A record that its leader can't read was answered, also where the beat ended as it was asked again.
+//
+// Mutations: go by the error alone once the beat is over; take the deadline beside an unread record for silence.
+func TestABeatKeepsRowsBackOnlyWhereNoLeaderAnswered(t *testing.T) {
+	t.Parallel()
+	ended, end := context.WithCancel(t.Context())
+	end()
+	for name, tc := range map[string]struct {
+		ctx        context.Context
+		err        error
+		unanswered bool
+	}{
+		"the record is the one":                       {t.Context(), nil, false},
+		"the same as the beat ends":                   {ended, nil, false},
+		"nobody leads the log":                        {t.Context(), &natsjs.APIError{Code: 503, ErrorCode: 10008}, true},
+		"silence":                                     {t.Context(), context.DeadlineExceeded, true},
+		"silence until the beat ends":                 {ended, context.Canceled, true},
+		"a pass broke off as the beat ended":          {ended, jsapi.ErrPassLost, true},
+		"its connection is down":                      {t.Context(), nats.ErrDisconnected, true},
+		"its file can't be read":                      {t.Context(), jsapi.ErrUnread, false},
+		"its file can't be read until the beat ends":  {ended, fmt.Errorf("%w (before it: %w)", context.Canceled, jsapi.ErrUnread), false},
+		"the pass over it broke off":                  {t.Context(), jsapi.ErrPassLost, false},
+		"this node's database refused what was found": {t.Context(), errors.New("the node's database refused the write"), false},
+	} {
+		err := tc.err
+		if err != nil {
+			err = fmt.Errorf("statelog: read the record at the checkpoint to verify it: %w", err)
+		}
+		if got := unansweredAtCheckpoint(tc.ctx, err); got != tc.unanswered {
+			t.Errorf("%s: no leader answered: %v, want %v", name, got, tc.unanswered)
+		}
+	}
+}

@@ -149,7 +149,8 @@ type runningLog struct {
 	signer   *recordseal.Signer
 
 	// unverified is that this node started with nobody who leads the log, or with rows of no known place, and no
-	// beat has held them, and what it had read, against it since ([stateLog.beatOn]). MEANWHILE NOTHING IS SERVED OF
+	// beat has held them, and what it had read, against it since ([stateLog.beatOn]), or heard from its leader that it
+	// can't ([unansweredAtCheckpoint]). MEANWHILE NOTHING IS SERVED OF
 	// THEM ([readEnds]), and no write decided from them ([heldIdentity]): the broker may have come back
 	// from an older copy, and rows it never held would pass for the log's. NOR DOES ANYTHING CHANGE THEM,
 	// neither its applier, which waits for heldAgainst, nor a snapshot or a reanchor ([runningLog.unheld]):
@@ -1000,19 +1001,28 @@ type memberStats interface {
 }
 
 // unheldAtCheckpoint has a start hold v's rows against the log on at their checkpoint, and answers whether nobody did: the
-// log lost its leader meanwhile, or nobody answered, over a connection found down too. err is ctx's end alone.
-//
-// AN ERROR THAT THE LEADER ANSWERED HOLDS NOTHING BACK: a record whose file it can't read ([jsapi.ErrUnread], which may
-// carry the deadline it was asked again until) is answered so at every beat too, and the log would never be served again.
-// Nor does a pass that broke off ([jsapi.ErrPassLost]), which its leader may refuse every time.
-// The loop still applies nothing past the checkpoint before it is verified.
+// log lost its leader meanwhile, or nobody answered ([unansweredAtCheckpoint]). err is ctx's end alone.
 func (s *stateLog) unheldAtCheckpoint(ctx context.Context, domain string, on memberStats, v checkpointVerifier) (unheld bool, err error) {
 	unheld, err = whileLed(ctx, on, func(asking context.Context) error { return s.verifyCheckpoint(asking, domain, v) })
 	if ctx.Err() != nil {
 		return true, ctx.Err()
 	}
-	unanswered := jsprovision.Unanswered(ctx, err) || jsprovision.Reconnecting(err)
-	return unheld || unanswered && !errors.Is(err, jsapi.ErrUnread), nil
+	return unheld || unansweredAtCheckpoint(ctx, err), nil
+}
+
+// unansweredAtCheckpoint is whether err, which a verification of a checkpoint under ctx ended with, says that no leader
+// answered it: there is none, or silence, ctx's own end or a connection found down. Then the rows stay unserved, at a start
+// and after a beat alike.
+//
+// AN ERROR THAT THE LEADER ANSWERED HOLDS NOTHING BACK: a record whose file it can't read ([jsapi.ErrUnread], which may
+// carry the deadline it was asked again until) is answered so every time, and the log would never be served again.
+// Nor does a pass that broke off ([jsapi.ErrPassLost]), which its leader may refuse every time.
+// The loop still applies nothing past the checkpoint before it is verified.
+func unansweredAtCheckpoint(ctx context.Context, err error) bool {
+	if err == nil || errors.Is(err, jsapi.ErrUnread) {
+		return false
+	}
+	return ctx.Err() != nil || jsprovision.Leaderless(err) || jsprovision.Unanswered(ctx, err) || jsprovision.Reconnecting(err)
 }
 
 // startLog builds one domain's log on the stream [stateLog.provision] opened
