@@ -156,6 +156,11 @@ type Release struct {
 	// ([PendingRun.Charge]).
 	Charge ChargedMark
 
+	// ParkDated is the instant of the record the claim's resume left its turn
+	// parked with ([ResumeRequest.Parked]), [PendingRun.ParkDated]. An earlier
+	// one than the row's changes nothing.
+	ParkDated time.Time
+
 	// Published is the same for the launch's `executor_collected` record
 	// ([LaunchRecord.Published]).
 	Published bool
@@ -406,6 +411,12 @@ type LetGo struct {
 type Decision struct {
 	License License
 
+	// At is the instant the ending is dated at, [RecordedEnding.At], off the
+	// event mint as the park's record is; the store moves it past the park on the
+	// row ([AfterPark]). Zero is the store's own clock, for a
+	// coordinator with no mint.
+	At time.Time
+
 	// Reason and Detail are what the ending announces
 	// ([types.ExecutorFailed]); an empty Reason announces nothing — unless
 	// the ending is a stop ([Decision.Stop]), which announces itself.
@@ -444,10 +455,11 @@ type RecordedEnding struct {
 	// announcement is published under ([endingEventID]).
 	ID string `json:"id"`
 
-	// At is when the ending was decided, on the deciding node's clock, and the
-	// instant the announcement carries. Only that node reads it as an age on one
-	// clock: another's may differ by up to twice objstore.AssumedClockSkew,
-	// which a stop's give-up of a silent host allows ([Coordinator.hostGivenUp]).
+	// At is when the ending was decided, off the deciding node's event mint
+	// ([Decision.At]) and after the park it ends ([AfterPark]), and the
+	// instant the announcement carries. Read as an age, it may differ from the
+	// reader's clock by up to twice objstore.AssumedClockSkew, which a stop's
+	// give-up of a silent host allows ([Coordinator.hostGivenUp]).
 	At time.Time `json:"at"`
 
 	// Reason and Detail are what it announces; an empty Reason announces
@@ -1350,6 +1362,14 @@ type PendingRun struct {
 	// counted is never counted again by the next.
 	ParkedAt  time.Time `json:"parked_at,omitzero"`
 	ClaimedAt time.Time `json:"claimed_at,omitzero"`
+
+	// ParkDated is the instant the newest record that leaves the turn parked is
+	// dated at on the event log, off the event mint and so ahead of ParkedAt:
+	// every record that ends the turn is dated after it ([AfterPark]).
+	// Written by the park, and by the release of a resume that broke after it
+	// published such a record. Zero where nothing says, a run that never parked
+	// or one an older build parked.
+	ParkDated time.Time `json:"park_dated,omitzero"`
 
 	// TaskDescription is what a person reads the run by, in the launching turn's
 	// own words, redacted and unfenced: what the turn was asked, or the line a
@@ -4294,6 +4314,24 @@ type Suspension struct {
 
 	// At is the parking segment's measured end, [PendingRun.ParkedAt].
 	At time.Time
+
+	// Dated is the instant the parking segment's completion was published under,
+	// [PendingRun.ParkDated].
+	Dated time.Time
+}
+
+// AfterPark is at, the instant of a record that ends a turn, moved just past
+// parked, the instant of the record that left the turn parked, where it isn't
+// after it already; zero is a turn nothing says was parked. READERS TAKE THE
+// NEWEST RECORD BY ITS INSTANT, and the park's was minted ahead of the fleet's
+// time, by another node maybe (ADR-0203, "An event's instant"): dated at or
+// before it, an end leaves the turn parked for good. By a microsecond, the event
+// store's resolution.
+func AfterPark(at, parked time.Time) time.Time {
+	if past := parked.Truncate(time.Microsecond).Add(time.Microsecond); !parked.IsZero() && at.Before(past) {
+		return past.UTC()
+	}
+	return at.UTC()
 }
 
 // Parked are the statuses of a run whose turn is parked on it: everything but

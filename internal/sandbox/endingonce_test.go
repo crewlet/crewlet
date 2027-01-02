@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 )
 
@@ -52,10 +53,10 @@ func (r *coordRig) announcements() []announcement {
 // (event_time, event_id), which is what the event store and the fleet's reads
 // collapse repeats on — for the reason given, and that at least one went out.
 //
-// ITS INSTANT IS THE ONE THE ENDING RECORDED: the store dates a decided ending
-// on the rig's clock, which every case that asks this leaves where the decision
-// found it, so every copy is held to that clock's reading, not only to the
-// other copies. Held only to each other, copies stamped from each holder's own
+// ITS INSTANT IS THE ONE THE ENDING RECORDED: a holder dates the ending it
+// decides off the rig's mint ([reaper]), which every case that asks this leaves
+// where the decision found it, so every copy is held to that clock's reading,
+// not only to the other copies. Held only to each other, copies stamped from each holder's own
 // clock passed, since every holder's clock read the same frozen instant; a
 // case whose ending a holder [reaper] builds announces moves the rig's clock
 // off that holder's own before the decision ([coordRig.offTheHoldersClock]).
@@ -84,7 +85,7 @@ func announcedOnce(t *testing.T, rig *coordRig, reason string) []announcement {
 	return got
 }
 
-// offTheHoldersClock moves the rig's clock — the store's, which dates the
+// offTheHoldersClock moves the rig's clock — its mint's, which dates the
 // ending a case is about to decide — a second past the instant on which every
 // holder [reaper] builds keeps a clock of its own, so an announcement a holder
 // stamped from its own clock carries another instant than its ending recorded
@@ -255,6 +256,61 @@ func TestAnEndingDecidedOnAParkedRunIsFinishedByTheNextHolder(t *testing.T) {
 	announcedOnce(t, rig, types.ExecutorFailureSeatRemoved)
 	if _, awaits := next.coordinator.SeatRuns("swe"); awaits {
 		t.Fatal("the next holder counted a run whose ending is decided as a question waiting on a person")
+	}
+}
+
+// AN ENDING IS DATED OFF THE EVENT MINT, as the park's record is, never off this
+// machine's clock behind it: on a row that does not say when its turn parked, one an
+// older build wrote, the mint alone keeps the ending the newer of the two.
+//
+// Mutation: leave the decision's instant to the store's clock → red.
+func TestAnEndingIsDatedOffTheEventMint(t *testing.T) {
+	t.Parallel()
+	rig := newCoordRig(t)
+	rig.mint = fleettime.New(func() time.Time { return rig.now.Add(5 * time.Second) }, nil).Started
+	spies := watchStops(rig)
+	rig.launch("t1")
+	if got := rig.get("t1"); !got.ParkDated.IsZero() {
+		t.Fatalf("the premise: the row says its turn parked at %s", got.ParkDated)
+	}
+
+	rig.stop(t)
+	rig.fireRetries()
+	closed := spies.closedTurns()
+	if len(closed) != 1 {
+		t.Fatalf("the stop closed %d turns, want one", len(closed))
+	}
+	if got, want := closed[0].Ending.At, rig.now.Add(5*time.Second); !got.Equal(want) {
+		t.Errorf("the ending is dated %s, want the event mint's %s", got, want)
+	}
+}
+
+// AN ENDING AFTER A RESUME THAT BROKE IS DATED AFTER WHAT THAT RESUME LEFT ON THE
+// RECORD: a segment that broke without ending its turn says the turn is parked, so
+// the release of its claim puts that record's instant on the row, and a node whose
+// clock is behind it still dates the ending later.
+//
+// Mutation: release the claim without the instant, and the ending is the older.
+func TestAnEndingIsDatedAfterAResumeThatBroke(t *testing.T) {
+	t.Parallel()
+	rig := newCoordRig(t)
+	rig.launch("t1")
+	rig.coordinator.countRun("swe", StatusRunning)
+	rig.runner.Finish(Result{Success: true, Text: "done"})
+	parked := rig.now.Add(time.Hour)
+	rig.resumer.err, rig.resumer.failsInTurn, rig.resumer.parked =
+		errors.New("the model did not answer"), true, parked
+
+	payload, ev := rig.completion("t1")
+	spentByAFailedResume(t, rig.coordinator.OnCompleted(t.Context(), payload, ev))
+	if got := rig.get("t1"); got.Status != StatusRunning || !got.ParkDated.Equal(parked) {
+		t.Fatalf("the run is %q and its turn's park dated %s, want it running and the park at %s",
+			got.Status, got.ParkDated, parked)
+	}
+	decided, ok, err := rig.pending.DecideEnding(t.Context(), "t1", Decision{At: rig.now,
+		License: License{WhileIn: Active, Launch: EveryLaunch}, Reason: "abandoned_tail"})
+	if err != nil || !ok || !decided.Ending.At.After(parked) {
+		t.Fatalf("the ending = %+v, %v, %v, want it dated after the park at %s", decided.Ending, ok, err, parked)
 	}
 }
 

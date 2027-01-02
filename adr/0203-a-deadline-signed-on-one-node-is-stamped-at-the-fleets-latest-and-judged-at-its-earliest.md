@@ -164,6 +164,7 @@
   - `internal/schedule.TestAFireIsStampedOnTheFleetsTimeNotTheSchedulersClock`
   - `internal/api/queries.TestAFireSettlesOnTheFleetsTimeNotEitherNodesClock`
   - `internal/engine.TestAFounderSeedsIDIsJudgedWithItsAllowancesOnThisNodesClock`
+  - `internal/engine.TestATurnsEndIsNewerThanItsPark`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -420,6 +421,13 @@ two copies of an executor's launch and completion announcements. The instant
 is half the store's `(event_time, event_id)` key, so a retry or a second copy
 the queue minted anew would be a second row. a2a stamps a channel's row and
 the wake it sends from one reading of the mint.
+
+**What ends a turn is dated after the record that left it parked**
+(`sandbox.AfterPark`), since a turn's readers take its newest record by its
+instant and the band lets one node's end fall before another's park. The park's
+instant is sealed and written on the run's row with the park; a stop, a loss and
+the segment that finishes the turn take the later of their own mint and a
+microsecond past it, the event store's resolution.
 
 **The type is `Started`**: its readers order and age events, and its mint is
 the edge that never ages one early. `Happened` would make every publish wait

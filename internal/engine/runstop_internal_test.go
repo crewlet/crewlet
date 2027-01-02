@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -16,7 +17,9 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/seat/placement"
@@ -172,6 +175,126 @@ func TestAStopEndsTheSeatsParkedRunAndClosesItsTurnAsStopped(t *testing.T) {
 		t.Fatalf("the closing segment charged %+v; want it stopped, paying the run's 4000/600 "+
 			"tokens and counting no second turn", closing)
 	}
+}
+
+// parkMint is an event mint whose lead on this machine's clock a case sets, as a
+// measured one leads the fleet's time by its error ([newEventMint]).
+type parkMint struct{ lead atomic.Int64 }
+
+func (m *parkMint) mint() fleettime.Started {
+	return fleettime.New(func() time.Time { return time.Now().Add(time.Duration(m.lead.Load())) }, nil).Started()
+}
+
+// parksAhead is a spending engine whose mint leads this machine's clock by lead.
+func parksAhead(t *testing.T, lead time.Duration) (*Engine, *memory.Queue, *parkMint) {
+	t.Helper()
+	m := &parkMint{}
+	m.lead.Store(int64(lead))
+	e, _ := spendingEngine(t, memory.Contract(queue.WithMint(m.mint)))
+	e.mint = m.mint
+	return e, e.backends.Queue.(*memory.Queue), m
+}
+
+// A TURN'S END IS NEWER THAN ITS PARK ON THE RECORD, whose readers take a turn's
+// newest record by its instant: however far the mint that dated the park leads the
+// clock of whoever ends the turn, a person's stop, a resume that finishes it or a
+// park the run's record refused.
+//
+// Mutation: date the ending off the store's clock, or leave out the park's instant
+// on the row, in the resume or in the refused park's ending → red.
+func TestATurnsEndIsNewerThanItsPark(t *testing.T) {
+	t.Parallel()
+	stops := func(t *testing.T, e *Engine, _ *runRig) {
+		pause := janeStops()
+		e.applySeatPause(t.Context(), coord.SeatPauseUpdate{Seat: pause.Seat, Pause: &pause})
+		stopFinished(t, e, "run-1")
+	}
+	finishes := func(t *testing.T, _ *Engine, rig *runRig) { rig.toItsEnd(t, "run-1") }
+	for name, tc := range map[string]struct {
+		parked, ended time.Duration
+		ends          func(t *testing.T, e *Engine, rig *runRig)
+	}{
+		"stopped, the mint on this machine's clock":      {0, 0, stops},
+		"stopped, the mint ahead of it":                  {5 * time.Second, 5 * time.Second, stops},
+		"stopped by a node whose mint is behind":         {5 * time.Second, 0, stops},
+		"finished, the mint ahead of it":                 {5 * time.Second, 5 * time.Second, finishes},
+		"finished by a node whose mint is behind by far": {time.Hour, 0, finishes},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, q, mint := parksAhead(t, tc.parked)
+			rig := rigRuns(t, e, halfwayPlay)
+			parkOnRun(t, e)
+			mint.lead.Store(int64(tc.ended))
+			tc.ends(t, e, rig)
+			endedAfterItsPark(t, recordsOf(q, "run-1"))
+		})
+	}
+}
+
+// endedAfterItsPark asserts the newest record of each kind got holds is an end.
+func endedAfterItsPark(t *testing.T, got stopRecords) {
+	t.Helper()
+	if len(got.ends) < 2 || len(got.completions) < 2 {
+		t.Fatalf("the turn has %d turn_completed and %d agent_turn_completed, want its park's and its end's",
+			len(got.ends), len(got.completions))
+	}
+	if newest := newestOf(got.ends); newest.Data.(*types.TurnCompleted).Suspended {
+		t.Errorf("the newest turn_completed is the park's, at %s, and the end's is at %s: the turn reads "+
+			"parked for good", newest.Timestamp, got.ends[len(got.ends)-1].Timestamp)
+	}
+	if newest := newestOf(got.completions); newest.Data.(*types.AgentTurnCompleted).Suspended {
+		t.Errorf("the newest agent_turn_completed is the park's, at %s, and the end's is at %s: the turn "+
+			"reads parked for good", newest.Timestamp, got.completions[len(got.completions)-1].Timestamp)
+	}
+}
+
+// parkRefused is a run store no parked state fits, telling when it is asked.
+type parkRefused struct {
+	sandbox.PendingStore
+	asked func()
+}
+
+func (s parkRefused) MarkSuspended(context.Context, string, sandbox.Suspension) (bool, error) {
+	s.asked()
+	return false, sandbox.ErrStateTooLarge
+}
+
+// A RUN LOST AT ITS PARK IS LOST AFTER IT: the turn's completion says it parked, the
+// run's record does not take the park, and the loss that ends the turn is the newer
+// of the two, though the mint steps behind between them.
+func TestARunLostAtItsParkIsLostAfterIt(t *testing.T) {
+	t.Parallel()
+	e, q, mint := parksAhead(t, 5*time.Second)
+	rigRunsOn(t, e, parkRefused{PendingStore: sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime),
+		asked: func() { mint.lead.Store(0) }}, halfwayPlay)
+	_, _ = e.runTurn(t.Context(), Request{
+		Handle: "swe", WorkKey: "wk-1", RunID: "run-1", WorkSince: time.Now().UTC(),
+		Events: []*events.Event{taskWake("task-9", "ENG-9")},
+	})
+	stopFinished(t, e, "run-1")
+
+	got := recordsOf(q, "run-1")
+	if len(got.runLosses) == 0 || len(got.ends) == 0 {
+		t.Fatalf("the turn has %d executor_failed and %d turn_completed, want its loss and its park",
+			len(got.runLosses), len(got.ends))
+	}
+	park, loss := got.ends[0], got.runLosses[0]
+	if !park.Data.(*types.TurnCompleted).Suspended {
+		t.Fatal("the premise: the turn's completion does not say it parked")
+	}
+	if !loss.Timestamp.After(park.Timestamp) {
+		t.Errorf("the loss is dated %s, not after the park it ends, %s: the turn reads parked for good",
+			loss.Timestamp, park.Timestamp)
+	}
+}
+
+// newestOf is the newest of evs as the event store orders a turn's records: by
+// instant, then by id.
+func newestOf(evs []*events.Event) *events.Event {
+	return slices.MaxFunc(evs, func(a, b *events.Event) int {
+		return cmp.Or(a.Timestamp.Compare(b.Timestamp), cmp.Compare(a.ID.String(), b.ID.String()))
+	})
 }
 
 // A STOP THAT LANDS WHILE A JOB'S COLLECTION IS OUT ENDS THE JOB, however it

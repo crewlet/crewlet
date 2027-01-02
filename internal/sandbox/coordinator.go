@@ -289,6 +289,11 @@ type ResumeRequest struct {
 	// claim ([LaunchRecord.ResumeCarry]), best effort.
 	Begin func(ctx context.Context, carry ResumeCarry) error
 
+	// Parked is what the resumer calls where the segment broke and left its turn
+	// parked, with the instant its completion was published under: whatever ends
+	// the turn is dated after it ([PendingRun.ParkDated]). Nil notes nothing.
+	Parked func(dated time.Time)
+
 	// Ended is how the harness said the run ended (answer, error, success)
 	// VERBATIM, beside Answer's account. A spent plan or rate limit is in there
 	// and only the resuming node can act on it: it holds the entry the run
@@ -4453,7 +4458,7 @@ func (c *Coordinator) resumeAndSettle(adm admitted, run PendingRun,
 			InputTokens: outcome.InputTokens, OutputTokens: outcome.OutputTokens,
 			CacheReadTokens: outcome.CacheReadTokens, CacheWriteTokens: outcome.CacheWriteTokens,
 			SpendGap: outcome.SpendGap, Ended: outcome.Ended, Asked: outcome.Asked, Lost: outcome.Lost,
-			Begin: begin,
+			Begin: begin, Parked: func(dated time.Time) { run.ParkDated = dated },
 		})
 	}
 	frameDone()
@@ -5134,8 +5139,8 @@ func (c *Coordinator) reportStopped(ctx context.Context, run PendingRun) {
 // is owed its ending either way until the store answers ([Coordinator.oweEnding]), for a
 // lease that is renewed after all: a later holder's run refuses it.
 func (c *Coordinator) FailRun(ctx context.Context, handle, turnID, launch string, launched Fence,
-	reason, detail string) (ours bool, err error) {
-	e := ending{whileIn: []string{StatusLaunching}, launch: cmp.Or(launch, EveryLaunch), reclaim: true,
+	parked time.Time, reason, detail string) (ours bool, err error) {
+	e := ending{whileIn: []string{StatusLaunching}, launch: cmp.Or(launch, EveryLaunch), reclaim: true, parked: parked,
 		note: &failureNote{reason: reason, detail: detail}, counted: true}
 	run, found, err := c.pending.Get(ctx, turnID)
 	if err == nil && found &&
@@ -5333,6 +5338,11 @@ type ending struct {
 	// turn of the seat comes to continue in it.
 	retires bool
 
+	// parked is the instant of the record that left the turn parked where the row
+	// may not say it ([PendingRun.ParkDated]): a refused park's, or one of a resume
+	// that broke. Kept with the ending for its retries.
+	parked time.Time
+
 	// note is what the ending announces, nil for none ([Coordinator.announceEnding]).
 	note *failureNote
 
@@ -5350,13 +5360,17 @@ type ending struct {
 	counted bool
 }
 
-// decision is the ending as the store records it.
-func (e ending) decision() Decision {
+// decision is the ending as the store records it, dated off mint, after the
+// record that left its turn parked.
+func (e ending) decision(mint func() fleettime.Started) Decision {
 	d := Decision{
 		License: License{Fence: e.fence, WhileIn: e.whileIn, Launch: e.launch, Unused: e.unused,
 			GiveBack: e.giveBack},
 		Reclaim: e.reclaim,
 		Stop:    e.stop,
+	}
+	if mint != nil {
+		d.At = AfterPark(instant(mint), e.parked)
 	}
 	if e.note != nil {
 		d.Reason, d.Detail, d.ErrorKind = e.note.reason, e.note.detail, e.note.errorKind
@@ -5409,7 +5423,10 @@ func (c *Coordinator) endRun(ctx context.Context, run PendingRun, e ending, mayA
 	var tried error // JUDGED ONCE, as the try is over and kept ([Coordinator.endingTried]).
 	defer func() { c.endingTried(run.TurnID, tried) }()
 	decideCtx, decideDone := c.endingCall(ctx)
-	decided, ok, err := c.pending.DecideEnding(decideCtx, run.TurnID, e.decision())
+	if run.ParkDated.After(e.parked) {
+		e.parked = run.ParkDated
+	}
+	decided, ok, err := c.pending.DecideEnding(decideCtx, run.TurnID, e.decision(c.mint))
 	decideDone()
 	if err != nil {
 		c.reportStopped(ctx, run)

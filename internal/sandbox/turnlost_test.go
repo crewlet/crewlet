@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -219,7 +220,7 @@ func TestOnlyALossHandsItsTurnToTheEngine(t *testing.T) {
 				w := handedOn
 				run.WorkingFor = &w
 			})
-			if _, err := rig.coordinator.FailRun(t.Context(), "swe", "t1", rig.get("t1").LaunchID, Fence{},
+			if _, err := rig.coordinator.FailRun(t.Context(), "swe", "t1", rig.get("t1").LaunchID, Fence{}, time.Time{},
 				types.ExecutorFailureSuspensionUnrecorded, "the parked turn state could not be written"); err != nil {
 				t.Fatalf("FailRun: %v", err)
 			}

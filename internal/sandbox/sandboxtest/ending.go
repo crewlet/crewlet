@@ -197,6 +197,34 @@ func testAnEndingIsRefusedOutsideItsLicense(t *testing.T, s sandbox.PendingStore
 	}
 }
 
+// AN ENDING IS DATED AFTER THE PARK IT ENDS, whoever decides it and by whatever
+// clock: at the decision's own instant where that is later, just past the park's
+// where it is not, by a step the event store keeps apart; and as the decision says
+// where nothing on the row says the turn parked.
+func testAnEndingIsDatedAfterItsPark(t *testing.T, s sandbox.PendingStore) {
+	park := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	for turn, tc := range map[string]struct{ dated, at, want time.Time }{
+		"behind":   {park, park.Add(-time.Minute), park.Add(time.Microsecond)},
+		"same":     {park, park, park.Add(time.Microsecond)},
+		"within":   {park, park.Add(300 * time.Nanosecond), park.Add(time.Microsecond)},
+		"later":    {park, park.Add(time.Second), park.Add(time.Second)},
+		"unstated": {time.Time{}, park, park},
+	} {
+		mustBeginLaunch(t, s, run(turn))
+		parked := suspension(t, s, turn)
+		parked.Dated = tc.dated
+		if ok, err := s.MarkSuspended(t.Context(), turn, parked); err != nil || !ok {
+			t.Fatalf("%s: MarkSuspended = %v, %v", turn, ok, err)
+		}
+		got, ok, err := s.DecideEnding(t.Context(), turn, sandbox.Decision{
+			License: everyJob(sandbox.Fence{}, sandbox.Active), At: tc.at})
+		if err != nil || !ok || got.Ending == nil || !got.Ending.At.Equal(tc.want) {
+			t.Errorf("%s: an ending decided at %s on a park at %s = %+v, %v, %v, want it dated %s",
+				turn, tc.at, tc.dated, got.Ending, ok, err, tc.want)
+		}
+	}
+}
+
 // AN ENDING IS DECIDED ONCE, and a second decider is handed the first: the same
 // identity and the same announcement, which is what every attempt that finishes
 // it publishes — so a run whose ending was decided by one party and finished by

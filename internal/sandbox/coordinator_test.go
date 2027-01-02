@@ -101,6 +101,10 @@ type resumeSpy struct {
 	// began — it took the answer, then gave its claim back as a retry — rather
 	// than one that stopped the re-entry before its turn.
 	failsInTurn bool
+
+	// parked, where set, is the instant of the completion a turn that broke left
+	// itself parked with ([ResumeRequest.Parked]).
+	parked time.Time
 }
 
 // Resume is a re-entry as the engine makes one: a turn that runs — one that
@@ -109,7 +113,7 @@ type resumeSpy struct {
 // re-entry that never reached its turn.
 func (s *resumeSpy) Resume(ctx context.Context, req ResumeRequest) error {
 	s.mu.Lock()
-	err, during, beforeBegin := s.err, s.during, s.beforeBegin
+	err, during, beforeBegin, parked := s.err, s.during, s.beforeBegin, s.parked
 	acts := err == nil || (errors.Is(err, ErrResumeAbandoned) && !s.beforeTurn)
 	runs := acts || (err != nil && s.failsInTurn)
 	s.mu.Unlock()
@@ -142,6 +146,9 @@ func (s *resumeSpy) Resume(ctx context.Context, req ResumeRequest) error {
 	// its executor and break later in the same round.
 	if during != nil {
 		during(ctx, req.Run)
+	}
+	if runs && !parked.IsZero() {
+		req.Parked(parked)
 	}
 	return err
 }
@@ -1751,7 +1758,7 @@ func TestEveryWayARunStopsReportsIt(t *testing.T) {
 		}, []string{"swe/t1"}},
 		{"a suspension the engine could not record", func(t *testing.T, rig *coordRig) {
 			rig.launching("t1")
-			if _, err := rig.coordinator.FailRun(t.Context(), "swe", "t1", rig.get("t1").LaunchID, Fence{},
+			if _, err := rig.coordinator.FailRun(t.Context(), "swe", "t1", rig.get("t1").LaunchID, Fence{}, time.Time{},
 				types.ExecutorFailureSuspensionUnrecorded,
 				"the suspended conversation could not be written"); err != nil {
 				t.Fatalf("FailRun: %v", err)
@@ -4469,7 +4476,7 @@ func TestFailingARunThatCouldNotSuspendReclaimsItsBox(t *testing.T) {
 	run := rig.launching("t1")
 	rig.coordinator.countRun("swe", StatusRunning)
 
-	if _, err := rig.coordinator.FailRun(t.Context(), "swe", "t1", rig.get("t1").LaunchID, Fence{},
+	if _, err := rig.coordinator.FailRun(t.Context(), "swe", "t1", rig.get("t1").LaunchID, Fence{}, time.Time{},
 		types.ExecutorFailureSuspensionUnrecorded, "the conversation could not be written"); err != nil {
 		t.Fatalf("FailRun: %v", err)
 	}
@@ -4496,7 +4503,7 @@ func TestFailingARunWhoseSuspensionLandedLeavesItAlone(t *testing.T) {
 	rig := newCoordRig(t)
 	run := rig.launch("t1")
 
-	if _, err := rig.coordinator.FailRun(t.Context(), "swe", "t1", rig.get("t1").LaunchID, Fence{},
+	if _, err := rig.coordinator.FailRun(t.Context(), "swe", "t1", rig.get("t1").LaunchID, Fence{}, time.Time{},
 		types.ExecutorFailureSuspensionUnrecorded, "the write timed out"); err != nil {
 		t.Fatalf("FailRun: %v", err)
 	}
@@ -4532,7 +4539,7 @@ func TestFailingARunTheNextHolderEndsMeanwhileSaysTheSeatIsLost(t *testing.T) {
 			rig.launching("t1")
 			run := rig.get("t1")
 			fail := func() (bool, error) {
-				return rig.coordinator.FailRun(t.Context(), "swe", "t1", run.LaunchID, Fence{},
+				return rig.coordinator.FailRun(t.Context(), "swe", "t1", run.LaunchID, Fence{}, time.Time{},
 					types.ExecutorFailureSuspensionUnrecorded, "too long")
 			}
 			if ours, err := fail(); err != nil || !ours {
@@ -4553,7 +4560,7 @@ func TestFailingARunTheNextHolderEndsMeanwhileSaysTheSeatIsLost(t *testing.T) {
 func TestFailingARunThatIsAlreadyGoneDoesNothing(t *testing.T) {
 	t.Parallel()
 	rig := newCoordRig(t)
-	if ours, err := rig.coordinator.FailRun(t.Context(), "swe", "never-launched", "the job before", Fence{},
+	if ours, err := rig.coordinator.FailRun(t.Context(), "swe", "never-launched", "the job before", Fence{}, time.Time{},
 		types.ExecutorFailureSuspensionUnrecorded, "gone"); err != nil || ours {
 		t.Fatalf("FailRun of a missing run = %v, %v; want it somebody else's", ours, err)
 	}

@@ -1315,8 +1315,8 @@ func worstRow(t *testing.T) PendingRun {
 		BoxRoom: BoxRoom{Memory: math.MaxInt64, CPU: math.MaxInt64}, RoomWaitSince: worstAt,
 		Relaunch: &RunRelaunch{Launch: uuid.NewString(), Continues: true, Box: plain(128)},
 		// WHEN ITS TURN PARKED AND WHEN ITS OWNER TOOK IT OVER, which busy
-		// time counts its park from.
-		ParkedAt: worstAt, ClaimedAt: worstAt,
+		// time counts its park from, and the instant its end is dated after.
+		ParkedAt: worstAt, ClaimedAt: worstAt, ParkDated: worstAt,
 		Lost: &JobLoss{Cause: LossCause(plain(32)), Node: plain(64), At: worstAt}, RoundLosses: math.MaxInt,
 		Round: uuid.NewString(), AnsweredJob: uuid.NewString(),
 		HeldFor: Condition(plain(32)), HeldUntil: deadlineAt(worstAt), Holds: math.MaxUint64,

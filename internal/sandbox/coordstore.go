@@ -1340,6 +1340,9 @@ func (s *CoordStore) ReleaseClaim(ctx context.Context, turnID string, release Re
 			run.LaunchNode = release.Node
 		}
 		run.Charge = run.Charge.raised(release.Charge)
+		if release.ParkDated.After(run.ParkDated) {
+			run.ParkDated = release.ParkDated.UTC()
+		}
 		// A retry gave the claim back, so what it took is the run's again
 		// ([RecordedAnswer.TakenAt], [WaitOver.TakenAt]).
 		run.untake()
@@ -2007,8 +2010,12 @@ func (s *CoordStore) DecideEnding(ctx context.Context, turnID string, d Decision
 			decided, already = *run, true
 			return false
 		}
+		at := d.At
+		if at.IsZero() {
+			at = s.clock()
+		}
 		ending := &RecordedEnding{
-			ID: uuid.NewString(), At: s.clock(),
+			ID: uuid.NewString(), At: AfterPark(at, run.ParkDated),
 			Reason: d.Reason, Detail: d.Detail, ErrorKind: d.ErrorKind,
 			Unused: license.Unused, Reclaim: d.Reclaim,
 		}
@@ -3597,7 +3604,7 @@ func (s *CoordStore) MarkSuspended(ctx context.Context, turnID string, suspensio
 		run.ExecuteState = bytes.Clone(suspension.State)
 		run.Status = StatusRunning
 		run.Launch.Iteration = suspension.Iteration
-		run.ParkedAt = suspension.At.UTC()
+		run.ParkedAt, run.ParkDated = suspension.At.UTC(), suspension.Dated.UTC()
 		return true
 	})
 	return won, err

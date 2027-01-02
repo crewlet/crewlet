@@ -1150,6 +1150,7 @@ func (r *resumer) resume(ctx context.Context, req sandbox.ResumeRequest) error {
 		CacheWrite:   req.CacheWriteTokens,
 		SpendGap:     req.SpendGap,
 		Begin:        req.Begin,
+		Parked:       req.Parked,
 		Ended:        req.Ended,
 		Asked:        req.Asked,
 		Lost:         req.Lost,
@@ -1366,6 +1367,9 @@ type resumeInput struct {
 	// round of the job it resumes from — see [sandbox.ResumeRequest.Begin].
 	// Nil commits nothing.
 	Begin func(ctx context.Context, carry sandbox.ResumeCarry) error
+	// Parked is told the instant of a completion that left the turn parked — see
+	// [sandbox.ResumeRequest.Parked].
+	Parked func(dated time.Time)
 
 	// Ended is how the collected run's harness said it ended, verbatim — see
 	// [sandbox.ResumeRequest.Ended] and [Engine.noteRunEnded].
@@ -1627,7 +1631,12 @@ func (e *Engine) resumeTurn(ctx context.Context, in resumeInput) error {
 	if err != nil && !fate.endsTurn() {
 		published.Suspended = true
 	}
-	e.endSegment(ctx, tel, spend, published, err, charge)
+	charge.dated = e.endSegment(ctx, tel, spend, published, err, charge)
+	if published.Suspended && in.Parked != nil {
+		// WHATEVER ENDS THE TURN NOW is dated after this record, the coordinator's
+		// own ending of a resume that broke included.
+		in.Parked(charge.dated)
+	}
 	// stopped settles the resumed turn as a person's stop ended it: said
 	// (agent_turn_stopped, under the pause that stopped it), its end owed on
 	// the run's record for the run's ending to record on the executor log,
@@ -2526,7 +2535,7 @@ func (e *Engine) persistSuspension(ctx context.Context, r *runner.Runner, turnID
 		Turn: turnID, Handle: tel.handle,
 		Suspension: sandbox.Suspension{
 			Launch: suspension.LaunchID, Fence: suspension.Fence,
-			State: blob, Iteration: suspension.State.Round, At: charge.ended,
+			State: blob, Iteration: suspension.State.Round, At: charge.ended, Dated: charge.dated,
 		},
 		Late: late,
 	})
@@ -2655,7 +2664,7 @@ func (e *Engine) failSuspension(ctx context.Context, rt *sandboxRuntime, turnID 
 		return false, stop
 	}
 	ours, err = rt.coordinator.FailRun(ctx, tel.handle, turnID, job.launch, job.fence,
-		types.ExecutorFailureSuspensionUnrecorded, detail)
+		charge.dated, types.ExecutorFailureSuspensionUnrecorded, detail)
 	if err != nil {
 		log.InfoContext(ctx, "sandbox_park_left_to_holder", "turn_id", turnID, "seat", tel.handle,
 			"refused", event, "detail", detail+"; the seat is no longer this node's, so the run and the "+

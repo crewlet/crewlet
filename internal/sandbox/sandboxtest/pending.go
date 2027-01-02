@@ -132,6 +132,7 @@ func Run(t *testing.T, newRuns func(t *testing.T) (node func() coord.SandboxRuns
 		{"ARunIsFinishedExactlyOnce", testARunIsFinishedExactlyOnce},
 		{"AnEndingIsRefusedOutsideItsLicense", testAnEndingIsRefusedOutsideItsLicense},
 		{"AnEndingIsDecidedOnce", testAnEndingIsDecidedOnce},
+		{"AnEndingIsDatedAfterItsPark", testAnEndingIsDatedAfterItsPark},
 		{"ADecidedRunTakesNoOtherWrite", testADecidedRunTakesNoOtherWrite},
 		{"AnEndingSaysWhetherItHandsAnAnswerBack", testAnEndingSaysWhetherItHandsAnAnswerBack},
 		{"AStopIsRecordedWithTheDecisionThatMakesIt", testAStopIsRecordedWithTheDecisionThatMakesIt},
