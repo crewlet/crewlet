@@ -92,9 +92,10 @@ type orderRig struct {
 	route *seatRoute
 }
 
-func newOrderRig(t *testing.T) *orderRig {
+func newOrderRig(t *testing.T, on parkQueue) *orderRig {
 	t.Helper()
-	q := &orderRig{mutedRig: newMutedRig(t, unreadQueues["memory"](t)), route: newSeatRoute()}
+	q := &orderRig{mutedRig: newMutedRig(t, on)}
+	q.route = q.e.seatRoute("swe")
 	q.nodeHoldsSwe(t)
 	q.e.stopRouters()
 	q.mail = &pagedReads{EventQueue: q.q, hidden: map[uuid.UUID]bool{}, garbled: map[uuid.UUID]bool{}}
@@ -146,7 +147,7 @@ func TestAMessageLeftUndecidedHoldsBackTheLaterOnesOnEveryPage(t *testing.T) {
 	for _, ahead := range []int{0, routeReadLimit} {
 		t.Run(strconv.Itoa(ahead)+" ahead", func(t *testing.T) {
 			t.Parallel()
-			q := newOrderRig(t)
+			q := newOrderRig(t, unreadQueues["memory"](t))
 			m := q.in[0]
 			q.letters(t, 0, ahead)
 			first := q.says(t, m, 1, "stop the canary")
@@ -170,7 +171,7 @@ func TestAMessageLeftUndecidedHoldsBackTheLaterOnesOnEveryPage(t *testing.T) {
 	}
 	t.Run("behind the router's place", func(t *testing.T) {
 		t.Parallel()
-		q := newOrderRig(t)
+		q := newOrderRig(t, unreadQueues["memory"](t))
 		m := q.in[0]
 		first := q.says(t, m, 1, "stop the canary")
 		q.mail.hidden[first.ID] = true // A handler runs on it.
@@ -192,13 +193,65 @@ func TestAMessageLeftUndecidedHoldsBackTheLaterOnesOnEveryPage(t *testing.T) {
 	})
 }
 
+// A MEET'S MESSAGE HANDED BACK IS READ AHEAD OF A LATER ONE wherever it lies in the inbox: with more
+// of people's mail before it than one read takes it is not among the oldest letters read, and the
+// router's place may be past it already, which would leave it to the next backstop.
+//
+// Mutations, each red: read on from the place whatever was handed back; or hand back unsaid.
+func TestAMeetsMessageHandedBackIsReadAheadOfALaterOne(t *testing.T) {
+	t.Parallel()
+	for backend, open := range unreadQueues {
+		for _, before := range []int{0, lettersAhead} {
+			t.Run(backend+"/"+strconv.Itoa(before)+" of people's mail", func(t *testing.T) {
+				t.Parallel()
+				q := newOrderRig(t, open(t))
+				m := q.in[0]
+				q.meets.only(m.ID)
+				subscribeBeside(t, q.routerRig, q.routes)
+				first := q.says(t, m, 1, "stop the canary")
+				q.waits(t)
+				waitFor(t, "the first message to wait aside", func() bool { return q.asides.Load() == 1 })
+				q.holdsInbox(t)
+				for i := range before {
+					ev := messageIn("ceo", "chat:P"+strconv.Itoa(i), "now", uint64(5000+i), true)
+					queue.Prioritize(ev)
+					if err := q.q.Publish(t.Context(), q.subject, ev); err != nil {
+						t.Fatal(err)
+					}
+				}
+				q.letters(t, 0, lettersAhead)
+				pass := func() (on int) {
+					for at := q.front(t); at.further; on++ {
+						at = q.further(t)
+					}
+					return on
+				}
+				q.meets.only()
+				if on := pass(); on == 0 {
+					t.Fatal("premise: nothing was read past the oldest letters")
+				}
+				second := q.says(t, m, 2, "start it again")
+				if pass(); q.hears(t, second) {
+					t.Error("the run was handed the second message with the first still aside")
+				}
+				q.looks.fire(t)
+				pass()
+				ids := q.idsOn(t, "run-1")
+				if i, j := slices.Index(ids, first.ID.String()), slices.Index(ids, second.ID.String()); i < 0 || j < i {
+					t.Errorf("one pass after the hand-back the run has %v, want %s and then %s", ids, first.ID, second.ID)
+				}
+			})
+		}
+	}
+}
+
 // A MESSAGE THAT WAITS FOR THE SEAT'S PAUSE TO BE READ HOLDS BACK THE LATER ONES OF ITS MEET TOO: the
 // pause is read between the two, and the run would hear the later one alone.
 //
 // Mutation: hold back behind a silent record alone.
 func TestAMessageBeforeThePauseIsReadHoldsBackTheLaterOne(t *testing.T) {
 	t.Parallel()
-	q := newOrderRig(t)
+	q := newOrderRig(t, unreadQueues["memory"](t))
 	known := func(known bool) {
 		q.e.pauses.mu.Lock()
 		defer q.e.pauses.mu.Unlock()

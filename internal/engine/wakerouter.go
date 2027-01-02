@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/accessreview"
@@ -1267,9 +1268,10 @@ type furtherRead struct {
 // listed in a meet alone: its messages, and mail for one parked there. That run may be what all
 // mail aside waits for, so nothing else would bring them nearer. A letter that couldn't be decided
 // ends no pass, or one damaged for good would hide what lies behind it, but the place stays before
-// its page. FROM THE FRONT AGAIN where the runs in meets or the room for their jobs changed, and
-// every [routeBackstop] whatever did not, but never in the middle of a pass, which might then not
-// end: a letter handed back after its page was read lies behind the place, and nobody fetches it.
+// its page. A letter handed back after its page was read lies behind the place, and nobody fetches
+// it, so FROM THE FRONT AGAIN every [routeBackstop], but never in the middle of a pass, which might
+// then not end; and at once where the runs in meets or the room for their jobs changed, or where a
+// meet's messages were handed back, or a later one would be read before them.
 // further is that there is more, failed that something didn't answer, on a page before it too.
 func (e *Engine) readFurther(ctx context.Context, handle, subject, group string, memo *routeMemo,
 	listed []sandbox.PendingRun, inboxRead func()) (further, failed bool) {
@@ -1292,7 +1294,7 @@ func (e *Engine) readFurther(ctx context.Context, handle, subject, group string,
 		inboxRead()
 		return false, false
 	}
-	if now := e.now(); at.runs != runs || !passing && now.Sub(at.since) >= routeBackstop {
+	if now := e.now(); memo.meetsBack.Swap(false) || at.runs != runs || !passing && now.Sub(at.since) >= routeBackstop {
 		*at, passing = furtherRead{runs: runs, since: now}, false
 	}
 	if !passing {
@@ -1863,6 +1865,9 @@ type routeMemo struct {
 	// left undecided before ([Engine.routeMeets]). oldest is what the last read of the oldest
 	// letters left so.
 	waiting, oldest []string
+	// meetsBack is that a meet's messages were handed back since the last pass over the inbox
+	// began ([seatHold.Readmit]): they may lie behind its place ([furtherRead]).
+	meetsBack atomic.Bool
 	// garbled is the last letter logged as one that doesn't decode, by mailbox.
 	garbled map[string]uint64
 }

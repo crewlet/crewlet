@@ -59,6 +59,12 @@ func IsUnreadKey(key string) bool {
 	return key == UnreadKey || strings.HasPrefix(key, unreadMeetPrefix)
 }
 
+// IsMeetKey reports whether what waits under key may be a meet's messages: until what decides
+// them can be read ([UnreadMeetKey]), or for their run ([MeetWordKey]).
+func IsMeetKey(key string) bool {
+	return strings.HasPrefix(key, unreadMeetPrefix) || strings.HasPrefix(key, meetWordPrefix)
+}
+
 // unreadWait names one seat's wait.
 type unreadWait struct {
 	handle string
