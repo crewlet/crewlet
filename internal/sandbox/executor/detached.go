@@ -2040,9 +2040,10 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	}
 
 	// A REQUEST OUT AS ITS ANSWER IS READ IN FINISHING is one the harness is still
-	// making, its passes' own: the collection at OVER says whether it was answered.
+	// making, its passes' own or beside them: the collection at OVER says whether it
+	// was answered.
 	if handle.Finishing {
-		lost.unanswered, lost.subagentCut = false, false
+		lost.unanswered, lost.subagentCut, lost.sideOut = false, false, false
 	}
 	result = neverAnswered(result, noneAnswered, lost)
 	result = silentZero(result, spent, charged)
@@ -2168,13 +2169,15 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	// asked its harness for anything ([Paths.SessionAsked]), whatever records of
 	// the run are then missing. ONE THAT ENDED ON WORDS counts only where its script
 	// says that no request was sent ([noneSentMark]), and has no answer ([withoutAnswer]).
+	// Where its stream says so ([noneSender]), every request counted, and every gap, is of
+	// what worked beside it.
 	if findings == "" && !result.Success && (strings.TrimSpace(result.Text) == "" || lost.noneSent) && crashed && !killedOutside(code) && !cutOff && !begun &&
-		requests+undecided+doubted == 0 && len(refused) == 0 && !stepsUnknown {
+		(requests+undecided+doubted == 0 || lost.noneSent) && len(refused) == 0 && !stepsUnknown {
 		asked, unread, askedErr := readWhole(ctx, box, paths.SessionAsked(), "whether its harness was asked for the session")
 		if askedErr != nil {
 			return sandbox.Result{}, askedErr
 		}
-		result.NotStarted = asked == "" && unread == "" || result.SpendGap == "" ||
+		result.NotStarted = asked == "" && unread == "" || result.SpendGap == "" || lost.noneSent ||
 			slices.Contains(unsaidBeforeTurn, result.SpendGapWhy)
 		result.SessionUnasked = result.NotStarted && asked == ""
 		if result.NotStarted {

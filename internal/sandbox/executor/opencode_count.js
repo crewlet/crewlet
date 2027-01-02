@@ -1,6 +1,7 @@
 // crewlet.count — the plugin every OpenCode run's server loads so its agents'
 // steps are counted, for its turn cap where it has one: one for each step the model
-// answered, every session's ([answered]). It keeps the count as one line rewritten whole,
+// answered ([answered]), every session's but a pass's (opencode_sessions.js), whose
+// work is no step of the run's. It keeps the count as one line rewritten whole,
 // {"started":true,"requests":N,"undecided":0}, written as it loads, so a capped
 // run that never loaded it reads as such (docs/concepts/code-sandbox.md,
 // "OpenCode"; opencodecountplugin.go). A count it cannot write ends a capped run's
@@ -19,6 +20,10 @@ import { renameSync, writeFileSync } from "node:fs"
 // location, so copies reach a second instance's subscription within the same
 // publish, far inside a window of this many events (about 40 bytes an id).
 const SEEN_IDS = 4096
+
+// counted reports whether event ends a step of the run's.
+const counted = async (event) =>
+  answered(event) && (await globalThis[Symbol.for("crewlet.whose")]?.(event.data?.sessionID)) !== "pass"
 
 // answered reports whether event ends a step the model answered, a retried one once; one
 // that failed unanswered states no tokens. A REQUEST THAT IS NO STEP IS SPEND, AND ENDS
@@ -101,7 +106,6 @@ const counterFor = (file, capped) => {
     }
   }
   counter.hear = (event) => {
-    if (!answered(event)) return
     const id = event.id
     if (typeof id === "string" && id !== "") {
       if (counter.seen.has(id)) return
@@ -137,7 +141,7 @@ export default {
             wait = 100
             if (lost(event)) mark(ctx.options.lost, "a model request OpenCode lost and sent again")
             if (web(event)) mark(ctx.options.web, "a session's use of the web")
-            counter.hear(event)
+            if (await counted(event)) counter.hear(event)
           }
         } catch {
           // Said by what follows: the subscription is opened again.

@@ -2,7 +2,9 @@
 // that asks the engine, playing its note helper's hold client (hold-stdio)
 // against it, and prints what it did (opencodehold_test.go). The count plugin is
 // loaded before it, as in every run, unless OPTIONS say `uncounted`, and has counted
-// their `spent`. Its clock is the probe's, so nothing waits. A step is one of:
+// their `spent`. So is the sessions plugin where they hold `sessions`, what OpenCode
+// answers of each by its id, its lines kept at `kept`. Its clock is the probe's, so
+// nothing waits. A step is one of:
 //   {"emit": [EVENT…]}  the server's events
 //   {"word": {do…}}     a line the helper writes: a note to give, or the end
 //   {"exit": CODE}      the helper exiting, its output closed ("open": its
@@ -77,6 +79,11 @@ const spend = (requests) => {
   emit(Array.from({ length: requests - made }, one))
 }
 const load = async (file) => (await import(pathToFileURL(resolve(file)).href)).default
+if (options.sessions) {
+  const get = async ({ sessionID }) => options.sessions[sessionID]
+  const own = { file: options.kept, pass: options.kept + ".pass", tools: "crewlet_", told: [] }
+  await (await load("opencode_sessions.js")).setup({ options: own, session: { get, hook: async () => {} }, event: { subscribe } })
+}
 if (!options.uncounted) await (await load("opencode_count.js")).setup({ options: { file: options.count }, event: { subscribe } })
 let before
 const plugin = await load("opencode_over.js")

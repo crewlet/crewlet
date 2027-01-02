@@ -30,19 +30,29 @@ import (
 )
 
 // A REQUEST BEHIND AN UPLOAD AND A DOWNLOAD IS ANSWERED INSIDE ITS TERM:
-// an upload and a download cross a leaf link at the
-// floor each way in its ONE window, and a request goes to the member as each of
-// three upload pieces leaves. DECIDED BY ORDER: what each side saw arrive after
-// its own marker and before the request or its answer must cross the floor
-// within what the term leaves. Back, only what was asked before the request
-// reached the member counts: a piece asked after it crosses ahead of the answer
-// only while the member makes it, which a metadata answer on a loaded member
-// takes seconds over, and its term is jsprovision's (ADR-0161, #2422).
+// an upload and a download cross a leaf link at the floor each way in its ONE
+// window, and a request goes to the member as each of three upload pieces
+// leaves. DECIDED BY ORDER: what each side saw arrive after its own marker and
+// before the request or its answer must cross the floor within what the term
+// leaves. Back, only what was asked before the request reached the member
+// counts: what was asked after it crosses first only while the member makes the
+// answer, for seconds on a loaded one: jsprovision's term (ADR-0161, #2422).
 //
-// Mutation: let a get, a put or a replay pull out without taking the window,
-// or give each direction a window of its own, and this goes red.
+// Mutation: let a get or a replay pull out without taking the window, or give
+// each direction a window of its own, and this goes red by the bytes. Let a put
+// out so, and all its pieces leave at once: the case then waits for one in vain.
 func TestARequestBehindAnUploadAndADownloadIsAnsweredInsideItsTerm(t *testing.T) {
 	t.Parallel()
+	t.Run("answered at once", func(t *testing.T) { t.Parallel(); requestsInTheirTerm(t, false) })
+	// THE WINDOW PASSES ON while the answer is made, each time to the replay,
+	// which shares it with the upload alone: its rows cross ahead of the
+	// answer, and none of them was ahead of the request (#4648).
+	t.Run("answered late", func(t *testing.T) { t.Parallel(); requestsInTheirTerm(t, true) })
+}
+
+// requestsInTheirTerm is the case for a member that answers at once, and for
+// one that answers late: once the next pull it was asked has ended.
+func requestsInTheirTerm(t *testing.T, late bool) {
 	across := kvtest.SlowLeaf(t, floorRate)
 	memberJS := client(t, across.MemberBroker)
 	leafJS := client(t, across.LeafBroker)
@@ -62,43 +72,45 @@ func TestARequestBehindAnUploadAndADownloadIsAnsweredInsideItsTerm(t *testing.T)
 	pieces := "$O." + natsobj.Bucket + ".C.>"
 	leaving := watchInOrder(t, memberConn(t, across.LeafBroker), pieces)
 	// THE REQUEST AS THE MEMBER SEES IT, its domain's form mapped to the
-	// subject the member's JetStream serves.
-	const info = "$JS.API.STREAM.INFO.REPLAY"
+	// subject the member's JetStream serves. One answered late is the case's
+	// own to answer.
+	info, ask := "$JS.API.STREAM.INFO.REPLAY", "$JS."+jsapi.Domain+".API.STREAM.INFO.REPLAY"
+	if late {
+		info, ask = "case.late", "case.late"
+	}
 	up := watchInOrder(t, memberConn(t, across.MemberBroker), pieces, info, "mark.up.*", pullNext+">")
 	down := watchInOrder(t, memberConn(t, across.LeafBroker), "_INBOX.>", "mark.down.*")
-	asker := memberConn(t, across.LeafBroker)
+	sent := watchInOrder(t, memberConn(t, across.MemberBroker), "_INBOX.>")
+	asker, answerer := memberConn(t, across.LeafBroker), memberConn(t, across.MemberBroker)
 
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
-	done := make(chan struct{}, 3)
-	upload := randomBytes(t, 8*natsobj.MessageBytes)
-	go func() {
-		defer func() { done <- struct{}{} }()
-		_ = b.Put(ctx, "upload", bytes.NewReader(upload), objstore.PutMeta{})
-	}()
-	go func() {
-		defer func() { done <- struct{}{} }()
-		// A LIVENESS BOUND, which a read must carry: the case ends it.
-		read, cancel := context.WithTimeout(ctx, 10*time.Minute)
-		defer cancel()
-		if r, err := b.Get(read, "download", 0, -1); err == nil {
-			_, _ = io.Copy(io.Discard, r)
-			_ = r.Close()
-		}
-	}()
-	go func() {
-		defer func() { done <- struct{}{} }()
-		rows.pull(ctx, window)
-	}()
+	var transfers sync.WaitGroup
 	defer func() {
 		stop()
-		for range 3 {
-			<-done
-		}
+		transfers.Wait()
 	}()
-
-	// ALL THREE UNDER WAY: a piece and a row crossed toward the leaf.
-	down.await(t, func(m *nats.Msg) bool { return strings.HasPrefix(m.Subject, "$O.") })
+	// LONGER THAN THE THREE REQUESTS TAKE, as the replay is: the case ends both.
+	upload := randomBytes(t, 12*natsobj.MessageBytes)
+	transfers.Go(func() { _ = b.Put(ctx, "upload", bytes.NewReader(upload), objstore.PutMeta{}) })
+	transfers.Go(func() { rows.pull(ctx, window) })
+	if !late {
+		transfers.Go(func() {
+			// A LIVENESS BOUND, which a read must carry: the case ends it.
+			read, cancel := context.WithTimeout(ctx, 10*time.Minute)
+			defer cancel()
+			if r, err := b.Get(read, "download", 0, -1); err == nil {
+				_, _ = io.Copy(io.Discard, r)
+				_ = r.Close()
+			}
+		})
+		// A PIECE, never the object's metadata, which crosses while the get
+		// still opens: what its opening reads is no part of the window's.
+		down.await(t, func(m *nats.Msg) bool {
+			return strings.HasPrefix(m.Subject, "$O."+natsobj.Bucket+".C.")
+		})
+	}
+	// ALL UNDER WAY: a row crossed toward the leaf too.
 	down.await(t, func(m *nats.Msg) bool { return strings.HasPrefix(m.Subject, "replay.") })
 
 	marker := func(srv *js.Server, subject string) {
@@ -122,28 +134,41 @@ func TestARequestBehindAnUploadAndADownloadIsAnsweredInsideItsTerm(t *testing.T)
 		// A LIVENESS BOUND, deciding nothing: the claim is the order below.
 		answered, err := asker.SubscribeSync(reply)
 		if err == nil {
-			err = asker.PublishRequest("$JS."+jsapi.Domain+".API.STREAM.INFO.REPLAY", reply, nil)
-		}
-		if err == nil {
-			_, err = answered.NextMsg(objstore.Stall)
+			err = asker.PublishRequest(ask, reply, nil)
 		}
 		if err != nil {
-			t.Fatalf("a request sent among an upload, a download and a replay on a link at the floor was "+
-				"not answered within %v: %v", objstore.Stall, err)
+			t.Fatal(err)
 		}
-		_ = answered.Unsubscribe()
 		// THE REQUESTS GO ONE AT A TIME, so the first to arrive after the
 		// marker is this one.
 		isInfo := func(m *nats.Msg) bool { return m.Subject == info }
 		upAhead, _ := up.between(t, markUp, isInfo, nil)
 		asked := up.asked(markUp, isInfo)
+		if late {
+			sent.until(t, "no pull asked after the request ended", func(seen []*nats.Msg) bool {
+				after := asked.after(seen)
+				return slices.ContainsFunc(seen, func(m *nats.Msg) bool { return after[m] && endsPull(m) })
+			})
+			if err := answerer.Publish(reply, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, err = answered.NextMsg(objstore.Stall)
+		if err != nil {
+			t.Fatalf("a request sent among an upload, a download and a replay on a link at the floor was "+
+				"not answered within %v: %v", objstore.Stall, err)
+		}
+		_ = answered.Unsubscribe()
 		downAhead, made := down.between(t, markDown, func(m *nats.Msg) bool { return m.Subject == reply },
-			func(m *nats.Msg) bool { return askedAfter(m, asked) })
+			asked.after)
 		ahead := upAhead + downAhead
 		c := time.Duration(int64(ahead) * int64(objstore.MiBPace) / objstore.MiB)
 		t.Logf("request %d: %d bytes ahead, %d toward the member and %d back, %v at the floor; "+
 			"%d more asked after it crossed back while the member made its answer", i, ahead,
 			upAhead, downAhead, c, made)
+		if late && made == 0 {
+			t.Errorf("request %d: nothing asked after it crossed ahead of its answer: it was not answered late", i)
+		}
 		if c > requestBudget {
 			t.Errorf("request %d: %d bytes crossed the link ahead of it and its answer (%d toward the member, "+
 				"%d back), %v at the floor: answered past the %v its %v term leaves after its own round trip",
@@ -153,41 +178,62 @@ func TestARequestBehindAnUploadAndADownloadIsAnsweredInsideItsTerm(t *testing.T)
 }
 
 // ONLY WHAT WAS ASKED BEFORE A REQUEST REACHED THE MEMBER COUNTS BACK against
-// the window: a delivery a pull sent after the request answered crossed ahead
-// of its answer only while the member made it ([askedAfter], #2422).
+// the window: what a pull sent after the request brought crossed ahead of its
+// answer only while the member made it ([askedPulls.after], #2422). A pull is
+// told by its end, never by the count it asked: its bytes end a replay's pull
+// of 256 rows after eight (#4648).
 //
-// Mutation: count every delivery, or none, and a case goes red.
+// Mutation: count every delivery, or none, or by the count a pull asked, or
+// take a heartbeat for an end, and this goes red.
 func TestOnlyWhatWasAskedBeforeARequestCountsBack(t *testing.T) {
 	t.Parallel()
 	const request = "$JS.API.STREAM.INFO.REPLAY"
+	pull := func(consumer, inbox string, batch int) *nats.Msg {
+		return &nats.Msg{Subject: pullNext + consumer, Reply: inbox, Data: fmt.Appendf(nil, `{"batch":%d}`, batch)}
+	}
 	up := &ordered{}
 	up.seen.Store(&[]*nats.Msg{
-		{Subject: pullNext + "OBJ_b.get", Data: []byte(`{"batch":2}`)},
+		pull("REPLAY.rows", "_INBOX.rows", 256),
 		{Subject: "mark.up.0"},
-		{Subject: pullNext + "REPLAY.rows"},
+		pull("OBJ_b.get", "_INBOX.get", 1),
 		{Subject: request},
-		{Subject: pullNext + "OBJ_b.get", Data: []byte(`{"batch":1}`)},
+		pull("REPLAY.rows", "_INBOX.rows", 256),
+		pull("OBJ_b.get", "_INBOX.get", 1),
 	})
 	asked := up.asked("mark.up.0", func(m *nats.Msg) bool { return m.Subject == request })
-	ack := func(consumer string, dseq int) *nats.Msg {
-		stream := map[string]string{"get": "OBJ_b", "rows": "REPLAY"}[consumer]
+	ack := func(stream, consumer string, dseq int) *nats.Msg {
 		// BOUND, as every message a watcher's subscription hands it is:
 		// nats.go reads no metadata off an unbound one.
 		return &nats.Msg{Sub: &nats.Subscription{}, Reply: fmt.Sprintf(
 			"$JS.ACK.%s.%s.1.%d.%d.1700000000000000000.0", stream, consumer, dseq, dseq)}
 	}
-	for name, c := range map[string]struct {
+	status := func(inbox, code string) *nats.Msg {
+		return &nats.Msg{Sub: &nats.Subscription{}, Subject: inbox, Header: nats.Header{"Status": {code}}}
+	}
+	crossed := []struct {
+		what  string
 		m     *nats.Msg
 		after bool
 	}{
-		"a piece the pull before the marker asked": {ack("get", 2), false},
-		"a piece the pull after the request asked": {ack("get", 3), true},
-		"a row asked between marker and request":   {ack("rows", 1), false},
-		"a row no pull before the request asked":   {ack("rows", 2), true},
-		"an acknowledgement, no delivery":          {&nats.Msg{Sub: &nats.Subscription{}, Subject: "_INBOX.a.b"}, false},
-	} {
-		if got := askedAfter(c.m, asked); got != c.after {
-			t.Errorf("%s: asked after the request = %v, want %v (asked %v)", name, got, c.after, asked)
+		{"a row of the pull before the marker", ack("REPLAY", "rows", 1), false},
+		{"a heartbeat of that pull", status("_INBOX.rows", "100"), false},
+		{"a row after the heartbeat", ack("REPLAY", "rows", 2), false},
+		{"the end of that pull, its bytes full", status("_INBOX.rows", "409"), false},
+		{"a row of the pull after the request", ack("REPLAY", "rows", 3), true},
+		{"a piece of the pull between marker and request", ack("OBJ_b", "get", 1), false},
+		{"the end of that pull", status("_INBOX.get", "409"), false},
+		{"a piece of the pull after the request", ack("OBJ_b", "get", 2), true},
+		{"the end of the replay's pull after the request", status("_INBOX.rows", "409"), true},
+		{"an acknowledgement, no delivery", &nats.Msg{Sub: &nats.Subscription{}, Subject: "_INBOX.a.b"}, false},
+	}
+	var seen []*nats.Msg
+	for _, c := range crossed {
+		seen = append(seen, c.m)
+	}
+	after := asked.after(seen)
+	for _, c := range crossed {
+		if after[c.m] != c.after {
+			t.Errorf("%s: asked after the request = %v, want %v", c.what, after[c.m], c.after)
 		}
 	}
 }
@@ -211,7 +257,7 @@ func TestASpanIsReadOnceItsOwnEndIsSeen(t *testing.T) {
 		}
 
 		piece := &nats.Msg{Subject: "$O.b.C.x", Data: make([]byte, 1000)}
-		pull := &nats.Msg{Subject: pullNext + "OBJ_b.get", Data: []byte(`{"batch":2}`)}
+		pull := &nats.Msg{Subject: pullNext + "OBJ_b.get"}
 		var late sync.WaitGroup
 		defer late.Wait()
 		late.Go(func() {
@@ -224,8 +270,8 @@ func TestASpanIsReadOnceItsOwnEndIsSeen(t *testing.T) {
 			t.Errorf("the second request's span holds %d bytes, want the %d seen between its marker and it",
 				n, piece.Size()+pull.Size())
 		}
-		if got := up.asked("mark.up.1", isRequest)["OBJ_b.get"]; got != 2 {
-			t.Errorf("the pulls before the second request asked %d messages, want 2", got)
+		if got := up.asked("mark.up.1", isRequest).pulls["OBJ_b.get"]; got != 1 {
+			t.Errorf("%d pulls came before the second request, want 1", got)
 		}
 	})
 }
@@ -645,12 +691,14 @@ func (w *ordered) awaitPast(t *testing.T, n int) {
 
 // between is the bytes of everything w saw after the message on marker and
 // before the first that end says ends the span, and of those the bytes of
-// what apart says lies outside the count (none when apart is nil). It returns
+// what apart, asked of all w saw, sets outside the count (none when nil). It returns
 // once w has seen THAT end: an earlier span's, which end may match too, says
 // nothing of whether this one has reached w's record yet (#3007).
-func (w *ordered) between(t *testing.T, marker string, end, apart func(*nats.Msg) bool) (counted, set int) {
+func (w *ordered) between(t *testing.T, marker string, end func(*nats.Msg) bool,
+	apart func([]*nats.Msg) map[*nats.Msg]bool) (counted, set int) {
+
 	t.Helper()
-	var span []*nats.Msg
+	var span, all []*nats.Msg
 	w.until(t, "the span after "+marker+" never ended", func(seen []*nats.Msg) bool {
 		from := slices.IndexFunc(seen, func(m *nats.Msg) bool { return m.Subject == marker })
 		if from < 0 {
@@ -660,11 +708,15 @@ func (w *ordered) between(t *testing.T, marker string, end, apart func(*nats.Msg
 		if to < 0 {
 			return false
 		}
-		span = seen[from+1:][:to]
+		span, all = seen[from+1:][:to], seen
 		return true
 	})
+	var outside map[*nats.Msg]bool
+	if apart != nil {
+		outside = apart(all)
+	}
 	for _, m := range span {
-		if apart != nil && apart(m) {
+		if outside[m] {
 			set += m.Size()
 		} else {
 			counted += m.Size()
@@ -677,37 +729,60 @@ func (w *ordered) between(t *testing.T, marker string, end, apart func(*nats.Msg
 // stream and consumer.
 const pullNext = "$JS.API.CONSUMER.MSG.NEXT."
 
-// asked is, by "stream.consumer", how many messages the pulls that reached
-// the member before the span after marker ended (end) asked: every pull w
-// saw, from its start, its batch each. Asked once between has returned for
-// that span: before its end is seen, it is the pulls seen so far.
-func (w *ordered) asked(marker string, end func(*nats.Msg) bool) map[string]uint64 {
-	n, in := map[string]uint64{}, false
+// askedPulls is the pulls that reached the member before a request did: how
+// many of each consumer ("stream.consumer"), and whose each inbox is.
+type askedPulls struct {
+	pulls map[string]int
+	inbox map[string]string
+}
+
+// asked is every pull w saw, from its start, before the span after marker
+// ended (end). Asked once between has returned for that span: before its end
+// is seen, it is the pulls seen so far.
+func (w *ordered) asked(marker string, end func(*nats.Msg) bool) askedPulls {
+	a, in := askedPulls{pulls: map[string]int{}, inbox: map[string]string{}}, false
 	for _, m := range w.all() {
 		switch {
 		case m.Subject == marker:
 			in = true
 		case in && end(m):
-			return n
+			return a
 		case strings.HasPrefix(m.Subject, pullNext):
-			batch := 1
-			var req server.JSApiConsumerGetNextRequest
-			if json.Unmarshal(m.Data, &req) == nil && req.Batch > 0 {
-				batch = req.Batch
-			}
-			n[strings.TrimPrefix(m.Subject, pullNext)] += uint64(batch)
+			consumer := strings.TrimPrefix(m.Subject, pullNext)
+			a.pulls[consumer]++
+			a.inbox[m.Reply] = consumer
 		}
 	}
-	return n
+	return a
 }
 
-// askedAfter reports whether m is a delivery past what its consumer's pulls
-// had asked (asked): one a pull sent after the span's end answered. A pull
-// that came back short leaves a later pull's delivery counted as asked
-// before, so the error only ever counts more.
-func askedAfter(m *nats.Msg, asked map[string]uint64) bool {
-	md, err := m.Metadata()
-	return err == nil && md.Sequence.Consumer > asked[md.Stream+"."+md.Consumer]
+// after is what, of seen from its consumers' start, a pull sent after a's
+// brought. A consumer's pulls here go one at a time on one inbox, each ended by
+// a status there ([jsapi.Pulls]), so a delivery is of the pull after those that
+// ended before it, whatever count each asked. An end that no status told only
+// ever counts more.
+func (a askedPulls) after(seen []*nats.Msg) map[*nats.Msg]bool {
+	ended, after := map[string]int{}, map[*nats.Msg]bool{}
+	for _, m := range seen {
+		consumer, known := a.inbox[m.Subject]
+		if md, err := m.Metadata(); err == nil {
+			consumer, known = md.Stream+"."+md.Consumer, true
+		}
+		if !known {
+			continue
+		}
+		after[m] = ended[consumer] >= a.pulls[consumer]
+		if endsPull(m) {
+			ended[consumer]++
+		}
+	}
+	return after
+}
+
+// endsPull reports a status that ends a pull: every one but a heartbeat.
+func endsPull(m *nats.Msg) bool {
+	status := m.Header.Get("Status")
+	return status != "" && status != jsapi.StatusHeartbeat
 }
 
 // replayStand is a stream of rows a case pulls as a memory replay does.
@@ -730,7 +805,7 @@ func replayRows(t *testing.T, member, leaf jetstream.JetStream) *replayStand {
 		Storage: jetstream.MemoryStorage}); err != nil {
 		t.Fatal(err)
 	}
-	const rows = 64
+	const rows = 128
 	row := randomBytes(t, 16<<10)
 	for range rows {
 		if _, err := member.Publish(ctx, "replay.row", row); err != nil {

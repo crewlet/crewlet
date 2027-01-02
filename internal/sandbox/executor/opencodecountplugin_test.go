@@ -19,6 +19,7 @@ func probeCount(t *testing.T, options, events string) string {
 	t.Helper()
 	node := nodeForNotes(t)
 	cmd := exec.CommandContext(t.Context(), node, "opencode_count_probe.mjs", "opencode_count.js", options, events) //nolint:gosec // the probe under test
+	cmd.Env = append(os.Environ(), "CREWLET_RUN_SESSION=ses_main")
 	out, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("the probe: %v\n%s", err, out)
@@ -66,6 +67,25 @@ func TestAnOpenCodeCountPluginKeepsACounter(t *testing.T) {
 	}
 	if got := probeCount(t, `{}`, events); got != "" {
 		t.Errorf("a plugin handed no file recorded %q", got)
+	}
+}
+
+// OPENCODE'S OWN TIDY-UP TAKES NO STEP OF A RUN'S CAP, nor does a sub-agent of its: it is work
+// after the run, not the run's. A session a plugin of the box's opens beside the run does.
+//
+// Mutations, each red: count every session's steps; count the run's own alone.
+func TestOpenCodesTidyUpIsNoStepOfARuns(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	options, _ := json.Marshal(map[string]any{"file": filepath.Join(dir, "count.json"), "spent": filepath.Join(dir, "spent"),
+		"sessions": map[string]any{"ses_own": map[string]string{"id": "ses_own"}, "ses_tidy": tidySession,
+			"ses_tidysub": map[string]string{"id": "ses_tidysub", "parentID": "ses_tidy"}}})
+	var steps []string
+	for i, session := range []string{"ses_main", "ses_tidy", "ses_own", "ses_tidysub", "ses_tidy", "ses_main"} {
+		steps = append(steps, fmt.Sprintf(`{"id":"evt_%d","type":"session.step.ended","data":{"sessionID":%q}}`, i, session))
+	}
+	if got := probeCount(t, string(options), "["+strings.Join(steps, ",")+"]"); got != `{"started":true,"requests":3,"undecided":0}`+"\n" {
+		t.Errorf("the counter holds %q, want the run's own two steps and the one beside it", got)
 	}
 }
 

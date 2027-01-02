@@ -943,6 +943,7 @@ func TestWhatWasFoundCountsUnderOneWatch(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newFleet(t)
+		f.late = make(chan struct{}) // or the node may hear of the second record before it is asked about it
 		first := f.says("a")
 		begins := make(chan struct{})
 		f.begins = func() { <-begins }
@@ -967,6 +968,7 @@ func TestWhatWasFoundCountsUnderOneWatch(t *testing.T) {
 		}
 		second := f.says("a", "b")
 		by(second, false)
+		f.late <- struct{}{}
 		synctest.Wait()
 		by(first, false)
 		two := by(second, true)

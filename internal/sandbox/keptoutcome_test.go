@@ -419,7 +419,7 @@ func widestResult(t *testing.T) Result {
 	restart := markup(RestartIDMaxBytes)
 	longest := slices.MaxFunc(HarnessPasses, func(a, b HarnessPass) int { return len(a) - len(b) })
 	return Result{Text: text, Success: true, InputTokens: math.MaxInt, OutputTokens: math.MaxInt,
-		CacheReadTokens: math.MaxInt, CacheWriteTokens: math.MaxInt, CostUSD: math.MaxFloat64,
+		CacheReadTokens: math.MaxInt, CacheWriteTokens: math.MaxInt, CostUSD: math.MaxFloat64, OutputBeside: math.MaxInt,
 		SpendGap: types.SpendUnknown, SpendGapWhy: types.SpendWhyRecordUnreached, SpendGapExpected: true,
 		SubagentGap: types.SubagentUnknown, ShellsStopped: names, ShellsStoppedMore: math.MaxInt,
 		Scheduled: names, ScheduledMore: math.MaxInt, TimedOut: names, TimedOutMore: math.MaxInt,

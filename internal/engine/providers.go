@@ -633,6 +633,12 @@ func BuildHarness(key string, spec config.LLMProvider, r *config.Resolver,
 		log.Warn("harness_env_unresolved", "provider", key,
 			"path", ref.Path, "variables", strings.Join(ref.Names, ","))
 	}
+	references := map[string][]string{}
+	for name, value := range spec.Env {
+		if values := referencedValues(r, value); len(values) > 0 {
+			references[name] = values
+		}
+	}
 
 	// Validation loads this profile too, so a failure means an unvalidated
 	// document: refused.
@@ -668,6 +674,7 @@ func BuildHarness(key string, spec config.LLMProvider, r *config.Resolver,
 		Timeout:                    time.Duration(spec.Timeout() * float64(time.Second)),
 		MaxConcurrent:              spec.Concurrency(),
 		Env:                        env,
+		EnvReferences:              references,
 		Auth:                       auth,
 		CredentialBundle:           bundle,
 		CredentialBundleConfigured: bundleConfigured,

@@ -89,7 +89,7 @@ subcommand below is served by it.
 | `crewlet module pack <dir> [-o FILE]` | Write a module's folder as one package file |
 | `crewlet module try <dir> <tool>` or `<dir> [product] -delivery FILE` | Show what one call of a module's tool would send, or whom one recorded delivery would wake; it sends nothing |
 | `crewlet module push <dir\|file> <address> [-check]` | Publish a module to a container registry, under its own version |
-| `crewlet module store <dir> [address]` | Check a store's folder, or sign the list of its modules and publish it |
+| `crewlet module store <dir> [address -list <file>]` | Check a store's folder, write the list of its modules, or sign that list and publish it |
 | `crewlet knowledge import <folder>` | Publish a folder of Markdown, knowledge pages and [tool skills](../concepts/tool-skills.md), into the app that is the company's knowledge base, through a running node. See [below](#crewlet-knowledge-import) |
 | `crewlet knowledge resync` | Say which tool skills a node reads there now, and which pages it can't read as one: it changes nothing |
 | `crewlet secrets keygen [-key-id ID]` | Generate a fresh encryption-keyring key and the `crewlet.yaml` snippet to install it |
@@ -1071,7 +1071,8 @@ A company's nodes read the package without a sign-in, so the command then reads 
 
 ```
 crewlet module store DIR
-CREWLET_STORE_SIGNING_KEY="$(cat store.pem)" crewlet module store DIR ghcr.io/acme/store
+crewlet module store DIR -unsigned [-since ADDRESS] [-all-of NAME] > list.json
+CREWLET_STORE_SIGNING_KEY="$(cat store.pem)" crewlet module store DIR ADDRESS -list list.json [-all-of NAME]
 ```
 
 For whoever publishes a store, the signed list of modules a node [offers](../getting-started/configuration.md#modules). `DIR` holds one file for each module, `NAME.yaml`:
@@ -1085,7 +1086,19 @@ versions:
     digest: "sha256:9f2c…"     # as crewlet module push prints it
 ```
 
-The command fetches every version named, reads it as an install does, compiles its program as a node does, and takes its title, logo, README, licence and what it asks for out of the package. It names every version with something wrong, and says whether this engine refuses it, the registry has no public package with its digest, or the registry didn't answer. A registry that doesn't answer, or says it has no such package, is asked again for up to a minute in all, since it can say either for a moment. Without an address it stops there, so a pull request can be checked without the key. With one it signs the list and publishes it, in place of the one before, and reads it back as [`push`](#crewlet-module-push) does. The key is an Ed25519 private key as `openssl genpkey -algorithm ed25519` writes it. An engine takes a list only from a key it ships.
+The command fetches every version named, reads it as an install does, compiles its program as a node does, and takes its title, logo, README, licence and what it asks for out of the package. It names every version with something wrong, and says whether this engine refuses it, the registry has no public package with its digest, or the registry didn't answer. A registry that says it has no such package is asked again for up to a minute, and so is one that doesn't answer, since it can do either for a moment. One that no longer exists counts as not answering, so take its modules out of `DIR`. Without a flag it stops there, so a pull request can be checked.
+
+The list is made in two halves, which can run on two machines, so that the one with the key never opens a package:
+
+1. `-unsigned` reads the packages and writes the list, unsigned, to the standard output. It needs no key. A version whose registry has no such package anymore is left out, and named on the standard error.
+2. `-list FILE` signs that list and publishes it at the address, in place of the one before. It signs in to the registry and reads the list back as [`push`](#crewlet-module-push) does. The key is an Ed25519 private key as `openssl genpkey -algorithm ed25519` writes it, and an engine takes a list only from a key it ships. This half fetches no package, and refuses a list with a module, a publisher, an address, a version, a day or a digest that `DIR` doesn't have. A version that `DIR` has and the list lacks is named on the standard error, and refused only with `-all-of`. It can't check the title, summary, category, logo, README, licence and what a module asks for, which are as the first half wrote them. A node reads the package itself before anybody agrees to install it.
+
+| Flag | Description |
+|------|-------------|
+| `-unsigned` | Write the list to the standard output, and publish nothing |
+| `-since ADDRESS` | With `-unsigned`: take over what the signed list at this address says of a version with the same address and digest, and only ask whether its package is still there. What is new is read. If that list can't be used, every version is read. Leave the flag out now and then, to read everything: only then does the list say what this engine reads in every package, and only then is a wrong word on the last list put right |
+| `-list FILE` | With an address: the list to sign |
+| `-all-of NAME` | With `-unsigned` or `-list`: refuse a list without every version of this publisher's. Name yourself: if your own package seems to be gone, it's the registry that is wrong |
 
 ---
 

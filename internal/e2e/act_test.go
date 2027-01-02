@@ -2,10 +2,9 @@ package e2e
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"testing"
-
-	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -52,12 +51,29 @@ type actAnswer struct {
 // act makes one change through the act transport as the person this browser
 // is signed in as, under an operation key of its own, and returns the exchange
 // whatever the engine answered.
-//
-// A UUIDv7, as the dashboard's `act` mints one: the key carries the instant
-// its operation began, which is what a node judges a retry by.
 func (b *browser) act(n *node, tool string, args map[string]any) actCapture {
 	b.t.Helper()
-	exchange := actCapture{Tool: tool, Args: args, OpID: uuid.Must(uuid.NewV7()).String()}
+	return b.actUnder(n, newOpKey(), tool, args)
+}
+
+// insistedAct is [browser.act] for a change the case needs made, which a node
+// that says "try again in a moment" is asked for again under the same key
+// ([insist]). It returns the last exchange.
+func (b *browser) insistedAct(n *node, tool string, args map[string]any) actCapture {
+	b.t.Helper()
+	key := newOpKey()
+	var last actCapture
+	insist(b.t.Context(), func() bool {
+		last = b.actUnder(n, key, tool, args)
+		return last.busy()
+	})
+	return last
+}
+
+// actUnder is one request of a change, under key.
+func (b *browser) actUnder(n *node, key, tool string, args map[string]any) actCapture {
+	b.t.Helper()
+	exchange := actCapture{Tool: tool, Args: args, OpID: key}
 	var raw []byte
 	exchange.Status, raw = b.sendRaw(n, http.MethodPost, "/operator/act/"+tool,
 		exchange.OpID, map[string]any{"args": args})
@@ -65,13 +81,19 @@ func (b *browser) act(n *node, tool string, args map[string]any) actCapture {
 	return exchange
 }
 
-// acted is [browser.act] for a change the case needs to have landed: answered
+// busy reports an exchange the node asks to be made again ([tryAgain]).
+func (c actCapture) busy() bool {
+	var body map[string]any
+	return json.Unmarshal([]byte(c.Body), &body) == nil && tryAgain(c.Status, body)
+}
+
+// acted is [browser.insistedAct] for a change the case needs to have landed: answered
 // 200, applied or pending, and waited for on this node at the position it
 // names — so what the case reads from this node next includes it, as the
 // dashboard's own read after a write does at the floor the answer raised.
 func (b *browser) acted(n *node, tool string, args map[string]any) actAnswer {
 	b.t.Helper()
-	answer := answerOf(b.t, b.act(n, tool, args))
+	answer := answerOf(b.t, b.insistedAct(n, tool, args))
 	if answer.Position == nil {
 		// APPLIED AT NO POSITION: a write on no log — a read state — and
 		// so nothing to wait for.
@@ -87,17 +109,26 @@ func (b *browser) acted(n *node, tool string, args map[string]any) actAnswer {
 // otherwise: answered 200, and applied or pending.
 func answerOf(t *testing.T, exchange actCapture) actAnswer {
 	t.Helper()
+	answer, err := readAnswer(exchange)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return answer
+}
+
+// readAnswer is what [answerOf] judges an exchange by.
+func readAnswer(exchange actCapture) (actAnswer, error) {
 	var answer actAnswer
 	if exchange.Status != http.StatusOK || json.Unmarshal([]byte(exchange.Body), &answer) != nil {
-		t.Fatalf("%s %v was not answered: %d %s", exchange.Tool, exchange.Args,
+		return actAnswer{}, fmt.Errorf("%s %v was not answered: %d %s", exchange.Tool, exchange.Args,
 			exchange.Status, exchange.Body)
 	}
 	if answer.Outcome != string(statelog.OutcomeApplied) &&
 		answer.Outcome != string(statelog.OutcomePending) {
-		t.Fatalf("%s came to %q, want applied or pending: %s", exchange.Tool,
+		return actAnswer{}, fmt.Errorf("%s came to %q, want applied or pending: %s", exchange.Tool,
 			answer.Outcome, exchange.Body)
 	}
-	return answer
+	return answer, nil
 }
 
 // positionOf is where an answer says its record landed, in the form a wait

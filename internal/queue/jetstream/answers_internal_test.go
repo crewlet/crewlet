@@ -54,12 +54,13 @@ func (b *behindOnAnswers) Warnf(format string, _ ...any) {
 	}
 }
 
-// deliveriesTo is the reply subject of every delivery that reaches q.
-func deliveriesTo(t *testing.T, q *Queue) <-chan string {
+// deliveriesTo is the reply subject of every delivery that reaches q from the consumer of
+// topic and group.
+func deliveriesTo(t *testing.T, q *Queue, topic, group string) <-chan string {
 	t.Helper()
 	replies := make(chan string, 64)
 	if _, err := q.nc.Subscribe(nats.InboxPrefix+">", func(m *nats.Msg) {
-		if strings.HasPrefix(m.Reply, "$JS.ACK.") {
+		if strings.HasPrefix(m.Reply, "$JS.ACK.") && strings.Contains(m.Reply, "."+consumerName(topic, group)+".") {
 			replies <- m.Reply
 		}
 	}); err != nil {
@@ -135,7 +136,7 @@ func TestAStopEndsOnceItsBrokerTookWhatTheNodeAnswered(t *testing.T) {
 					return
 				}
 			}()
-			deliveries := deliveriesTo(t, first)
+			deliveries := deliveriesTo(t, first, topic, group)
 			if err := first.Publish(ctx, topic, ev(1)); err != nil {
 				t.Fatalf("Publish: %v", err)
 			}
@@ -212,7 +213,6 @@ func TestAStopWaitsForAllItsConsumersUnderOneBound(t *testing.T) {
 	srv.embedded.ns.SetLogger(broker, false, false)
 
 	seats := []string{"ada", "bob", "cy"}
-	deliveries := deliveriesTo(t, q)
 	// EACH MAILBOX BEFORE THE FIRST ANSWER: the broker makes none on a work queue while
 	// one of its consumers is held.
 	for _, seat := range seats {
@@ -222,6 +222,9 @@ func TestAStopWaitsForAllItsConsumersUnderOneBound(t *testing.T) {
 	}
 	for _, seat := range seats {
 		topic, group := seatInbox(seat), seatGroup(seat)
+		// ITS OWN DELIVERY: a handler that took another seat's would hold that seat's
+		// consumer and leave its own free to confirm its answer: one fewer to count.
+		deliveries := deliveriesTo(t, q, topic, group)
 		if err := q.Publish(ctx, topic, ev(1)); err != nil {
 			t.Fatalf("Publish: %v", err)
 		}
