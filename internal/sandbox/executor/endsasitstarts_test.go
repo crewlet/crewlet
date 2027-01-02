@@ -148,7 +148,9 @@ func TestAChildThatLostTheSignalStartsNothing(t *testing.T) {
 				q := func(name string) string { return shellword.Quote(filepath.Join(dir, name)) }
 				ran := filepath.Join(dir, "ran")
 				open, piece := executor.EndsAsItStarts(p, harnessThatRan(t, ran), "", sandbox.JobStopGrace)
-				deaf := "trap '' TERM; : > " + q("up") + "; until [ -e " + q("go") + " ]; do command sleep 0.02; done; "
+				// Not `command sleep`: macOS's bash puts that in the place of a background
+				// function's shell, and what stands after it never runs.
+				deaf := "trap '' TERM; : > " + q("up") + "; until [ -e " + q("go") + " ]; do env sleep 0.02; done; "
 				asked := "until [ -e " + q("up") + " ]; do command sleep 0.02; done; kill -USR1 $$\n"
 				want := "asked 143\n"
 				switch what {
