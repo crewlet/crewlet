@@ -33,6 +33,7 @@ type NodeJoinControl interface {
 	Approve(ctx context.Context, id, node string, by iam.Actor) (engine.NodeJoinView, error)
 	End(ctx context.Context, id string, by iam.Actor) (engine.NodeJoinView, error)
 	Hear(ctx context.Context, ask engine.NodeJoinAsk) (engine.NodeJoinReply, error)
+	NodeJoinPrograms
 }
 
 // The routes of whoever lets servers in.

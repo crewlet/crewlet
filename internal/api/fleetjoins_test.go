@@ -28,6 +28,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/nodejoin"
+	"github.com/crewlet/crewlet/internal/nodeprogram"
 	"github.com/crewlet/crewlet/internal/notice"
 	"github.com/crewlet/crewlet/internal/provenance"
 )
@@ -41,6 +42,9 @@ type fakeNodeJoins struct {
 	asked  []string
 	heard  []engine.NodeJoinAsk
 	refuse error
+	// program is what a machine with [joinCode] gets for the sum "abc", and sending, where there is one, is told of each that is about to be.
+	program string
+	sending chan<- struct{}
 }
 
 // waiting is a server that waits to be let in.
@@ -88,6 +92,27 @@ func (f *fakeNodeJoins) Hear(_ context.Context, ask engine.NodeJoinAsk) (engine.
 	}
 	out.Answer = nodejoin.Answer{Step: nodejoin.Given, Node: "box-1", Sealed: []byte("sealed")}
 	return out, nil
+}
+
+func (f *fakeNodeJoins) Script() (string, error) { return "#!/bin/sh\n", f.refuse }
+
+func (f *fakeNodeJoins) Program(ctx context.Context, id, sum string) (io.Reader, int64, error) {
+	switch {
+	case f.refuse != nil:
+		return nil, 0, f.refuse
+	case id != joinCode.ID():
+		return nil, 0, engine.ErrNoJoin
+	case sum != "abc":
+		return nil, 0, nodeprogram.ErrNone
+	}
+	if f.sending != nil {
+		select {
+		case f.sending <- struct{}{}:
+			<-ctx.Done()
+		case <-ctx.Done():
+		}
+	}
+	return strings.NewReader(f.program), int64(len(f.program)), nil
 }
 
 // WHAT A MACHINE THAT ASKS TO JOIN CALLS ITSELF IS AN OUTSIDER'S WORD TO ASK CREWLET: whoever got hold of the line can ask with it, under any
