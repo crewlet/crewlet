@@ -68,6 +68,14 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 	table := func(place, row, inside string) string {
 		return `<w:tbl><w:tblPr>` + place + `</w:tblPr><w:tr><w:trPr>` + row + `</w:trPr><w:tc>` + inside + `</w:tc></w:tr></w:tbl>`
 	}
+	// rows is a table with a place of its own. A row can say another one for the whole table.
+	rows := func(place string, all ...string) string {
+		return `<w:tbl><w:tblPr>` + place + `</w:tblPr>` + strings.Join(all, "") + `</w:tbl>`
+	}
+	row := func(place, inside string) string {
+		return `<w:tr><w:tblPrEx>` + place + `</w:tblPrEx><w:tc>` + inside + `<w:p/></w:tc></w:tr>`
+	}
+	const far, near = `<w:tblInd w:w="-20000"/>`, `<w:tblInd w:w="720"/>`
 	// old is a drawing in the form of before 2010.
 	old := func(name, about string) string {
 		return `<w:pict><v:` + name + ` ` + about + `><v:textbox><w:txbxContent>` + secret + `</w:txbxContent></v:textbox></v:` + name + `></w:pict>`
@@ -145,6 +153,15 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 		"a first line whose place a style says":    {of(in(by("p", "S")+`<w:ind w:left="9"/>`, word("")), style(paragraph, "S", `<w:pPr><w:ind w:hanging="20000"/></w:pPr>`)), of(in(by("p", "S")+`<w:ind w:firstLine="9"/>`, word("")), style(paragraph, "S", `<w:pPr><w:ind w:hanging="20000"/></w:pPr>`)), off},
 		"a side that a style says in letters":      {of(in(by("p", "S")+`<w:ind w:left="9"/>`, word("")), style(paragraph, "S", `<w:pPr><w:ind w:leftChars="-20000"/></w:pPr>`)), of(in(by("p", "S")+`<w:ind w:startChars="0"/>`, word("")), style(paragraph, "S", `<w:pPr><w:ind w:leftChars="-20000"/></w:pPr>`)), off},
 		"a first line that it puts there so":       {of(in(by("p", "S")+`<w:ind w:leftChars="0"/>`, word("")), style(paragraph, "S", `<w:pPr><w:ind w:hangingChars="20000"/></w:pPr>`)), of(in(by("p", "S")+`<w:ind w:firstLineChars="0"/>`, word("")), style(paragraph, "S", `<w:pPr><w:ind w:hangingChars="20000"/></w:pPr>`)), off},
+		"a table that its first row moves":         {of(rows("", row(far, ""), row("", secret)), ""), of(rows("", row("", ""), row(far, secret)), ""), off},
+		"one that it moves back":                   {of(rows(far, row("", ""), row(near, secret)), ""), of(rows(far, row(near, ""), row("", secret)), ""), off},
+		"one whose first row stands in a field":    {of(rows("", `<w:sdt><w:sdtContent>`+row(far, "")+`</w:sdtContent></w:sdt>`, row("", secret)), ""), of(rows("", `<w:sdt><w:sdtContent>`+row("", "")+`</w:sdtContent></w:sdt>`, row(far, secret)), ""), off},
+		"one in a cell of such a table":            {of(rows("", row(far, ""), row("", rows("", row(near, secret)))), ""), of(rows("", row("", rows("", row(far, ""))), row("", secret)), ""), off},
+		"one whose place is in percent":            {of(rows(far, row("", secret)), ""), of(rows(`<w:tblInd w:w="-20000" w:type="pct"/>`, row("", secret)), ""), off},
+		"one that has no place":                    {of(rows(far, row("", secret)), ""), of(rows(`<w:tblInd w:w="-20000" w:type="nil"/>`, row("", secret)), ""), off},
+		"one that its first row leaves as it is":   {of(rows(far, row(`<w:tblInd w:w="0" w:type="auto"/>`, secret)), ""), of(rows(far, row(`<w:tblInd w:w="0" w:type="dxa"/>`, secret)), ""), off},
+		"what a row says that is in no table":      {of(rows("", row(far, secret)), ""), of(`<w:tblPrEx>`+far+`</w:tblPrEx>`+secret, ""), off},
+		"an indent that is not of a table":         {of(in(`<w:ind w:left="-20000" w:type="pct"/>`, word("")), ""), of(in(`<w:ind w:left="720" w:type="pct"/>`, word("")), ""), off},
 		"a table that floats beside the page":      {of(table(`<w:tblpPr w:tblpX="-20000"/>`, "", secret), ""), of(table(`<w:tblpPr w:tblpX="720"/>`, "", secret), ""), off},
 		"a paragraph in a table that is not there": {of(table(`<w:tblInd w:w="-20000"/>`, "", in(`<w:ind w:left="9"/>`, word(""))), ""), of(table(`<w:tblInd w:w="-108"/>`, "", in(`<w:ind w:left="9"/>`, word(""))), ""), off},
 

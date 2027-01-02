@@ -646,8 +646,8 @@ type officeLook struct {
 	under  *color // what is behind the paragraph, or the table, that it stands in
 	behind *color // what fills the paragraph, the cell or the shape
 	shade  *color // and what lies behind the letters alone: their own shading, or a marker
-	// table is what the style of the table that it stands in says of the paragraphs in that, or nil.
-	table *officeLook
+	// table is the table of a letter that it stands in, or nil.
+	table *wordTable
 
 	// A letter says a second size, for the writings that Word calls complex, as Arabic is. A guide above
 	// other words has one that holds whatever its letters say.
@@ -779,6 +779,9 @@ func areApart(one, other *color) bool {
 // all that it stands on. The letters of a line say nothing of those in a box on it. Whether that is shown
 // comes before where the line stands and how high it is, of which a box that floats has nothing.
 func (l officeLook) within() officeLook {
+	if l.table != nil {
+		l.says = l.says.with(l.table.moved)
+	}
 	in := officeLook{way: l.way, under: l.ground()}
 	if l.says.is(vanished) {
 		in.way = cmp.Or(in.way, SignNotShown)

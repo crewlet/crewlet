@@ -252,6 +252,11 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 		if w.wordLook(e, l, ""); e.name == "w:pPr" {
 			w.label(l)
 		}
+	case "w:tblPrEx":
+		// The first row moves the whole table, and Word passes over what others say (its notes on section 17.4.51).
+		if l.table != nil && !l.table.hasRow {
+			l.table.moved = w.wordSays(e, l, "").own.says
+		}
 	case "w:background": // which is none where it says no color (section 17.2.1)
 		_, isColored := e.said(e.space, "color")
 		isColored = w.colored && (isColored || cmp.Or(e.attr("themeColor"), "none") != "none")
@@ -304,14 +309,14 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 
 // paragraph writes the paragraph begun last, by what is said of it from outside and by what the style of its
 // table says. isWord is whether it is one of Word's own, and not one in a drawing.
-func (w *officeText) paragraph(isWord bool, around officeLook, table *officeLook) {
+func (w *officeText) paragraph(isWord bool, around officeLook, table *wordTable) {
 	w.newline()
 	w.around, w.ending = around, wordSaid{}
 	var l officeLook
 	if isWord {
 		// What holds for all of the letter comes first, then the style of a table, then its own (section 17.7.2).
 		if w.around = w.around.with(w.first); table != nil {
-			w.around = w.around.with(*table)
+			w.around = w.around.with(table.style)
 		}
 		l = w.around.with(w.style("paragraph", ""))
 	} else { // to which the styles of a letter say nothing
@@ -436,6 +441,9 @@ func (w *officeText) row(l *officeLook) {
 	})
 	if n := len(ends); n > 0 && ends[n-1] == len(w.lines) {
 		w.join(from, ends, gap)
+	}
+	if l.table != nil {
+		l.table.hasRow = true
 	}
 }
 
@@ -575,10 +583,17 @@ func (s *wordStyle) fill(in string) {
 	}
 }
 
+// wordTable is what all that stands in a table has of it.
+type wordTable struct {
+	style  officeLook // what its style says of its paragraphs
+	moved  answers    // what its first row says of where it stands
+	hasRow bool       // whether that was read
+}
+
 // styleTable gives a table with the look l, and all that stands in it, the style with a name.
 func (w *officeText) styleTable(l *officeLook, name string) {
 	s := w.style("table", name)
-	l.behind, l.table = s.under, &officeLook{behind: s.behind, shade: s.shade}
+	l.behind, l.table = s.under, &wordTable{style: officeLook{behind: s.behind, shade: s.shade}}
 }
 
 // What Word passes over in the look that the labels of a list have, in what a list says of its paragraphs,
@@ -687,6 +702,10 @@ func (w *officeText) wordSays(of *officeTag, l *officeLook, passed string) (said
 			}
 			fallthrough
 		case "w:ind", "w:tblInd", "w:tblpPr":
+			// An indent of a table in percent, or as the program likes, says nothing (section 17.4.50), and nil is none.
+			if e.name == "w:tblInd" && isAmong(e.attr("type"), " auto nil pct ") {
+				return
+			}
 			for _, side := range wordPlaces[e.name] {
 				if at := e.length(side.name, 20, math.NaN()); !math.IsNaN(at) { // of two words for one the farther counts
 					own.says.say(side.place, math.Abs(at) >= farAway || own.says.is(side.place))
@@ -716,6 +735,8 @@ var wordProperties = map[string][]string{
 	"w:tblPr": strings.Fields("w:tblStyle w:tblInd w:tblpPr"),
 	"w:trPr":  strings.Fields("w:hidden w:del w:trHeight"),
 	"w:tcPr":  {"w:shd"},
+
+	"w:tblPrEx": {"w:tblInd"}, // what a row says of its table
 }
 
 // wordSwitches are the switches of Word by the elements that turn them.
