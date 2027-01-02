@@ -1367,8 +1367,7 @@ type PendingRun struct {
 	// dated at on the event log, off the event mint and so ahead of ParkedAt:
 	// every record that ends the turn is dated after it ([AfterPark]).
 	// Written by the park, and by the release of a resume that broke after it
-	// published such a record. Zero where nothing says, a run that never parked
-	// or one an older build parked.
+	// published such a record. Zero for a run that never parked.
 	ParkDated time.Time `json:"park_dated,omitzero"`
 
 	// TaskDescription is what a person reads the run by, in the launching turn's

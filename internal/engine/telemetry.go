@@ -530,7 +530,9 @@ func (e *Engine) publishTurnStarted(ctx context.Context, t turnTelemetry,
 //
 // ended is the caller's, not this function's clock: the segment's end, which
 // the task's turn row is measured to too and the publish may trail by seconds
-// ([Engine.endSegment]). dated is the instant turn_completed is published under.
+// ([Engine.endSegment]). dated is the later of the instants its two records are
+// published under: one minted after the measure was lost can lie before one minted
+// with it ([newEventMint]), and each has readers of its own.
 func (e *Engine) publishTurnCompleted(ctx context.Context, t turnTelemetry,
 	spend runner.Spend, res turn.Result, err error, ended time.Time,
 ) (dated time.Time) {
@@ -614,7 +616,8 @@ func (e *Engine) publishTurnCompleted(ctx context.Context, t turnTelemetry,
 		}
 		summary.ErrorKind = string(res.Breach.Kind)
 	}
-	e.publishEvent(ctx, e.dated(t, events.New(summary, t.trace)), t.role, t.emailsHeld())
+	summarized := e.dated(t, events.New(summary, t.trace))
+	e.publishEvent(ctx, summarized, t.role, t.emailsHeld())
 	e.publishFailure(ctx, t, res, err)
 
 	completed := types.TurnCompleted{
@@ -663,6 +666,9 @@ func (e *Engine) publishTurnCompleted(ctx context.Context, t turnTelemetry,
 	}
 	end := e.dated(t, events.New(completed, t.trace))
 	e.publishEvent(ctx, end, t.role, t.emailsHeld())
+	if summarized.Timestamp.After(end.Timestamp) {
+		return summarized.Timestamp
+	}
 	return end.Timestamp
 }
 

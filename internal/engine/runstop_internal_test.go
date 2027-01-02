@@ -201,7 +201,8 @@ func parksAhead(t *testing.T, lead time.Duration) (*Engine, *memory.Queue, *park
 // park the run's record refused.
 //
 // Mutation: date the ending off the store's clock, or leave out the park's instant
-// on the row, in the resume or in the refused park's ending → red.
+// on the row, in the resume or in the refused park's ending, or take the second of
+// the park's two records for the newer → red.
 func TestATurnsEndIsNewerThanItsPark(t *testing.T) {
 	t.Parallel()
 	stops := func(t *testing.T, e *Engine, _ *runRig) {
@@ -213,16 +214,21 @@ func TestATurnsEndIsNewerThanItsPark(t *testing.T) {
 	for name, tc := range map[string]struct {
 		parked, ended time.Duration
 		ends          func(t *testing.T, e *Engine, rig *runRig)
+		lost          bool // the mint's lead is lost between the park's two records
 	}{
-		"stopped, the mint on this machine's clock":      {0, 0, stops},
-		"stopped, the mint ahead of it":                  {5 * time.Second, 5 * time.Second, stops},
-		"stopped by a node whose mint is behind":         {5 * time.Second, 0, stops},
-		"finished, the mint ahead of it":                 {5 * time.Second, 5 * time.Second, finishes},
-		"finished by a node whose mint is behind by far": {time.Hour, 0, finishes},
+		"stopped, the mint on this machine's clock":      {0, 0, stops, false},
+		"stopped, the mint ahead of it":                  {5 * time.Second, 5 * time.Second, stops, false},
+		"stopped by a node whose mint is behind":         {5 * time.Second, 0, stops, false},
+		"stopped, the lead lost between its records":     {5 * time.Second, 0, stops, true},
+		"finished, the mint ahead of it":                 {5 * time.Second, 5 * time.Second, finishes, false},
+		"finished by a node whose mint is behind by far": {time.Hour, 0, finishes, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			e, q, mint := parksAhead(t, tc.parked)
+			if tc.lost {
+				e.backends.Queue = &parkingQueue{q, func(string) { mint.lead.Store(0) }}
+			}
 			rig := rigRuns(t, e, halfwayPlay)
 			parkOnRun(t, e)
 			mint.lead.Store(int64(tc.ended))

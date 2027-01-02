@@ -47,8 +47,8 @@ type segmentCharge struct {
 	// row's wall time and the completion's end and duration are all
 	// measured to it ([Engine.endSegment]).
 	ended time.Time
-	// dated is the instant the segment's completion was published under, off
-	// the event mint: what ends a turn this segment parked is dated after it
+	// dated is the newest instant the segment's completion was published under,
+	// off the event mint: what ends a turn this segment parked is dated after it
 	// ([sandbox.PendingRun.ParkDated]). Zero until it is published.
 	dated time.Time
 }
@@ -271,7 +271,7 @@ type turnRecorder interface {
 // THE CHARGE FOLLOWS THE END, so the task's turn row never links a turn still
 // running. The order moves publishing, never
 // measuring: duration and wall time both end at [segmentCharge.ended]. It
-// answers the instant the end was published under ([segmentCharge.dated]).
+// answers the newest instant the end was published under ([segmentCharge.dated]).
 func (e *Engine) endSegment(ctx context.Context, tel turnTelemetry, spend runner.Spend,
 	res turn.Result, err error, charge segmentCharge,
 ) (dated time.Time) {
