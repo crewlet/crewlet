@@ -452,6 +452,8 @@ func isRead(tag, name string) bool {
 		return true
 	case "charset", "content", "http-equiv":
 		return tag == "meta"
+	case "link":
+		return tag == "body"
 	}
 	return false
 }

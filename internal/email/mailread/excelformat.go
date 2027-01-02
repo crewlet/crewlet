@@ -29,15 +29,15 @@ type excelPart struct {
 	limit       float64 // and what the number is compared with
 	unclear     bool    // whether it says something that nobody can tell
 	day, time   bool
-	span        bool // whether it counts hours, and not from midnight
-	white       bool
+	span        bool   // whether it counts hours, and not from midnight
+	ink         string // the name of its color, or nothing where it has that of the cell
 }
 
 // excelWords is what a format writes around a text.
 type excelWords struct {
 	before, behind string
 	holds          bool // whether the text itself has a place there
-	white          bool
+	ink            string
 }
 
 // The pieces of a number that a format writes whole, beside the place of a digit and the point.
@@ -84,7 +84,7 @@ func formatOf(code string) (f excelFormat) {
 	// A text has the fourth part, or the last one where that has a place for it. One that has
 	// words alone writes them in the place of a text too.
 	holds := slices.ContainsFunc(last, func(s excelSign) bool { return s.code == '@' })
-	only := len(f.numbers) == 1 && !slices.ContainsFunc(last, func(s excelSign) bool { return s.code != 0 })
+	only := len(f.numbers) == 1 && !slices.ContainsFunc(last, func(s excelSign) bool { return s.code != 0 && s.code != 'C' })
 	if holds || only || len(f.numbers) == 4 {
 		f.words = excelWordsOf(last)
 	}
@@ -97,12 +97,12 @@ func formatOf(code string) (f excelFormat) {
 // excelSign is one sign of a format that means something, or a text that it writes.
 type excelSign struct {
 	code byte   // or 0 for a text
-	text string // that text, a letter as it stands, or a condition
+	text string // that text, a letter as it stands, a condition, or the name of a color
 }
 
 // excelSigns takes a format apart. What is written by several letters has one here: G is the
-// number as it is, E a power of ten, S counts hours, W is the color white, and A is a letter
-// that is a part of a date where other signs make it one.
+// number as it is, E a power of ten, S counts hours, C is a color, and A is a letter that is a
+// part of a date where other signs make it one.
 func excelSigns(code string) (signs []excelSign) {
 	for len(code) > 0 {
 		s, size := excelSign{code: code[0]}, 1
@@ -165,8 +165,10 @@ func excelBracket(text string) excelSign {
 		return excelSign{'<', text}
 	case text != "" && strings.Trim(text, "hHmMsS") == "":
 		return excelSign{code: 'S'}
-	case strings.EqualFold(text, "White"), strings.EqualFold(strings.ReplaceAll(text, " ", ""), "Color2"):
-		return excelSign{code: 'W'}
+	}
+	name := strings.ToLower(strings.ReplaceAll(text, " ", "")) // as in [Color 12]
+	if strings.HasPrefix(name, "color") || formatInks()[name] != "" {
+		return excelSign{'C', name}
 	}
 	return excelSign{}
 }
@@ -178,7 +180,6 @@ func excelPartOf(signs []excelSign) (p excelPart) {
 		p.day = p.day || s.code == 'd'
 		p.time = p.time || s.code == 'h' || s.code == 'S'
 		p.span = p.span || s.code == 'S'
-		p.white = p.white || s.code == 'W'
 		odd = odd || s.code == '/' || s.code == 'E'
 	}
 	p.day = p.day || !p.time && slices.ContainsFunc(signs, func(s excelSign) bool { return s.code == 'm' })
@@ -220,6 +221,8 @@ func excelPartOf(signs []excelSign) (p excelPart) {
 			p.compares = s.text[:len(s.text)-len(strings.TrimLeft(s.text, "<>="))]
 			limit, err := strconv.ParseFloat(strings.TrimSpace(s.text[len(p.compares):]), 64)
 			p.limit, p.unclear = limit, err != nil || !slices.Contains([]string{"<", "<=", ">", ">=", "=", "<>"}, p.compares)
+		case 'C':
+			p.ink = s.text
 		default:
 			b.WriteString(s.text)
 		}
@@ -276,8 +279,8 @@ func excelWordsOf(signs []excelSign) *excelWords {
 		switch {
 		case s.code == '@':
 			w.holds = true
-		case s.code == 'W':
-			w.white = true
+		case s.code == 'C':
+			w.ink = s.text
 		case s.code == '<': // a condition of a number
 		case w.holds:
 			behind.WriteString(s.text)
@@ -362,8 +365,8 @@ func (b *excelBook) written(n float64, value string, f *excelFormat) excelText {
 	switch {
 	case strings.TrimSpace(text) == "": // it has no place for a number, and says nothing in its stead
 		return hidden
-	case p.white:
-		return excelText{text: text, look: &officeLook{ink: &white}}
+	case p.ink != "":
+		return excelText{text: text, look: &officeLook{ink: b.inkOf(p.ink)}}
 	}
 	return excelText{text: text}
 }
