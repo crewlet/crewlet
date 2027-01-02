@@ -1135,14 +1135,80 @@ type homeStep struct {
 
 // steps runs cmd once, to its end, and is what a kill at each program it starts would leave:
 // the home's root as it stood then, copied whole. One run a step, killed there, would start
-// every program before it again.
+// every program before it again. TWO KILLS THAT LEAVE THE SAME ARE ONE STEP, the first's, its program
+// naming both's: nearly half the programs only read, and what follows would only run again ([treeState]).
 func (h *placedHome) steps(cmd string) []homeStep {
 	h.t.Helper()
-	steps := h.stepsPast(cmd, 1, ":")
-	if len(steps) < 5 {
-		h.t.Fatalf("the script started %d programs, too few to be stood in for", len(steps))
+	all := h.stepsPast(cmd, 1, ":")
+	if len(all) < 5 {
+		h.t.Fatalf("the script started %d programs, too few to be stood in for", len(all))
+	}
+	var steps []homeStep
+	first := map[string]int{}
+	for _, step := range all {
+		state := step.said + "\n" + treeState(h.t, step.tree)
+		if at, again := first[state]; again {
+			steps[at].program += ", " + step.program
+			continue
+		}
+		first[state] = len(steps)
+		steps = append(steps, step)
 	}
 	return steps
+}
+
+// treeState is all a script can find below tree, a copy of the home's root: each path with its mode, its time,
+// what it holds or leads to, and the first path that is the same file. A mark names its file by that path here
+// ([marksCopied]), since the file's number is another in every copy.
+func treeState(t *testing.T, tree string) string {
+	t.Helper()
+	first := map[string]string{}
+	number := func(info os.FileInfo) string { return strconv.FormatUint(info.Sys().(*syscall.Stat_t).Ino, 10) }
+	walk := func(each func(at string, info os.FileInfo) error) {
+		if err := filepath.WalkDir(tree, func(at string, d os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			info, err := d.Info()
+			if err != nil {
+				return err
+			}
+			return each(at, info)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	walk(func(at string, info os.FileInfo) error {
+		if first[number(info)] == "" {
+			first[number(info)] = strings.TrimPrefix(at, tree) + "/"
+		}
+		return nil
+	})
+	var state strings.Builder
+	walk(func(at string, info os.FileInfo) error {
+		var raw []byte
+		var to string
+		var err error
+		switch {
+		case info.Mode().IsRegular():
+			raw, err = os.ReadFile(at) //nolint:gosec // the test's own directory
+		case info.Mode()&os.ModeSymlink != 0:
+			to, err = os.Readlink(at)
+		}
+		holds := string(raw)
+		if strings.HasSuffix(at, heldBegun) || strings.HasSuffix(at, heldGave) {
+			was, of, marked := strings.Cut(strings.TrimSpace(holds), ":")
+			if !marked {
+				was, of = "", was
+			}
+			if path := first[of]; path != "" {
+				holds = was + ":" + path
+			}
+		}
+		fmt.Fprintf(&state, "%s %v %d %q %q %q\n", strings.TrimPrefix(at, tree), info.Mode(), info.ModTime().UnixNano(), first[number(info)], holds, to)
+		return err
+	})
+	return state.String()
 }
 
 // stepsPast is [placedHome.steps] from the nth program on, in their order, other run whole right

@@ -2756,7 +2756,7 @@ func TestAPutBackStagesUnderNamesOfItsHold(t *testing.T) {
 					h.do(os.Rename(step.tree, h.root))
 					left, _ := filepath.Glob(h.live + heldShared + ".lockn.*")
 					for _, at := range left {
-						if info, err := os.Stat(at); step.program == "chmod" && readAt(at) == late {
+						if info, err := os.Stat(at); strings.Contains(step.program, "chmod") && readAt(at) == late {
 							staged++
 							if err != nil || info.Mode().Perm() != 0o600 {
 								t.Errorf("staged with the mode %v (%v), want it closed to others", info.Mode(), err)
