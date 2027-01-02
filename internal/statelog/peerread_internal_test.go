@@ -514,7 +514,7 @@ func TestANodeFromBeforeTheRestoreIsNotStartedOnItsRows(t *testing.T) {
 		said, _ := Tell(err)
 		if !errors.Is(err, ErrReanchorRefused) || strings.Contains(said, "FIRST") ||
 			!strings.Contains(said, `"node-b" isn't running, and its rows end at a record that PROBE doesn't hold`) ||
-			!strings.Contains(said, MoveAside+" before it starts, or evict it (`crewlet retention evict node-b") {
+			!strings.Contains(said, MoveAside+" before it starts, or evict it, which gives up what only its rows hold (`crewlet retention evict node-b") {
 			t.Errorf("%s: it says %q (%v), want its rows moved aside or its eviction", name, said, err)
 		}
 		answered.Force = true

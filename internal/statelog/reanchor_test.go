@@ -2890,8 +2890,9 @@ func (d needingDomain) Envelope(payload []byte) (statelog.Envelope, error) {
 func TestAReanchorAsksWhoReadsItsRecord(t *testing.T) {
 	t.Parallel()
 	reads := []string{"Generation.Gates"}
-	const evictFirst, forceFirst = "or evict it if it's gone for good. Then re-run",
-		"If it's gone for good, re-run with the force flag, which goes on without it, and evict it afterwards"
+	const evictFirst, forceFirst = "or evict it if it's gone for good, which gives up what only its rows hold. Then re-run",
+		"If it's gone for good, re-run with the force flag, which goes on without it, and evict it afterwards, " +
+			"which gives up what only its rows hold"
 	for name, tc := range map[string]struct {
 		readers statelog.LogReaders
 		unread  error

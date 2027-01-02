@@ -213,9 +213,9 @@ func (in ReanchorInputs) mayServeFirst() string {
 		case in.evictsNobody():
 			return ""
 		case len(nodes) > 1:
-			return before + "evict it (`crewlet retention evict <node> -confirm <node>` for each)" + after
+			return before + "evict it, which gives up what only its rows hold (`crewlet retention evict <node> -confirm <node>` for each)" + after
 		}
-		return before + fmt.Sprintf("evict it (`crewlet retention evict %s -confirm %s`)", nodes[0], nodes[0]) + after
+		return before + fmt.Sprintf("evict it, which gives up what only its rows hold (`crewlet retention evict %s -confirm %s`)", nodes[0], nodes[0]) + after
 	}
 	var said []string
 	if len(nodes) > 0 {

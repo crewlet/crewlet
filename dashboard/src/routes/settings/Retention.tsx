@@ -606,7 +606,7 @@ export function RetentionPanels({
                 ) : n.row_unreadable ? (
                   <span
                     className="muted"
-                    title="Start it once if it is down, upgrade this node if a newer build runs there, or evict it if it is gone for good."
+                    title="Start it once if it is down, upgrade this node if a newer build runs there, or evict it if it is gone for good, which gives up what only its rows hold."
                   >
                     row can’t be read
                   </span>

@@ -181,7 +181,7 @@ func (s *stateLog) observeTruncation(ctx context.Context, name string,
 				"writes of the domain (`log_truncated`) and serves its reads until "+
 				"an operator decides which history the fleet keeps: re-anchor every "+
 				"such log on one node (crewlet retention reanchor), replace that "+
-				"peer's rows with another's, or evict it (crewlet retention evict)"+lostEmailToo(name))
+				"peer's rows with another's, or evict it (crewlet retention evict), which gives up what only its rows hold"+lostEmailToo(name))
 	case cleared:
 		log.WarnContext(ctx, "statelog_log_truncated_cleared",
 			"node", s.nodeID, "domain", name,
