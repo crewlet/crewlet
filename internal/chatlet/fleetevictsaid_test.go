@@ -195,7 +195,7 @@ func TestWhatAnEvictionGivesUpIsNamedBeforeIt(t *testing.T) {
 			_, b := first(w)
 			restored(w, 3)
 			reanchors(w, b)
-		}, "GIVES UP 2 records that the log holds, by \"b\" in later generations, up to record 5, and 2 records up to record 5 of generation 0",
+		}, "GIVES UP 2 records that the log holds, by \"b\" in later generations, up to record 5; 2 records up to record 5 of generation 0",
 			[]string{"MAY GIVE UP"}},
 		"one that stays holds them": {[]string{"a", "b", "c"}, nil, func(w *fleetWorld) {
 			_, b := first(w, w.nodes[2])
