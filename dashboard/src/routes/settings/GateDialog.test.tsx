@@ -14,7 +14,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, expect, test, vi } from "vitest";
 import { engineFile } from "~/test/engineFiles.ts";
 import { GATE_REQUEST_TIMEOUT_MS } from "~/contract/gate.ts";
-import type { RetentionGateResult } from "~/protocol/index.ts";
+import type { RetentionEvictionCheck, RetentionGateResult } from "~/protocol/index.ts";
 import { finishable, GateDialog, GateOutcome } from "./GateDialog.tsx";
 import type { GateGesture } from "./GateDialog.tsx";
 import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
@@ -22,6 +22,7 @@ import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
 interface Golden {
   answers: Record<string, RetentionGateResult>;
   refusals: Record<string, { status: number; body: Record<string, unknown> }>;
+  checks: Record<string, RetentionEvictionCheck>;
 }
 
 const golden = engineFile<Golden>("internal/api/testdata/gate_answer.json");
@@ -40,19 +41,29 @@ interface Sent {
   query: URLSearchParams;
 }
 
-/** A fetch that answers each request with the next of `replies`. */
+/** What the dialog asks as it opens, before anybody confirms anything. */
+const isCheck = (input: RequestInfo | URL) =>
+  new URL(String(input), "http://engine.test").searchParams.get("dry_run") === "true";
+
+function answered(reply: { status: number; body: unknown }): Response {
+  return new Response(JSON.stringify(reply.body), {
+    status: reply.status,
+    headers: { ...ENGINE_HEADERS, "Content-Type": "application/json" },
+  });
+}
+
+const nothingLost = { status: 200, body: golden.checks["nothing"] };
+
+/** A fetch that answers each gesture with the next of `replies`, and a check with nothing lost. */
 function engine(...replies: { status: number; body: unknown }[]): Sent[] {
   const sent: Sent[] = [];
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL) => {
+      if (isCheck(input)) return answered(nothingLost);
       const url = new URL(String(input), "http://engine.test");
       sent.push({ path: url.pathname, query: url.searchParams });
-      const reply = replies[Math.min(sent.length - 1, replies.length - 1)]!;
-      return new Response(JSON.stringify(reply.body), {
-        status: reply.status,
-        headers: { ...ENGINE_HEADERS, "Content-Type": "application/json" },
-      });
+      return answered(replies[Math.min(sent.length - 1, replies.length - 1)]!);
     }),
   );
   return sent;
@@ -79,6 +90,73 @@ test("an eviction says where a node that won't come back is removed", () => {
   cleanup();
   render(<GateDialog node="node-4" evict={false} onHeld={() => {}} onClose={() => {}} />);
   expect(way()).toBeUndefined();
+});
+
+// WHAT AN EVICTION COMES TO IS SAID AS THE DIALOG OPENS, in the engine's words, and it's asked
+// as a check that is forced: the eviction itself is judged once somebody makes it. Each log's loss
+// and what a later re-anchor costs are sentences apart. NO LOG IS SAID TO LOSE NOTHING where that
+// wasn't read. A readmission and a gesture that is held already ask nothing.
+// Mutations: confirm with it; ask without force; say "No log" beside a loss, or over what wasn't
+// read; leave out the re-anchor's sentence; ask for a readmission or a held gesture.
+test("the dialog says what the eviction comes to before it is confirmed", async () => {
+  const none = /No log is known to lose anything by it/;
+  let reply: { status: number; body: unknown } = nothingLost;
+  const asked: URL[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      asked.push(new URL(String(input), "http://engine.test"));
+      return answered(reply);
+    }),
+  );
+  const open = (evict: boolean, held?: GateGesture) =>
+    render(
+      <GateDialog node="node-4" evict={evict} held={held} onHeld={() => {}} onClose={() => {}} />,
+    );
+
+  open(true);
+  expect(screen.getByText("Looking at what only it holds…")).toBeTruthy();
+  expect(await screen.findByText(none)).toBeTruthy();
+  expect(asked[0]!.pathname).toBe("/worklet/retention/evict/node-4");
+  expect(Object.fromEntries(asked[0]!.searchParams)).toEqual({ dry_run: "true", force: "true" });
+  cleanup();
+
+  const lost = golden.checks["lost"]!;
+  reply = { status: 200, body: lost };
+  open(true);
+  expect(await screen.findByText(`${lost.domains[1]!.gives_up}.`)).toBeTruthy();
+  expect(screen.getByText(`${lost.domains[1]!.reanchor_gives_up}.`)).toBeTruthy();
+  expect(screen.getByText(`${lost.gives_up}.`)).toBeTruthy();
+  expect(screen.queryByText(none)).toBeNull();
+  cleanup();
+
+  const unread = golden.checks["unread"]!;
+  reply = { status: 200, body: unread };
+  open(true);
+  expect(await screen.findByText(`${unread.domains[1]!.gives_up}.`)).toBeTruthy();
+  expect(screen.queryByText(none)).toBeNull();
+  cleanup();
+  reply = { status: 200, body: { ...golden.checks["nothing"]!, all_read: false } };
+  open(true);
+  expect(await screen.findByText(`${golden.checks["nothing"]!.gives_up}.`)).toBeTruthy();
+  expect(screen.queryByText(none)).toBeNull();
+  cleanup();
+
+  // WHERE NOBODY CAN SAY IT THE FORM IS THERE ALL THE SAME.
+  reply = golden.refusals["eviction_unjudged"]!;
+  open(true);
+  expect(await screen.findByText(/What only it holds couldn't be read/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Type node-4 to confirm"), {
+    target: { value: "node-4" },
+  });
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Evict" }).disabled).toBe(false);
+  cleanup();
+
+  const before = asked.length;
+  open(false);
+  cleanup();
+  open(true, { opId: answer("unknown").op_id, force: false, answer: answer("unknown") });
+  expect(asked.length).toBe(before);
 });
 
 // --- the outcome, per log -------------------------------------------------
@@ -450,6 +528,7 @@ test("a gesture that times out keeps its op id and offers to finish it", async (
   vi.stubGlobal(
     "fetch",
     vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (isCheck(input)) return Promise.resolve(answered(nothingLost));
       const url = new URL(String(input), "http://engine.test");
       sent.push({ path: url.pathname, query: url.searchParams });
       return new Promise<Response>((_resolve, reject) => {
@@ -524,6 +603,7 @@ test("a gateway's answer or a cut-off one keeps the op id and offers to finish i
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
+        if (isCheck(input)) return answered(nothingLost);
         const url = new URL(String(input), "http://engine.test");
         sent.push({ path: url.pathname, query: url.searchParams });
         return sent.length === 1

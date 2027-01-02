@@ -71,14 +71,18 @@
  * before the button is pressed rather than after.
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button, Callout, ConsequenceList, InlineCode, Input, Link, Tag } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
 import { Refused } from "~/components/Refused.tsx";
 import { ServerGlyph } from "@crewlethq/icons/glyphs";
 import { GATE_REQUEST_TIMEOUT_MS } from "~/contract/gate.ts";
 import { keepsOperation, newGateOpID, pathSegment, rest, RestError } from "~/protocol/index.ts";
-import type { RetentionGateDomain, RetentionGateResult } from "~/protocol/index.ts";
+import type {
+  RetentionEvictionCheck,
+  RetentionGateDomain,
+  RetentionGateResult,
+} from "~/protocol/index.ts";
 import { href } from "~/app/router.tsx";
 import { engineWords } from "~/lib/refusal.ts";
 
@@ -179,6 +183,8 @@ export function GateDialog({
   // AN EARLIER GESTURE'S ID, pasted to finish it here: one started on another
   // node that can no longer write, or from the command line.
   const [earlier, setEarlier] = useState("");
+
+  const comesTo = useEvictionCheck(node, evict && !held);
 
   const verb = evict ? "Evict" : "Readmit";
   const sign = evict ? "evict" : "readmit";
@@ -486,6 +492,11 @@ export function GateDialog({
                   tone: "danger",
                   text: "Rows only it holds can be lost: it keeps them until it takes another node's snapshot, which replaces them.",
                 },
+                ...comesTo.map((text, i) => ({
+                  kind: "fact" as const,
+                  key: `comes-to-${i}`,
+                  text,
+                })),
               ]}
             />
           )}
@@ -542,6 +553,50 @@ export function GateDialog({
       )}
     </Modal>
   );
+}
+
+/**
+ * What evicting node comes to, sentence by sentence, asked as the dialog opens.
+ *
+ * ASKED AS FORCED: whether the node may be evicted is judged as somebody does it, and what
+ * that costs matters most where it's forced. THE FORM NEVER WAITS FOR IT: an eviction is
+ * for a fleet that isn't whole, where nobody may be able to say this.
+ */
+function useEvictionCheck(node: string, ask: boolean): string[] {
+  const [says, setSays] = useState<string[]>(["Looking at what only it holds…"]);
+  useEffect(() => {
+    if (!ask) return;
+    let open = true;
+    rest
+      .request("POST", `/worklet/retention/evict/${pathSegment(node)}`, {
+        body: {},
+        query: { dry_run: "true", force: "true" },
+      })
+      .then(
+        (answer) => checkSays(answer.body as RetentionEvictionCheck),
+        (err: unknown) => [
+          `What only it holds couldn't be read: ${err instanceof RestError ? engineWords(err) : String(err)}`,
+        ],
+      )
+      .then((found) => open && setSays(found));
+    return () => {
+      open = false;
+    };
+  }, [node, ask]);
+  return ask ? says : [];
+}
+
+/** A check's sentences: what each log loses, what a re-anchor costs later, and as of when that is known. */
+function checkSays(found: RetentionEvictionCheck): string[] {
+  const lost = found.domains.flatMap((d) => d.gives_up ?? []);
+  const later = found.domains.flatMap((d) => d.reanchor_gives_up ?? []);
+  const none = found.all_read && lost.length === 0;
+  return [
+    ...lost,
+    ...(none ? ["No log is known to lose anything by it"] : []),
+    ...later,
+    ...(found.gives_up ? [found.gives_up] : []),
+  ].map((sentence) => `${sentence}.`);
 }
 
 /**
@@ -631,6 +686,7 @@ export function GateOutcome({ result, evict }: { result: RetentionGateResult; ev
               <DomainAnswer d={d} />
             </span>
             {d.gives_up && <span className="t-caption">{d.gives_up}</span>}
+            {d.reanchor_gives_up && <span className="t-caption">{d.reanchor_gives_up}</span>}
             {d.hint && <span className="t-caption">{d.hint}</span>}
             {!holds(d) &&
               (d.actions ?? []).map((a) => (
