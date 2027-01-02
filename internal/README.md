@@ -417,5 +417,6 @@ Read these first, in this order: `org`, `config`, `events`, `queue`, `coord`, `s
 | `whsec` | The Standard Webhooks signing-secret format, decided in one place for minting and verifying. |
 | `wiregate` | Test-only: every flag and number a client receives is sent at zero or its field says why not, the dashboard's wire types declare each as it is sent, and its contract directory is `clientsource`'s contract, both ways |
 | `words` | Says a set in a sentence (`Or`, `And`, `AndMore`, `Said`) instead of Go's bracketed slice. |
-| `wordsgate` | Test-only: refuses a set printed in brackets or joined by hand in the module's text, and an em dash in person-facing text |
+| `words/wordstest` | For tests: holds the names people write or press (settings, flags, commands, routes, questions, tools) to the words of `docs/reference/words.md`, with the names excepted from it. |
+| `wordsgate` | Test-only: refuses a set printed in brackets or joined by hand in the module's text, an em dash in person-facing text, and a new setting, flag, command or question with a word `docs/reference/words.md` replaced |
 | `yamledit` | Changes a YAML document in its own text by a JSON merge patch, every other byte left as it was written, or says why a person has to. |

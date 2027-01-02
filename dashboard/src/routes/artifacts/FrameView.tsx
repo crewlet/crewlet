@@ -28,6 +28,7 @@ import {
   SandboxedFrameNotice,
   SandboxedFramePlaceholder,
   type SandboxedFrameState,
+  cx,
 } from "@crewlethq/ui";
 import type { ThemeId } from "@crewlethq/tokens";
 import {
@@ -257,7 +258,7 @@ export function FrameView({
   // parts: the placeholder while the ticket is minted is the one the frame
   // shows until the page says hello, and a refused ticket is said exactly as
   // a page that failed to start is.
-  const box = className ? `artifact-frame-box ${className}` : "artifact-frame-box";
+  const box = cx("artifact-frame-box", className);
   const name = title ?? detail.title;
   if (frame.error) {
     return (
