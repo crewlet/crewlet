@@ -411,11 +411,11 @@ type LetGo struct {
 type Decision struct {
 	License License
 
-	// At is the instant the ending is dated at, [RecordedEnding.At], off the
-	// event mint as the park's record is; the store moves it past the park on the
-	// row ([AfterPark]). Zero is the store's own clock, for a
-	// coordinator with no mint.
-	At time.Time
+	// Dated is the instant its records are published under, [RecordedEnding.Dated],
+	// off the event mint as the park's is; the store moves it past the park on the
+	// row ([AfterPark]). Zero is the store's own clock, for a coordinator with no
+	// mint.
+	Dated time.Time
 
 	// Reason and Detail are what the ending announces
 	// ([types.ExecutorFailed]); an empty Reason announces nothing — unless
@@ -447,7 +447,7 @@ type Decision struct {
 // back, box reclaimed, announcement, delete) and a process can stop between any
 // two. Recorded first, every later step is the SAME ending's, finished by whoever
 // reads the row next, announcing BEFORE the delete under the recorded identity
-// ([RecordedEnding.ID], [RecordedEnding.At]) so a crash repeat is the same event.
+// ([RecordedEnding.ID] and its instants) so a crash repeat is the same event.
 // AND IT FREEZES THE RUN: the store refuses every write but the ending's own
 // steps ([ErrRunEnding]), so a run is never announced lost and then resumed.
 type RecordedEnding struct {
@@ -455,12 +455,18 @@ type RecordedEnding struct {
 	// announcement is published under ([endingEventID]).
 	ID string `json:"id"`
 
-	// At is when the ending was decided, off the deciding node's event mint
-	// ([Decision.At]) and after the park it ends ([AfterPark]), and the
-	// instant the announcement carries. Read as an age, it may differ from the
-	// reader's clock by up to twice objstore.AssumedClockSkew, which a stop's
-	// give-up of a silent host allows ([Coordinator.hostGivenUp]).
+	// At COUNTS: when the ending was decided, on the deciding node's clock, which
+	// every wait, age and stretch that starts at an ending is measured from. Only that
+	// node reads it as an age on one clock: another's may differ by up to twice
+	// objstore.AssumedClockSkew, which a stop's give-up of a silent host allows
+	// ([Coordinator.hostGivenUp]).
 	At time.Time `json:"at"`
+
+	// Dated DATES THE RECORDS: what the announcement and a stopped turn's close carry, off
+	// the deciding node's event mint ([Decision.Dated]) and after the park it ends
+	// ([AfterPark]). NEVER READ AS AN AGE: the mint is the fleet's time, and a
+	// node's own clock may be off it by objstore.AssumedClockSkew.
+	Dated time.Time `json:"dated"`
 
 	// Reason and Detail are what it announces; an empty Reason announces
 	// nothing (an ordinary ending, whose turn came back).
@@ -1364,8 +1370,8 @@ type PendingRun struct {
 	ClaimedAt time.Time `json:"claimed_at,omitzero"`
 
 	// ParkDated is the instant the newest record that leaves the turn parked is
-	// dated at on the event log, off the event mint and so ahead of ParkedAt:
-	// every record that ends the turn is dated after it ([AfterPark]).
+	// dated at on the event log, off the event mint, where ParkedAt is the node's
+	// own clock: every record that ends the turn is dated after it ([AfterPark]).
 	// Written by the park, and by the release of a resume that broke after it
 	// published such a record. Zero for a run that never parked.
 	ParkDated time.Time `json:"park_dated,omitzero"`

@@ -5227,7 +5227,7 @@ func (c *Coordinator) announceEnding(ctx context.Context, run PendingRun) error 
 			Reason: ending.Reason, Detail: redact.Secrets(detail), ErrorKind: ending.ErrorKind,
 		})
 	}
-	ev.ID, ev.Timestamp = endingEventID(run), ending.At.UTC()
+	ev.ID, ev.Timestamp = endingEventID(run), ending.Dated.UTC()
 	if err := c.queue.Publish(ctx, topics.Event(ev.Type), ev); err != nil {
 		return fmt.Errorf("sandbox: announcing the end of run %s (%s): %w", run.TurnID, what, err)
 	}
@@ -5370,7 +5370,7 @@ func (e ending) decision(mint func() fleettime.Started) Decision {
 		Stop:    e.stop,
 	}
 	if mint != nil {
-		d.At = AfterPark(instant(mint), e.parked)
+		d.Dated = AfterPark(instant(mint), e.parked)
 	}
 	if e.note != nil {
 		d.Reason, d.Detail, d.ErrorKind = e.note.reason, e.note.detail, e.note.errorKind

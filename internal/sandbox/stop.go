@@ -337,8 +337,7 @@ func (c *Coordinator) sayStopUnread(ctx context.Context, run PendingRun, unread 
 			attrs = append(attrs, "silent_s", now.Sub(unread.since).Seconds())
 		}
 		if run.Ending != nil {
-			// NEVER BELOW ZERO: the stop is dated off the event mint, ahead of this clock.
-			attrs = append(attrs, "stop_age_s", max(0, now.Sub(run.Ending.At)).Seconds())
+			attrs = append(attrs, "stop_age_s", now.Sub(run.Ending.At).Seconds())
 		}
 	}
 	attrs = append(attrs, "detail", "what the stopped run had spent could not be read off its box, "+
@@ -531,9 +530,8 @@ func LastHeard(err error) time.Time {
 // for the host grace, as the fleet waits on a silent launch node before it
 // takes it for gone, both by this node's clock; or the stop the host grace and
 // twice [objstore.AssumedClockSkew] old by this node's clock, the one reading
-// of the decision's instant — another node's event mint, never behind the
-// fleet's time — that never comes before the stop is the host grace old in real
-// time, on clocks within that bound.
+// of the decision's instant — another node's clock — that never comes before
+// the stop is the host grace old in real time, on clocks within that bound.
 func (c *Coordinator) hostGivenUp(run PendingRun, since time.Time) bool {
 	m := c.mgr()
 	if m == nil || run.Ending == nil {

@@ -259,11 +259,11 @@ func TestAnEndingDecidedOnAParkedRunIsFinishedByTheNextHolder(t *testing.T) {
 	}
 }
 
-// AN ENDING IS DATED OFF THE EVENT MINT, as the park's record is, never off this
-// machine's clock behind it: on a row that does not say when its turn parked, one an
-// older build wrote, the mint alone keeps the ending the newer of the two.
+// AN ENDING'S RECORDS ARE DATED OFF THE EVENT MINT, as the park's are, and WHEN IT WAS
+// DECIDED IS THIS NODE'S OWN CLOCK, which every wait and age counted from it reads
+// again: a node whose clock is off the fleet's would end them early or late by that.
 //
-// Mutation: leave the decision's instant to the store's clock → red.
+// Mutation: date the records off the store's clock, or the decision off the mint → red.
 func TestAnEndingIsDatedOffTheEventMint(t *testing.T) {
 	t.Parallel()
 	rig := newCoordRig(t)
@@ -280,8 +280,11 @@ func TestAnEndingIsDatedOffTheEventMint(t *testing.T) {
 	if len(closed) != 1 {
 		t.Fatalf("the stop closed %d turns, want one", len(closed))
 	}
-	if got, want := closed[0].Ending.At, rig.now.Add(5*time.Second); !got.Equal(want) {
-		t.Errorf("the ending is dated %s, want the event mint's %s", got, want)
+	if got, want := closed[0].Ending.Dated, rig.now.Add(5*time.Second); !got.Equal(want) {
+		t.Errorf("the ending's records are dated %s, want the event mint's %s", got, want)
+	}
+	if got := closed[0].Ending.At; !got.Equal(rig.now) {
+		t.Errorf("the ending was decided at %s, want this node's own clock, %s", got, rig.now)
 	}
 }
 
@@ -307,9 +310,10 @@ func TestAnEndingIsDatedAfterAResumeThatBroke(t *testing.T) {
 		t.Fatalf("the run is %q and its turn's park dated %s, want it running and the park at %s",
 			got.Status, got.ParkDated, parked)
 	}
-	decided, ok, err := rig.pending.DecideEnding(t.Context(), "t1", Decision{At: rig.now,
+	decided, ok, err := rig.pending.DecideEnding(t.Context(), "t1", Decision{Dated: rig.now,
 		License: License{WhileIn: Active, Launch: EveryLaunch}, Reason: "abandoned_tail"})
-	if err != nil || !ok || !decided.Ending.At.After(parked) {
+	//fixedwait:stated the instants the case gives its park and its ending
+	if err != nil || !ok || !decided.Ending.Dated.After(parked) {
 		t.Fatalf("the ending = %+v, %v, %v, want it dated after the park at %s", decided.Ending, ok, err, parked)
 	}
 }

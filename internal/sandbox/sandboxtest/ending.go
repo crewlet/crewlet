@@ -203,7 +203,7 @@ func testAnEndingIsRefusedOutsideItsLicense(t *testing.T, s sandbox.PendingStore
 // where nothing on the row says the turn parked.
 func testAnEndingIsDatedAfterItsPark(t *testing.T, s sandbox.PendingStore) {
 	park := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
-	for turn, tc := range map[string]struct{ dated, at, want time.Time }{
+	for turn, tc := range map[string]struct{ parked, dated, want time.Time }{
 		"behind":   {park, park.Add(-time.Minute), park.Add(time.Microsecond)},
 		"same":     {park, park, park.Add(time.Microsecond)},
 		"within":   {park, park.Add(300 * time.Nanosecond), park.Add(time.Microsecond)},
@@ -212,15 +212,15 @@ func testAnEndingIsDatedAfterItsPark(t *testing.T, s sandbox.PendingStore) {
 	} {
 		mustBeginLaunch(t, s, run(turn))
 		parked := suspension(t, s, turn)
-		parked.Dated = tc.dated
+		parked.Dated = tc.parked
 		if ok, err := s.MarkSuspended(t.Context(), turn, parked); err != nil || !ok {
 			t.Fatalf("%s: MarkSuspended = %v, %v", turn, ok, err)
 		}
 		got, ok, err := s.DecideEnding(t.Context(), turn, sandbox.Decision{
-			License: everyJob(sandbox.Fence{}, sandbox.Active), At: tc.at})
-		if err != nil || !ok || got.Ending == nil || !got.Ending.At.Equal(tc.want) {
-			t.Errorf("%s: an ending decided at %s on a park at %s = %+v, %v, %v, want it dated %s",
-				turn, tc.at, tc.dated, got.Ending, ok, err, tc.want)
+			License: everyJob(sandbox.Fence{}, sandbox.Active), Dated: tc.dated})
+		if err != nil || !ok || got.Ending == nil || !got.Ending.Dated.Equal(tc.want) {
+			t.Errorf("%s: an ending dated %s on a park dated %s = %+v, %v, %v, want it dated %s",
+				turn, tc.dated, tc.parked, got.Ending, ok, err, tc.want)
 		}
 	}
 }
@@ -237,7 +237,8 @@ func testAnEndingIsDecidedOnce(t *testing.T, s sandbox.PendingStore) {
 	first, ok, err := s.DecideEnding(ctx, "t1", sandbox.Decision{
 		License: license, Reason: "collect_unreachable", Detail: "the box died", Reclaim: true,
 	})
-	if err != nil || !ok || first.Ending == nil || first.Ending.ID == "" || first.Ending.At.IsZero() {
+	if err != nil || !ok || first.Ending == nil || first.Ending.ID == "" || first.Ending.At.IsZero() ||
+		first.Ending.Dated.IsZero() {
 		t.Fatalf("DecideEnding = %+v, %v, %v, want an ending with an identity", first.Ending, ok, err)
 	}
 	if !first.Ending.Reclaim || first.Ending.Reason != "collect_unreachable" {

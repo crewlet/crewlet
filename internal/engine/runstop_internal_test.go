@@ -289,7 +289,7 @@ func TestARunLostAtItsParkIsLostAfterIt(t *testing.T) {
 	if !park.Data.(*types.TurnCompleted).Suspended {
 		t.Fatal("the premise: the turn's completion does not say it parked")
 	}
-	if !loss.Timestamp.After(park.Timestamp) {
+	if !loss.Timestamp.After(park.Timestamp) { //fixedwait:stated the instants the two records carry
 		t.Errorf("the loss is dated %s, not after the park it ends, %s: the turn reads parked for good",
 			loss.Timestamp, park.Timestamp)
 	}
@@ -299,6 +299,7 @@ func TestARunLostAtItsParkIsLostAfterIt(t *testing.T) {
 // instant, then by id.
 func newestOf(evs []*events.Event) *events.Event {
 	return slices.MaxFunc(evs, func(a, b *events.Event) int {
+		//fixedwait:stated the instants the records carry
 		return cmp.Or(a.Timestamp.Compare(b.Timestamp), cmp.Compare(a.ID.String(), b.ID.String()))
 	})
 }
@@ -415,7 +416,8 @@ func TestAStoppedTurnsCloseIsTheSameRecordsEveryTime(t *testing.T) {
 	rig := rigRuns(t, e, halfwayPlay)
 	parkOnRun(t, e)
 	row := rig.row(t, "run-1")
-	row.Ending = &sandbox.RecordedEnding{ID: "ending-1", At: time.Now().UTC().Add(-time.Minute), Reclaim: true}
+	row.Ending = &sandbox.RecordedEnding{ID: "ending-1", At: time.Now().UTC().Add(-time.Minute),
+		Dated: time.Now().UTC().Add(-time.Second), Reclaim: true}
 	row.Stop = &sandbox.RunStop{By: "jane", ByKind: "human", Collected: true, InputTokens: 4000, OutputTokens: 600}
 	before := len(q.History())
 	var mu sync.Mutex
@@ -453,14 +455,51 @@ func TestAStoppedTurnsCloseIsTheSameRecordsEveryTime(t *testing.T) {
 			t.Fatalf("two closes published %s as two events (%s@%s, %s@%s), want one", typ,
 				got[0].ID, got[0].Timestamp, got[1].ID, got[1].Timestamp)
 		}
-		if !got[0].Timestamp.Equal(row.Ending.At.UTC()) {
-			t.Fatalf("%s is dated %s, want the instant the ending was decided, %s", typ,
-				got[0].Timestamp, row.Ending.At)
+		if !got[0].Timestamp.Equal(row.Ending.Dated) {
+			t.Fatalf("%s is dated %s, want the instant the ending's records are dated at, %s", typ,
+				got[0].Timestamp, row.Ending.Dated)
 		}
 	}
 	turns, ops := served.recorded()
 	if len(turns) != 3 || ops[1] != ops[2] {
 		t.Fatalf("two closes charged the task as %v, want the one segment twice under one operation", ops)
+	}
+}
+
+// A STOPPED TURN'S WAIT ON A PERSON IS COUNTED ON ONE CLOCK, its owner's: from the
+// question to when that node decided the stop, and never to the instant the stop's
+// records are dated at, which is the fleet's time and lies apart from it by all that
+// node's clock is off.
+//
+// Mutation: count the wait to the records' instant → red on both.
+func TestAStoppedWaitIsCountedOnTheNodesOwnClock(t *testing.T) {
+	t.Parallel()
+	for name, skew := range map[string]time.Duration{"a fast node": 20 * time.Minute, "a slow node": -20 * time.Minute} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, _ := spendingEngine(t)
+			rig := rigRuns(t, e, halfwayPlay)
+			parkOnRun(t, e)
+			row := rig.row(t, "run-1")
+			decided := time.Now().UTC()
+			row.Status, row.ParkedAt, row.ClaimedAt = sandbox.StatusAwaiting, decided.Add(-10*time.Minute), time.Time{}
+			row.AskedAt = decided.Add(-5 * time.Minute)
+			row.Ending = &sandbox.RecordedEnding{ID: "ending-1", At: decided, Dated: decided.Add(-skew), Reclaim: true}
+			row.Stop = &sandbox.RunStop{By: "jane", ByKind: "human", Collected: true}
+			if _, err := e.closeStoppedTurn(t.Context(), row, sandbox.RunCalls{}); err != nil {
+				t.Fatalf("closeStoppedTurn: %v", err)
+			}
+
+			got := recordsOf(e.backends.Queue.(*memory.Queue), "run-1")
+			last := got.ends[len(got.ends)-1]
+			want := types.TurnPark{Since: row.ParkedAt, PersonFrom: row.AskedAt, PersonTo: decided}
+			if park := last.Data.(*types.TurnCompleted).Park; park == nil || *park != want {
+				t.Errorf("the stop counts the park as %+v, want %+v", park, want)
+			}
+			if !last.Timestamp.Equal(row.Ending.Dated) {
+				t.Errorf("the stop is dated %s, want %s", last.Timestamp, row.Ending.Dated)
+			}
+		})
 	}
 }
 
@@ -499,7 +538,7 @@ func TestAStoppedTurnIsChargedToTheOneItemItsRunWrote(t *testing.T) {
 			if row.ExecuteState, err = execstate.Encode(state); err != nil {
 				t.Fatal(err)
 			}
-			row.Ending = &sandbox.RecordedEnding{ID: "ending-1", At: time.Now().UTC(), Reclaim: true}
+			row.Ending = &sandbox.RecordedEnding{ID: "ending-1", At: time.Now().UTC(), Dated: time.Now().UTC(), Reclaim: true}
 			row.Stop = &sandbox.RunStop{By: "jane", ByKind: "human", Collected: true, InputTokens: 4000, OutputTokens: 600}
 			if _, err := e.closeStoppedTurn(t.Context(), row, tc.calls(t)); err != nil {
 				t.Fatalf("closeStoppedTurn: %v", err)

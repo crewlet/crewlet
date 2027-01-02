@@ -2010,12 +2010,12 @@ func (s *CoordStore) DecideEnding(ctx context.Context, turnID string, d Decision
 			decided, already = *run, true
 			return false
 		}
-		at := d.At
-		if at.IsZero() {
-			at = s.clock()
+		at, dated := s.clock(), d.Dated
+		if dated.IsZero() {
+			dated = at
 		}
 		ending := &RecordedEnding{
-			ID: uuid.NewString(), At: AfterPark(at, run.ParkDated),
+			ID: uuid.NewString(), At: at, Dated: AfterPark(dated, run.ParkDated),
 			Reason: d.Reason, Detail: d.Detail, ErrorKind: d.ErrorKind,
 			Unused: license.Unused, Reclaim: d.Reclaim,
 		}

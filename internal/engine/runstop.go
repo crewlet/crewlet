@@ -177,7 +177,7 @@ func (e *Engine) closeParkedTurn(ctx context.Context, company *Company, run sand
 		return fmt.Errorf("engine: closing turn %s, which a person stopped: %w", run.TurnID, err)
 	}
 	at := run.Ending.At.UTC()
-	// The parked segment's trace, and the ending's instant as this segment's
+	// The parked segment's trace, and the ending's own instant as this segment's
 	// whole span: nothing of it ran.
 	tel.trace = events.TraceContext{TraceID: run.TraceID, ParentSpanID: run.SpanID}
 	tel.startedAt = at
@@ -190,7 +190,7 @@ func (e *Engine) closeParkedTurn(ctx context.Context, company *Company, run sand
 			tel.park = &park
 		}
 	}
-	tel.closing = &closingIdentity{turnID: run.TurnID, ending: run.Ending.ID, at: at}
+	tel.closing = &closingIdentity{turnID: run.TurnID, ending: run.Ending.ID, at: run.Ending.Dated.UTC()}
 	e.closeStopped(ctx, tel, stop, at)
 	e.observe(ctx, tel.stamp(turnStoppedEvent(run.AgentHandle, tel.role, tel.agentID,
 		run.TurnID, run.WorkKey, run.EmailsHeld(), stop.pause, tel.trace)))

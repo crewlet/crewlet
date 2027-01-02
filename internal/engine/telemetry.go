@@ -231,8 +231,8 @@ type turnTelemetry struct {
 }
 
 // closingIdentity names the records that close one stopped parked turn: the
-// run's id and its ending's ([sandbox.RecordedEnding]), and the instant the
-// ending was decided.
+// run's id and its ending's, and the instant the ending's records are dated at
+// ([sandbox.RecordedEnding.Dated]).
 type closingIdentity struct {
 	turnID, ending string
 	at             time.Time
