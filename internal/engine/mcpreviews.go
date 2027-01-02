@@ -9,11 +9,13 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/operator"
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/mcpreview"
+	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -458,8 +460,9 @@ func (e *Engine) changedConditions(ctx context.Context, c *Company, conds []stat
 		}
 		if len(byServer[entry.Name]) == 0 {
 			// NO LIVE NODE LISTS IT: a server stopped or not yet started, not
-			// one whose changes were accepted.
-			conds[j].ChangesUnread = true
+			// one whose changes were accepted. One that runs for each agent by
+			// itself, and that no agent gets, runs nowhere: it has none.
+			conds[j].ChangesUnread = entry.IsShared() || anAgentGets(c.Org, entry)
 			continue
 		}
 		auto := map[string]bool{}
@@ -495,6 +498,16 @@ func (e *Engine) changedConditions(ctx context.Context, c *Company, conds []stat
 		}
 	}
 	return true
+}
+
+// anAgentGets reports whether any agent of o is granted server.
+func anAgentGets(o *org.Organization, server *config.MCPServer) bool {
+	for seat := range o.AllRoles() {
+		if seat.IsAgent() && server.Grants(seat) {
+			return true
+		}
+	}
+	return false
 }
 
 // seenAt is when the fleet first stored each definition digest names, by its
