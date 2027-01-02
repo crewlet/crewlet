@@ -631,7 +631,8 @@ func TestARemovalEndsWhereEveryDataNodeIsStuck(t *testing.T) {
 	d.free.span = nodeRemovalsDutyTTL
 	is, lost := looks(), at
 	lost.Seq++
-	if is.Step != coord.RemovalLeaves || !strings.Contains(is.Waits, " -op-id "+is.OpID+" -past "+lost.String()+"`") {
+	if is.Step != coord.RemovalLeaves || !strings.HasPrefix(is.Waits, "its database may be the only one that gets the "+running.domain.Name()+" log past") ||
+		!strings.Contains(is.Waits, " -op-id "+is.OpID+" -past "+lost.String()+"`") {
 		t.Fatalf("once nobody took it the removal stands as %q and waits for %q, want the command on it", is.Step, is.Waits)
 	}
 	res, err := e.NodeGate().Evict(t.Context(), GateRequest{Node: goes, OpID: is.OpID, By: gateOperator, Past: []statelog.Position{lost}})

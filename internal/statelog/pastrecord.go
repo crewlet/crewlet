@@ -224,7 +224,7 @@ func (p *Publisher) namesUnread(req Request, unread UnreadGates, mayHold string)
 		Detail: fmt.Sprintf("this node can't read %s%s. Each can have evicted its node or taken it back, so without it nobody can "+
 			"say who is evicted from %s. Where a key is missing in this node's `secrets.keys`, put that back instead.%s Nothing was "+
 			"written: name each to decide by the ones below it", words.And(said), more, p.stream, also),
-		Position: name[0], Name: p.named(req, name...), OpID: req.OpID, Cause: unread,
+		Position: name[0], Name: p.named(req, name...), MayHold: mayHold != "", OpID: req.OpID, Cause: unread,
 	}
 }
 
@@ -252,7 +252,7 @@ func (p *Publisher) asksFirst(req Request, gates foldedGates, mayHold string) er
 		Reason: ReasonNameRecord,
 		Detail: fmt.Sprintf("this%s. Nothing was written: name that record to evict %s all the same, and keep its database",
 			p.standsSaid(req, bad, mayHold), p.gateReader().nodeOf(p.subjectOf(req.Subject))),
-		Position: bad.At, Name: p.named(req, bad.At), OpID: req.OpID,
+		Position: bad.At, Name: p.named(req, bad.At), MayHold: true, OpID: req.OpID,
 	}
 }
 
@@ -314,10 +314,10 @@ func (p *Publisher) mayHold(ctx context.Context, req Request, snap Snap) (string
 			"gets this log past it", node), nil
 	case at.Generation == p.generation() && SameRecord(at.StreamCreatedAt, created) && at.Seq >= bad.At.Seq:
 		return fmt.Sprintf("%s had read up to %d, past that record, so its database may be the only one that gets this log past it. "+
-			"Start it again if you can", node, at.Seq), nil
+			"Have it run again if you can", node, at.Seq), nil
 	case bad.Kind == BadMissing:
 		return fmt.Sprintf("%s said last that it had read up to %d, and may have read further since. Where it had, its database is the "+
-			"only one that holds what the log lost. Start it again if you can", node, at.Seq), nil
+			"only one that holds what the log lost. Have it run again if you can", node, at.Seq), nil
 	case bad.Kind == BadRowMissing:
 		return fmt.Sprintf("Nothing here tells whether nobody ever had that row or this node's own database lost it. If it did, "+
 			"%s's database may be the last that holds it. Where another data node is past that record, run this there instead", node), nil

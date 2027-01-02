@@ -296,6 +296,14 @@ func TestWhatARemovalWaitsForIsOnItsRecord(t *testing.T) {
 			step: coord.RemovalLeaves, want: "the chatlet log asks for a record to be looked at first. To go past it, run `crewlet retention evict " +
 				"node-c -confirm node-c -op-id <op> -past CREWLET_CHAT_LOG@0:9 -past CREWLET_IAM_LOG@0:4` on a data node, and the removal goes " +
 				"on by itself. look at it"},
+		"its database may be the last that gets a log past a record": {fleet: removalFleet{seenFleet: counted, gates: says(taken, DomainGate{Domain: "chatlet",
+			Err: &statelog.Unavailable{Reason: statelog.ReasonNameRecord, Detail: "look at it", Name: []statelog.Position{{Stream: "CREWLET_CHAT_LOG", Seq: 9}}}},
+			DomainGate{Domain: "iam", Err: &statelog.Unavailable{Reason: statelog.ReasonNameRecord, MayHold: true, Name: slices.Repeat(
+				[]statelog.Position{{Stream: "CREWLET_IAM_LOG", Seq: 4}}, 9)}})},
+			step: coord.RemovalLeaves, want: "its database may be the only one that gets the iam log past a record, and no node takes that once it is " +
+				"evicted. Keep it, or have the node back with `crewlet fleet readmit node-c`. To evict it all the same, run `crewlet retention evict " +
+				"node-c -confirm node-c -op-id <op>` on a data node: it writes nothing to such a log and lists what to name. Run it again with " +
+				"each as `-past`. look at it"},
 		"its record waits above one that the node can't get past": {fleet: removalFleet{seenFleet: counted, gates: says(taken, DomainGate{Domain: "chatlet",
 			Outcome: statelog.OutcomePending, StandsAt: &statelog.BadRecord{Kind: statelog.BadForged}})}, step: coord.RemovalLeaves},
 		"its record is on a log that counts it all the same": {fleet: removalFleet{seenFleet: counted, gates: says(taken, DomainGate{Domain: "chatlet",

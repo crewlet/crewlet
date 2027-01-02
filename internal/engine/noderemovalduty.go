@@ -525,9 +525,13 @@ func (d *nodeRemovalsDuty) gate(ctx context.Context, is coord.NodeRemoval, evict
 		return removalSays(err), is.OpID, false
 	}
 	var past []statelog.Position
+	last := "" // the log that its database may be the last to get past a record
 	for _, on := range result.Domains {
 		if refused, is := errors.AsType[*statelog.Unavailable](on.Err); is {
 			past = append(past, refused.Name...)
+			if refused.MayHold {
+				last = cmp.Or(last, on.Domain)
+			}
 		}
 	}
 	for _, on := range result.Domains {
@@ -536,8 +540,7 @@ func (d *nodeRemovalsDuty) gate(ctx context.Context, is coord.NodeRemoval, evict
 			why = cmp.Or(why, fmt.Sprintf("the %s log has the record. %s", on.Domain, on.Hidden.CountsOn()))
 		case remedy.IsZero(), on.done() && on.StandsAt != nil: // that log holds the record, which counts from there on
 		case remedy.Offers(statelog.GateNameRecord):
-			why = cmp.Or(why, fmt.Sprintf("the %s log asks for a record to be looked at first. To go past it, run %s on a data node, and "+
-				"the removal goes on by itself. %s", on.Domain, pastByHand(is, evict, past), remedy.Detail))
+			why = cmp.Or(why, asksForRecord(is, evict, on.Domain, last, past)+" "+remedy.Detail)
 		case remedy.Offers(statelog.GateNewGesture):
 			return "", newRemovalOp(d.now()), true
 		default:
@@ -547,26 +550,39 @@ func (d *nodeRemovalsDuty) gate(ctx context.Context, is coord.NodeRemoval, evict
 	return why, is.OpID, true
 }
 
-// mostByHand is how long a command in what a removal waits for may be, so that the words around it are on the record too.
-const mostByHand = coord.MaxRemovalWaitsBytes * 2 / 3
+// asksForRecord is that somebody has to look at a record of log, with the command that goes past it. WHAT THAT COSTS STANDS BEFORE THE
+// COMMAND, since the record of a removal takes only so much and is cut at its end: last is the log that the node's own database may be the
+// only one to get past a record, "" for none. It says to have the node back, never to start it: by now it stays out, whoever starts it.
+//
+// Where the names don't fit, the command without them comes first, AS THE QUESTION IT IS: a log that asks writes nothing until they are named.
+func asksForRecord(is coord.NodeRemoval, evict bool, log, last string, past []statelog.Position) string {
+	before := "the " + log + " log asks for a record to be looked at first. To go past it, run "
+	if last != "" {
+		before = "its database may be the only one that gets the " + last + " log past a record, and no node takes that once it is evicted. " +
+			"Keep it, or have the node back with `crewlet fleet readmit " + is.Node + "`. To evict it all the same, run "
+	}
+	const (
+		after = " on a data node, and the removal goes on by itself."
+		lists = " on a data node: it writes nothing to such a log and lists what to name. Run it again with each as `-past`."
+	)
+	if whole := before + pastByHand(is, evict, past) + after; coord.TextBytes(whole) <= coord.MaxRemovalWaitsBytes {
+		return whole
+	}
+	return before + pastByHand(is, evict, nil) + lists
+}
 
 // pastByHand is the command that writes what the removal is asked about, with each of past named. A PERSON NAMES THEM, never the removal:
-// whoever went past one record didn't go past the next. Under its own operation, so that no log that is done is written again. Where the
-// names don't fit it is the same without them, which lists them.
+// whoever went past one record didn't go past the next. Under its own operation, so that no log that is done is written again.
 func pastByHand(is coord.NodeRemoval, evict bool, past []statelog.Position) string {
 	verb := "readmit"
 	if evict {
 		verb = "evict"
 	}
 	command := fmt.Sprintf("crewlet retention %s %s -confirm %s -op-id %s", verb, is.Node, is.Node, is.OpID)
-	named := command
 	for _, at := range past {
-		named += " -past " + at.String()
+		command += " -past " + at.String()
 	}
-	if len(named) > mostByHand {
-		named = command
-	}
-	return "`" + named + "`"
+	return "`" + command + "`"
 }
 
 // newRemovalOp is the operation that a removal's evictions, or the readmissions after it, are.

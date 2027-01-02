@@ -557,6 +557,9 @@ type Unavailable struct {
 	// Name is each record a [ReasonNameRecord] asks somebody to name.
 	Name []Position
 
+	// MayHold is that one of them is asked for because the node to evict may be the only one that gets the log past it.
+	MayHold bool
+
 	// RetryAfter is how long to wait before bringing the same operation
 	// back, set only where waiting clears a refusal its reason alone says it
 	// does not ([Reason.Retryable]): another node's copy, named by
