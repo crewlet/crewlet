@@ -417,6 +417,7 @@ func (r *record) learn(stream string, members roster) {
 			r.weighed(pair{stream, member}, m.Copy, m.Lack)
 		}
 	}
+	r.unlikens(stream) // This member's copy was another one then, as far as anybody knows.
 }
 
 // compared takes a look that held this copy of stream against member's: one known to be

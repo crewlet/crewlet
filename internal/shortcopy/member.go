@@ -139,6 +139,8 @@ type lack struct {
 	Beside peerID `json:"beside,omitempty"`
 	// Unlikely is whether the copy held more than that one since, so that the find may be a mistake.
 	Unlikely bool `json:"unlikely,omitempty"`
+	// here is whether that was this member's own, and the very copy it has now.
+	here bool
 }
 
 func lackOf(v verdict, c, fullest streamCopy) lack {

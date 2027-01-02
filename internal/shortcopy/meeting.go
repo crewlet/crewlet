@@ -97,7 +97,7 @@ func (r *record) metEvery(stream string, member peerID) (met bool) {
 			continue
 		}
 		own, other := r.proofs[pair{stream, member}][m], r.proofs[pair{stream, m}][member]
-		if !own.twice() && (!other.twice() || other.past) || r.lacks(stream, m) && !r.shortBeside(stream, m, member) {
+		if !own.twice() && (!other.twice() || other.past) || r.lacks(stream, m) && !r.shortBeside(stream, m, member) && !r.metAfter(stream, member, m) {
 			return false
 		}
 		met = true
@@ -118,12 +118,41 @@ func (r *record) shortBeside(stream string, member, other peerID) bool {
 	return filled || tell || r.known[stream].Member == other
 }
 
+// metAfter is whether this member's copy of stream, which member has to name, met the one beside which short's was found short, and short's
+// again after that: then that one holds no more than this one does, nor this one more than short's. THE OTHER WAY ROUND SAYS NOTHING: two
+// that lack as much each are alike until a letter is read that only one of them lacks. TWO LOSSES OF AS MANY LETTERS PASS FOR NONE HERE, as
+// for any meeting: where the third lacks one letter and both others another, all three are alike.
+func (r *record) metAfter(stream string, member, short peerID) bool {
+	met, third := r.proofs[pair{stream, member}], r.lacked[pair{stream, short}].Beside
+	first, again := met[third], met[short]
+	return member == r.self && third != r.self && slices.Contains(r.groups[stream], third) && !r.lacks(stream, third) &&
+		first.twice() && !first.past && again.twice() && !again.past && again.last.After(first.since)
+}
+
+// refuted is whether the copy p names was found short beside this member's own, which is the same still, and met it twice since.
+func (r *record) refuted(p pair) bool {
+	is := r.proofs[p][r.self]
+	return r.lacked[p].here && is.twice() && !is.past
+}
+
+// mayLack is whether the latest closer look found this member's own copy of stream short, and nothing came of that yet: no second one says
+// so, and none that it was wrong ([record.nears]).
+func (r *record) mayLack(stream string) bool {
+	for p, d := range r.differs {
+		if p.stream == stream && !d.near.last.IsZero() {
+			return true
+		}
+	}
+	return false
+}
+
 // vouches is whether another copy may be called whole for being like of.against's. NEVER ITS OWN, AND NEVER ONE THAT WAS
 // FOUND SHORT: two that lost as many letters are alike, whichever those were. So after a crash of some members one that
 // didn't crash has to vouch. AFTER A POWER CUT there is none, and the first to vouch is one that met every other. One that is
 // away was met by none, and may be the only one that holds what two others lost.
 func (r *record) vouches(of versus) bool {
-	return of.member != of.against && r.doubtOf(of.stream, of.against) == doubtNone && !r.unmet(of.stream, of.against)
+	return of.member != of.against && r.doubtOf(of.stream, of.against) == doubtNone && !r.unmet(of.stream, of.against) &&
+		(of.against != r.self || !r.mayLack(of.stream))
 }
 
 // unmet is whether member's copy of stream may have been cut down by its last start, a clean one too, or while it was cut off
@@ -449,7 +478,15 @@ func (r *record) meetsCloser(p pair, c, mine, before streamCopy, now time.Time) 
 // vouched takes the copies of stream for whole that met one twice which is in no doubt any more. ONE THAT IS OUT OF DOUBT BY
 // THIS vouches for the next.
 func (r *record) vouched(stream string) {
-	if r.metEvery(stream, r.self) {
+	if r.metEvery(stream, r.self) && !r.mayLack(stream) {
+		for _, m := range r.groups[stream] {
+			if r.lacks(stream, m) && r.metAfter(stream, r.self, m) {
+				is := r.proofs[pair{stream, r.self}][m]
+				is.open = false
+				r.notes(versus{pair{stream, m}, r.self}, is)
+				r.weighed(pair{stream, m}, copyWhole, lack{})
+			}
+		}
 		r.met[stream] = true
 		delete(r.mustMeet, stream)
 		delete(r.trusted, stream)

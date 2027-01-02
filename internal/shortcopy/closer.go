@@ -350,7 +350,11 @@ func (r *record) itself(stream string, mine, before, other streamCopy, now time.
 			}
 		}
 		if over {
-			r.proves(of.pair, of.against, v, now)
+			// ONE LOOK THAT FINDS IT SHORT MAY BE WRONG, and takes nothing from what it met ([record.mayLack]). But it does after a crash, while
+			// the log is played again.
+			if !doubt || v.missing == 0 || r.runs[r.self].crashed || r.differs[pair{stream, other.member}].stands() {
+				r.proves(of.pair, of.against, v, now)
+			}
 			r.vouched(stream)
 		}
 		if doubt && r.closer[of].asked > 0 {

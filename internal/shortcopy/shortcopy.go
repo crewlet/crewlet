@@ -1092,6 +1092,12 @@ func (r *record) disproves(p pair) {
 func (r *record) unlikens(stream string) {
 	delete(r.likened, stream)
 	maps.DeleteFunc(r.noMore, func(of pair, _ bool) bool { return of.stream == stream })
+	for p, l := range r.lacked {
+		if p.stream == stream {
+			l.here = false
+			r.lacked[p] = l
+		}
+	}
 }
 
 // mailbox is whether p names a copy of a stream that drops what was acknowledged.
@@ -1393,6 +1399,9 @@ func (r *record) weighs(p pair, c, fullest, before streamCopy, now time.Time) {
 			is = was
 		}
 	}
+	if doubt && is == copyLacking && r.refuted(p) {
+		is = copyUnseen // Not whole: this member's own may lack the same, as it vouches for none yet.
+	}
 	r.weighed(p, is, lackOf(v, c, fullest))
 	if l, short := r.lacked[p]; short && v.more && l.Beside == fullest.member {
 		l.Unlikely = true
@@ -1442,6 +1451,7 @@ func (r *record) weighed(p pair, is fullness, lacks lack) {
 	case is != copyLacking && is != copyStopped:
 		delete(r.lacked, p)
 	case lacks.Missing > 0:
+		lacks.here = lacks.Beside == r.self
 		r.lacked[p] = lacks
 	}
 }
