@@ -762,7 +762,7 @@ func (w *Watch) answeredCloser(member peerID, own, theirs map[string]streamCopy,
 			}
 		}
 		other, mine := r.open(stream, member, now)
-		if other && !r.inDoubt(versus{p, r.self}, c) && (r.mayBeCut(p) || r.arrived[p]) {
+		if other && !r.inDoubt(versus{p, r.self}, c) && !r.keepsFromRefill(versus{p, r.witness(stream, member, now)}) && (r.mayBeCut(p) || r.arrived[p]) {
 			r.meetsCloser(p, c, own[stream], before[stream], now)
 			other = false
 		}

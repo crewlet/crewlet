@@ -655,15 +655,23 @@ func (r *record) spare(stream string, own map[string]streamCopy, ends ends, now 
 	}
 	mailbox := r.mailbox(pair{stream, leader.member})
 	if short := r.shortOf(stream, leader.member, mine.members); mailbox && len(short) > 1 && slices.Contains(short, r.self) {
-		if slices.ContainsFunc(mine.members, func(m peerID) bool { return judge(leader, copies[m]).missing > 0 }) {
+		if !r.fewerThan(stream, mine, leader.member, now) || slices.ContainsFunc(mine.members, func(m peerID) bool { return r.holdsMore(stream, m, leader.member) }) {
 			delete(r.requests, stream)
 			return leader, comparedFirst // Whoever starts anew is filled from that one.
 		}
 		r.wants(stream, short[0], now)
 		return leader, r.restartOf(short, short[0])
 	}
-	if r.against(stream, mine, leader).missing == 0 {
+	shows, compared := r.against(stream, mine, leader).missing > 0, true
+	if mailbox {
+		found := r.differs[pair{stream, leader.member}].stands()
+		shows, compared = found && r.fewerThan(stream, mine, leader.member, now), found && r.othersShown(stream, mine, leader.member, now)
+	}
+	if !shows {
 		return leader, nobodyFuller
+	}
+	if mailbox && r.doubtOf(stream, leader.member) != doubtNone {
+		return leader, comparedFirst // It came back from a crash, and nothing has shown yet what that cost it.
 	}
 	short := []peerID{r.self}
 	for _, member := range mine.members {
@@ -671,19 +679,19 @@ func (r *record) spare(stream string, own map[string]streamCopy, ends ends, now 
 		if member == r.self || member == leader.member {
 			continue
 		}
-		if judge(leader, c).missing > 0 {
+		if !mailbox && judge(leader, c).missing > 0 || mailbox && r.holdsMore(stream, member, leader.member) {
 			return leader, r.names.member(member) + " holds messages the leader doesn't"
 		}
-		if judge(c, leader).missing > 0 {
-			if mailbox {
-				return leader, comparedFirst // One asking tells little of it.
-			}
+		if !mailbox && judge(c, leader).missing > 0 {
 			short = append(short, member)
 			continue
 		}
 		if ends.ahead(c, stream) {
 			return leader, r.names.member(member) + " is still catching up"
 		}
+	}
+	if !compared {
+		return leader, comparedFirst
 	}
 	if len(short) > 1 {
 		slices.SortFunc(short, func(a, b peerID) int { return cmp.Compare(r.names.of(a), r.names.of(b)) })
@@ -697,6 +705,39 @@ func (r *record) spare(stream string, own map[string]streamCopy, ends ends, now 
 			"restart this member, which is then filled at its start"
 	}
 	return leader, ""
+}
+
+// fewerThan is whether the log shows that mine, this member's own copy of stream, a mailbox, lacks letters beside that of leader: two askings
+// did, the last within [nearFor], none since by which it holds as many or more, and THAT ONE HAS LED SINCE BEFORE THEM, for a term has one
+// leader. AN OLDER FIND ISN'T ENOUGH TO GIVE THE COPY AWAY, since the leader may have lost letters after it. The counts of this very asking
+// can't tell: under mail they show nothing missing at two of three.
+//
+// IT TELLS HOW MANY, NOT WHICH: after two losses a copy that lacks two may hold one that the leader lacks. So the old copy is set aside.
+func (r *record) fewerThan(stream string, mine streamCopy, leader peerID, now time.Time) bool {
+	is := r.fewer[versus{pair{stream, r.self}, leader}]
+	return is.again && now.Sub(is.last) <= nearFor && is.ends == mine.term && mine.ledBy == leader
+}
+
+// holdsMore is whether member's copy of stream, a mailbox, holds more than leader's BY THE LOG: this member's own, which is short, lacks at
+// least more beside the one than it does at most beside the other. The counts of two others are of two moments, and under mail call one of
+// two whole copies short so often that no refill began for minutes.
+func (r *record) holdsMore(stream string, member, leader peerID) bool {
+	own := pair{stream, r.self}
+	return member != r.self && member != leader && r.fewer[versus{own, member}].least > r.fewer[versus{own, leader}].most
+}
+
+// othersShown is whether the copies of stream, a mailbox, that stay while this member's is made anew have shown that they lack nothing of leader's
+// ([record.shows]), or only the leader would hold meanwhile what this one lacks. ASKED FOR AS SOON AS THIS ONE IS FOUND SHORT: no regular look
+// says so of a copy in no doubt, and by the counts it is whole one moment and can't be told the next, so a refill waited for it for good.
+func (r *record) othersShown(stream string, mine streamCopy, leader peerID, now time.Time) bool {
+	all := true
+	for _, member := range mine.members {
+		if member != r.self && member != leader {
+			holds, _ := r.wantsShown(versus{pair{stream, member}, leader}, mine, now)
+			all = all && holds
+		}
+	}
+	return all
 }
 
 // shortOf is which of members' copies of stream, a mailbox, were found short of leader's by looks that stand, by name. ONE ASKING TELLS LITTLE

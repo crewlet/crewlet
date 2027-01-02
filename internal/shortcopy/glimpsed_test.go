@@ -194,3 +194,40 @@ func TestOneAskingEndsOnlyALookAtADoubt(t *testing.T) {
 		}
 	}
 }
+
+// A COPY THAT WAS MADE ANEW STARTS WITHOUT OLD NOTES, or the loss that the log showed of the one before is found of it at each look: no stop
+// went on for a minute and a half beside one that was level with both others. So the first look at it says nothing of a loss, and nor does one
+// that showed it again where the copy was out and back between two looks.
+//
+// Mutations: keep what the log showed of the one before; or go by what an earlier look's askings did.
+func TestAFilledCopyIsNotShortForWhatTheOneBeforeLacked(t *testing.T) {
+	t.Parallel()
+	for name, seen := range map[string]bool{"its member was seen out of the group": true, "it was out and back between two looks": false} {
+		r, b, c := metTwice(), idOf("b"), pair{"S", idOf("c")}
+		in := func(members ...string) streamCopy {
+			return with(mail("a", 990), func(c *streamCopy) { c.members, c.copies = ids(members...), 3 })
+		}
+		r.comes("S", in("a", "b", "c"))
+		for n := range 2 {
+			lost := span{least: 1, most: 1, at: 1900 + uint64(n), ends: 1, tells: true}
+			for _, of := range []versus{{c, r.self}, {c, b}, {pair{"S", r.self}, c.member}, {pair{"S", r.self}, b}} {
+				r.loses(of, lost, noon.Add(-time.Minute))
+			}
+		}
+		if seen {
+			r.comes("S", in("a", "b"))
+		}
+		r.comes("S", in("a", "b", "c"))
+		if kept := len(r.fewer); kept != map[bool]int{true: 1, false: 4}[seen] {
+			t.Errorf("%s: %d notes are left, %v", name, kept, r.fewer)
+		}
+		delete(r.full["S"], c.member)
+		for n := range int(closeFor/closeEvery) + 1 {
+			before, theirs, after := placed(n, 0, true)
+			r.weighs(c, theirs, after, before, noon.Add(time.Duration(n)*closeEvery))
+		}
+		if r.told(c) == copyLacking {
+			t.Errorf("%s: the first look at it, which can't tell, finds it short", name)
+		}
+	}
+}

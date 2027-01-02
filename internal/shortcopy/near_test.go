@@ -158,28 +158,63 @@ func TestAMemberFindsWhatItLostWhileItRan(t *testing.T) {
 	}
 }
 
-// ONE THAT IS FOUND SHORT WRONGLY IS LOST TO NOBODY FOR THAT: its member gives it away only while the leader's shows more letters at each
-// of the last looks, and no other one fewer than the leader's.
+// ONE THAT WAS FOUND SHORT IS LOST TO NOBODY FOR THAT: its member gives it away only while the log shows that it lacks letters beside the
+// leader's, and not more of them beside another's, and while that one leads in the same term and is in no doubt. What single askings count
+// doesn't matter.
 //
-// Mutation: go by what was found alone.
+// Mutations: go by what was found alone, or by the log alone; by one asking of the log, or by one of long ago; take another term's, or another
+// leader's; fill it from one that came back from a crash; leave out what it lacks beside another's; or go by the counts that the
+// other one stays whole.
 func TestACopyWronglyFoundShortIsKeptBesideAShortLeader(t *testing.T) {
 	t.Parallel()
 	now := time.Now()
+	const nobody, compare = "no member that holds more leads the stream", "the copies are compared for a minute first"
 	for name, tc := range map[string]struct {
-		leads, other uint64
+		leads, other []uint64 // How many it lacks beside each, by the askings of the log.
+		ago          time.Duration
+		short        bool // Whether the other one's was found short.
+		unshown      bool // No asking showed that it lacks nothing of the leader's.
+		now          func(r *record, mine *streamCopy)
 		want         string
 	}{
-		"the leader's is short":                 {980, 990, "no member that holds more leads the stream"},
-		"the leader's and the other's":          {980, 980, "the copies are compared for a minute first"},
-		"the leader's is alike":                 {990, 990, "no member that holds more leads the stream"},
-		"the other's is short of the leader's":  {993, 980, `members "a" and "c" have short copies: restart member a`},
-		"both others hold more than this one's": {993, 993, ""},
+		"the log shows nothing":                 {want: nobody},
+		"one asking showed a loss":              {leads: []uint64{3}, want: nobody},
+		"none is missing since":                 {leads: []uint64{3, 3, 0}, want: nobody},
+		"that was long ago":                     {leads: []uint64{3, 3}, ago: nearFor + time.Second, want: nobody},
+		"two askings showed a loss":             {leads: []uint64{3, 3}},
+		"as much is missing beside the other's": {leads: []uint64{3, 3}, other: []uint64{3, 3}},
+		"more is missing beside the other's":    {leads: []uint64{3, 3}, other: []uint64{5, 5}, want: "member c holds messages the leader doesn't"},
+		"the other's is short too":              {leads: []uint64{3, 3}, short: true, want: `members "a" and "c" have short copies: restart member a`},
+		"nobody knows whether the other's is":   {leads: []uint64{3, 3}, unshown: true, want: compare},
+		"no look found it for a minute yet": {leads: []uint64{3, 3}, now: func(r *record, _ *streamCopy) {
+			r.differs[pair{"S", idOf("b")}] = difference{since: now, last: now, missing: 3}
+		}, want: nobody},
+		"another leads since": {leads: []uint64{3, 3}, now: func(_ *record, mine *streamCopy) { mine.ledBy = idOf("c") }, want: nobody},
+		"it led again since":  {leads: []uint64{3, 3}, now: func(_ *record, mine *streamCopy) { mine.term = 2 }, want: nobody},
+		"the leader came back from a crash": {leads: []uint64{3, 3}, now: func(r *record, _ *streamCopy) {
+			r.runs[idOf("b")] = run{crashed: true}
+		}, want: compare},
+		"it is, and the log shows nothing": {short: true, want: compare},
 	} {
-		r, own := threeCopies(mail("a", 990), leader(mail("b", tc.leads)), mail("c", tc.other), now)
+		// By the counts of this asking the leader's holds less than this member's, and the other one's more.
+		r, own := threeCopies(mail("a", 990), leader(mail("b", 980)), mail("c", 1000), now)
 		r.differs[pair{"S", idOf("b")}] = difference{since: now, near: spell{since: now.Add(-70 * time.Second), last: now}, missing: 3}
-		if tc.other < 990 {
+		for other, askings := range map[string][]uint64{"b": tc.leads, "c": tc.other} {
+			for n, lost := range askings {
+				r.loses(versus{pair{"S", r.self}, idOf(other)}, span{least: lost, most: lost, at: 2000 + uint64(n), ends: 1, tells: true}, now.Add(-tc.ago))
+			}
+		}
+		if tc.short {
 			r.full["S"][idOf("c")] = copyLacking
 		}
+		mine := with(own["S"], func(c *streamCopy) { c.term, c.ledBy = 1, idOf("b") })
+		if !tc.unshown {
+			showsWhole(r, "c", "b", mine, now)
+		}
+		if tc.now != nil {
+			tc.now(r, &mine)
+		}
+		own["S"] = mine
 		m := menderOf(r, t.TempDir())
 		m.ends = before(1000)
 		r.requests["S"] = request{member: r.self, since: now.Add(-asksAfter), at: now} // For as long as a person is asked after.

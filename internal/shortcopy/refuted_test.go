@@ -12,9 +12,12 @@ import (
 //     none then, and isn't whole by that, for this one may lack the same.
 //   - Found beside a third, it is whole once this member's met that one, and it met this one again AFTER THAT. Before, the two may be alike
 //     for lacking as much each, and only a letter that is read meanwhile tells them apart.
+//   - Found beside a third that this member's own is short of, it isn't short any more once it met that third twice: it was made anew from it.
+//     Else each of two short members waited for the other, and this one was never made anew.
 //
 // Mutations: let a find beside a third go by this one alone; or one beside the copy that this member had before; leave out the order, or the
-// second meeting; or go by a third that was found short itself, or that is away.
+// second meeting; or go by a third that was found short itself, or that is away, or
+// beside which this member's own copy isn't short.
 func TestAFindEndsWithWhatRefutesIt(t *testing.T) {
 	t.Parallel()
 	type asking struct {
@@ -29,20 +32,25 @@ func TestAFindEndsWithWhatRefutesIt(t *testing.T) {
 		anew     bool // This member's copy was made anew after the find.
 		started  bool // This member started anew after it, and knows of it by its note.
 		third    bool // The third was found short as well.
+		short    bool // This member's own was found short beside the third.
 		askings  []asking
 		want     fullness
 		forThird bool // Whether b vouches for the third.
 	}{
-		"beside this one, met twice":                 {beside: "a", askings: []asking{{0, "b", a}, {later, "b", a}}, want: copyUnseen},
-		"beside this one, met once":                  {beside: "a", askings: []asking{{0, "b", a}}, want: copyLacking},
-		"beside the one this member had before":      {beside: "a", anew: true, askings: []asking{{0, "b", a}, {later, "b", a}}, want: copyLacking},
-		"beside the one of this member's last run":   {beside: "a", started: true, askings: []asking{{0, "b", a}, {later, "b", a}}, want: copyLacking},
-		"beside a third that is away":                {beside: "c", askings: []asking{{0, "b", a}, {later, "b", a}}, want: copyLacking},
-		"beside a third, all alike, in order":        {beside: "c", askings: []asking{{0, "c", a}, {5 * time.Second, "b", a}, {later, "c", a}, {later + 5*time.Second, "b", a}}, want: copyWhole, forThird: true},
-		"beside a third that was met only after":     {beside: "c", askings: []asking{{0, "b", a}, {later, "b", a}, {later + 5*time.Second, "c", a}, {2*later + 5*time.Second, "c", a}}, want: copyLacking},
-		"beside a third that was met once":           {beside: "c", askings: []asking{{0, "c", a}, {5 * time.Second, "b", a}, {later + 5*time.Second, "b", a}}, want: copyLacking},
-		"beside a third that comes back and has it":  {beside: "c", askings: []asking{{0, "b", a}, {later, "b", a}, {3 * lookEvery, "c", a + 1}, {3*lookEvery + later, "c", a + 1}, {3*lookEvery + later + 5*time.Second, "b", a}}, want: copyLacking},
-		"beside a third that was found short itself": {beside: "c", third: true, askings: []asking{{0, "c", a}, {5 * time.Second, "b", a}, {later, "c", a}, {later + 5*time.Second, "b", a}}, want: copyLacking},
+		"beside this one, met twice":                   {beside: "a", askings: []asking{{0, "b", a}, {later, "b", a}}, want: copyUnseen},
+		"beside this one, met once":                    {beside: "a", askings: []asking{{0, "b", a}}, want: copyLacking},
+		"beside the one this member had before":        {beside: "a", anew: true, askings: []asking{{0, "b", a}, {later, "b", a}}, want: copyLacking},
+		"beside the one of this member's last run":     {beside: "a", started: true, askings: []asking{{0, "b", a}, {later, "b", a}}, want: copyLacking},
+		"beside a third that is away":                  {beside: "c", askings: []asking{{0, "b", a}, {later, "b", a}}, want: copyLacking},
+		"beside a third, all alike, in order":          {beside: "c", askings: []asking{{0, "c", a}, {5 * time.Second, "b", a}, {later, "c", a}, {later + 5*time.Second, "b", a}}, want: copyWhole, forThird: true},
+		"beside a third that was met only after":       {beside: "c", askings: []asking{{0, "b", a}, {later, "b", a}, {later + 5*time.Second, "c", a}, {2*later + 5*time.Second, "c", a}}, want: copyLacking},
+		"beside a third that was met once":             {beside: "c", askings: []asking{{0, "c", a}, {5 * time.Second, "b", a}, {later + 5*time.Second, "b", a}}, want: copyLacking},
+		"beside a third that comes back and has it":    {beside: "c", askings: []asking{{0, "b", a}, {later, "b", a}, {3 * lookEvery, "c", a + 1}, {3*lookEvery + later, "c", a + 1}, {3*lookEvery + later + 5*time.Second, "b", a}}, want: copyLacking},
+		"beside a third that was found short itself":   {beside: "c", third: true, askings: []asking{{0, "c", a}, {5 * time.Second, "b", a}, {later, "c", a}, {later + 5*time.Second, "b", a}}, want: copyLacking},
+		"beside a third that this one is short of":     {beside: "c", short: true, askings: []asking{{0, "c", a + 3}, {5 * time.Second, "b", a + 3}, {later, "c", a + 3}, {later + 5*time.Second, "b", a + 3}}, want: copyUnseen},
+		"beside a third that this one is, met once":    {beside: "c", short: true, askings: []asking{{0, "c", a + 3}, {5 * time.Second, "b", a + 3}}, want: copyLacking},
+		"beside a third that this one is, both short":  {beside: "c", short: true, third: true, askings: []asking{{0, "c", a + 3}, {5 * time.Second, "b", a + 3}, {later, "c", a + 3}, {later + 5*time.Second, "b", a + 3}}, want: copyLacking},
+		"beside a third that holds more than this one": {beside: "c", askings: []asking{{0, "c", a + 3}, {5 * time.Second, "b", a + 3}, {later, "c", a + 3}, {later + 5*time.Second, "b", a + 3}}, want: copyLacking},
 	} {
 		r, began := recordOf("a"), time.Now()
 		mine := mail("a", a)
@@ -54,6 +62,9 @@ func TestAFindEndsWithWhatRefutesIt(t *testing.T) {
 			r.weighed(c, copyLacking, lack{Missing: 1, Messages: a, Last: 1000, Beside: idOf("b")})
 		}
 		r.weighed(b, copyLacking, lack{Missing: 1, Messages: a, Last: 1000, Beside: idOf(tc.beside)})
+		if tc.short {
+			r.differs[c] = difference{since: began.Add(-70 * time.Second), last: began, missing: 3}
+		}
 		if tc.anew {
 			r.unmeets("S")
 		}

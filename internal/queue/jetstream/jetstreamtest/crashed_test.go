@@ -1,6 +1,7 @@
 package jetstreamtest
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -384,6 +385,13 @@ func TestAMailboxCutDownByAShortLeaderVouchesForNone(t *testing.T) {
 		refills(i)
 	}
 	said := make([]string, len(c.Servers)) // What each alarm says.
+	waits := func() (out string) {
+		for member, why := range said {
+			out += "\n" + c.Configs[member].ServerName + ": " + cmp.Or(why, "no alarm")
+		}
+		return out
+	}
+	before, changed := "", time.Now()
 	alarms := func() {
 		for member, asks := range clients {
 			said[member] = ""
@@ -397,10 +405,17 @@ func TestAMailboxCutDownByAShortLeaderVouchesForNone(t *testing.T) {
 				t.Fatalf("%s has the one restarted that alone holds everything: %q; %s", c.Configs[member].ServerName, said[member], m.held(t))
 			}
 		}
+		if is := waits(); is != before {
+			before, changed = is, time.Now()
+		}
+		// ONE THAT WAITS FOR WHAT NOBODY DOES waits for good: a copy is compared within two minutes.
+		if time.Since(changed) > 3*time.Minute && strings.Contains(before, "not refilled") { //fixedwait:measure how long the alarms have said the same
+			t.Fatalf("nothing changes any more, and each waits:%s", before)
+		}
 	}
 	defer func() {
 		if t.Failed() {
-			t.Logf("the alarms at the end: %q; %s", said, m.held(t))
+			t.Logf("the alarms at the end:%s\n%s", waits(), m.held(t))
 		}
 	}()
 	restarts, due := 0, true // Whether they stopped naming one since the last restart.

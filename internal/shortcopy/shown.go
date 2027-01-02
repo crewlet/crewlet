@@ -27,6 +27,7 @@ type shown struct {
 // A MEMBER STOPS ONLY ONCE EVERY OTHER COPY HAS SHOWN BY THE LOG THAT IT LACKS NOTHING OF ITS OWN, AND NOT JUST ONE. Whoever is short may lead
 // next, and then the others drop what it steps over, the whole one too: so a letter that only this copy and one more held was gone from all but
 // this one minutes later. Nor do the counts say it, which hide a loss behind a letter that the others don't hold, and show one where there is none.
+// A SHORT COPY IS MADE ANEW only once the two that stay have shown it beside each other ([record.spare]).
 //
 // What may take letters from c ends it: its server's start, another leader or term, a refill and a loss that was found.
 // One asking by which c lacks some of this member's is a doubt, as one by the counts is ([record.glimpses]).
@@ -118,6 +119,16 @@ func (r *record) unshown(own map[string]streamCopy, there []peerID, now time.Tim
 func (r *record) waitsFor(of versus, now time.Time) bool {
 	is := r.shown[of]
 	return !is.waits.IsZero() && now.Sub(is.wanted) < asksWithin
+}
+
+// keepsFromRefill is whether this member's own copy is short, and isn't made anew until the one that of names has shown that it lacks nothing of the
+// other's. SO IT IS IN DOUBT, and the closer looks find it short where it is: two that are have to be told apart.
+func (r *record) keepsFromRefill(of versus) bool {
+	if of.against == r.self || r.shown[of].waits.IsZero() {
+		return false
+	}
+	_, short := r.fullest(of.stream)
+	return short
 }
 
 // waitsOn is whether somebody waits at now for an answer of member's about its copy of stream.

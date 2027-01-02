@@ -230,6 +230,69 @@ func TestACopyThatShowsNothingIsNamedToWhoeverStops(t *testing.T) {
 	})
 }
 
+// showsWhole has an asking show now that member's copy lacks nothing of beside's.
+func showsWhole(r *record, member, beside string, mine streamCopy, now time.Time) {
+	r.shows(versus{pair{"S", idOf(member)}, idOf(beside)}, mail(member, 990), mail(beside, 990), mail(beside, 990), mine, now)
+}
+
+// A REFILL ASKS FOR WHAT IT WAITS FOR: whether the other copy that stays lacks nothing of the leader's. By the counts that one is whole one moment
+// and can't be told the next, and no look at it came, so neither the short copy was made anew nor a person told that there were two: for good.
+// Now a closer look decides it, without a rest, one way or the other.
+//
+// Mutations: ask for nothing; take its answers for a meeting with this member's own copy alone; ask the one member and not the leader, or not once ten minutes are over; let what it waits for be judged by the counts; or go on asking once it shows.
+func TestARefillAsksForWhatItWaitsFor(t *testing.T) {
+	t.Parallel()
+	const both = `members "a" and "c" have short copies: restart member a, which is then filled at its start, and no other until its copy is whole`
+	b, c := idOf("b"), pair{"S", idOf("c")}
+	for name, tc := range map[string]struct {
+		lost uint64
+		want string
+	}{"the other one is whole": {}, "it is short as well": {3, both}} {
+		now := time.Now()
+		mine := with(mail("a", 987), func(c *streamCopy) { c.term, c.ledBy = 1, b })
+		leads, theirs := leader(mail("b", 990)), mail("c", 990-tc.lost)
+		r, own := threeCopies(mine, leads, theirs, now)
+		w := &Watch{record: r, closer: make(chan struct{}, 1)}
+		r.own, r.groups["S"] = own, mine.members
+		r.cut[c] = cut{} // It may have been cut down beside a leader, so it has to meet this one's copy, which is short.
+		wereAsked(r, own, "b", "c")
+		r.differs[pair{"S", b}] = difference{since: now.Add(-70 * time.Second), last: now, missing: 3}
+		lacksBeside(r, "b", 3, now)
+		if _, why := r.spare("S", own, before(1000), now); why != comparedFirst {
+			t.Fatalf("%s: before anybody knows it the alarm says %q", name, why)
+		}
+		for _, member := range []peerID{b, c.member} {
+			if !r.looksAt(member, now) || !slices.Contains(r.asksAbout(member, now), "S") {
+				t.Errorf("%s: %s isn't asked for what the refill waits for", name, r.names.of(member))
+			}
+		}
+		of := versus{c, b}
+		waits := r.shown[of]
+		r.shown[of] = shown{waits: now.Add(-hurriesFor), wanted: now}
+		if r.looksAt(b, now) || !r.proving(b, now) {
+			t.Errorf("%s: after ten minutes the leader isn't asked with the regular looks alone", name)
+		}
+		r.shown[of] = waits
+		for at := time.Duration(0); at <= closeFor; at += closeEvery {
+			for _, said := range []streamCopy{leads, theirs} {
+				r.closerAsked[said.member] = question{own: own}
+				w.answeredCloser(said.member, own, map[string]streamCopy{"S": said}, now.Add(at))
+			}
+		}
+		now = now.Add(closeFor)
+		lacksBeside(r, "b", 3, now)
+		if _, why := r.spare("S", own, before(1000), now); why != tc.want {
+			t.Errorf("%s: after a closer look the alarm says %q, want %q", name, why, tc.want)
+		}
+		if tc.want != "" {
+			now = now.Add(asksWithin) // Nobody wants to know it any more.
+		}
+		if asks := len(r.hurriesTo(now)) > 0; asks {
+			t.Errorf("%s: it is asked for though it is decided", name)
+		}
+	}
+}
+
 // A LOSS THAT NOBODY SAW LETS NOBODY GO. b lost two letters while it ran, and holds two that the others don't, so that every count of it
 // agrees. On that word one of the others stopped, b led meanwhile and stepped over what it lacks, and the one that came back dropped it too: a
 // minute and a half after the loss the last member that held the two was free to stop. Each of these two stops waits now, until b's log stands

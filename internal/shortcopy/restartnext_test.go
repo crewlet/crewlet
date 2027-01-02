@@ -18,9 +18,8 @@ import (
 func TestNobodyIsRestartedToBeFilledFromAShortCopy(t *testing.T) {
 	t.Parallel()
 	const (
-		both    = `members "a" and "c" have short copies: restart member a, which is then filled at its start, and no other until its copy is whole`
-		nobody  = "no member that holds more leads the stream"
-		compare = "the copies are compared for a minute first"
+		both   = `members "a" and "c" have short copies: restart member a, which is then filled at its start, and no other until its copy is whole`
+		nobody = "no member that holds more leads the stream"
 	)
 	now := time.Now()
 	found := difference{since: now.Add(-70 * time.Second), last: now, missing: 3}
@@ -36,16 +35,18 @@ func TestNobodyIsRestartedToBeFilledFromAShortCopy(t *testing.T) {
 		"the leader was found short":                       {beside: "b", leads: copyLacking, at: copyLacking, want: nobody},
 		"the leader was, and this one beside the third":    {beside: "c", leads: copyLacking, at: copyWhole, want: nobody},
 		"only this one is short, and so is the leader":     {beside: "b", leads: copyLacking, at: copyWhole, third: 993, want: nobody},
-		"only this asking shows the third short":           {beside: "b", leads: copyWhole, at: copyWhole, want: compare},
-		"only this asking shows this one below the leader": {beside: "c", leads: copyWhole, at: copyLacking, want: compare},
+		"only this asking shows the third short":           {beside: "b", leads: copyWhole, at: copyWhole},
+		"only this asking shows this one below the leader": {beside: "c", leads: copyWhole, at: copyLacking, want: nobody},
 	} {
 		// This asking shows three letters more at the leader than here, and as many more than at c.
-		a, b, c := mail("a", 990), leader(mail("b", 993)), mail("c", cmp.Or(tc.third, 990))
+		a, b, c := with(mail("a", 990), func(c *streamCopy) { c.term, c.ledBy = 1, idOf("b") }), leader(mail("b", 993)), mail("c", cmp.Or(tc.third, 990))
 		r, own := threeCopies(a, b, c, now)
 		r.own = own
 		wereAsked(r, own, "b", "c")
 		r.differs[pair{"S", idOf(tc.beside)}] = found
+		lacksBeside(r, tc.beside, 3, now)
 		r.full["S"] = map[peerID]fullness{idOf("b"): tc.leads, idOf("c"): tc.at}
+		showsWhole(r, "c", "b", a, now)
 		_, why := r.spare("S", own, before(1000), now)
 		if why != tc.want {
 			t.Errorf("%s: the alarm says %q, want %q", name, why, tc.want)
@@ -64,29 +65,39 @@ func TestNobodyIsRestartedToBeFilledFromAShortCopy(t *testing.T) {
 	}
 }
 
+// lacksBeside has two askings of the log show that a's own copy lacks that many letters beside other's.
+func lacksBeside(r *record, other string, lost uint64, now time.Time) {
+	for range 2 {
+		of := versus{pair{"S", r.self}, idOf(other)}
+		r.loses(of, span{least: lost, most: lost, at: r.fewer[of].at + 1, ends: 1, tells: true}, now)
+	}
+}
+
 // A REQUEST TO A PERSON IS STEADY: it comes once it has been what is to be done for asksAfter, and names the same member from then on, whatever
 // single askings show of the copies of a busy mailbox. Under sixty letters a second the alarm named one member and the other by turns, within
 // seconds, and neither lacked what the leader had.
 //
-// BUT NOT WHILE THE LEADER'S SHOWS FEWER than another: who is restarted is filled from that. Then the time begins anew.
+// BUT NOT WHILE THE LOG DOESN'T SHOW THAT THIS MEMBER'S LACKS ANYTHING beside the leader's: who is restarted is filled from that. Then the time
+// begins anew.
 //
 // Mutations: ask at once; name the one that an asking shows as the poorest; begin the time anew where an answer is missing for a moment; or
-// ask whatever the leader's shows.
+// ask whatever the log shows.
 func TestTheAlarmAsksForOneRestartAndStaysWithIt(t *testing.T) {
 	t.Parallel()
 	const asks = `members "a" and "c" have short copies: restart member a`
 	now := time.Now()
-	r, own := threeCopies(mail("a", 990), leader(mail("b", 993)), mail("c", 990), now)
+	r, own := threeCopies(with(mail("a", 990), func(c *streamCopy) { c.term, c.ledBy = 1, idOf("b") }), leader(mail("b", 993)), mail("c", 990), now)
 	r.differs[pair{"S", idOf("b")}] = difference{since: now.Add(-70 * time.Second), last: now, missing: 3}
 	r.full["S"][idOf("c")] = copyLacking
 	m := menderOf(r, t.TempDir())
 	m.ends = before(1000)
 	for i, seen := range []struct {
-		b, c uint64
-		asks bool
+		b, c  uint64
+		asks  bool
+		level bool // The log shows nothing missing.
 	}{
 		{b: 993, c: 990}, {b: 993, c: 980}, {b: 996, c: 992}, {b: 0, c: 990}, {b: 993, c: 990, asks: true}, {b: 995, c: 980, asks: true}, {b: 995, c: 994, asks: true},
-		{b: 985, c: 980}, // The leader's shows fewer than this one's.
+		{b: 993, c: 980, level: true},
 		{b: 993, c: 980}, {b: 993, c: 990}, {b: 993, c: 990}, {b: 993, c: 990}, {b: 993, c: 980, asks: true},
 	} {
 		at, asked := now.Add(time.Duration(i)*asksAfter/4), time.Time{}
@@ -102,6 +113,11 @@ func TestTheAlarmAsksForOneRestartAndStaysWithIt(t *testing.T) {
 			r.said[idOf(name)] = said
 		}
 		r.asked = asked
+		if seen.level {
+			lacksBeside(r, "b", 0, at)
+		} else {
+			lacksBeside(r, "b", 3, at)
+		}
 		_, why := m.spareNow("S", own, at)
 		if got, want := strings.HasPrefix(why, asks), seen.asks; got != want || !want && strings.Contains(why, "restart member") || want && strings.Contains(why, "restart member c") {
 			t.Errorf("after %v the alarm says %q; want it to ask for a's restart: %t", at.Sub(now), why, want) //fixedwait:stated the instants of the askings

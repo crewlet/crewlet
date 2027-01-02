@@ -131,10 +131,17 @@ func (r *record) metAfter(stream string, member, short peerID) bool {
 		first.twice() && !first.past && again.twice() && !again.past && again.last.After(first.since)
 }
 
-// refuted is whether the copy p names was found short beside this member's own, which is the same still, and met it twice since.
+// refuted is whether the copy p names met the one beside which it was found short twice since: this member's own, where that is the same still, or
+// ONE THAT THIS MEMBER'S OWN IS SHORT OF, by looks that stand. Own and that one never meet, so that one proves none by what is known here
+// ([record.unmet]). A copy made anew from it went on as short until this one was made anew too, which waits while two are short: for good.
+// After one loss it is this member that lost the letters, so the other two hold them. After two each may lack one, as for any meeting.
 func (r *record) refuted(p pair) bool {
-	is := r.proofs[p][r.self]
-	return r.lacked[p].here && is.twice() && !is.past
+	beside := r.lacked[p].Beside
+	is, same := r.proofs[p][beside], r.lacked[p].here
+	if beside != r.self {
+		same = r.differs[pair{p.stream, beside}].stands() && !r.lacks(p.stream, beside)
+	}
+	return same && is.twice() && !is.past
 }
 
 // mayLack is whether the latest closer look found this member's own copy of stream short, and nothing came of that yet: no second one says
@@ -348,6 +355,7 @@ func (r *record) comes(stream string, mine streamCopy) {
 			delete(r.lacked, p)
 			delete(r.glimpsed, p)
 			maps.DeleteFunc(r.shown, func(of versus, _ shown) bool { return of.stream == stream && (of.member == m || of.against == m) })
+			maps.DeleteFunc(r.fewer, func(of versus, _ fewer) bool { return of.stream == stream && (of.member == m || of.against == m) })
 			r.disproves(p)
 		}
 		if _, looked := r.full[stream][m]; beside && !looked {
