@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -1725,8 +1726,12 @@ var credentialWords = []string{
 // IsCredentialName reports whether a variable name says it carries a secret:
 // any component, cut at non-alphanumerics and compared case-insensitively, is
 // one of [credentialWords]. One predicate for what passthrough_env and env
-// refuse, which env sign a harness in, and what travels into a coding box.
+// refuse, which env sign a harness in, and what travels into a coding box. Never
+// one of git's that holds a setting's name ([NamesGitSetting]).
 func IsCredentialName(name string) bool {
+	if NamesGitSetting(name) {
+		return false
+	}
 	components := strings.FieldsFunc(strings.ToUpper(name), func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
 	})
@@ -1736,6 +1741,34 @@ func IsCredentialName(name string) bool {
 		}
 	}
 	return false
+}
+
+// NamesGitSetting reports whether name is git's GIT_CONFIG_KEY_<n>, which holds
+// the NAME of a setting handed through the environment, such as core.abbrev: its
+// KEY is no credential's. That name can still hold a login, so whoever has the
+// value asks [CarriesCredential].
+func NamesGitSetting(name string) bool {
+	n, counted := strings.CutPrefix(name, "GIT_CONFIG_KEY_")
+	return counted && n != "" && strings.Trim(n, "0123456789") == ""
+}
+
+// CarriesCredential reports whether a variable set to value carries a secret: by
+// its name ([IsCredentialName]), or, where it holds the name of a git setting
+// ([NamesGitSetting]), by a login in that, as in
+// url.https://user:password@git.example.com/.insteadOf. BOTH ARE ASKED of it: an
+// address's own reading finds a user name alone, which may be a token, and the
+// text's finds the login in one that does not parse.
+func CarriesCredential(name, value string) bool {
+	return IsCredentialName(name) ||
+		NamesGitSetting(name) && (len(redact.URLSecrets(value)) > 0 || redact.Contains(value))
+}
+
+// saidToCarry is why [CarriesCredential] says so of name, as a refusal puts it.
+func saidToCarry(name string) string {
+	if NamesGitSetting(name) {
+		return "which names a git setting with a login in it"
+	}
+	return "which is a credential variable"
 }
 
 // TakesModel reports whether an element of model_args carries {model}: the
@@ -3189,8 +3222,9 @@ func (ch namedChannel) validateDiscovered(add func(string, ...any)) {
 }
 
 // ValidateCredentials reports every place this profile routes a credential
-// around auth: a passthrough_env or env entry whose name says it carries a
-// secret, and an env entry naming the profile's own token_env or api_key_env.
+// around auth: a passthrough_env entry whose name says it carries a secret, a
+// variable it sets that carries one ([CarriesCredential]), and an env entry
+// naming the profile's own token_env or api_key_env.
 //
 // Apart from [Profile.Validate], which [Load] runs: these are ADMISSION rules,
 // that one is RUNNABLE. A profile breaking one still runs, only wrong about
@@ -3214,11 +3248,11 @@ func (p *Profile) ValidateCredentials(name string) error {
 	}
 	for _, env := range slices.Sorted(maps.Keys(p.IsolationEnv)) {
 		// Forwarded on every command whatever auth.mode says: no place for a secret.
-		if env != "" && (env == p.TokenEnv || env == p.APIKeyEnv || IsCredentialName(env)) {
-			add("isolation_env names %q, which is a credential variable — a switch the "+
+		if env != "" && (env == p.TokenEnv || env == p.APIKeyEnv || CarriesCredential(env, p.IsolationEnv[env])) {
+			add("isolation_env names %q, %s — a switch the "+
 				"engine sets on every command is forwarded whatever auth.mode says and is "+
 				"stored unredacted; give the credential through the entry's auth or its "+
-				"own env", env)
+				"own env", env, saidToCarry(env))
 		}
 	}
 	for _, env := range slices.Sorted(maps.Keys(p.SubscriptionEnv)) {
@@ -3227,10 +3261,11 @@ func (p *Profile) ValidateCredentials(name string) error {
 		// stored unredacted. A credential-shaped name holding a boolean is a
 		// switch, which carries no secret (Antigravity CLI's AGY_ADC_AUTH).
 		_, notSwitch := strconv.ParseBool(p.SubscriptionEnv[env])
-		if env != "" && (env == p.TokenEnv || env == p.APIKeyEnv || IsCredentialName(env) && notSwitch != nil) {
-			add("subscription_env names %q, which is a credential variable — it selects "+
+		if env != "" && (env == p.TokenEnv || env == p.APIKeyEnv ||
+			CarriesCredential(env, p.SubscriptionEnv[env]) && notSwitch != nil) {
+			add("subscription_env names %q, %s — it selects "+
 				"the login a subscription call signs in with and carries no secret; give "+
-				"a credential through the entry's auth", env)
+				"a credential through the entry's auth", env, saidToCarry(env))
 		}
 	}
 	if p.MCP != nil {
@@ -3243,10 +3278,10 @@ func (p *Profile) ValidateCredentials(name string) error {
 			}
 			// Set on every run with tools whatever auth.mode says, stored
 			// unredacted like the rest of overrides.
-			if env != "" && (env == p.TokenEnv || env == p.APIKeyEnv || IsCredentialName(env)) {
-				add("mcp.env names %q, which is a credential variable — the tool route's "+
+			if env != "" && (env == p.TokenEnv || env == p.APIKeyEnv || CarriesCredential(env, p.MCP.Env[env])) {
+				add("mcp.env names %q, %s — the tool route's "+
 					"environment is set whatever auth.mode says and is stored unredacted; give "+
-					"the credential through the entry's auth or its own env", env)
+					"the credential through the entry's auth or its own env", env, saidToCarry(env))
 			}
 		}
 	}
@@ -3270,6 +3305,9 @@ func (p *Profile) ValidateCredentials(name string) error {
 				"is forwarded whatever auth.mode says, and overrides is stored "+
 				"and shown unredacted; put it in the entry's own env, which is "+
 				"${VAR}-resolved and redacted, or give it through its auth", env)
+		case CarriesCredential(env, p.Env[env]):
+			add("env sets %q, %s — overrides is stored and shown unredacted; put it in "+
+				"the entry's own env, which is ${VAR}-resolved and redacted", env, saidToCarry(env))
 		}
 	}
 	if len(bad) == 0 {

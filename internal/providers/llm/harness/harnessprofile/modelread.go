@@ -56,7 +56,7 @@ func (p *Profile) validateModelRead(add func(string, ...any)) {
 // read's model requests on this host.
 func (p *Profile) validateFence(field string, fence map[string]string, add func(string, ...any)) {
 	for _, name := range slices.Sorted(maps.Keys(fence)) {
-		if name == p.TokenEnv || name == p.APIKeyEnv || IsCredentialName(name) {
+		if name == p.TokenEnv || name == p.APIKeyEnv || CarriesCredential(name, fence[name]) {
 			add("%s sets %s, a credential: the fence only keeps model requests on this host", field, name)
 		}
 	}

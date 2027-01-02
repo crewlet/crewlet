@@ -18,12 +18,12 @@ import (
 // holds a credential even when written literally, the entry's sign-in beneath
 // the seat's, and a setup file that was one whole reference. Not the seat's
 // handle or email, a literal setting or a setup step's own script: none is a
-// secret, and scrubbing one by value loses it from every kept transcript (the
-// seat's own name redacted in every commit it makes).
+// secret, and scrubbing one by value loses it from every kept transcript. The
+// name of a git setting is a secret only where it holds a login.
 //
 // Mutation: hand the sandbox the whole environment, drop a reference's value,
-// stop reading a credential's name, take every setup file whatever its body,
-// or count the engine's identity facts among the references → a check is red.
+// stop reading a credential's name, take every git setting's name or none, every
+// setup file, or the engine's identity facts as references → a check is red.
 func TestALaunchsSecretsAreItsCredentialPositionsAndOnlyThose(t *testing.T) {
 	t.Setenv(config.HarnessHomeEnv, t.TempDir())
 	t.Setenv("ENTRY_KEY", "sk-ant-company-entry-key")
@@ -54,6 +54,18 @@ roles:
 		"HTTPS_PROXY": "http://agent:${PROXY_PASS}@proxy.example.com",
 		"NPM_TOKEN":   "npm-token-written-in-the-document",
 		"NODE_ENV":    "production-settings",
+
+		"GIT_CONFIG_COUNT":   "5",
+		"GIT_CONFIG_KEY_0":   "core.abbrev",
+		"GIT_CONFIG_VALUE_0": "12",
+		"GIT_CONFIG_KEY_1":   "url.https://user:made-up-password@git.example.com/.insteadOf",
+		"GIT_CONFIG_VALUE_1": "https://git.example.com/",
+		"GIT_CONFIG_KEY_2":   "url.https://made-up-user-name@git.example.com/.insteadOf",
+		"GIT_CONFIG_VALUE_2": "https://git.example.com/",
+		"GIT_CONFIG_KEY_3":   "url.https://user:made-up%password@git.example.com/.insteadOf",
+		"GIT_CONFIG_VALUE_3": "https://git.example.com/",
+		"GIT_CONFIG_KEY_4":   "http.https://git.example.com/.sslVerify",
+		"GIT_CONFIG_VALUE_4": "true",
 	}}, steps, nil)
 	member, err := c.Models.Head(seat, phase.Execute)
 	if err != nil {
@@ -68,6 +80,9 @@ roles:
 		"a credential's name, written":        "npm-token-written-in-the-document",
 		"the entry's sign-in":                 "sk-ant-company-entry-key",
 		"a setup file that was one reference": "the-deploy-keys-own-body",
+		"a git setting's name with a login":   "url.https://user:made-up-password@git.example.com/.insteadOf",
+		"one with a user name alone":          "url.https://made-up-user-name@git.example.com/.insteadOf",
+		"one that is no address as it stands": "url.https://user:made-up%password@git.example.com/.insteadOf",
 	} {
 		if !slices.Contains(secrets, want) {
 			t.Errorf("%s (%q) is not among the launch's secrets: %q", class, want, secrets)
@@ -79,6 +94,8 @@ roles:
 		"a setting written in the document": "production-settings",
 		"the setting a reference is inside": "http://agent:the-proxys-own-password@proxy.example.com",
 		"a setup step's own script":         "git config user.name the-seats-own-script-line",
+		"a git setting's name":              "core.abbrev",
+		"one with an address and no login":  "http.https://git.example.com/.sslVerify",
 	} {
 		if slices.Contains(secrets, not) {
 			t.Errorf("%s (%q) is among the launch's secrets, and is no secret: %q", class, not, secrets)

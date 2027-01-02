@@ -709,8 +709,9 @@ func TestWordsWaitWhileTheyMayBeACredential(t *testing.T) {
 }
 
 // WHAT SIGNS A BOX IN IS KNOWN IN EACH FORM IT IS HANDED IN: a variable's value, the
-// credential of a header it holds, an address's password, a document's strings; and a word
-// too short to be one is left alone.
+// credential of a header it holds, an address's password, a document's strings, a git
+// setting's name with a login in it; and a word too short to be one is left alone, as is
+// any other setting's name.
 func TestWhatABoxWasHandedIsKnown(t *testing.T) {
 	t.Parallel()
 	profile, _ := harnessprofile.Builtin("claude-code")
@@ -719,10 +720,12 @@ func TestWhatABoxWasHandedIsKnown(t *testing.T) {
 		"ANTHROPIC_AUTH_TOKEN": "gateway-key-1", "ANTHROPIC_CUSTOM_HEADERS": "X-Team: ops\nX-Api-Key: header-key-2",
 		"ANTHROPIC_BASE_URL": "https://bot:password-3@gateway.example.com", "SOME_SERVICE_TOKEN": "token-four",
 		"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_REGION": "eu-central-1", "TINY_KEY": "short",
+		"GIT_CONFIG_KEY_0": "core.abbrev", "GIT_CONFIG_KEY_1": "url.https://bot:made%up-six@git.example.com/.insteadOf",
 	})...)
 	h.add(`{"claudeAiOauth":{"accessToken":"sk-ant-oat01-five"}}`)
-	said := "gateway-key-1 header-key-2 password-3 token-four sk-ant-oat01-five eu-central-1 1 short"
-	want := strings.Repeat(withheld+" ", 5) + "eu-central-1 1 short"
+	said := "gateway-key-1 header-key-2 password-3 token-four sk-ant-oat01-five " +
+		"url.https://bot:made%up-six@git.example.com/.insteadOf eu-central-1 1 short core.abbrev"
+	want := strings.Repeat(withheld+" ", 6) + "eu-central-1 1 short core.abbrev"
 	if got := h.withheld(said); got != want {
 		t.Errorf("it reads %q, want %q", got, want)
 	}
