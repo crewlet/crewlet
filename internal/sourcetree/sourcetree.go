@@ -147,6 +147,13 @@
 // that are not there, or a pass it did not earn. A normal package rather than
 // a test file, because a _test.go file cannot be imported by another package's
 // tests, and every guard in the tree needs this.
+//
+// # A list that every branch adds to
+//
+// Two additions at one place of a file conflict, so a list that nearly every
+// branch adds to is sorted, one entry a line, and its gate holds it there with
+// [Misplaced]. The gates differ in what they read; what is out of order, and
+// where it belongs, is said once.
 package sourcetree
 
 import (

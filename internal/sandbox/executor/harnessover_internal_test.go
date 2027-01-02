@@ -3,6 +3,7 @@ package executor
 import (
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -26,6 +27,33 @@ func TestEveryRunnersScriptSaysItsHarnessIsOver(t *testing.T) {
 		for run, script := range scripts {
 			if !strings.Contains(script, sayHarnessOver(p)) {
 				t.Errorf("%s's %s run never says its harness is over", h.Name(), run)
+			}
+		}
+	}
+}
+
+// EVERY RUNNER'S HARNESS IS STARTED BY ITS PROGRAM'S NAME, fresh, continued or held: the
+// script's child execs it, and exec takes an assignment before the name for the program.
+// What a harness alone is handed goes before, as an export ([asCommand]).
+//
+// Mutation: put an assignment before one of the commands → red.
+func TestEveryRunnersHarnessIsStartedByItsName(t *testing.T) {
+	t.Parallel()
+	p := Paths{Home: "/home/user"}
+	starts := regexp.MustCompile(`\|\| exit 143; exec (\S+)`)
+	for _, h := range Registered() {
+		for run, req := range map[string]sandbox.RunRequest{"fresh": {Brief: "x", Model: "m"},
+			"continued": {Brief: "x", Model: "m", Resume: "01a1ff62-fbda-7aa2-af57-6c0abeb8e50b"},
+			"held":      {Brief: "x", Model: "m", Hold: "http://127.0.0.1:1/hold"}} {
+			script := h.Script(req, h.Session(req), p, "")
+			started := starts.FindAllStringSubmatch(script, -1)
+			if len(started) == 0 && !strings.Contains(script, `codexrun "$@" <&3`) && !strings.Contains(script, `hermesrun "$@" <&3`) {
+				t.Errorf("%s's %s run starts no harness this case knows", h.Name(), run)
+			}
+			for _, s := range started {
+				if strings.Contains(s[1], "=") {
+					t.Errorf("%s's %s run has exec start %q, which is no program", h.Name(), run, s[1])
+				}
 			}
 		}
 	}

@@ -32,7 +32,8 @@
 // to read; a package's decisions live in its package doc, the authority. Its
 // rows had become essays, 1.7 MB in 253 lines with one row of 179 KB, and for
 // several packages the row held more of the package's decisions than the doc.
-// A row is one line, rowBound characters at most.
+// A row is one line, rowBound characters at most, and the rows of a table are in
+// byte order, so two branches that each add one change different lines.
 //
 // # An inventory that only shrinks
 //

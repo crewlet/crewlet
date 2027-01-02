@@ -243,7 +243,11 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 	b.WriteString(missingBefore)
 	line(`set -- -c "$sid"; [ "$k" = yes ] || set -- "$@" --create-if-missing`)
 	b.WriteString(recordsDue())
-	launched := launchWatched(launch, strings.TrimSpace(watchWaits), paths) + waitsShown
+	started := launchWatched(launch, strings.TrimSpace(watchWaits), paths, hermesInstructions)
+	if req.Hold != "" {
+		started = launchFunction(launch, strings.TrimSpace(watchWaits), paths)
+	}
+	launched := started + waitsShown
 	b.WriteString(launched + hermesDiscard(paths, launched))
 	line(`endgw; hput`)
 	b.WriteString("waited\n" + last) // a turn of Hermes's own goes on until the gateway is gone
@@ -290,16 +294,20 @@ func hermesServersMissing(paths Paths, servers map[string]sandbox.MCPServer) (be
 // kept by the redirection keep ([Paths.HermesStderr]), and the launch flags
 // Hermes freezes with a session ([hermesPolicy]), the provider the box said among
 // them ([Paths.HermesProviderSaid]). The standing
-// instructions ride HERMES_EPHEMERAL_SYSTEM_PROMPT, the client's alone.
+// instructions ride [hermesInstructions], the client's alone.
 func hermesLaunch(req sandbox.RunRequest, paths Paths, prompt, session, keep string) string {
 	q := shellword.Quote
 	flags := strings.Join(hermesFlags(req), " ")
 	if flags != "" {
 		flags = " " + flags
 	}
-	return fmt.Sprintf(`HERMES_EPHEMERAL_SYSTEM_PROMPT="$sp" hermes chat --query-file %s --format stream-json %s%s ${pv:+--provider "$pv"} 2%s %s`,
+	return fmt.Sprintf(`hermes chat --query-file %s --format stream-json %s%s ${pv:+--provider "$pv"} 2%s %s`,
 		q(prompt), session, flags, keep, q(paths.HermesStderr()))
 }
+
+// hermesInstructions is the assignment that hands the client the standing instructions
+// ([Paths.HermesSystem]), which the script holds in sp.
+const hermesInstructions = `HERMES_EPHEMERAL_SYSTEM_PROMPT="$sp"`
 
 // hermesFlags is the launch flags of req's run, each shell-quoted: its round
 // cap, model and effort as its entry writes them (the hermes profile's
