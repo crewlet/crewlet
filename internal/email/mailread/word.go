@@ -26,6 +26,7 @@ type officeText struct {
 	lists    map[string]*wordList
 	forms    map[string]oldLook // how the drawings of before 2010 look that take one of these forms of their part
 	simple   bool               // whether the drawing that floats now says its place in the simple way
+	painted  int                // how many things were drawn so far that can lie behind others
 	colored  bool               // whether its pages are seen in their color, which Word shows only where it is told to
 	paper    *color             // and that color, or nil where they have none
 	fields   []wordField
@@ -198,16 +199,24 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 		w.linked(&next, false)
 	case "w:ruby":
 		w.guided(&next)
-	case "sp", "pic", "graphicFrame":
+	case "sp", "pic", "graphicFrame", "a:pic", "a:graphicFrame":
+		isShape := e.name == "sp"
+		if !isShape { // the words of a table stand on its cells, which are not read
+			next.behind = &pattern
+		}
 		if t := w.slide.thing(w.x.at); t != nil {
 			next.way = cmp.Or(next.way, t.way)
-			if e.name == "sp" {
+			if isShape {
 				w.drawn, next.behind = t, w.slide.groundOf(w.r, t)
 			}
 		}
 		// What a picture in a letter shows is said around it.
 		w.linked(&next, e.name == "graphicFrame" || e.name == "pic" && w.styles == nil)
 		w.drawn = nil
+		w.paint(!isShape, &next, l)
+	case "wsp", "a:sp":
+		w.box(&next)
+		w.paint(false, &next, l)
 	case "w:hyperlink":
 		next.link = w.r.linkOf(w.uses, e.used())
 		w.linked(&next, false)
@@ -219,9 +228,13 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 		w.drawing(e, &next)
 	case "v:shape", "v:shapetype", "v:rect", "v:roundrect", "v:oval", "v:group", "v:arc", "v:curve", "v:line", "v:polyline", "v:image":
 		w.oldShape(e, &next)
-	case "wgp", "wpc", "lockedCanvas": // groups, in which one thing can lie behind another
-		next.behind = &pattern
-		w.inside(&next)
+		w.paint(false, &next, l)
+	case "wgp", "grpSp", "a:grpSp", "wpc", "lockedCanvas":
+		w.x.each(func(e *officeTag) { w.stacked(e, &next) })
+	case "bg": // of a canvas
+		if w.styles != nil {
+			l.behind = cmp.Or(w.shape(l), l.behind)
+		}
 	case "w:instrText":
 		if n := len(w.fields) - 1; n >= 0 {
 			w.fields[n].code = textcut.Bytes(w.fields[n].code+w.x.text(), maxLink)
@@ -292,7 +305,7 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 			w.x.leave(e)
 			return
 		}
-		w.shape(l)
+		l.behind = cmp.Or(w.shape(l), &pattern)
 	case "w:sectPr", "w:tblGrid", "w:sdtPr", "style", "grpSpPr", "a:lstStyle", "a:pPr", "a:endParaRPr": // they have no text
 	default:
 		w.inside(&next)
@@ -905,24 +918,67 @@ func (w *officeText) named(e *officeTag, l *officeLook) {
 	})
 }
 
-// shape reads what is behind the text of a shape that is on no slide. One that does not say what
-// fills it has that from elsewhere, and through one that fills it with glass shows what is behind
-// all of it.
-func (w *officeText) shape(l *officeLook) {
+// shape is what fills a shape that is on no slide, and in which the look is l, or nil where it doesn't
+// say it. Through glass shows what is behind all of it, and letters in a hole may stand on that as well.
+func (w *officeText) shape(l *officeLook) (fill *color) {
 	was, hollow := l.ground(), false
-	l.behind = &pattern
 	w.x.each(func(e *officeTag) {
 		hollow = hollow || isHollow(e)
 		if e.name == "a:custGeom" {
 			w.x.leave(e)
 			return
 		}
-		if fill := w.fillOf(e); fill != nil {
-			l.behind = fill.on(was)
+		if own := w.fillOf(e); own != nil {
+			fill = own.on(was)
 		}
 	})
-	if hollow {
+	if hollow && fill != nil && areApart(fill, was) {
+		return &pattern
+	}
+	return fill
+}
+
+// box writes a shape of a letter, and the words in it. Where it doesn't say itself what fills it, its
+// style can (section 20.1.4.2.10 of the format), and else nothing does. On a locked canvas the style
+// comes too late for the words, since it stands behind them.
+func (w *officeText) box(l *officeLook) {
+	var fill *color
+	w.x.each(func(e *officeTag) {
+		switch e.name {
+		case "spPr", "a:spPr":
+			fill = w.shape(l)
+		case "style", "a:style":
+			w.x.each(func(e *officeTag) {
+				if e.name != "a:fillRef" || fill != nil {
+					return
+				}
+				if _, number := w.styled(e); number != 0 {
+					fill = &pattern
+				}
+			})
+		default:
+			w.element(e, l)
+			return
+		}
+		l.behind = cmp.Or(fill, l.behind)
+	})
+}
+
+// stacked writes one of several things that lie over each other as they stand in the file: in a group,
+// or on a canvas. What is behind them all is behind each, until one was drawn that can lie behind the next.
+// Whether it does takes laying them out.
+func (w *officeText) stacked(e *officeTag, l *officeLook) {
+	painted := w.painted
+	if w.element(e, l); w.painted > painted {
 		l.behind = &pattern
+	}
+}
+
+// paint notes that a thing with the look own was drawn where l was. It can lie behind others if it is a
+// picture, or if its fill can be told from what was there.
+func (w *officeText) paint(isPicture bool, own, l *officeLook) {
+	if own.way == "" && (isPicture || areApart(own.ground(), l.ground())) {
+		w.painted++
 	}
 }
 

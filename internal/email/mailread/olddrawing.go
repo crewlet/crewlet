@@ -42,7 +42,7 @@ var plainOld = oldLook{number: -1, filled: true, mayFill: true, lined: true, may
 type oldArea uint8
 
 const (
-	noArea   oldArea = iota + 1 // nothing, where its outline is a line
+	noArea   oldArea = iota + 1 // nothing, as of a line or a group
 	along                       // nothing either, since WordArt writes along that line
 	someArea                    // nobody knows how much
 	wholeArea
@@ -208,8 +208,8 @@ func (l *oldLook) ground(behind *color) *color {
 // oldLook is how the drawing looks that begins with e, by all that stands in it. Some of that can stand behind its
 // words, so it is read before them.
 func (w *officeText) oldLook(e *officeTag) oldLook {
-	if e.name == "v:group" { // in which one thing can lie behind another
-		return oldLook{covered: true}
+	if e.name == "v:group" { // what fills one Office leaves out (its notes on section 19.1.2.7)
+		return oldLook{area: noArea}
 	}
 	l, isForm := plainOld, e.name == "v:shapetype"
 	if !isForm { // which takes from no other (section 19.1.2.20)
@@ -277,7 +277,7 @@ func (w *officeText) oldShape(e *officeTag, l *officeLook) {
 	}
 	w.linkedBy(l, l.alt != "" || l.link != nil, func() {
 		w.oldWords(&look, officeLook{way: l.way, behind: was})
-		w.inside(l)
+		w.x.each(func(e *officeTag) { w.stacked(e, l) })
 	})
 }
 

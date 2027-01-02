@@ -65,6 +65,9 @@ func TestAnOldDrawingIsFilledAsItSays(t *testing.T) {
 	formed := func(about, inside string) string {
 		return form(about, inside) + oldDrawing("shape", `type="#form"`, "", "")
 	}
+	group := func(about, before, after string) string { // one without a fill among others
+		return `<v:group ` + about + `>` + before + rect(`filled="f"`) + after + `</v:group>`
+	}
 
 	type row struct{ on, drawing string }
 	rows := map[string]row{
@@ -124,6 +127,7 @@ func TestAnOldDrawingIsFilledAsItSays(t *testing.T) {
 		"one with a picture behind its words":  {unknown, behind(`<v:imagedata r:id="rId1"/>`)},
 		"one with one that is not in the file": {blue, in(`<v:imagedata r:id="rId2"/>`)},
 		"one with what only old files have":    {blue, in(`<v:imagedata r:pict="rId1" src="image1.png"/>`)},
+		"one with a picture and no fill":       {unknown, oldDrawing("rect", `filled="f"`, `<v:imagedata r:id="rId1"/>`, "")},
 		"one with a drawing in it":             {blue, in(`<v:rect filled="f"><v:fill color="black"/><v:path fillok="f"/></v:rect>`)},
 
 		// How much of what its words stand on is its fill.
@@ -161,7 +165,23 @@ func TestAnOldDrawingIsFilledAsItSays(t *testing.T) {
 		"one known by it in another program": {blue, shape(`type="#shapetype_1" o:spt="20"`)},
 		"a line that is known by it":         {behindIt, shape(`type="#_x0000_t32"`)},
 		"the second of two with one name":    {black, form(inBlue+`o:spt="1"`, "") + formed(`fillcolor="black" o:spt="1"`, "")},
-		"one of a group":                     {unknown, `<v:group>` + rect(`filled="f"`) + `</v:group>`},
+
+		// In a group each stands on what is behind that, until one was drawn that can be told from it.
+		"one of a group":                     {behindIt, group("", "", "")},
+		"one of one that says a fill":        {behindIt, group(inBlue+`filled="t"`, `<v:fill on="t" color="blue"/><v:path fillok="t"/>`, "")},
+		"one with a fill there":              {blue, `<v:group>` + rect(inBlue) + `</v:group>`},
+		"one before one with a fill":         {behindIt, group("", "", `<v:rect fillcolor="blue"/>`)},
+		"one after one":                      {unknown, group("", `<v:rect fillcolor="blue"/>`, "")},
+		"one after one in what is behind it": {behindIt, group("", `<v:rect fillcolor="#00B050"/>`, "")},
+		"one after one that is not shown":    {behindIt, group("", `<v:rect fillcolor="blue" style="visibility:hidden"/>`, "")},
+		"one after a form":                   {behindIt, group("", form(inBlue+`o:spt="1"`, ""), "")},
+		"one after a line":                   {behindIt, group("", `<v:line fillcolor="blue"/>`, "")},
+		"one after an arc":                   {unknown, group("", `<v:arc fillcolor="blue"/>`, "")},
+		"one after a picture":                {unknown, group("", `<v:shape><v:imagedata r:id="rId1"/></v:shape>`, "")},
+		"one after one that is not there":    {behindIt, group("", `<v:shape><v:imagedata r:id="rId2"/></v:shape>`, "")},
+		"one after a group with a fill":      {unknown, group("", `<v:group><v:rect fillcolor="blue"/></v:group>`, "")},
+		"one after a group that says one":    {behindIt, group("", `<v:group fillcolor="blue"/>`, "")},
+		"one of a group after one":           {unknown, `<v:group><v:rect fillcolor="blue"/>` + group("", "", "") + `</v:group>`},
 
 		// What is behind one that floats is not its paragraph. Of each thing that a style says the last counts.
 		"one that floats":                   {unknown, rect(`filled="f" style="width:9pt; position : absolute"`)},

@@ -115,6 +115,14 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 	boxed := func(fill string) string { // with white letters, on a white page
 		return `<w:p><w:r><w:drawing><wp:inline><wps:wsp><wps:spPr>` + fill + `</wps:spPr><wps:txbx><w:txbxContent>` + run(`<w:color w:val="FFFFFF"/>`) + `</w:txbxContent></wps:txbx></wps:wsp></wp:inline></w:drawing></w:r></w:p>`
 	}
+	ringed := func(form, fill string) string { // one with letters in the same blue
+		return strings.ReplaceAll(boxed(`<a:prstGeom prst="`+form+`"/>`+fill), "FFFFFF", "000080")
+	}
+	sheet := func(first, second string) string { // a book with two things in a group
+		return excelOf(t, "", map[string]string{"xl/drawings/drawing1.xml": `<xdr:wsDr` + officeNames + `><xdr:twoCellAnchor><xdr:grpSp>` +
+			strings.ReplaceAll(first+second, "p:", "xdr:") + `</xdr:grpSp></xdr:twoCellAnchor></xdr:wsDr>`})
+	}
+	onGlass, darkBox := shape(`<a:noFill/>`, ">"+white, "SECRET"), shape(blue, "", "")
 	const theme = `<a:theme` + officeNames + `><a:themeElements><a:clrScheme><a:dk1><a:sysClr val="windowText" lastClr="000000"/></a:dk1><a:lt1><a:sysClr val="window" lastClr="FFFFFF"/></a:lt1><a:accent1><a:srgbClr val="FFFFFE"/></a:accent1></a:clrScheme></a:themeElements></a:theme>`
 	themed := func(color string) string {
 		return wordOf(t, run(`<w:color w:val="112233" w:themeColor="`+color+`"/>`), map[string]string{"word/theme/theme1.xml": theme})
@@ -250,7 +258,10 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		"a white word":                        {"a.docx", word(run(`<w:color w:val="FFFFFF"/>`), ""), word(run(`<w:color w:val="FFFFFF"/><w:shd w:val="clear" w:fill="000080"/>`), ""), same},
 		"one in a color of the theme":         {"a.docx", themed("accent1"), themed("text1"), same},
 		"one in a shape that nobody sees":     {"a.docx", word(boxed(glass("000000", "0")), ""), word(boxed(glass("000000", "100000")), ""), same},
-		"one in a ring of its color":          {"a.docx", word(boxed(`<a:prstGeom prst="ellipse"/>`+white), ""), word(boxed(`<a:prstGeom prst="donut"/>`+white), ""), same},
+		"one in a ring of its color":          {"a.docx", word(ringed("ellipse", blue), ""), word(ringed("donut", blue), ""), same},
+		"one in a ring that nobody sees":      {"a.docx", word(boxed(`<a:prstGeom prst="donut"/>`+white), ""), word(boxed(`<a:prstGeom prst="donut"/>`+blue), ""), same},
+		"one on a sheet, in a group":          {"a.xlsx", sheet(onGlass, darkBox), sheet(darkBox, onGlass), same},
+		"one there in a box without a fill":   {"a.xlsx", sheet(onGlass, ""), sheet(shape("", ">"+white, "SECRET"), ""), same},
 		"one on a pattern":                    {"a.docx", word(run(`<w:color w:val="FFFFFF"/><w:shd w:val="clear" w:color="000000" w:fill="FFFFFF"/>`), ""), word(run(`<w:color w:val="FFFFFF"/><w:shd w:val="pct50" w:color="000000" w:fill="FFFFFF"/>`), ""), same},
 		"one in a table with a look":          {"a.docx", word(table(`<w:tblStyle w:val="X"/>`, `<w:color w:val="FFFFFF"/>`), `<w:style w:type="table" w:styleId="X"><w:tblPr/></w:style>`), word(table(`<w:tblStyle w:val="X"/>`, `<w:color w:val="FFFFFF"/>`), `<w:style w:type="table" w:styleId="X"><w:tblStylePr><w:tcPr><w:shd w:fill="000080"/></w:tcPr></w:tblStylePr></w:style>`), same},
 		"one in the color of its marker":      {"a.docx", word(run(`<w:color w:val="FFFF00"/><w:highlight w:val="yellow"/>`), ""), word(run(`<w:highlight w:val="yellow"/>`), ""), same},
@@ -498,8 +509,18 @@ func TestAWordStandsOnTheShadingThatWordShows(t *testing.T) {
 		}
 		return `<w:r><w:drawing><wp:` + how + `>` + shape + `</wp:` + how + `></w:drawing></w:r>`
 	}
-	locked := func(fill string) string {
-		return `<w:r><w:drawing><wp:inline><lc:lockedCanvas><a:sp><a:spPr>` + fill + `</a:spPr><a:txSp><a:txBody><a:p><a:r><a:rPr><a:solidFill><a:srgbClr val="INK"/></a:solidFill></a:rPr>` +
+	byStyle := func(number string) string { return `<wps:style><a:fillRef idx="` + number + `"/></wps:style>` }
+	styled := func(fill, number string) string { // a box that has a style as well
+		return strings.Replace(box("inline", "", fill), `</wps:spPr>`, `</wps:spPr>`+byStyle(number), 1)
+	}
+	thing := func(fill, number string) string {
+		return `<wps:wsp><wps:spPr>` + fill + `</wps:spPr>` + byStyle(number) + `</wps:wsp>`
+	}
+	among := func(before, group, after string) string { // a box without a fill in a group of things
+		return strings.NewReplacer(`<wps:wsp>`, before+`<wps:wsp>`, `</wps:wsp>`, `</wps:wsp>`+after).Replace(box("inline", group, glass))
+	}
+	locked := func(before, fill string) string {
+		return `<w:r><w:drawing><wp:inline><lc:lockedCanvas>` + before + `<a:sp><a:spPr>` + fill + `</a:spPr><a:txSp><a:txBody><a:p><a:r><a:rPr><a:solidFill><a:srgbClr val="INK"/></a:solidFill></a:rPr>` +
 			`<a:t>SECRET</a:t></a:r></a:p></a:txBody></a:txSp></a:sp></lc:lockedCanvas></wp:inline></w:drawing></w:r>`
 	}
 	// old is a drawing in the form of before 2010, by what it says of itself, in it and in the form that it has,
@@ -577,11 +598,37 @@ func TestAWordStandsOnTheShadingThatWordShows(t *testing.T) {
 		"a box that floats":                        {in("", box("anchor", "", glass)), "", page},
 		"one over a paragraph":                     {in(dark, box("anchor", "", glass)), "", unknown},
 		"one with a fill":                          {in("", box("anchor", "", blue)), "", fill},
-		"one of a group":                           {in("", box("inline", "wpg:wgp", glass)), "", unknown},
+		"one that says nothing of a fill":          {in(dark, box("inline", "", "")), "", fill},
+		"one that its style fills":                 {in("", styled("", "1")), "", unknown},
+		"one whose style fills nothing":            {in("", styled("", "0")), "", page},
+		"one whose style says that otherwise":      {in("", styled("", "1000")), "", page},
+		"one that is not as its style has it":      {in("", styled(glass, "1")), "", page},
+		"one with a hole that says no fill":        {in("", box("inline", "", `<a:custGeom/>`)), "", page},
+		"one of a group":                           {in("", among("", "wpg:wgp", "")), "", page},
 		"one with a fill, of a group":              {in("", box("inline", "wpg:wgp", blue)), "", fill},
-		"one of a canvas":                          {in("", box("inline", "wpc:wpc", glass)), "", unknown},
-		"one of a canvas that is locked":           {in("", locked(glass)), "", unknown},
-		"one with a fill, of such a canvas":        {in("", locked(blue)), "", fill},
+		"one before one with a fill":               {in("", among("", "wpg:wgp", thing(blue, "0"))), "", page},
+		"one after one":                            {in("", among(thing(blue, "0"), "wpg:wgp", "")), "", unknown},
+		"one after one that its style fills":       {in("", among(thing("", "1"), "wpg:wgp", "")), "", unknown},
+		"one after one as white as the page":       {in("", among(thing(clear, "1"), "wpg:wgp", "")), "", page},
+		"one after one without a fill":             {in("", among(thing("", "0"), "wpg:wgp", "")), "", page},
+		"one after one with a hole and no fill":    {in("", among(thing(`<a:custGeom/>`+glass, "0"), "wpg:wgp", "")), "", page},
+		"one after one that is not shown":          {in("", among(strings.Replace(thing(blue, "0"), `<wps:spPr>`, `<wps:cNvPr hidden="1"/><wps:spPr>`, 1), "wpg:wgp", "")), "", page},
+		"one after a picture":                      {in("", among(`<pic:pic><pic:spPr>`+clear+`</pic:spPr></pic:pic>`, "wpg:wgp", "")), "", unknown},
+		"one after a chart":                        {in("", among(`<wpg:graphicFrame/>`, "wpg:wgp", "")), "", unknown},
+		"one after a box with a picture in it":     {in("", among(`<wps:wsp><wps:txbx><w:txbxContent><w:p><w:r><w:drawing><wp:inline><pic:pic/></wp:inline></w:drawing></w:r></w:p></w:txbxContent></wps:txbx></wps:wsp>`, "wpg:wgp", "")), "", unknown},
+		"one after a group with a fill in it":      {in("", among(`<wpg:grpSp>`+thing(blue, "0")+`</wpg:grpSp>`, "wpg:wgp", "")), "", unknown},
+		"one of a group after one with a fill":     {in("", among(thing(blue, "0")+`<wpg:grpSp>`, "wpg:wgp", `</wpg:grpSp>`)), "", unknown},
+		"one of a canvas":                          {in("", among("", "wpc:wpc", "")), "", page},
+		"one of a canvas that says no fill":        {in(dark, among(`<wpc:bg/>`, "wpc:wpc", "")), "", fill},
+		"one of a canvas with a fill":              {in("", among(`<wpc:bg>`+blue+`</wpc:bg>`, "wpc:wpc", "")), "", fill},
+		"one after one with a fill there":          {in("", among(thing(blue, "0"), "wpc:wpc", "")), "", unknown},
+		"one of a canvas that is locked":           {in("", locked("", glass)), "", page},
+		"one with a fill, of such a canvas":        {in("", locked("", blue)), "", fill},
+		"one after one with a fill on that":        {in("", locked(`<a:sp><a:spPr>`+blue+`</a:spPr></a:sp>`, glass)), "", unknown},
+		"one after one that its style fills there": {in("", locked(`<a:sp><a:spPr/><a:style><a:fillRef idx="1"/></a:style></a:sp>`, glass)), "", unknown},
+		"one after a picture on that":              {in("", locked(`<a:pic/>`, glass)), "", unknown},
+		"one of a group on that, after a fill":     {in("", strings.Replace(locked(`<a:grpSp><a:sp><a:spPr>`+blue+`</a:spPr></a:sp>`, glass), `</lc:`, `</a:grpSp></lc:`, 1)), "", unknown},
+		"a cell of a table on that":                {in("", strings.NewReplacer(`<a:sp><a:spPr></a:spPr>`, `<a:graphicFrame>`, `</a:sp>`, `</a:graphicFrame>`).Replace(locked("", ""))), "", unknown},
 		"an old drawing":                           {in(dark, old("", "", ">")), "", page},
 		"one in a color":                           {in("", old(`fillcolor="#1F497D"`, "", ">")), "", fill},
 		"one that says its number too":             {in("", old(`fillcolor="#1f497d [3215]"`, "", ">")), "", fill},
@@ -603,7 +650,6 @@ func TestAWordStandsOnTheShadingThatWordShows(t *testing.T) {
 		"one with a run of colors":                 {in("", old("", `<v:fill type="gradient" color2="#1F497D"/>`, ">")), "", unknown},
 		"one with a hole":                          {in("", old(`fillcolor="#1F497D"`, "", `o:spt="23">`)), "", unknown},
 		"one with a path of its own":               {in("", old(`fillcolor="#1F497D" path="m0,0l9,9e"`, "", `o:spt="1">`)), "", unknown},
-		"one of an old group":                      {in("", strings.NewReplacer(`<w:pict>`, `<w:pict><v:group>`, `</w:pict>`, `</v:group></w:pict>`).Replace(old(`filled="f"`, "", ">"))), "", unknown},
 		"an old one that floats over a paragraph":  {in(dark, old(`style="width:9pt; position:absolute" filled="f"`, "", ">")), "", unknown},
 	}
 	// Of the other old drawings a line and a picture have nothing to fill, and of some nobody knows where their fill lies.
