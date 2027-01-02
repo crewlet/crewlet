@@ -436,6 +436,13 @@ func TestAGateByANodeWhoseOwnGateIsUnreadEndsNothing(t *testing.T) {
 	at := statelog.Position{Stream: chatlet.Domain{}.Stream().Name, Seq: w.bad(statelog.BadForged, gateSubject("c"))}
 	byC.at = w.log.instant()
 	w.log.recs = append(w.log.recs, byC)
+	b := w.nodes[1]
+	b.standsAbove()
+	_, err := b.gates("a", false, w.op(), at)
+	if refused, is := errors.AsType[*statelog.Unavailable](err); !is || refused.Reason != statelog.ReasonEvictionUnknown || len(w.log.recs) != int(at.Seq)+1 ||
+		!strings.Contains(refused.Detail, "is about c, which evicted this node or took it back, so nobody can tell from here whether what this node writes counts") {
+		t.Errorf("b's eviction of a ended as %v with %d on the log, want it sent to another node, over c's gate", err, len(w.log.recs))
+	}
 	a.runner.ObserveEnd(a.runner.Stance(), uint64(len(w.log.recs)))
 	a.follow(t.Context())
 	if _, err := a.gates("c", false, w.op(), at); err != nil {

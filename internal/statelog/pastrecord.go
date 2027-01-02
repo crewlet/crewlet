@@ -239,7 +239,7 @@ func (p *Publisher) hiddenItself(req Request, gates foldedGates, mayHold string,
 		unread[i].At.Generation = p.generation()
 	}
 	by.At.Generation = p.generation()
-	said := fmt.Sprintf("An unread record on %s is about %s, so nobody can tell from here whether what it writes counts. Do the same "+
+	said := fmt.Sprintf("An unread record on %s is about %s, so nobody can tell from here whether what this node writes counts. Do the same "+
 		"on another data node%s. Where there is none, put the missing key back, or start another data node first", p.stream, about, under)
 	if mayHold != "" {
 		bad, _ := p.identity.StandsAt()
