@@ -42,8 +42,8 @@ func (r *record) marks(p pair, is cut) {
 	r.cut[p] = is
 }
 
-// startedAnew forgets what was seen of member's copies before its server started, where that was after
-// a crash: they come back whole or short, and are looked at from the beginning.
+// startedAnew forgets what was seen of member's copies before its server started, after a crash or a clean stop:
+// they come back whole or short, and are looked at from the beginning.
 func (r *record) startedAnew(member peerID) {
 	maps.DeleteFunc(r.proofs, func(p pair, by map[peerID]proof) bool {
 		passes(by, member)
