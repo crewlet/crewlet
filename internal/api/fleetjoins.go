@@ -76,7 +76,7 @@ func (a *App) serveJoinApproval(w http.ResponseWriter, r *http.Request) {
 	var as struct {
 		Node string `json:"node"`
 	}
-	if err := httpjson.DecodeStrict(raw, &as); err != nil {
+	if err = httpjson.DecodeStrict(raw, &as); err != nil {
 		httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalidBody, map[string]string{"detail": "the body is {\"node\": \"the id " +
 			"that the server is to have\"}: " + err.Error()})
 		return

@@ -67,7 +67,7 @@ func (e NodeJoinActed) Actor() string { return e.ActorName }
 // SummaryFor says what was done, and what became of it where it wasn't. WITHOUT WHAT THE SERVER CALLS ITSELF, which anybody with the code may
 // have chosen: a summary is read as the company's own words.
 func (e NodeJoinActed) SummaryFor(actor string) string {
-	said := ""
+	var said string
 	switch {
 	case e.Action == NodeJoinMake:
 		said = "made a code for a server to join with"
