@@ -137,6 +137,16 @@ func passForCrewlet(args []string) int {
 	return 0
 }
 
+// standInsFirst has a shell that runs its own mkdir or id before any on PATH, as Ubuntu's busybox does, run the
+// stand-ins all the same: a function comes before either.
+func standInsFirst() string {
+	var b strings.Builder
+	for _, name := range standInNames {
+		fmt.Fprintf(&b, "%s() { '%s' \"$@\"; }\n", name, filepath.Join(standInDir, name))
+	}
+	return b.String()
+}
+
 // shells is each that a server may have as /bin/sh.
 func shells(t *testing.T) map[string][]string {
 	t.Helper()
@@ -277,6 +287,9 @@ func (s *newServer) pastes(t *testing.T, script string, args ...string) (said st
 		t.Fatal(err)
 	}
 	cmd := exec.CommandContext(t.Context(), s.shell[0], append(append(slices.Clone(s.shell[1:]), "-s", "--"), args...)...) //nolint:gosec // a shell of this machine's
+	if filepath.Base(s.shell[0]) == "busybox" {
+		script = standInsFirst() + script
+	}
 	own := os.Getenv("PATH")
 	cmd.Env = append([]string{"PATH=" + standInDir + ":" + own, "REAL=" + own, "HOME=" + s.home, "MACHINE=" + s.machine, "ROOTED=" + s.root,
 		"STARTED=" + filepath.Join(s.dir(), "node.db.started")}, s.env...)

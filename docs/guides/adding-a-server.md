@@ -13,7 +13,7 @@ Another server gives your agents more room, or a place that has what they need: 
 **The server needs:**
 
 - **Linux with glibc and systemd**, such as Debian, Ubuntu or Fedora, **on the processor that your other servers have**. For any other machine, see [Installing Crewlet yourself](#installing-crewlet-yourself).
-- **Memory for the runs of your agents.** How much depends on [their harness](../reference/memory.md). A server with less hears how much it takes, before anybody is asked to let it in.
+- **Memory for the runs of your agents.** Their harness decides how much it takes ([Memory lines](../reference/memory.md)). A server with less hears how much that is, before anybody is asked to let it in.
 - **`curl`**, which most systems come with.
 - **A way out to the address that you open the dashboard at.** Nothing has to reach the server itself, so it may stand behind NAT. Where a proxy in front of the dashboard asks for a sign-in of its own, it has to let `/join.sh`, `/fleet/join/` and `/fleet/link` through without one: the server proves itself to Crewlet.
 - **What its agents work with**, such as [the harness of their models](../getting-started/installation.md#a-harness). You can install that later: [no agent goes to a server without what it needs](fleet.md#what-an-agent-needs-of-its-node), and the server's page says what it lacks.
