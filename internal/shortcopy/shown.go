@@ -7,15 +7,17 @@ import (
 )
 
 // shownFor is for how long an asking by which a copy lacks nothing counts. A stop asks every three to seven seconds
-// ([asksWithin]), and under sixty letters a second one asking in sixteen can tell: a minute is enough to have all the others' at once, and a
+// ([asksWithin]), and under sixty letters a second one asking in sixteen could tell in one run of three servers, and one in a hundred in
+// another: a minute is mostly enough to have all the others' at once, and where it isn't the ten minutes end it ([record.wantsShown]). A
 // copy that loses letters without a start, a new leader or a refill is found by the looks that come once a minute.
 const shownFor = lookEvery
 
 // shown is when an asking by the log showed that one copy of a mailbox lacks nothing that another holds, which process ran its
-// member then, and who led the mailbox in which term. waits is since when somebody waits for that in vain, zero where nobody does, and wanted
-// when somebody last did.
+// member then, and who led the mailbox in which term. wanted is when somebody last asked for that, missed whether it didn't hold then, and asked
+// since when somebody has asked without a break, whether or not it showed meanwhile.
 type shown struct {
-	at, waits, wanted time.Time
+	at, wanted, asked time.Time
+	missed            bool
 	server            string
 	term              uint64
 	leader            peerID
@@ -39,10 +41,13 @@ func (r *record) shows(of versus, c, before, after, mine streamCopy, now time.Ti
 	case !by.tells:
 	case by.most == 0 && told && same:
 		is := r.shown[of]
-		r.shown[of] = shown{at: now, waits: is.waits, wanted: is.wanted, server: r.said[of.member].server, term: mine.term, leader: mine.ledBy}
+		r.shown[of] = shown{at: now, missed: is.missed, wanted: is.wanted, asked: is.asked, server: r.said[of.member].server, term: mine.term, leader: mine.ledBy}
+		if of.against == r.self && !before.unfilled { // It goes as far, or nothing would tell.
+			r.hasArrived(of.pair)
+		}
 	case by.least > 0:
 		r.unshows(of.pair)
-		if _, glimpsed := r.glimpsed[of.pair]; of.against == r.self && !glimpsed && !short && r.hurries(now) && !r.doubted(of) {
+		if _, glimpsed := r.glimpsed[of.pair]; of.against == r.self && !glimpsed && !short && (r.hurries(now) || r.hurriesAbout(of, now)) && !r.doubted(of) {
 			r.glimpses(of.pair, lack{Missing: by.least, Messages: before.msgs, Last: before.last, Beside: r.self}, now)
 		}
 	}
@@ -69,39 +74,68 @@ func (r *record) showsAll(p pair, c, before, mine streamCopy, now time.Time) {
 	}
 }
 
-// unshows ends what an asking showed of the copy p names. Whoever waits for it goes on waiting.
+// unshows ends what an asking showed of the copy p names. Whoever waits for it goes on waiting, and no longer for a doubt ([record.unshown]).
 func (r *record) unshows(p pair) {
 	for of, is := range r.shown {
 		if of.pair == p {
-			r.shown[of] = shown{waits: is.waits, wanted: is.wanted}
+			r.shown[of] = shown{missed: is.missed, wanted: is.wanted, asked: is.asked}
 		}
 	}
 }
 
-// wantsShown is whether what an asking showed of the copy of names holds at now beside mine, this member's own, and over whether somebody has waited
-// in vain for that for hurriesFor. It is ASKED FOR WITHOUT A REST until then, for as long as somebody wants it ([record.waitsFor]).
+// wantsShown is whether what an asking showed of the copy of names holds at now beside mine, this member's own, and over whether it doesn't and
+// somebody has asked for it for hurriesFor. It is ASKED FOR WITHOUT A REST while it doesn't, for as long as somebody wants it ([record.waitsFor]).
+//
+// WHAT IT SHOWED GETS OLD, AND THE TEN MINUTES GO ON. Counted from there, a stop that needs several copies waited far longer: while few askings
+// can tell, one of them ran out as another showed it, and none was ever asked for in vain for as long. They begin anew where what it showed ended
+// for a reason, its server's start or another leader or term, ONCE EACH TIME, and where the copy was short or came new ([record.unshown]). And
+// for a refill where it shows it, which waits for that however long it takes, and is to be asked for without a rest then.
 func (r *record) wantsShown(of versus, mine streamCopy, now time.Time) (holds, over bool) {
 	is := r.shown[of]
 	gap := now.Sub(is.wanted) >= asksWithin
+	same := is.server == r.said[of.member].server && is.term == mine.term && is.leader == mine.ledBy
+	if !same {
+		if !is.at.IsZero() {
+			is.asked = now
+		}
+		is.at = time.Time{}
+	}
+	if is.asked.IsZero() || gap {
+		is.asked = now
+	}
 	is.wanted = now
-	switch holds = !is.at.IsZero() && now.Sub(is.at) < shownFor && is.server == r.said[of.member].server && is.term == mine.term && is.leader == mine.ledBy; {
-	case holds:
-		is.waits = time.Time{}
-	case is.waits.IsZero() || gap:
-		is.waits = now
+	holds = !is.at.IsZero() && now.Sub(is.at) < shownFor
+	if is.missed = !holds; holds && of.against != r.self {
+		is.asked = now // A refill, which nothing lets go without it.
 	}
 	r.shown[of] = is
-	return holds, !holds && now.Sub(is.waits) >= hurriesFor
+	return holds, !holds && is.late(now)
+}
+
+// late is whether it was asked for hurriesFor by now. NOT WHERE WHAT IT SHOWED GOT OLD JUST NOW, for the length of a look: in quiet mail one more asking
+// finds what the copy lost since, and the stop would go without it.
+func (is shown) late(now time.Time) bool {
+	return now.Sub(is.asked) >= hurriesFor && now.Sub(is.at) >= shownFor+closeFor
+}
+
+// asksAnew has the ten minutes of whoever asks for what of shows begin with the next asking.
+func (r *record) asksAnew(of versus) {
+	if is, noted := r.shown[of]; noted {
+		is.asked = time.Time{}
+		r.shown[of] = is
+	}
 }
 
 // unshown is the copies of own's mailboxes that a stop asking now has to wait for, since nothing shows that they lack nothing, and over those
-// that it waited for in vain for hurriesFor: THEY COUNT AS NOT COMPARED THEN, which is the limit that stays, or one server that doesn't say where
+// that it has asked for hurriesFor: THEY COUNT AS NOT COMPARED THEN, which is the limit that stays, or one server that doesn't say where
 // its log stands would hold a stop up without an end. there is who is up. ONE OF THEM THAT GIVES NO ANSWER IS WAITED FOR TOO, and one that is
 // gone isn't, for which there is the majority.
 //
 // NOT ONE BESIDE WHICH THIS MEMBER'S OWN COPY WAS FOUND SHORT: it holds more than this one, and the advice may be to restart this member. Nor one
 // that is refused for what it is already: found short, or no longer written. But one that an asking alone found short goes on being waited for
 // beside that ([record.glimpses]), or ten more minutes would follow those after which that is given up.
+//
+// ONE THAT WAS FOUND SHORT, or is still being filled, gets ten minutes of its own after that: a stop that waited for it may have asked all along.
 func (r *record) unshown(own map[string]streamCopy, there []peerID, now time.Time) (waits, over []pair) {
 	for stream, mine := range own {
 		if !mine.dropsOnAcks || mine.writes == writingStopped {
@@ -110,11 +144,17 @@ func (r *record) unshown(own map[string]streamCopy, there []peerID, now time.Tim
 		for _, member := range mine.members {
 			p, said := pair{stream, member}, r.said[member]
 			_, glimpsed := r.glimpsed[p]
-			if member == r.self || !slices.Contains(there, member) || said.off || said.copies[stream].writes == writingStopped ||
-				r.told(p) == copyLacking && !glimpsed || r.differs[p].stands() {
+			if member == r.self || !slices.Contains(there, member) || said.off || said.copies[stream].writes == writingStopped {
 				continue
 			}
-			switch holds, late := r.wantsShown(versus{p, r.self}, mine, now); {
+			of, short := versus{p, r.self}, r.told(p) == copyLacking && !glimpsed || r.differs[p].stands()
+			if fills, _ := r.fills(p, now); short || fills {
+				r.asksAnew(of)
+			}
+			if short {
+				continue
+			}
+			switch holds, late := r.wantsShown(of, mine, now); {
 			case late:
 				over = append(over, p)
 			case !holds:
@@ -125,22 +165,30 @@ func (r *record) unshown(own map[string]streamCopy, there []peerID, now time.Tim
 	return waits, over
 }
 
-// outwaited is whether whoever stops has asked for hurriesFor by now what the copy p names lacks, and it never showed that it lacks nothing.
-func (r *record) outwaited(p pair, now time.Time) bool {
+// outwaited is whether whoever stops has asked for hurriesFor by now what the copy p names lacks, which seems short since then. NOT WITHIN THE FIRST
+// MINUTE OF THAT: a stop may have waited as long for something else, and a true doubt would end as it came. The looks decide most by then.
+func (r *record) outwaited(p pair, since, now time.Time) bool {
 	of := versus{p, r.self}
-	return r.waitsFor(of, now) && now.Sub(r.shown[of].waits) >= hurriesFor
+	return r.waitsFor(of, now) && now.Sub(r.shown[of].asked) >= hurriesFor && now.Sub(since) >= shownFor
 }
 
 // waitsFor is whether somebody waits at now for what of shows.
 func (r *record) waitsFor(of versus, now time.Time) bool {
 	is := r.shown[of]
-	return !is.waits.IsZero() && now.Sub(is.wanted) < asksWithin
+	return is.missed && now.Sub(is.wanted) < asksWithin
+}
+
+// hurriesAbout is whether it is asked for without a rest then: FOR AS LONG AS THE TEN MINUTES OF THAT COPY RUN ([record.wantsShown]), however long the
+// stop has waited for something else, or one that took longer to be filled would be asked about once a minute in its own. Not while it is
+// filled, which shows nothing, but for the first ten minutes of a stop.
+func (r *record) hurriesAbout(of versus, now time.Time) bool {
+	return r.waitsFor(of, now) && !r.shown[of].late(now) && (of.against != r.self || !r.arrivals[of.pair].filling || r.hurries(now))
 }
 
 // keepsFromRefill is whether this member's own copy is short, and isn't made anew until the one that of names has shown that it lacks nothing of the
 // other's. SO IT IS IN DOUBT, and the closer looks find it short where it is: two that are have to be told apart.
 func (r *record) keepsFromRefill(of versus) bool {
-	if of.against == r.self || r.shown[of].waits.IsZero() {
+	if of.against == r.self || !r.shown[of].missed {
 		return false
 	}
 	_, short := r.fullest(of.stream)
@@ -157,11 +205,11 @@ func (r *record) waitsOn(stream string, member peerID, now time.Time) bool {
 	return false
 }
 
-// hurriesTo is the members that are asked without a rest at now, since somebody waits for what their copies show. ONE THAT SHOWED NOTHING IN
-// hurriesFor is asked with the regular looks from then on ([record.proving]), for as long as somebody wants it.
+// hurriesTo is the members that are asked without a rest at now, since somebody waits for what their copies show. ONE THAT WAS ASKED FOR
+// FOR TEN MINUTES is asked with the regular looks from then on ([record.proving]), for as long as somebody wants it.
 func (r *record) hurriesTo(now time.Time) (members []peerID) {
 	for of := range maps.Keys(r.shown) {
-		if r.waitsFor(of, now) && now.Sub(r.shown[of].waits) < hurriesFor {
+		if r.hurriesAbout(of, now) {
 			members = append(members, of.member, of.against)
 		}
 	}

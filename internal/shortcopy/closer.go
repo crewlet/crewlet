@@ -36,7 +36,7 @@ const (
 
 	// asksWithin is how soon a stop that waits asks again at the latest, and hurriesFor for how long looks don't rest for it. IT ASKS EVERY
 	// THREE TO SEVEN SECONDS (internal/engine), and an answer takes four at most: that leaves room for a try that fails. Where one asking in
-	// thirty can tell, as at sixty letters a second, two meetings take a minute or two without the rests, so ten are enough by far.
+	// thirty can tell, two meetings take a minute or two without the rests, so ten are enough by far. Where one in a hundred can, they mostly are.
 	asksWithin = 30 * time.Second
 	hurriesFor = 10 * time.Minute
 
@@ -305,7 +305,7 @@ func (r *record) restsFor(of versus, now time.Time) time.Duration {
 
 // rests is whether the next look at that copy is still to wait: for its rest, or WHILE A STOP WAITS only until the two can prove it.
 func (r *record) rests(of versus, now time.Time) bool {
-	return now.Before(r.rest[of]) && (!r.hurries(now) || !r.onlyGlimpsed(of.pair) && now.Sub(r.proofs[of.pair][of.against].last) < staysFor)
+	return now.Before(r.rest[of]) && (!r.hurries(now) && !r.hurriesAbout(versus{of.pair, r.self}, now) || !r.onlyGlimpsed(of.pair) && now.Sub(r.proofs[of.pair][of.against].last) < staysFor)
 }
 
 // hurries is whether this member's stop waits for what looks at the copies find, so that none rests. SUCH A LOOK ONLY PROVES A COPY WHOLE:

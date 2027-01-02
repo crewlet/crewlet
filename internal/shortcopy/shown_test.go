@@ -1,7 +1,9 @@
 package shortcopy
 
 import (
+	"math/rand/v2"
 	"slices"
+	"strconv"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -268,7 +270,7 @@ func TestARefillAsksForWhatItWaitsFor(t *testing.T) {
 		}
 		of := versus{c, b}
 		waits := r.shown[of]
-		r.shown[of] = shown{waits: now.Add(-hurriesFor), wanted: now}
+		r.shown[of] = shown{missed: true, asked: now.Add(-hurriesFor), wanted: now}
 		if r.looksAt(b, now) || !r.proving(b, now) {
 			t.Errorf("%s: after ten minutes the leader isn't asked with the regular looks alone", name)
 		}
@@ -348,7 +350,7 @@ func TestALossThatTheCountsHideLetsNobodyGo(t *testing.T) {
 
 // THE LIMIT THAT STAYS: where letters come and go without a pause, more is dropped between any two counts than b lost, so no asking tells b's
 // copy from a whole one, or c's, which is whole. Whoever stops isn't let go beside them, and is told after ten minutes that they couldn't be
-// compared.
+// compared. A doubt at the very end may take it one minute longer.
 //
 // Mutation: let what shows nothing pass without that.
 func TestMailWithoutAPauseEndsAsNotCompared(t *testing.T) {
@@ -364,7 +366,7 @@ func TestMailWithoutAPauseEndsAsNotCompared(t *testing.T) {
 			return out
 		}
 		w := answering(t, func(after time.Duration) streamCopy { return mailbox.at("a", after, 0) }, says)
-		for ; time.Since(began) < hurriesFor+3*time.Minute; time.Sleep(5 * time.Second) {
+		for ; time.Since(began) < hurriesFor+shownFor+asksWithin; time.Sleep(5 * time.Second) {
 			at := time.Since(began)
 			w.mu.Lock()
 			w.record.stopWaits(time.Now())
@@ -376,35 +378,374 @@ func TestMailWithoutAPauseEndsAsNotCompared(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			waits, late := slices.Concat(got.Lacking["S"], got.Unshown["S"]), at >= hurriesFor+asksWithin
+			waits, all := slices.Concat(got.Lacking["S"], got.Unshown["S"]), []string{"b", "c"}
 			slices.Sort(waits)
-			if all := []string{"b", "c"}; !late && at < hurriesFor-asksWithin && !slices.Equal(slices.Compact(waits), all) || late && (len(waits) > 0 || !slices.Equal(got.Uncompared["S"], all)) {
-				t.Fatalf("after %s: %+v; want the stop to wait for b and c, and both as not compared after ten minutes", at, got)
+			if at < hurriesFor-asksWithin && !slices.Equal(slices.Compact(waits), all) || at >= hurriesFor-asksWithin && len(waits) == 0 && !slices.Equal(got.Uncompared["S"], all) {
+				t.Fatalf("after %s: %+v; want the stop to wait for b and c, and both as not compared after about ten minutes", at, got)
+			}
+			if len(waits) == 0 {
+				return
 			}
 		}
+		t.Fatal("the stop still waits after eleven and a half minutes")
 	})
 }
 
-// WHAT AN ASKING FOUND AT THE END OF THE TEN MINUTES HOLDS NO STOP UP FOR TEN MORE, where no look can decide it.
+// WHAT AN ASKING FOUND AT THE END OF THE TEN MINUTES HOLDS NO STOP UP FOR TEN MORE, where no look can decide it, BUT FOR ITS FIRST MINUTE ALWAYS: a
+// stop that has waited for something else for as long would else drop a true doubt as it came.
 //
-// Mutations: give a doubt up by its own age alone; or as soon as one is found while a stop waits.
+// Mutations: give a doubt up by its own age alone; as soon as one is found while a stop waits; or as soon as the stop has asked for ten minutes.
 func TestALateDoubtEndsWithTheWaitOfTheStop(t *testing.T) {
 	t.Parallel()
 	of, mine := versus{pair{"S", idOf("c")}, idOf("a")}, mail("a", 990)
-	r := recordOf("a")
-	r.own = copies(mine, false)
-	r.hears(of.member, "c1", copies(mail("c", 990), false), noon)
-	late := hurriesFor - time.Second
-	for after := time.Duration(0); after <= late; after += time.Second {
-		r.wantsShown(of, mine, noon.Add(after))
+	for name, tc := range map[string]struct{ found, ends time.Duration }{
+		"at the third minute":       {3 * time.Minute, hurriesFor},
+		"a second before the tenth": {hurriesFor - time.Second, hurriesFor - time.Second + shownFor},
+		"at the thirtieth":          {30 * time.Minute, 30*time.Minute + shownFor},
+	} {
+		r := recordOf("a")
+		r.own = copies(mine, false)
+		r.hears(of.member, "c1", copies(mail("c", 990), false), noon)
+		for after := time.Duration(0); after <= tc.ends; after += time.Second {
+			now := noon.Add(after)
+			r.wantsShown(of, mine, now)
+			if after == tc.found {
+				r.glimpses(of.pair, lack{Missing: 1, Beside: r.self}, now)
+			}
+			if r.forgetsGlimpsed(now); after >= tc.found && r.onlyGlimpsed(of.pair) != (after < tc.ends) {
+				t.Fatalf("%s: after %s the copy is in doubt: %t; want that until %s", name, after, r.onlyGlimpsed(of.pair), tc.ends)
+			}
+		}
 	}
-	r.glimpses(of.pair, lack{Missing: 1, Beside: r.self}, noon.Add(late))
-	if r.forgetsGlimpsed(noon.Add(late)); !r.onlyGlimpsed(of.pair) {
-		t.Error("the doubt ended before the stop had waited for ten minutes")
+}
+
+// WHAT A COPY SHOWED GETS OLD, AND THE TEN MINUTES GO ON. b and c show that they lack nothing by turns, and never both within one minute, so none
+// of them is ever asked for in vain for ten: the stop waits for the one or the other until then, and goes. But not at the very moment at which what b
+// showed gets old: it is asked about without a rest for the length of a look before, which finds in quiet mail what it lost since.
+//
+// Mutations: begin the ten minutes anew where a copy shows it; go as soon as what it showed is old; or ask about it with the regular looks by then.
+func TestTheTenMinutesGoOnThroughWhatACopyShowed(t *testing.T) {
+	t.Parallel()
+	r, mine := recordOf("a"), mail("a", 990)
+	r.own, r.groups["S"] = copies(mine, false), mine.members
+	for _, other := range []string{"b", "c"} {
+		r.hears(idOf(other), other+"1", copies(mail(other, 990), false), noon)
 	}
-	if r.forgetsGlimpsed(noon.Add(hurriesFor)); r.onlyGlimpsed(of.pair) {
-		t.Error("the doubt goes on past the ten minutes that the stop waits")
+	for after := time.Duration(0); after <= hurriesFor+5*time.Minute; after += 5 * time.Second {
+		now := noon.Add(after)
+		for i, other := range []string{"b", "c"} {
+			staysHeard(r, idOf(other), now)
+			if after%(4*time.Minute) == time.Duration(2*i+1)*time.Minute {
+				r.showsAll(pair{"S", idOf(other)}, mail(other, 990), mine, mine, now)
+			}
+		}
+		r.stopWaits(now)
+		waits, over := r.unshown(copies(mine, false), ids("b", "c"), now)
+		if after >= hurriesFor && after < hurriesFor+closeFor && !slices.Contains(r.hurriesTo(now), idOf("b")) {
+			t.Fatalf("after %s b isn't asked about without a rest, though what it showed has just got old", after)
+		}
+		if goes := len(waits) == 0; goes != (after >= hurriesFor+closeFor) {
+			t.Fatalf("after %s the stop waits for %v; want it to go after %s", after, waits, hurriesFor+closeFor)
+		} else if goes {
+			if len(over) != 2 {
+				t.Fatalf("it goes with %v as not compared, want b and c", over)
+			}
+			return
+		}
 	}
+}
+
+// A REFILL HAS TEN MINUTES ANEW WITH EACH THING THE OTHER COPY SHOWS, since it waits for that however long it takes: it goes on being asked for without
+// a rest, where a stop would go without it.
+//
+// Mutation: let its ten minutes go on, as those of a stop.
+func TestARefillIsAskedForWithoutARestAfterWhatWasShown(t *testing.T) {
+	t.Parallel()
+	c, b := pair{"S", idOf("c")}, idOf("b")
+	for name, shows := range map[string]bool{"c showed it once in between": true, "it never did": false} {
+		r, mine := recordOf("a"), mail("a", 989)
+		r.hears(c.member, "c1", copies(mail("c", 990), false), noon)
+		now := noon
+		for ; now.Sub(noon) <= hurriesFor+lookEvery; now = now.Add(5 * time.Second) { //fixedwait:stated the instants at which the refill asks
+			if shows && now.Equal(noon.Add(hurriesFor/2)) {
+				r.shows(versus{c, b}, mail("c", 990), mail("b", 990), mail("b", 990), mine, now)
+			}
+			r.wantsShown(versus{c, b}, mine, now)
+		}
+		if quick := slices.Contains(r.hurriesTo(now), c.member); quick != shows {
+			t.Errorf("%s: after eleven minutes c is asked without a rest: %t, want %t", name, quick, shows)
+		}
+	}
+}
+
+// WHAT MAY HAVE TAKEN LETTERS FROM A COPY SINCE IT SHOWED THAT IT LACKS NOTHING BEGINS ITS TEN MINUTES ANEW, and once. So does a loss that was found
+// and is over, and a copy is asked for ten minutes of its own after it was away. A doubt begins nothing: they come again and again.
+//
+// Mutations: let them go on over each of these; begin them at every asking after one; begin them anew by a doubt; or count once for the whole stop.
+func TestWhatBeginsTheTenMinutesAnew(t *testing.T) {
+	t.Parallel()
+	const late = hurriesFor - 5*time.Second
+	c := pair{"S", idOf("c")}
+	type step func(r *record, mine *streamCopy, now time.Time)
+	for name, tc := range map[string]struct {
+		steps map[time.Duration]step
+		away  time.Duration // Until when only b is there.
+		want  time.Duration
+	}{
+		"nothing happened":   {want: hurriesFor},
+		"another one leads":  {steps: map[time.Duration]step{late: func(_ *record, mine *streamCopy, _ time.Time) { mine.ledBy = idOf("b") }}, want: late + hurriesFor},
+		"in another term":    {steps: map[time.Duration]step{late: func(_ *record, mine *streamCopy, _ time.Time) { mine.term++ }}, want: late + hurriesFor},
+		"c's server started": {steps: map[time.Duration]step{late: func(r *record, _ *streamCopy, _ time.Time) { r.said[c.member] = with2(r.said[c.member], "c2") }}, want: late + hurriesFor},
+		"one asking doubts c": {steps: map[time.Duration]step{late: func(r *record, _ *streamCopy, now time.Time) {
+			r.glimpses(c, lack{Missing: 1, Beside: r.self}, now)
+		}}, want: hurriesFor},
+		"c was short for a moment": {steps: map[time.Duration]step{
+			late: func(r *record, _ *streamCopy, _ time.Time) {
+				r.weighed(c, copyLacking, lack{Missing: 1, Beside: r.self})
+			},
+			late + 10*time.Second: func(r *record, _ *streamCopy, _ time.Time) { r.weighed(c, copyWhole, lack{}) },
+		}, want: late + 10*time.Second + hurriesFor},
+		"this one was, beside c": {steps: map[time.Duration]step{
+			late: func(r *record, _ *streamCopy, now time.Time) {
+				r.differs[c] = difference{since: now.Add(-2 * lookEvery), last: now}
+			},
+			late + 10*time.Second: func(r *record, _ *streamCopy, _ time.Time) { delete(r.differs, c) },
+		}, want: late + 10*time.Second + hurriesFor},
+		"c was away until the twentieth": {away: 2 * hurriesFor, want: 3 * hurriesFor},
+	} {
+		r, mine := recordOf("a"), with(mail("a", 990), func(c *streamCopy) { c.term, c.ledBy = 4, idOf("a") })
+		r.comes("S", mine)
+		for _, other := range []string{"b", "c"} {
+			r.hears(idOf(other), other+"1", copies(mail(other, 990), false), noon)
+		}
+		for after := time.Duration(0); ; after += 5 * time.Second {
+			now := noon.Add(after)
+			staysHeard(r, idOf("b"), now)
+			staysHeard(r, c.member, now)
+			if after == 8*time.Minute {
+				r.showsAll(c, mail("c", 990), mine, mine, now)
+			}
+			if does := tc.steps[after]; does != nil {
+				does(r, &mine, now)
+			}
+			r.own = copies(mine, false)
+			there := ids("b", "c")
+			if after < tc.away {
+				there = ids("b")
+			}
+			r.stopWaits(now)
+			_, over := r.unshown(copies(mine, false), there, now)
+			if goes := slices.Contains(over, c); goes != (after == tc.want) || goes {
+				if !goes || after != tc.want {
+					t.Errorf("%s: after %s the stop goes on without c: %t; want that after %s", name, after, goes, tc.want)
+				}
+				break
+			}
+		}
+	}
+}
+
+// A NEW COPY HOLDS A STOP UP FOR AS LONG AS IT IS BEING FILLED, AND FOR TEN MINUTES ONCE IT IS, where no look finds it whole after that, and a
+// mailbox's is asked about without a rest in those, however long the stop has waited by then. Filled is one that goes as far as this member's own
+// did when somebody first wanted to stop beside it: under mail a whole one is a few messages behind whenever it is asked.
+//
+// Mutations: give it no end; count from the first asking; hold it against what this member holds by now, or held while it was unfilled itself;
+// wait for good for one that says nothing any more; or go by how long the stop has waited for when to ask without a rest.
+func TestANewCopyHoldsAStopUpForTenMinutesOnceItIsFilled(t *testing.T) {
+	t.Parallel()
+	const every = 5 * time.Second
+	c := pair{"S", idOf("c")}
+	for name, tc := range map[string]struct {
+		mail     uint64                               // How many messages come between two askings.
+		goes     func(at time.Duration) (last uint64) // How far c's copy goes, of 1000 and what came.
+		unfilled time.Duration                        // Until when this member's own was.
+		silent   time.Duration                        // Since when c says nothing.
+		filled   time.Duration                        // The last asking at which it is taken for one that is being filled.
+	}{
+		"filled from the start": {goes: func(time.Duration) uint64 { return 1000 }},
+		"filled after twenty minutes": {goes: func(at time.Duration) uint64 {
+			if at <= 2*hurriesFor {
+				return 999
+			}
+			return 1000
+		}, filled: 2 * hurriesFor},
+		"a few behind at every asking": {mail: 50, goes: func(at time.Duration) uint64 { return 1000 + 50*uint64(at/every) - 3 }},
+		"this one was unfilled itself": {goes: func(time.Duration) uint64 { return 1000 }, unfilled: 3 * time.Minute, filled: 3 * time.Minute},
+		"silent while it was filled": {goes: func(time.Duration) uint64 { return 500 }, silent: 3 * time.Minute,
+			filled: 3*time.Minute + asksWithin - 2*every},
+	} {
+		for _, mailbox := range []bool{true, false} {
+			if tc.silent > 0 && !mailbox {
+				continue // Nobody waits for one that gives no answer and may lack nothing that is acknowledged.
+			}
+			r, ends := recordOf("a"), tc.filled+hurriesFor
+			for at := time.Duration(0); at <= ends+time.Minute; at += every {
+				now := noon.Add(at)
+				of := func(member string, last uint64) map[string]streamCopy {
+					return copies(with(mail(member, 990), func(c *streamCopy) { c.last, c.dropsOnAcks = last, mailbox }), member == "b")
+				}
+				own := of("a", 1000+tc.mail*uint64(at/every))
+				if at == 0 {
+					r.comes("S", own["S"])
+				}
+				mine := own["S"]
+				mine.unfilled = at <= tc.unfilled && tc.unfilled > 0
+				r.own, r.before = own, map[string]streamCopy{"S": mine}
+				r.hears(idOf("b"), "b1", of("b", mine.last), now)
+				if tc.silent == 0 || at < tc.silent {
+					r.hears(c.member, "c1", of("c", tc.goes(at)), now)
+				}
+				if at == 0 {
+					r.arrived[c] = true
+				}
+				r.stopWaits(now)
+				waits, over := r.unshown(own, ids("b", "c"), now)
+				coming, late := r.comingIn(comparison{}, nil, own, now, now)
+				waited, named := slices.Contains(append(coming, waits...), c), slices.Contains(append(over, late...), c)
+				if goes := at >= ends; waited == goes || named != goes {
+					t.Fatalf("%s, a mailbox: %t: after %s the stop waits for it: %t, and it counts as not compared: %t; want it to go after %s",
+						name, mailbox, at, waited, named, ends)
+				}
+				quick := at < ends && (at < hurriesFor || at > tc.filled)
+				if got := slices.Contains(r.hurriesTo(now), c.member); mailbox && got != quick {
+					t.Fatalf("%s: after %s it is asked about without a rest: %t, want %t", name, at, got, quick)
+				}
+			}
+		}
+	}
+}
+
+// A COPY'S OWN TEN MINUTES COUNT FOR ITS LOOKS TOO, where the stop has waited for longer for something else: they don't rest, and one asking by which
+// it lacks something is a doubt that refuses the stop, which would go beside it else once its ten minutes are over.
+//
+// Mutations: let the looks rest, or have no asking raise a doubt, by how long the stop has waited.
+func TestACopysOwnTenMinutesCountForItsLooks(t *testing.T) {
+	t.Parallel()
+	of := versus{pair{"S", idOf("c")}, idOf("a")}
+	before, lacks, after := placed(0, 3, false)
+	for name, there := range map[string][]peerID{"c was there all along": ids("c"), "c came back after eleven minutes": nil} {
+		r, now := metTwice(), noon
+		for ; now.Sub(noon) <= hurriesFor+lookEvery; now = now.Add(5 * time.Second) { //fixedwait:stated the instants at which the stop asks
+			r.stopWaits(now)
+			r.unshown(copies(before, false), there, now)
+		}
+		r.stopWaits(now)
+		r.unshown(copies(before, false), ids("c"), now)
+		r.rest[of] = now.Add(lookEvery)
+		own := there == nil
+		if r.rests(of, now) == own {
+			t.Errorf("%s: its looks rest: %t, want %t", name, own, !own)
+		}
+		r.shows(of, lacks, before, after, after, now)
+		if _, doubted := r.glimpsed[of.pair]; doubted != own {
+			t.Errorf("%s: an asking by which it lacks something raises a doubt: %t, want %t", name, doubted, own)
+		}
+	}
+}
+
+// ONE ASKING BY WHICH A NEW COPY LACKS NOTHING ENDS THAT IT IS NEW, in doubt or not, since the log and the bytes say more than two meetings by counts.
+// The doubt stays, with what it has to meet. Not where this member's own was unfilled itself, nor where the new one doesn't go as far.
+//
+// Mutations: take no showing for it; only that of a copy in no doubt; or one beside a copy that was unfilled.
+func TestACopyThatShowsItLacksNothingIsNewNoMore(t *testing.T) {
+	t.Parallel()
+	c := pair{"S", idOf("c")}
+	for name, tc := range map[string]struct {
+		theirs streamCopy
+		before streamCopy
+		ends   bool
+	}{
+		"it lacks nothing":               {mail("c", 990), mail("a", 990), true},
+		"this one's was unfilled itself": {mail("c", 990), with(mail("a", 990), func(c *streamCopy) { c.unfilled = true }), false},
+		"it lacks a letter":              {mail("c", 989), mail("a", 990), false},
+		"it goes less far":               {with(mail("c", 989), func(c *streamCopy) { c.last-- }), mail("a", 990), false},
+	} {
+		r, mine := recordOf("a"), mail("a", 990)
+		r.own = copies(mine, false)
+		r.comes("S", mine)
+		r.hears(c.member, "c1", copies(tc.theirs, false), noon)
+		r.arrived[c], r.cut[c] = true, cut{}
+		r.showsAll(c, tc.theirs, tc.before, mine, noon)
+		if r.arrived[c] == tc.ends || !r.mayBeCut(c) {
+			t.Errorf("%s: it is new: %t, and in doubt: %t; want %t, and the doubt to stay", name, r.arrived[c], r.mayBeCut(c), !tc.ends)
+		}
+	}
+}
+
+// A STOP BESIDE MANY COPIES GOES AFTER ABOUT TEN MINUTES, HOWEVER RARELY AN ASKING CAN TELL, with every copy whole: three mailboxes and two other
+// members, counts that seem short at one question in five, and looks of which so many in ten thousand tell. Each copy may hold it up for the one
+// minute of a late doubt, one after the other, and no longer: a doubt that was given up doesn't come again at once.
+//
+// Mutations: begin the ten minutes anew where a copy shows it, for the stop or for a doubt; or forget at once that a doubt was given up.
+func TestAStopBesideManyCopiesGoesAfterAboutTenMinutes(t *testing.T) {
+	t.Parallel()
+	for _, tells := range []int{625, 20, 0} {
+		for seed := range uint64(3) {
+			if took := stopsBeside(3, tells, seed, time.Hour); took > hurriesFor+6*shownFor+asksWithin {
+				t.Errorf("%d in ten thousand askings tell, seed %d: the stop goes after %s", tells, seed, took)
+			}
+		}
+	}
+}
+
+// stopsBeside is after how long a stop goes beside two members that hold whole copies of so many mailboxes, or most.
+func stopsBeside(mailboxes, tells int, seed uint64, most time.Duration) time.Duration {
+	rng := rand.New(rand.NewPCG(seed, uint64(tells)))
+	r, others := recordOf("a"), ids("b", "c")
+	says := func(member string, silent bool) map[string]streamCopy {
+		out := map[string]streamCopy{}
+		for i := range mailboxes {
+			out[strconv.Itoa(i)] = with(mail(member, 990), func(c *streamCopy) {
+				if silent && rng.IntN(10_000) >= tells {
+					c.place, c.least, c.most, c.ends = place{}, 0, 0, 0
+				}
+			})
+		}
+		return out
+	}
+	own := says("a", false)
+	r.own = own
+	for _, other := range []string{"b", "c"} {
+		r.hears(idOf(other), other+"1", says(other, false), noon)
+	}
+	for stream, mine := range own {
+		r.comes(stream, mine)
+		r.met[stream] = true // Long ago, so that an asking by which nothing is missing ends a doubt.
+		for _, member := range others {
+			r.weighed(pair{stream, member}, copyWhole, lack{})
+		}
+	}
+	w, asks := &Watch{record: r, closer: make(chan struct{}, 1)}, time.Duration(0)
+	for after := time.Duration(0); after < most; after += closeEvery {
+		now := noon.Add(after)
+		for _, other := range []string{"b", "c"} {
+			if staysHeard(r, idOf(other), now); r.looksAt(idOf(other), now) || after%relookEvery == 0 {
+				r.closerAsked[idOf(other)] = question{own: own}
+				w.answeredCloser(idOf(other), own, says(other, true), now)
+			}
+		}
+		if after < asks {
+			continue
+		}
+		asks = after + 3*time.Second + time.Duration(rng.IntN(4000))*time.Millisecond
+		r.stopWaits(now)
+		r.forgetsGlimpsed(now)
+		waits, _ := r.unshown(own, others, now)
+		goes := len(waits) == 0
+		for stream := range own {
+			for _, member := range others {
+				p := pair{stream, member}
+				if rng.IntN(5) == 0 && !r.glimpsed[p].over && r.told(p) != copyLacking { // As [Watch.OthersLack] does.
+					r.glimpses(p, lack{Missing: 1, Beside: r.self}, now)
+				}
+				goes = goes && r.told(p) != copyLacking
+			}
+		}
+		if goes {
+			return after
+		}
+	}
+	return most
 }
 
 // A COPY THAT ONE ASKING FOUND SHORT HOLDS A STOP UP FOR TEN MINUTES IN ALL, as one that shows nothing does.

@@ -45,14 +45,15 @@ type Others struct {
 	// Elsewhere doesn't have the stream: they are once they were found so again, half a minute later.
 	Unproven map[string][]string
 	// Uncompared is the members, by stream, that hold a copy of one this one writes and of which it
-	// couldn't be told whether that lacks messages: they gave no answer, or none that decides it.
+	// couldn't be told whether that lacks messages: they gave no answer, or none that decides it, or none within ten minutes of asking
+	// that still holds.
 	Uncompared map[string][]string
 	// Unshown is the members, by stream, whose copies of a mailbox haven't shown within the last minute that they lack nothing of this
-	// member's, by the stream's log: NOBODY KNOWS YET, and it isn't to stop before they do ([record.shows]). Those that
-	// didn't in ten minutes of asking are in Uncompared instead.
+	// member's, by the stream's log: NOBODY KNOWS YET, and it isn't to stop before they do ([record.shows]). Once
+	// they were asked for ten minutes they are in Uncompared instead.
 	Unshown map[string][]string
 	// Filling is the members, by stream, whose copies came into its group and weren't found whole since: they are being filled, or may
-	// be ([record.arrives]). Who gave no answer, and one that is in Lacking, aren't.
+	// be, for ten minutes of asking after that ([record.arrives]). Who gave no answer, and one that is in Lacking, aren't.
 	Filling map[string][]string
 	// Settling is those of Uncompared whose servers started a moment ago after a stop that wasn't clean,
 	// so that nobody can tell yet whether their copies stay whole ([record.proves]). It passes with the proof,
@@ -160,14 +161,15 @@ func (w *Watch) OthersLack(ctx context.Context) (Others, error) {
 	out := r.answered(asked)
 	out.Lacking, out.Stopped = r.names.byStream(lacks), r.names.byStream(c.still)
 	uncompared := r.uncompared(c, lacks, own, asked)
-	for _, p := range over {
+	coming, late := r.comingIn(c, lacks, own, asked, now)
+	for _, p := range append(over, late...) {
 		if !slices.Contains(uncompared, p) && !slices.Contains(lacks, p) {
 			uncompared = append(uncompared, p)
 		}
 	}
 	out.Unshown = r.names.byStream(slices.DeleteFunc(waits, func(p pair) bool { return slices.Contains(lacks, p) }))
 	out.Uncompared, out.Untold = r.names.byStream(uncompared), r.names.list(membersOf(c.unsure))
-	out.Filling = r.names.byStream(r.comingIn(c, lacks, own, asked))
+	out.Filling = r.names.byStream(coming)
 	for _, member := range membersOf(uncompared) {
 		said := r.said[member]
 		proven := !slices.ContainsFunc(uncompared, func(p pair) bool { return p.member == member && r.doubted(versus{p, r.self}) })
@@ -342,20 +344,27 @@ func (r *record) uncompared(c comparison, lacks []pair, own map[string]streamCop
 	return of
 }
 
-// comingIn is [Others.Filling] of c. Not of a stream whose copy here is short or no longer written: what fills that one is its own stop.
-func (r *record) comingIn(c comparison, lacks []pair, own map[string]streamCopy, asked time.Time) (of []pair) {
+// comingIn is [Others.Filling] of c, and over those that count as not compared instead ([record.fills]): of a mailbox
+// [record.unshown] says so. Not of a stream whose copy here is short or no longer written: what fills that one is its own stop.
+func (r *record) comingIn(c comparison, lacks []pair, own map[string]streamCopy, asked, now time.Time) (of, over []pair) {
 	for stream, mine := range own {
 		if _, short := r.fullest(stream); short || mine.writes == writingStopped {
 			continue
 		}
 		for _, member := range r.arriving(stream, mine.members) {
 			said, p := r.said[member], pair{stream, member}
-			if !said.at.Before(asked) && !said.off && !slices.Contains(lacks, p) && !slices.Contains(c.still, p) {
+			if said.at.Before(asked) || said.off || slices.Contains(lacks, p) || slices.Contains(c.still, p) {
+				continue
+			}
+			switch _, late := r.fills(p, now); {
+			case !late:
 				of = append(of, p)
+			case !mine.dropsOnAcks:
+				over = append(over, p)
 			}
 		}
 	}
-	return of
+	return of, over
 }
 
 // glimpse is when somebody's asking found a copy short, and whether that was given up undecided.
@@ -390,13 +399,13 @@ func (r *record) onlyGlimpsed(p pair) bool {
 // forgetsGlimpsed gives up what an asking found longer than hurriesFor before now and no look could decide since. THE COPY COUNTS AS NOT
 // COMPARED THEN, and holds up no stop: nobody may wait without an end for a server that doesn't say where its log stands. That it was
 // given up is kept for as long again, or the next asking would begin anew. AN ASKING THAT SAW NOTHING MISSING IN BETWEEN DOES THAT, so what
-// counts as well is how long the stop has waited for that copy ([record.outwaited]).
+// counts as well is how long the stop has asked for that copy ([record.outwaited]).
 func (r *record) forgetsGlimpsed(now time.Time) {
 	for p, is := range r.glimpsed {
 		switch {
 		case now.Sub(is.at) >= 2*hurriesFor:
 			delete(r.glimpsed, p)
-		case !is.over && (now.Sub(is.at) >= hurriesFor || r.outwaited(p, now)):
+		case !is.over && (now.Sub(is.at) >= hurriesFor || r.outwaited(p, is.at, now)):
 			r.weighed(p, copyUnseen, lack{})
 			r.glimpsed[p] = glimpse{is.at, true}
 		}

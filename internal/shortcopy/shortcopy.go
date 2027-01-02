@@ -871,7 +871,9 @@ type record struct {
 	// arrived is the copies that came while this member looked on, until one is found whole ([record.arrives]), and atStart the streams that
 	// its server listed from the start on ([record.lists]), nil until it did.
 	arrived map[pair]bool
-	atStart map[string]bool
+	// arrivals is how far those were filled as somebody asked who wants to stop ([record.fills]).
+	arrivals map[pair]arrival
+	atStart  map[string]bool
 	// led is who led each mailbox's log last ([record.newLeads]).
 	led map[string]*led
 	// glimpsed is the mailboxes' copies among those that only somebody's asking found short, by the counts of one second
@@ -1158,7 +1160,7 @@ func (r *record) away(member peerID, now time.Time) bool {
 type consumer struct{ stream, name string }
 
 func newRecord(self string) *record {
-	return &record{waits: map[peerID]waiting{}, servers: map[peerID]heardOf{}, undecided: map[pair]undecidedLook{}, giving: map[string]peerID{},
+	return &record{arrivals: map[pair]arrival{}, waits: map[peerID]waiting{}, servers: map[peerID]heardOf{}, undecided: map[pair]undecidedLook{}, giving: map[string]peerID{},
 		self: idOf(self), names: names{idOf(self): self}, runs: map[peerID]run{}, noted: map[string]string{}, sole: map[string]time.Time{}, proofs: map[pair]map[peerID]proof{}, untold: map[versus]time.Time{}, closer: map[versus]closeLook{}, fewer: map[versus]fewer{}, aging: map[versus]aging{}, rest: map[versus]time.Time{}, closerAsked: map[peerID]question{}, mustMeet: map[string]bool{}, trusted: map[string]bool{}, awaited: map[string]map[peerID]bool{}, counted: map[peerID]map[string]lastCount{}, differs: map[pair]difference{}, parted: map[pair]parting{}, likened: map[string]*likened{}, noMore: map[pair]bool{}, strayed: map[string]time.Time{}, shorter: map[pair]difference{}, handed: map[pair]handed{}, asks: map[string]int{}, lagged: map[string]bool{},
 		groups: map[string][]peerID{}, counts: map[string][]peerID{}, besideDoubt: map[pair]bool{}, arrived: map[pair]bool{}, heard: map[pair]bool{}, fresh: map[string]time.Time{},
 		judged: map[pair]bool{}, full: map[string]map[peerID]fullness{}, lacked: map[pair]lack{}, cut: map[pair]cut{}, met: map[string]bool{}, led: map[string]*led{}, still: map[string]time.Time{}, glimpsed: map[pair]glimpse{}, shown: map[versus]shown{}, moved: map[consumer]time.Time{}, kept: map[consumer]int{}, said: map[peerID]report{}, stores: map[peerID]store{}, healths: map[peerID]health{}, held: map[string]string{},
@@ -1601,6 +1603,7 @@ func (r *record) forget(own map[string]streamCopy) {
 		return gone(p.stream) || !slices.Contains(r.counts[p.stream], p.member) || r.metEnough(p.stream, p.member) // It holds for that copy until it met one.
 	})
 	maps.DeleteFunc(r.arrived, func(p pair, _ bool) bool { return left(p.stream) || !slices.Contains(r.counts[p.stream], p.member) })
+	maps.DeleteFunc(r.arrivals, func(p pair, _ arrival) bool { return !r.arrived[p] })
 	// NOT WHERE IT ISN'T LISTED FOR A LOOK, or it would come back trusted.
 	maps.DeleteFunc(r.mustMeet, func(stream string, _ bool) bool { return anew(stream) })
 	maps.DeleteFunc(r.awaited, func(stream string, _ map[peerID]bool) bool { return anew(stream) })

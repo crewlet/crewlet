@@ -385,7 +385,9 @@ func (r *record) arrives(stream string, mine streamCopy, was []peerID, isNew boo
 	for _, m := range mine.members {
 		listed := len(was) == 0 && then.Group == mine.group && slices.Contains(then.Arrived, m)
 		if m != r.self && (isNew || listed || len(was) > 0 && !slices.Contains(was, m)) {
-			r.arrived[pair{stream, m}] = true
+			p := pair{stream, m}
+			r.arrived[p] = true
+			delete(r.arrivals, p)
 		}
 	}
 }
@@ -420,8 +422,47 @@ func (r *record) hasCome(p pair, c, before streamCopy, v verdict) {
 	}
 	filled := v.compared && !v.unsure && v.missing == 0 && (v.whole() || !r.mailbox(p))
 	if filled && before.group == c.group && c.last >= before.last && !before.unfilled {
-		delete(r.arrived, p)
+		r.hasArrived(p)
 	}
+}
+
+// hasArrived ends that the copy p names is new.
+func (r *record) hasArrived(p pair) {
+	delete(r.arrived, p)
+	delete(r.arrivals, p)
+}
+
+// arrival is a new copy beside which somebody stops: upTo is how far this member's own went when that one was first asked for, once it was
+// filled itself, and filling whether the new one went less far at the last asking. asked is since when somebody has asked without a break for one
+// that doesn't, and wanted when somebody last did.
+type arrival struct {
+	upTo          uint64
+	set, filling  bool
+	asked, wanted time.Time
+}
+
+// fills is whether the copy p names is new and is still being filled as somebody asks at now who wants to stop, and over whether it isn't, and
+// was asked for hurriesFor since. FILLING HAS NO LIMIT: it gets on, and a big stream takes longer than ten minutes. THAT NO LOOK FINDS IT WHOLE
+// AFTER THAT HAS ONE, or a stop would wait for as long as mail keeps the looks from telling: it counts as not compared then, like any other.
+//
+// IT IS FILLED ONCE IT GOES AS FAR AS THIS MEMBER'S OWN DID AT THE FIRST ASKING, since it gets its messages in order. Not as far as that one does by
+// now: a whole copy is a few messages behind at most askings under mail, and each would begin anew. One that says nothing any more isn't filled.
+func (r *record) fills(p pair, now time.Time) (filling, over bool) {
+	if !r.arrived[p] {
+		return false, false
+	}
+	is, said := r.arrivals[p], r.said[p.member]
+	c, before := said.copies[p.stream], said.asked[p.stream]
+	if !is.set && before.group != "" && !before.unfilled {
+		is.upTo, is.set = before.last, true
+	}
+	is.filling = now.Sub(said.at) < asksWithin && (!is.set || c.group != before.group || c.last < is.upTo)
+	if is.filling || is.asked.IsZero() || now.Sub(is.wanted) >= asksWithin {
+		is.asked = now
+	}
+	is.wanted = now
+	r.arrivals[p] = is
+	return is.filling, now.Sub(is.asked) >= hurriesFor
 }
 
 // notesUnfilled notes in own, this member's copies as it puts a question, which of them go less far than another's. BY WHAT WAS TOLD UNTIL
