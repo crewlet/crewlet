@@ -305,7 +305,7 @@ func (s *stateLog) sayUndecided(ctx context.Context, need joinNeed, why string) 
 	if len(kept) == 0 {
 		return
 	}
-	ours := "To keep this node's, stop the peer, evict it, and re-anchor the logs here"
+	ours := "To keep this node's, stop the peer and evict it, which gives up what only its rows hold. Then re-anchor the logs here"
 	if need.noRows {
 		ours = statelog.KeepsNoRows
 	}

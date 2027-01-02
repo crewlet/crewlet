@@ -470,10 +470,10 @@ func (d ReanchorDeps) readable(ctx context.Context, in ReanchorInputs, record []
 	}
 	gone := func(node string) string {
 		if in.evicts(node) {
-			return "or evict it if it's gone for good. Then re-run. The force flag goes on without waiting for it"
+			return "or evict it if it's gone for good, which gives up what only its rows hold. Then re-run. The force flag goes on without waiting for it"
 		}
 		return "then re-run. If it's gone for good, re-run with the force flag, which goes on without it, and evict " +
-			"it afterwards: until this log is re-anchored, this node can't evict it"
+			"it afterwards, which gives up what only its rows hold: until this log is re-anchored, this node can't evict it"
 	}
 	if node, lacks, short := readers.Short(env.Needs...); short {
 		return refuseReanchor("%s runs an older build, which can't read this reanchor's record (%s) and would stop "+

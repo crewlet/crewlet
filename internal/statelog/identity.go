@@ -341,7 +341,7 @@ func (t Truncation) err(stream string) error {
 		"reanchor of that node), so this node refuses its writes of the log until "+
 		"the operator decides — `crewlet retention reanchor -stream %s` on the "+
 		"one node chosen for every such log, that peer's rows replaced with "+
-		"another's, or its eviction (`crewlet retention evict`) — and serves its reads, which are the log's own history",
+		"another's, or its eviction (`crewlet retention evict`), which gives up what only its rows hold — and serves its reads, which are the log's own history",
 		ErrLogTruncated, t.Peer, what, t.Said.goesBy(), stream)
 }
 
@@ -354,7 +354,7 @@ func (t Truncation) unplacedErr(stream string) error {
 	return fmt.Errorf("%w: the database of peer %s can't say where its rows are, and that node %s%s — the broker was restored from a "+
 		"copy older than what it had read, so its rows may hold records the log lost. This node refuses its writes of the log until "+
 		"the operator decides — with %[2]s stopped, `crewlet retention reanchor -stream %[5]s` on the one node chosen for every such "+
-		"log, never on that peer, or that peer's rows replaced with another's, or its eviction (`crewlet retention evict`) — and "+
+		"log, never on that peer, or that peer's rows replaced with another's, or its eviction (`crewlet retention evict`), which gives up what only its rows hold — and "+
 		"serves its reads, which are the log's own history", ErrLogTruncated, t.Peer, what, t.Said.goesBy(), stream)
 }
 

@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/words"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -33,6 +34,7 @@ func splitOf(t *testing.T, e *Engine, running *runningLog) string {
 	if in.Elsewhere, err = e.reanchoredElsewhere(t.Context(), running); err != nil {
 		t.Fatalf("read who re-anchored the other logs: %v", err)
 	}
+	e.evictionElsewhere(t.Context(), running, &in, 0)
 	if split := in.Splitting(); split != nil {
 		return toldOrError(split)
 	}
@@ -72,9 +74,10 @@ func TestTheStatusOfAnEmptyLogIsReadBesideAPeerThatStandsAtItsBeginning(t *testi
 // A LOG IS NOT RE-ANCHORED HERE WHILE A PEER RE-ANCHORED ANOTHER ONE, and the
 // refusal says what to do by where that peer's rows stand on this log. The peer
 // is found by its row, or by the record it left on the log before it went down;
-// an evicted one counts for nothing.
+// an evicted one counts for nothing. ITS EVICTION COUNTS ON EVERY LOG, so the answer names the others where that gives something up: the one
+// it re-anchored, and each that lost what its rows hold.
 //
-// Mutation: say that the other log is trimmed only where it was built again.
+// Mutations: name no log beside this one; name one on which that peer's rows end within the log, or one it has no row of; say that the other log is trimmed only where it was built again.
 func TestAReanchorIsRefusedWhileAPeerReanchoredAnotherLog(t *testing.T) {
 	t.Parallel()
 	e, _ := aRunningNode(t)
@@ -130,6 +133,19 @@ func TestAReanchorIsRefusedWhileAPeerReanchoredAnotherLog(t *testing.T) {
 		says := splitting("node-b", next, tc.pages)
 		if !strings.Contains(says, "node-b already re-anchored "+tracker.spec.Name) || !strings.Contains(says, tc.says) {
 			t.Errorf("where %s the status says %q, want node-b, the tracker's log and %q", name, says, tc.says)
+		}
+		if too := "run this verb on " + tracker.spec.Name + " before it too"; !strings.Contains(says, too) {
+			t.Errorf("where %s the status says %q, want %q", name, says, too)
+		}
+		// The other way round, by the facts of the tracker's log, which has nothing to re-anchor here.
+		in, err := e.reanchorInputs(t.Context(), tracker)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.evictionElsewhere(t.Context(), tracker, &in, 0)
+		too := tc.says == there && tc.pages != nil
+		if slices.ContainsFunc(in.EvictedOn, func(log words.Said) bool { return log == words.Said(pages.spec.Name) }) != too {
+			t.Errorf("where %s the eviction counts beside the tracker's log on %v, the pages' among them: want %v", name, in.EvictedOn, too)
 		}
 	}
 

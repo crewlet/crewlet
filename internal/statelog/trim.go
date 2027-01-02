@@ -372,13 +372,13 @@ func (in TrimInputs) applied() Term {
 			return Term{Name: TermApplied, Detail: fmt.Sprintf("%s's row in the positions register can't be read, so how "+
 				"far it has applied this log is unknown. Start it once if it is down, which writes that row again, or "+
 				"upgrade this node if a newer build runs there. If it is gone for good, evict it (`crewlet retention "+
-				"evict %s -confirm %s`)", n.NodeID, n.NodeID, n.NodeID)}
+				"evict %s -confirm %s`), which gives up what only its rows hold", n.NodeID, n.NodeID, n.NodeID)}
 		}
 		if n.Unplaced {
 			return Term{Name: TermApplied, Detail: fmt.Sprintf("%s can't say how far it has applied this log, as its "+
 				"database is damaged there. While it runs it takes another data node's snapshot by itself, and its alarm "+
 				"`log_stopped` names what else can be done. If it is gone for good, evict it (`crewlet retention evict %s "+
-				"-confirm %s`)", n.NodeID, n.NodeID, n.NodeID)}
+				"-confirm %s`), which gives up what only its rows hold", n.NodeID, n.NodeID, n.NodeID)}
 		}
 		if why := in.elsewhere(n); why != "" {
 			// UNKNOWN, NOT OLD, whichever sequence it names. Only the node or its

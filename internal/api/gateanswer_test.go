@@ -92,6 +92,16 @@ func gateAnswerScenarios() map[string]engine.GateResult {
 			StreamCreatedAt: time.Date(2026, 9, 1, 8, 0, 0, 0, time.UTC), Generation: 1, Seq: 4633,
 			StoredAt: time.Date(2026, 9, 21, 12, 0, 0, 0, time.UTC)}})
 	givesUp.ReadKnown = &engine.ReadKnown{Report: time.Date(2026, 9, 21, 12, 0, 5, 0, time.UTC)}
+	goes := statelog.GoesToo{LostRecord: statelog.LostRecord{Records: 2, Held: statelog.HeldRecord{
+		StreamCreatedAt: time.Date(2026, 9, 1, 8, 0, 0, 0, time.UTC), Generation: 0, Seq: 4630, StoredAt: time.Date(2026, 9, 20, 12, 0, 0, 0, time.UTC)}}}
+	lost := result(engine.DomainGate{Outcome: statelog.OutcomeApplied, Position: at, Lost: []statelog.GoesToo{goes}})
+	lost.ReadKnown = givesUp.ReadKnown
+	lostUnread := result(engine.DomainGate{Outcome: statelog.OutcomeApplied, Position: at, LostUnread: true})
+	lostUnread.ReadKnown = givesUp.ReadKnown
+	bad := &statelog.BadRecord{Kind: statelog.BadForged, Through: at.Seq - 2,
+		At: statelog.Position{Stream: at.Stream, Generation: at.Generation, Seq: at.Seq - 2}}
+	lostAtRecord := result(engine.DomainGate{Outcome: statelog.OutcomePending, Position: at, StandsAt: bad, Lost: []statelog.GoesToo{goes}})
+	lostAtRecord.ReadKnown = givesUp.ReadKnown
 	wentOn := result(engine.DomainGate{
 		Outcome: statelog.OutcomeApplied, Position: at, WentOn: &statelog.PeerShown{
 			Stream: logs[1].Stream().Name, Peer: "node-4", At: coord.DomainPosition{Generation: 1},
@@ -102,9 +112,8 @@ func gateAnswerScenarios() map[string]engine.GateResult {
 			Outcome: statelog.OutcomeApplied, Position: at}),
 		"pending": result(engine.DomainGate{
 			Outcome: statelog.OutcomePending, Position: at}),
-		"pending_at_bad_record": result(engine.DomainGate{
-			Outcome: statelog.OutcomePending, Position: at, StandsAt: &statelog.BadRecord{Kind: statelog.BadForged,
-				At: statelog.Position{Stream: at.Stream, Generation: at.Generation, Seq: at.Seq - 2}, Through: at.Seq - 2}}),
+		"pending_at_bad_record":          result(engine.DomainGate{Outcome: statelog.OutcomePending, Position: at, StandsAt: bad}),
+		"pending_at_bad_record_gives_up": lostAtRecord,
 		"name_record": result(engine.DomainGate{Err: fmt.Errorf("%s: %w", logs[1].Name(),
 			&statelog.Unavailable{Reason: statelog.ReasonNameRecord,
 				Detail: "this node can't read two records that say who is evicted",
@@ -112,6 +121,8 @@ func gateAnswerScenarios() map[string]engine.GateResult {
 					{Stream: at.Stream, Generation: at.Generation, Seq: at.Seq - 1}}})}),
 		"gives_up":         givesUp,
 		"gives_up_went_on": wentOn,
+		"gives_up_lost":    lost,
+		"gives_up_unread":  lostUnread,
 		"unknown":          result(engine.DomainGate{Outcome: statelog.OutcomeUnknown}),
 		"unvouched": result(engine.DomainGate{Outcome: statelog.OutcomeUnknown,
 			Unvouched: true}),
@@ -264,6 +275,26 @@ func TestTheGateAnswerNamesWhereADamagedNodeWentOn(t *testing.T) {
 	damaged := said(coord.DomainPosition{Unplaced: true, Stood: coord.StoodIn{Generation: 3}})
 	if len(reads) != 1 || !strings.Contains(reads[0], "generation 3") || !slices.Equal(damaged, reads) {
 		t.Errorf("of a damaged node the answer says %q, want what it says of one whose row reads: %q", damaged, reads)
+	}
+}
+
+// WHAT THE LOG LOST IS NAMED ONCE where the node ended on that very record: with who else may hold it, and not in general words too.
+//
+// Mutation: say both.
+func TestTheGateAnswerNamesALostRecordOnce(t *testing.T) {
+	t.Parallel()
+	scenarios := gateAnswerScenarios()
+	result := scenarios["gives_up_lost"]
+	for i := range result.Domains {
+		if lost := result.Domains[i].Lost; len(lost) > 0 {
+			lost[0].May = `"node-3" may still hold`
+			result.Domains[i].GivesUp = &lost[0].Held
+		}
+	}
+	for _, d := range api.RenderGate(true, result).Domains {
+		if said := d.GivesUp; said != "" && (strings.Count(said, "4630") != 1 || !strings.Contains(said, "The eviction of node-4 may give up 2 records up to")) {
+			t.Errorf("of a record that the log lost and node-3 may hold too, the answer says %q", said)
+		}
 	}
 }
 

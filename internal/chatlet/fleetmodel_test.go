@@ -440,7 +440,9 @@ func fleetLivesAs(t *testing.T, seed int64, asks bool) *fleetWorld {
 			}
 		case k < 90 && rebuilds < 2 && !restored:
 			rebuilds++
+			was := w.log.recs
 			w.log.rebuild()
+			w.loses(was)
 			for _, m := range w.nodes {
 				m.build()
 			}

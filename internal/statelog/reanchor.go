@@ -278,6 +278,10 @@ type ReanchorInputs struct {
 	// the newest first. WHO TOOK THE ROWS IT WAS OPENED OVER HAS IT, and loses it with these ones. Not what [Followed.Held] names.
 	Voids []LostRecord
 
+	// Rowless is each other node that the log shows and the register has no row of, where something is lost ([WhoHolds]): a register
+	// restored from a copy may lack others too, so nobody can say of a record that no node holds it ([ReanchorInputs.goWith]).
+	Rowless []RegisterRow
+
 	// OwnTail is the last record of these rows where the log doesn't hold it, and who else may ([WhoHolds]), nil where it does.
 	OwnTail *LostRecord
 
@@ -292,10 +296,13 @@ type ReanchorInputs struct {
 	Others     []RegisterRow
 	OwnEvicted bool
 
-	// AfterEviction is what the refusal that sends to evict ReanchoredPeers gives up ([OnceEvicted]), and EachWay the nodes whose
-	// rows would give up what the log holds ([EachWay]).
+	// AfterEviction is what the refusal that sends to evict [ReanchorInputs.Evictees] gives up ([OnceEvicted]), and EachWay the nodes
+	// whose rows would give up what the log holds ([EachWay]).
 	AfterEviction VoidedBy
 	EachWay       map[string]VoidedBy
+
+	// EvictedOn is the other logs on which one of those stands past this node's rows, or holds what that log lost: the eviction counts there too.
+	EvictedOn []words.Said
 
 	// OnLog is every other peer beside Ahead whose rows are of these rows' log, at the record it stands on:
 	// such a one loses nothing but where a trim took what it read and these didn't.
@@ -647,6 +654,23 @@ type ReanchoredElsewhere struct {
 	FloorUnread error
 }
 
+// Evictees is the peers that the refusal of these facts sends the operator to evict, by name ([ReanchorInputs.splitting]).
+func (in ReanchorInputs) Evictees() (nodes []string) {
+	if !in.ClaimsIdentity {
+		return nil
+	}
+	if len(in.ReanchoredPeers) > 0 {
+		return in.ReanchoredPeers
+	}
+	for _, peer := range in.FurtherOnDeleted {
+		nodes = append(nodes, peer.Node)
+	}
+	if len(nodes) == 0 && len(in.Elsewhere) > 0 {
+		nodes = []string{in.Elsewhere[0].Peer}
+	}
+	return nodes
+}
+
 // Splitting is the refusal no flag waives but where [ReanchorInputs.goesOn], nil where
 // nothing splits the fleet: a peer re-anchored this log past these rows, or stands further
 // on the one that was deleted, or re-anchored another log. It says the split a reanchor
@@ -853,7 +877,7 @@ func (in ReanchorInputs) evictedBefore(refusal error, among ...string) error {
 // evictAgain is what an operator does about a peer whose eviction no longer counts.
 func evictAgain(peer string) string {
 	return fmt.Sprintf("If its rows go on, adopt them. If it's to go for good, stop it, evict it again (`crewlet "+
-		"retention evict %s -confirm %s`) and re-run", peer, peer)
+		"retention evict %s -confirm %s`), which gives up what only its rows hold, and re-run", peer, peer)
 }
 
 // withCameBack is refusal, saying of each peer that was evicted that this doesn't count.
@@ -3111,7 +3135,7 @@ func nobodyMeanwhile(ctx context.Context, d ReanchorDeps, spec StreamSpec, in Re
 	}
 	return refuseReanchor("%s opened %s of %s while this node re-anchored it. Nothing was committed, and only one node's rows can go "+
 		"on. For those of %s, stop this node, evict it there (`crewlet retention evict %s -confirm %s`) and "+
-		"re-anchor the log there if it asks for that. For this node's, %s", words.And(writers), opened, in.Stream,
+		"re-anchor the log there if it asks for that. For this node's, %s. Either gives up what only the other rows hold", words.And(writers), opened, in.Stream,
 		words.Or(writers), d.NodeID, d.NodeID, mine)
 }
 

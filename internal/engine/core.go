@@ -179,7 +179,7 @@ func (e *Engine) startCore(ctx context.Context, boot *config.Bootstrap) error {
 	if err = e.keepHarnessPending(ctx); err != nil {
 		return err
 	}
-	if c.gate, err = newNodeGate(sl, e.nodeSeen, e.staysOut); err != nil {
+	if c.gate, err = newNodeGate(sl, e.nodeSeen, e.staysOut, e.lostWithNode); err != nil {
 		return err
 	}
 	// The identity estate has no backend setting and no other home, so its

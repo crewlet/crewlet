@@ -262,8 +262,8 @@ var stopWords = map[StopCause][2]string{
 		"(`statelog_no_snapshot_yet`, `statelog_snapshot_failed`) and its disk. A very large database can " +
 		"take this long to copy, and nothing is lost by waiting: this node goes on asking, and the alarm " +
 		"ends by itself with the first snapshot it can use"},
-	StopUndecided: {undecidedWhat, keepPeers + "To keep this node's, stop the peer, evict it here " +
-		"(`crewlet retention evict <node> -confirm <node>`) and re-anchor here this log and every other one " +
+	StopUndecided: {undecidedWhat, keepPeers + "To keep this node's, stop the peer and evict it here " +
+		"(`crewlet retention evict <node> -confirm <node>`), which gives up what only its rows hold. Then re-anchor here this log and every other one " +
 		"this node names: `crewlet retention reanchor -stream %s`"},
 	StopUndecidedRebuilt: {undecidedWhat + ". The log was also deleted and built again", keepPeers + rebuiltRemedy},
 	StopNotOpen: {"its replicated database is not open, so it answers nothing from any log's copy ({why})",

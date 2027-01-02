@@ -81,7 +81,7 @@ func hiddenLogs(unread []string, counted map[string]bool) []string {
 	}
 	return []string{fmt.Sprintf("the position register's row of data node %s can't be read, so which logs run there can't be told, and a "+
 		"newer build's may name objects: upgrade this node if a newer build runs there, start a node that is down once, which "+
-		"writes its row again, or evict one that is gone for good (`crewlet retention evict`)", words.And(nodes))}
+		"writes its row again, or evict one that is gone for good (`crewlet retention evict`), which gives up what only its rows hold", words.And(nodes))}
 }
 
 // foreignLogs is every state log a node in counted runs that known does not

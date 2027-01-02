@@ -282,7 +282,7 @@ func TestOnlyALossThatIsShownIsSure(t *testing.T) {
 		case lacks && sure:
 			want = "which then gives up " + lostSaid([]LostRecord{other, *in.OwnTail}) + "."
 		case lacks:
-			want += " It may give up " + in.OwnTail.String() + " too."
+			want += " It may also give up " + in.OwnTail.String() + "."
 		}
 		if said := in.instead([]string{"node-b"}); !strings.HasSuffix(said, want) {
 			t.Errorf("where %s, and it lacks another one: told as %q, want %q", name, said, want)

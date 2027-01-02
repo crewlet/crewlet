@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // ONE NODE RE-ANCHORS EVERY LOG, since the others adopt its database whole. Two
@@ -245,4 +246,53 @@ func (s *stateLog) shutBelow(ctx context.Context, running *runningLog, log jetst
 func leftBehindBy(log jetstream.LogStats, stance statelog.Stance, diverged bool) bool {
 	return sameStream(stance.KeyedTo, log.CreatedAt) &&
 		(max(stance.At.Seq, stance.Opener.Seq) > log.LastSeq || diverged)
+}
+
+// evictionElsewhere fills in, once in.Elsewhere is known, what the eviction that in's refusal sends to gives up where a peer past this
+// node on ANOTHER log is the reason for it, and the logs on which that eviction counts beside on ([statelog.ReanchorInputs.EvictedOn]).
+// within is how long the log may be walked for the first, 0 for as long as it takes: past that it's said as not counted.
+func (e *Engine) evictionElsewhere(ctx context.Context, on *runningLog, in *statelog.ReanchorInputs, within time.Duration) {
+	evictees := in.Evictees()
+	if len(evictees) == 0 {
+		return
+	}
+	if len(in.ReanchoredPeers)+len(in.FurtherOnDeleted) == 0 {
+		in.AfterEviction = statelog.VoidedBy{Uncounted: true}
+		if enc, err := generationEncoder(on.domain); err == nil {
+			walk, cancel := ctx, context.CancelFunc(func() {})
+			if within > 0 {
+				walk, cancel = context.WithTimeout(ctx, within)
+			}
+			in.AfterEviction = e.onceEvicted(walk, on, enc, evictees)
+			cancel()
+		}
+	}
+	c := e.core.Load()
+	register, _ := c.log.registerNow(ctx)
+	rows := register.judged()
+	for _, other := range c.log.running() {
+		if other == on || !other.domain.ClaimsIdentity() {
+			continue
+		}
+		if slices.ContainsFunc(evictees, func(node string) bool {
+			return slices.ContainsFunc(in.Elsewhere, func(past statelog.ReanchoredElsewhere) bool {
+				return past.Stream == other.spec.Name && past.Peer == node
+			}) || readsPast(ctx, other, rows, node)
+		}) {
+			in.EvictedOn = append(in.EvictedOn, words.Said(other.spec.Name))
+		}
+	}
+}
+
+// readsPast is whether peer's row in rows is known to reach past what the log on holds ([peerHoldsPast]), or the log can't be read about
+// it: the operator who is sent to ask there loses nothing by that. Not without a row, which shows nothing.
+func readsPast(ctx context.Context, on *runningLog, rows []coord.NodePositions, peer string) bool {
+	if !slices.ContainsFunc(rows, func(row coord.NodePositions) bool {
+		_, runs := row.Domains[on.domain.Name()]
+		return runs && row.NodeID == peer
+	}) {
+		return false
+	}
+	past, err := peerHoldsPast(ctx, on, rows, peer)
+	return past || err != nil
 }
