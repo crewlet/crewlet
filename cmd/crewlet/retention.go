@@ -162,6 +162,9 @@ type retentionDomain struct {
 	// log's evictions, so the node block's EVICTED column is not an answer
 	// for it — see [statelog.DomainReport.EvictionsUnreadable].
 	EvictionsUnreadable bool `json:"evictions_unreadable"`
+
+	// EvictionsUntold names the nodes that column is no answer for on this log ([statelog.DomainReport.EvictionsUntold]).
+	EvictionsUntold []string `json:"evictions_untold"`
 }
 
 // retentionRefusal is why the answering node refuses a domain.
@@ -392,6 +395,10 @@ func retentionStatus(environ config.Source, args []string, stdout, stderr io.Wri
 			fmt.Fprintf(stdout, "This node could not read %s's evictions, so no "+
 				"node below shows as evicted there. An eviction may be hidden "+
 				"rather than absent; ask again once it can.\n", d.Domain)
+		}
+		if len(d.EvictionsUntold) > 0 && (*domain == "" || d.Domain == *domain) {
+			fmt.Fprintf(stdout, "Nobody can tell whether %s has evicted %s: a record about it can't be read. "+
+				"It is counted there, and doesn't show as evicted below.\n", d.Domain, words.Or(d.EvictionsUntold))
 		}
 	}
 	// AND WHAT THIS DOCUMENT MAY CLAIM ABOUT ITS OWN AGE, on the one

@@ -6383,6 +6383,12 @@ before concluding a node was readmitted; both `crewlet retention status` and
 keeps an eviction it just made on the row until a report whose evictions were
 read.
 
+**`evictions_untold`** names, on such a row, each node of which nobody can tell whether
+the log has evicted it, since
+[a record about it can't be read](../guides/retention.md#evicting-from-a-node-that-stands-at-a-record),
+and is absent where there is none. Such a node stays counted and reads as **not** evicted
+on that log, which is no answer for it either. Both places say so above the node block.
+
 **`backup_at`** is when the backup this log's trim counts was taken: the newest
 verified point the `backup_floor` policy takes the word of that covers this
 log's stream (a node's copy under `engine`, the operator's acknowledgement of

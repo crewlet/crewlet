@@ -896,7 +896,7 @@ What to do about each log comes from the node as an **action** (the same gesture
 
 Some records stop every data node that reads the log in order, and `log_stopped` names them: one not signed by this fleet, one no build can read, an eviction signed under a key this node doesn't hold, one the log lost, or one that builds on a row nobody has. A node that stands at one never comes to what lies above it, so it decides an eviction or a readmission **by the log itself**: who is evicted by the log's own records, up to its end. The record lands only where nothing newer about that node is on the log.
 
-Such a gesture ends `pending` on that log, and its line says which record this node stands at. Every node that reads that far applies it in its place, and this one does once it gets past. The trim and every later decision made here count the node as evicted from the moment the record is on the log. The trim leaves it out after the same fence window as anywhere, and goes on waiting for the node that stands at the record.
+Such a gesture ends `pending` on that log, and its line says which record this node stands at. Every node that reads that far applies it in its place, and this one does once it gets past. The trim and every later decision made here count the node as evicted from the moment the record is on the log, unless a record that says who is evicted still hides it, as below: then the line says so, and the node goes on being counted. The trim leaves it out after the same fence window as anywhere, and goes on waiting for the node that stands at the record.
 
 It refuses with `name_record`, writing nothing, where a person has to look first:
 
@@ -914,7 +914,7 @@ crewlet retention evict node-4 -confirm node-4 -op-id <id> -past CREWLET_CHAT_LO
 
 The eviction record keeps what was named, for whoever reads the log later. Keep the evicted node's database. A name is a place on the log, so after a restore, which can put another record there, start a new gesture and don't reuse an old command.
 
-[Removing a node](fleet.md#removing-a-node) never names a record. At such a log it says which one waits and gives the whole eviction command. Somebody has to run that, and the removal then goes on by itself. Where another data node is past the record, that one sees to removals. Where every one stands there, one of them takes them on once nobody has for a minute and a half, so a removal ends about two minutes after the command, and leaves them free for 40 seconds every five minutes, for a node that gets past.
+[Removing a node](fleet.md#removing-a-node) never names a record. At such a log it says which one waits and gives the whole eviction command. Somebody has to run that, and the removal then goes on by itself. Where another data node is past the record, that one sees to removals. Where every one stands there, one of them takes them on once nobody has for a minute and a half, so a removal ends about two minutes after the command, and leaves them free for 40 seconds every five minutes, for a node that gets past. Having a removed node back works the same way: it ends once no log may still have the node evicted. **Beside a record that opened a generation and can't be read, neither ends**, and no command helps: the removal names that record and says so. Only a missing key put back into `secrets.keys` does away with it.
 
 A readmission is judged before it is written, by every record that opened a generation. Where one of those can't be read it stays `readmission_unjudged`, whatever you name.
 
@@ -968,9 +968,9 @@ position (none for `unknown`), or the reason it was not written and what to do.
   the report has applied every record the gesture wrote and the report still
   disagrees (say, somebody readmitted the node from the command line); that is
   a later change, and the row offers the gesture the node's current state calls
-  for. Not while that node could not read its evictions: such a log shows every
-  node as not evicted (the report marks its row `evictions_unreadable`, and the
-  screen says so above the node block), so the gesture stays until a report
+  for. Not while that node could not read its evictions: such a log shows an
+  evicted node as not evicted (the report marks its row `evictions_unreadable`, or names
+  the node in `evictions_untold`, and the screen says so above the node block), so the gesture stays until a report
   whose evictions were read.
 - A refused **Finish** (it re-runs the judgement, so a coordination fault or a
   node still catching up can refuse it) wrote nothing. The

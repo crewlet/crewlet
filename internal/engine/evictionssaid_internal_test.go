@@ -34,7 +34,7 @@ func TestUnreadEvictionsAreSaidOnce(t *testing.T) {
 	const found, over = "retention_evictions_unreadable", "retention_evictions_read_again"
 	for _, look := range []struct {
 		name   string
-		unread statelog.UnreadGates
+		hidden statelog.UnreadGates
 		err    error
 		want   string
 	}{
@@ -49,7 +49,9 @@ func TestUnreadEvictionsAreSaidOnce(t *testing.T) {
 	} {
 		var asks sync.WaitGroup
 		for range 4 { // as the alarms, the trim, the status and a removal do
-			asks.Go(func() { said.says(t.Context(), "chat", look.unread, look.err) })
+			asks.Go(func() {
+				said.says(t.Context(), "chat", map[string]statelog.Hides{"node-w": {By: look.hidden}}, look.err)
+			})
 		}
 		asks.Wait()
 		var got []string

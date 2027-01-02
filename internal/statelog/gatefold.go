@@ -157,7 +157,7 @@ func (g gateReader) fold(ctx context.Context) (foldedGates, error) {
 		hide = append(hide, gates...)
 	}
 	if len(hide) > 0 {
-		return foldedGates{}, hide.inOrder()
+		return foldedGates{}, hide.InOrder()
 	}
 	return f, nil
 }

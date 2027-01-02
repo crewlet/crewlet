@@ -38,7 +38,8 @@ type fleetSight struct {
 	unread map[string]bool
 	last   []coord.NodePositions
 	// counted and evicted are by how many of the state logs each is counted and evicted, once whoever sees to a removal asked for that
-	// ([Engine.countedByLogs]).
+	// ([Engine.countedByLogs]). A LOG OF WHICH NOBODY CAN TELL IT IS IN BOTH: a node is gone only once none counts it, and back only once
+	// none may have it evicted.
 	counted, evicted map[string]int
 	// needs is in how many copies each node that runs has to have the streams kept.
 	needs copiesNeeded
@@ -102,7 +103,7 @@ func (e *Engine) countedByLogs(ctx context.Context, fleet *fleetSight) (err erro
 	}
 	fleet.evicted = map[string]int{}
 	for _, row := range fleet.rows {
-		fleet.evicted[row.NodeID] = logs.on(row.NodeID)
+		fleet.evicted[row.NodeID] = logs.on(row.NodeID) + logs.untold(row.NodeID)
 	}
 	return nil
 }

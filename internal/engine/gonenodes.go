@@ -96,23 +96,25 @@ func (e *Engine) readEvictions(ctx context.Context) logEvictions {
 	}
 	evicted := logEvictions{}
 	for i, on := range evictionsOn(ctx, e.backends.Store, held, nil) {
-		if on.Read {
-			evicted.landed(held[i].domain.Name(), on.Tombstones)
-		}
+		evicted.landed(held[i].domain.Name(), on)
 	}
 	return evicted
 }
 
-// evictedAnywhere is every node id that a state log has evicted, in order, with an error for the logs that this node can't read it of.
+// evictedAnywhere is every node id that a state log has evicted, in order, with an error for the logs that this node can't read it of, of
+// every node or of one.
 func (e *Engine) evictedAnywhere(ctx context.Context) ([]string, error) {
 	ids, unread := map[string]bool{}, []string(nil)
 	on := e.readEvictions(ctx)
 	for _, domain := range registeredDomains() {
-		evicted, read := on[domain.Name()]
-		if !read {
+		log := on[domain.Name()]
+		switch {
+		case !log.read:
 			unread = append(unread, domain.Name())
+		case len(log.hides) > 0:
+			unread = append(unread, fmt.Sprintf("%s (of %s)", domain.Name(), strings.Join(slices.Sorted(maps.Keys(log.hides)), ", ")))
 		}
-		maps.Copy(ids, evicted)
+		maps.Copy(ids, log.evicted)
 	}
 	var err error
 	if len(unread) > 0 {
@@ -130,7 +132,7 @@ func (e *Engine) standingEvictions(ctx context.Context, s *stateLog, ids []strin
 	gone, failed, asked := make([]map[string]bool, len(running)), make([]error, len(running)), false
 	var asks sync.WaitGroup
 	for i, on := range running {
-		nodes := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return !evicted[on.domain.Name()][id] })
+		nodes := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return !evicted[on.domain.Name()].evicted[id] })
 		if len(nodes) == 0 {
 			continue
 		}
@@ -154,38 +156,79 @@ func (e *Engine) standingEvictions(ctx context.Context, s *stateLog, ids []strin
 	}
 	stand := make(logEvictions, len(running))
 	for i, on := range running {
-		stand[on.domain.Name()] = gone[i]
+		stand[on.domain.Name()] = logEvicted{evicted: gone[i]}
 	}
 	return stand
 }
 
 // on is how many of the logs have evicted the node.
 func (l logEvictions) on(node string) (logs int) {
-	for _, evicted := range l {
-		if evicted[node] {
+	for _, log := range l {
+		if log.evicted[node] {
 			logs++
 		}
 	}
 	return logs
 }
 
-// logEvictions is whom each state log has evicted, by the log's domain: each that this node
-// could read.
-type logEvictions map[string]map[string]bool
-
-// landed has domain's log have evicted whom tombs name.
-func (l logEvictions) landed(domain string, tombs []statelog.Tombstone) {
-	evicted := map[string]bool{}
-	for _, tomb := range tombs {
-		evicted[tomb.NodeID] = true
+// untold is of how many of the logs nobody can tell whether they have evicted the node, of those that say it of any. NEITHER OF on's TWO
+// ANSWERS: whoever waits for the node to be back waits for these too.
+func (l logEvictions) untold(node string) (logs int) {
+	for _, log := range l {
+		if _, hidden := log.hides[node]; hidden {
+			logs++
+		}
 	}
-	l[domain] = evicted
+	return logs
+}
+
+// logEvictions is whom each state log has evicted, by the log's domain.
+type logEvictions map[string]logEvicted
+
+// logEvicted is that of one log: whom it has evicted, of whom nobody can tell it ([statelog.LogEvictions.Hides]), and whether this node
+// could read it at all, with what hides everybody where that is why it couldn't.
+type logEvicted struct {
+	evicted map[string]bool
+	hides   map[string]statelog.Hides
+	read    bool
+	hidden  statelog.Hides
+}
+
+// landed has domain's log say what on is.
+func (l logEvictions) landed(domain string, on statelog.LogEvictions) {
+	log := logEvicted{evicted: map[string]bool{}, hides: on.Hides, read: on.Read, hidden: on.Hidden}
+	for _, tomb := range on.Tombstones {
+		log.evicted[tomb.NodeID] = true
+	}
+	l[domain] = log
+}
+
+// evictionsUntoldError is a log of which this node can't read whom it has evicted, with what hides everybody where that is why.
+type evictionsUntoldError struct {
+	domain string
+	hidden statelog.Hides
+}
+
+func (e *evictionsUntoldError) Error() string {
+	said := fmt.Sprintf("engine: this node can't read whom the %s log has evicted", e.domain)
+	if len(e.hidden.By) > 0 {
+		said += ": " + e.hidden.Said()
+	}
+	return said
+}
+
+// Remedy is what ends that, as far as anything does.
+func (e *evictionsUntoldError) Remedy() (out statelog.GateRemedy) {
+	if len(e.hidden.By) > 0 {
+		out.Detail = e.hidden.Ends()
+	}
+	return out
 }
 
 // waitingFor is how many state logs still count each node of rows, and which nodes every log
 // that carries evictions has let go of. AN EVICTION COUNTS AS IT LANDS: the trim lets go a
 // fence window later ([statelog.EvictionFenceWindow]), and by then there is nothing left for a
-// person to do.
+// person to do. ONE THAT CAN'T TELL IT OF A NODE counts that one, as the trim does.
 //
 // ONE THAT THIS NODE COULDN'T READ IS AN ERROR, where [Engine.countedOn] counts the node:
 // holding a deletion back costs nothing, but a node somebody already evicted must not be
@@ -200,14 +243,14 @@ func (l logEvictions) waitingFor(rows []coord.NodePositions) (waiting map[string
 			continue
 		}
 		carry++
-		evicted, read := l[domain.Name()]
-		if !read {
-			return nil, nil, fmt.Errorf("engine: this node can't read whom the %s log has evicted", domain.Name())
+		log := l[domain.Name()]
+		if !log.read {
+			return nil, nil, &evictionsUntoldError{domain: domain.Name(), hidden: log.hidden}
 		}
-		for id := range evicted {
+		for id := range log.evicted {
 			evictedOn[id]++
 		}
-		for _, n := range statelog.CountedLess(reportedPositions(rows, domain.Name()), nil, evicted) {
+		for _, n := range statelog.CountedLess(reportedPositions(rows, domain.Name()), nil, log.evicted) {
 			waiting[n.NodeID]++
 		}
 	}

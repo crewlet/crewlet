@@ -400,6 +400,7 @@ func TestRetentionStatusNamesARefusedDomainAndAStalePeer(t *testing.T) {
 	// AND A LOG WHOSE EVICTIONS IT COULD NOT READ, whose EVICTED column is
 	// then not an answer — which the node block alone cannot say.
 	report.Domains[0].EvictionsUnreadable = true
+	report.Domains[0].EvictionsUntold = []string{"node-7"}
 	node.report = report
 
 	stdout, _, err := cli(t, "retention", "status", bootstrapForURL(t, node.server.URL))
@@ -414,6 +415,7 @@ func TestRetentionStatusNamesARefusedDomainAndAStalePeer(t *testing.T) {
 	for _, want := range []string{
 		"WRITES REFUSED tracker: log_truncated: peer node-4",
 		"could not read tracker's evictions",
+		`Nobody can tell whether tracker has evicted "node-7"`,
 		"left gen 0",
 		"LOG DIVERGED",
 		"CAN'T SAY how far its rows have this log",

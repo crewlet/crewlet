@@ -151,6 +151,8 @@ func (e *Engine) declinesRemovals(ctx context.Context) declineReason {
 	if out := unansweredDeclineReason(ctx, nodeRemovalsDecline, e.copyUnanswered, others); out.key != "" {
 		return out
 	}
+	// Where nobody can tell that of this node it stands at a record as well, so it is no more than the last resort, and the log asks for
+	// its eviction to be run on another.
 	if out := evictedDeclineReason(nodeRemovalsDecline, e.readEvictions(ctx).on(e.id)); out.key != "" {
 		return out
 	}
@@ -530,6 +532,8 @@ func (d *nodeRemovalsDuty) gate(ctx context.Context, is coord.NodeRemoval, evict
 	}
 	for _, on := range result.Domains {
 		switch remedy := on.Remedy(); {
+		case on.done() && on.Hidden != nil: // it goes on counting the node, so this isn't over
+			why = cmp.Or(why, fmt.Sprintf("the %s log has the record. %s", on.Domain, on.Hidden.CountsOn()))
 		case remedy.IsZero(), on.done() && on.StandsAt != nil: // that log holds the record, which counts from there on
 		case remedy.Offers(statelog.GateNameRecord):
 			why = cmp.Or(why, fmt.Sprintf("the %s log asks for a record to be looked at first. To go past it, run %s on a data node, and "+

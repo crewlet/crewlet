@@ -263,8 +263,8 @@ func unevictedOn(t *testing.T, e *Engine, node string) []string {
 	t.Helper()
 	var without []string
 	for _, running := range identityLogs(t, e.core.Load().log) {
-		tombs, read := logTombstones(t.Context(), e.backends.Store, running.domain, nil, 0, nil)
-		if !read || !slices.ContainsFunc(tombs, func(tomb statelog.Tombstone) bool { return tomb.NodeID == node }) {
+		on := logTombstones(t.Context(), e.backends.Store, running.domain, nil, 0, nil)
+		if !on.Read || !slices.ContainsFunc(on.Tombstones, func(tomb statelog.Tombstone) bool { return tomb.NodeID == node }) {
 			without = append(without, running.domain.Name())
 		}
 	}

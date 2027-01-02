@@ -1207,7 +1207,8 @@ answer to your request says it at once, where the node you ask can tell. Where e
 node stands at a record of a log that it can't get past, one of them takes the removal on
 after a minute and a half. It may ask for
 [that record to be looked at](retention.md#evicting-from-a-node-that-stands-at-a-record) first,
-with the command to run, and goes on by itself once somebody has run it. After half an hour without a step forward,
+with the command to run, and goes on by itself once somebody has run it. Where the record opened a
+generation and can't be read, no command helps, and the removal says so. After half an hour without a step forward,
 [`node_removal_waits`](../reference/alarms.md#every-alarm) is raised. A node that hangs gives its
 copies away as long as its broker runs, and then has to be ended on its machine.
 

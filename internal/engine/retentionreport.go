@@ -3,7 +3,9 @@ package engine
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -199,13 +201,11 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 		// ITS TOMBSTONES ARE AGED ON ITS OWN CLOCK, as the trim ages them;
 		// unread, no eviction there is effective ([statelog.DomainInputs.Clock]).
 		if running.domain.ClaimsIdentity() {
-			tombs, read := evicted[i].Tombstones, evicted[i].Read
-			perLog = append(perLog, tombs)
-			d.EvictionsUnreadable = !read
-			d.Tombstones = tombs
-			if read {
-				nodes.evicted.landed(name, tombs)
-			}
+			on := evicted[i]
+			perLog = append(perLog, on.Tombstones)
+			d.EvictionsUnreadable, d.EvictionsUntold = !on.Read, slices.Sorted(maps.Keys(on.Hides))
+			d.Tombstones = on.Tombstones
+			nodes.evicted.landed(name, on)
 			d.Clock = looks[i].clock
 		} else {
 			d.CarriesNone = true

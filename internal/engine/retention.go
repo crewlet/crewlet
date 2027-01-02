@@ -709,7 +709,7 @@ func evictionsOn(ctx context.Context, db *store.DB, held []heldLog,
 			if on.running != nil {
 				generation = on.running.runner.Committed().Generation
 			}
-			out[i].Tombstones, out[i].Read = logTombstones(ctx, db, on.domain, on.running, generation, on.unheard)
+			out[i] = logTombstones(ctx, db, on.domain, on.running, generation, on.unheard)
 			if clockOf != nil && len(out[i].Tombstones) > 0 {
 				out[i].Clock = clockOf(ctx, on)
 			}
@@ -1814,14 +1814,15 @@ var (
 func (r *retention) tombstones(ctx context.Context, running *runningLog,
 	generation uint32) (tombs []statelog.Tombstone, read bool) {
 
-	return logTombstones(ctx, r.db, running.domain, running, generation, nil)
+	on := logTombstones(ctx, r.db, running.domain, running, generation, nil)
+	return on.Tombstones, on.Read
 }
 
 // evictionsInForce is [statelog.Standings.InForce] of running's log over rows, FOR NO LONGER THAN [lookTerm]:
 // whoever asks goes on with them unread, and a log that has no leader answers nothing. A node that a gate nobody here can
-// read hides is none of them, so it counts on: unread is those gates.
+// read hides is none of them, so it counts on: hides is those nodes.
 func evictionsInForce(ctx context.Context, db *store.DB, running *runningLog,
-	rows []statelog.EvictionRow) (in []statelog.EvictionRow, unread statelog.UnreadGates, err error) {
+	rows []statelog.EvictionRow) (in []statelog.EvictionRow, hides map[string]statelog.Hides, err error) {
 
 	ctx, cancel := context.WithTimeout(ctx, lookTerm)
 	defer cancel()
@@ -1839,18 +1840,18 @@ func evictionsInForce(ctx context.Context, db *store.DB, running *runningLog,
 //
 // WHERE THESE ROWS FALL SHORT OF THE LOG ([statelog.RowsFallShort]), its own gates are asked ([statelog.Standings.InForce])
 // off running, nil on a node that runs none. Not of a log that its caller has just asked and didn't hear, unheard
-// saying why: they are unread, and nobody waits for it again.
+// saying why: they are unread, and nobody waits for it again. Its Clock is whoever's that asks.
 func logTombstones(ctx context.Context, db *store.DB, domain statelog.Domain, running *runningLog,
-	generation uint32, unheard error) (tombs []statelog.Tombstone, read bool) {
+	generation uint32, unheard error) statelog.LogEvictions {
 
 	if !domain.ClaimsIdentity() {
 		// ONLY AN IDENTITY-CLAIMING DOMAIN CARRIES EVICTIONS. A domain
 		// that does not claim identity has no say in who the fleet
 		// counts on its log.
-		return nil, true
+		return statelog.LogEvictions{Read: true}
 	}
 	if db == nil {
-		return nil, false
+		return statelog.LogEvictions{}
 	}
 	lister, ok := domain.(evictionLister)
 	if !ok {
@@ -1860,13 +1861,13 @@ func logTombstones(ctx context.Context, db *store.DB, domain statelog.Domain, ru
 		// uncounted.
 		log.ErrorContext(ctx, "retention_evictions_unlisted",
 			"domain", domain.Name())
-		return nil, false
+		return statelog.LogEvictions{}
 	}
 	rows, err := lister.Evictions(ctx, db.Replicated().Reader())
-	var unread statelog.UnreadGates
+	var hides map[string]statelog.Hides
 	if err == nil && running != nil && statelog.RowsFallShort(running.runner) {
 		if err = unheard; err == nil {
-			rows, unread, err = evictionsInForce(ctx, db, running, rows)
+			rows, hides, err = evictionsInForce(ctx, db, running, rows)
 		}
 	}
 	switch {
@@ -1877,17 +1878,21 @@ func logTombstones(ctx context.Context, db *store.DB, domain statelog.Domain, ru
 		// which is the honest answer rather than a fault, and logging
 		// it at WARN would put a line in every clean shutdown. It is
 		// still not a read.
-		return nil, false
+		return statelog.LogEvictions{}
 	case running != nil:
-		running.evictionsSaid.says(ctx, domain.Name(), unread, err)
+		running.evictionsSaid.says(ctx, domain.Name(), hides, err)
 	case err != nil:
 		log.WarnContext(ctx, "retention_evictions_unreadable",
 			"domain", domain.Name(), "err", err)
 	}
 	if err != nil {
-		return nil, false
+		unread := statelog.LogEvictions{}
+		if errors.As(err, &unread.Hidden.By) {
+			unread.Hidden.Everybody = true
+		}
+		return unread
 	}
-	out := make([]statelog.Tombstone, 0, len(rows))
+	out := statelog.LogEvictions{Tombstones: make([]statelog.Tombstone, 0, len(rows)), Read: true, Hides: hides}
 	for _, row := range rows {
 		if row.Back {
 			// READMITTED, so there is no tombstone: the node is
@@ -1895,11 +1900,11 @@ func logTombstones(ctx context.Context, db *store.DB, domain statelog.Domain, ru
 			// other node's does.
 			continue
 		}
-		out = append(out, statelog.Tombstone{
+		out.Tombstones = append(out.Tombstones, statelog.Tombstone{
 			NodeID: row.NodeID, At: row.At, By: row.By, Generation: generation,
 		})
 	}
-	return out, true
+	return out
 }
 
 // agedLog is what finding a log's first record of an age reads

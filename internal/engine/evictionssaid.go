@@ -23,16 +23,20 @@ type evictionsSaid struct {
 	failed string
 }
 
-// says takes one look at domain's log: the records it found that it can't read, or err where it couldn't tell.
-func (e *evictionsSaid) says(ctx context.Context, domain string, unread statelog.UnreadGates, err error) {
+// says takes one look at domain's log: whom it can't tell of there, and the records that hide them, or err where it couldn't tell.
+func (e *evictionsSaid) says(ctx context.Context, domain string, hides map[string]statelog.Hides, err error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	to := e.logger
 	if to == nil {
 		to = log
 	}
-	if all := statelog.UnreadGates(nil); errors.As(err, &all) { // one of them hides every node
-		unread, err = all, nil
+	unread := statelog.UnreadGates(nil)
+	if errors.As(err, &unread) { // one of them hides every node
+		err = nil
+	}
+	for _, by := range hides {
+		unread = append(unread, by.By...)
 	}
 	if err != nil {
 		if e.failed == "" {
@@ -41,6 +45,7 @@ func (e *evictionsSaid) says(ctx context.Context, domain string, unread statelog
 		e.failed = err.Error()
 		return
 	}
+	unread = unread.InOrder()
 	at := make([]uint64, len(unread))
 	for i, gate := range unread {
 		at[i] = gate.At.Seq

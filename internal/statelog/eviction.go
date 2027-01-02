@@ -141,6 +141,13 @@ type LogEvictions struct {
 	Tombstones []Tombstone
 	Read       bool
 	Clock      coord.LogReading
+
+	// Hides is why nobody can tell where a node stands there, by node. SUCH A NODE HAS NO TOMBSTONE, and that says nothing of it:
+	// it counts on, and whoever asks whether it is back has no answer yet.
+	Hides map[string]Hides
+
+	// Hidden is that for every node, and then Read is false.
+	Hidden Hides
 }
 
 // EvictedFromAll is every node evicted from EVERY one of logs, past

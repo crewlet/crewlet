@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/words"
@@ -66,6 +67,42 @@ func (u UnreadGates) Unwrap() []error {
 	return out
 }
 
+// Hides is why nobody can tell from a log where a node stands: the gates nobody here can read, and whether those hide EVERY node, as one
+// that opens a generation does, or one that somebody opened who may be evicted himself ([foldedGates.hidden]).
+type Hides struct {
+	By        UnreadGates
+	Everybody bool
+}
+
+// Said is h in a few words: what can't be read, without why, which the alarm about the record has.
+func (h Hides) Said() string {
+	gates := make([]words.Said, len(h.By))
+	for i, g := range h.By {
+		what := "opens a generation"
+		if g.Node != "" {
+			what = fmt.Sprintf("about %q", g.Node)
+		}
+		gates[i] = words.Said(fmt.Sprintf("%s (%s)", g.At, what))
+	}
+	return words.AndMore(gates, 3) + " can't be read here"
+}
+
+// Ends is what does away with h. NO LATER GATE ENDS WHAT HIDES EVERYBODY, and a re-anchor is refused there, having to know who is evicted.
+func (h Hides) Ends() string {
+	key := ""
+	if slices.ContainsFunc(h.By, func(g UnreadGate) bool { return errors.Is(g.Err, ErrRecordUnverified) }) {
+		key = "Put the key that is missing back into this node's `secrets.keys` and restart it. Otherwise "
+	}
+	ends := "nothing ends that, no eviction and no re-anchor"
+	if !h.Everybody {
+		ends = "it ends with an eviction or a readmission by a data node that no such record is about"
+	}
+	if key == "" {
+		return strings.ToUpper(ends[:1]) + ends[1:]
+	}
+	return key + ends
+}
+
 // unreadGate is a gate record the log holds and this node can't read, as [gateReader.at] and [gateReader.event] say it.
 type unreadGate struct {
 	seq     uint64
@@ -114,7 +151,7 @@ func (f *foldedGates) stepsOver(err error, opens bool) bool {
 // own writer an unread one may have evicted: that may apply nowhere, so its node is as unknown as the writer. ONE THAT OPENS A GENERATION
 // can say where everybody stands, and so does one by such a writer: then nobody is known, which no gate ends.
 func (f foldedGates) hidden() (map[string]UnreadGates, error) {
-	unread, hides := f.unread.inOrder(), map[string]UnreadGates{}
+	unread, hides := f.unread.InOrder(), map[string]UnreadGates{}
 	if slices.ContainsFunc(unread, func(g UnreadGate) bool { return g.Node == "" }) {
 		return nil, unread
 	}
@@ -128,7 +165,7 @@ func (f foldedGates) hidden() (map[string]UnreadGates, error) {
 		hide(e.seq)
 		switch by := hides[e.writer]; {
 		case len(by) > 0 && e.opens:
-			return nil, f.unread.inOrder()
+			return nil, f.unread.InOrder()
 		case len(by) > 0:
 			hides[e.node] = append(hides[e.node], by...)
 		case !e.opens && f.places(e):
@@ -139,8 +176,8 @@ func (f foldedGates) hidden() (map[string]UnreadGates, error) {
 	return hides, nil
 }
 
-// inOrder is u in the log's order, each once.
-func (u UnreadGates) inOrder() UnreadGates {
+// InOrder is u in the log's order, each once.
+func (u UnreadGates) InOrder() UnreadGates {
 	u = slices.SortedFunc(slices.Values(u), func(a, b UnreadGate) int { return cmp.Compare(a.At.Seq, b.At.Seq) })
 	return slices.CompactFunc(u, func(a, b UnreadGate) bool { return a.At.Seq == b.At.Seq })
 }
@@ -309,8 +346,9 @@ func (p *Publisher) pastOf(req Request) *GatePast {
 	return &out
 }
 
-// waitsAtRecord is res with the record this node stands at, where that keeps it from ever applying the gate res is about. A LOG THAT
-// CAN'T BE READ NOW adds nothing: the gate is on it, and asked again this says it.
+// waitsAtRecord is res with the record this node stands at, where that keeps it from ever applying the gate res is about, and with what
+// still hides the gate's node once it is on the log. A LOG THAT CAN'T BE READ NOW adds nothing: the gate is on it, and asked again this
+// says it.
 func (p *Publisher) waitsAtRecord(ctx context.Context, req Request, res Result) Result {
 	if !req.NodeGate || res.Outcome != OutcomePending || res.AfterReanchor {
 		return res
@@ -319,7 +357,28 @@ func (p *Publisher) waitsAtRecord(ctx context.Context, req Request, res Result) 
 	if err == nil && bad.without(p.gateReader().nodeOf(p.subjectOf(req.Subject))) && res.Position.Seq > bad.At.Seq {
 		res.StandsAt = &bad
 	}
+	if p.leftBehind(req) {
+		res.Hidden = p.hides(ctx, p.gateReader().nodeOf(p.subjectOf(req.Subject)))
+	}
 	return res
+}
+
+// hides is why nobody can tell where node stands on the log as it is now, WHATEVER SOMEBODY NAMED: going past a gate by name writes the
+// next one, and only what that says ends the one before it ([foldedGates.hidden]). Nil where it can be told.
+func (p *Publisher) hides(ctx context.Context, node string) *Hides {
+	gates, err := p.gateReader().foldRead(ctx, nil)
+	if all := (UnreadGates)(nil); errors.As(err, &all) {
+		return &Hides{By: all, Everybody: true}
+	}
+	if by := gates.hides[node]; len(by) > 0 {
+		return &Hides{By: by}
+	}
+	return nil
+}
+
+// CountsOn is what a gate comes to that is on the log beside h.
+func (h Hides) CountsOn() string {
+	return fmt.Sprintf("Nobody can tell from it whether the node is evicted all the same, so it goes on counting the node: %s. %s", h.Said(), h.Ends())
 }
 
 // PendingAt says what a gate at at waits for on a node that stands at b, and what ends that.

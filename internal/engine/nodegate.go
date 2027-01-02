@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -396,6 +397,9 @@ type DomainGate struct {
 	// StandsAt is the record this node stands at for good where a `pending` Outcome lies above it ([statelog.Result.StandsAt]).
 	StandsAt *statelog.BadRecord
 
+	// Hidden is why the node goes on being counted there all the same ([statelog.Result.Hidden]).
+	Hidden *statelog.Hides
+
 	// GivesUp is what the evicted node had read of this log that the log doesn't hold, which its
 	// eviction gives up. Nil where the register says nothing of the kind, and on a readmission.
 	GivesUp *statelog.HeldRecord
@@ -438,8 +442,15 @@ func (d DomainGate) Remedy() statelog.GateRemedy {
 			"node stays as it was and writes nothing more there. This node applies the record once you "+
 			"re-anchor that log here", d.Stream)}
 	}
-	if d.done() && d.StandsAt != nil {
-		return statelog.GateRemedy{Detail: d.StandsAt.PendingAt(d.Position)} // no action, as above: no run of this changes it
+	if d.done() && (d.StandsAt != nil || d.Hidden != nil) { // no action, as above: no run of this changes it
+		var said []string
+		if d.StandsAt != nil {
+			said = append(said, d.StandsAt.PendingAt(d.Position))
+		}
+		if d.Hidden != nil {
+			said = append(said, d.Hidden.CountsOn())
+		}
+		return statelog.GateRemedy{Detail: strings.Join(said, ". ")}
 	}
 	if d.done() {
 		return statelog.GateRemedy{}
@@ -962,7 +973,7 @@ func (g *NodeGate) write(judge context.Context, req GateRequest, readmit bool) G
 			}
 			d.Outcome, d.Position = res.Outcome, res.Position
 			d.Unvouched = res.Outcome == statelog.OutcomeUnknown && res.Unvouched
-			d.AfterReanchor, d.StandsAt = res.AfterReanchor, res.StandsAt
+			d.AfterReanchor, d.StandsAt, d.Hidden = res.AfterReanchor, res.StandsAt, res.Hidden
 		})
 	}
 	wg.Wait()

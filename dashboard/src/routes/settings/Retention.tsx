@@ -490,6 +490,15 @@ export function RetentionPanels({
             show.
           </Callout>
         ))}
+      {domains
+        .filter((d) => d.evictions_untold?.length)
+        .map((d) => (
+          <Callout key={`untold:${d.domain}`} variant="warning">
+            Can’t tell whether <InlineCode>{d.domain}</InlineCode> evicted{" "}
+            {d.evictions_untold?.join(", ")}, because a record about it can’t be read. It’s counted
+            there.
+          </Callout>
+        ))}
 
       <Card padding="none">
         <Card.Header count={nodes.length}>
@@ -896,10 +905,15 @@ function reflected(
   if (sign === "evict") return Boolean(row.evicted);
   const read = answer.domains.every((d) => {
     const log = domains.find((r) => r.domain === d.domain);
-    return log !== undefined && !log.evictions_unreadable;
+    return log !== undefined && evictionsRead(log, node);
   });
   return read && !row.evicted;
 }
+
+/** Whether log's row can say that node isn't evicted there: not where the evictions are unread, nor
+ *  where nobody can tell it of that node. */
+const evictionsRead = (log: RetentionDomain, node: string): boolean =>
+  !log.evictions_unreadable && !log.evictions_untold?.includes(node);
 
 /**
  * Whether the node that served this report has applied every record a complete
@@ -925,6 +939,7 @@ function reflected(
  */
 function overtaken(
   g: GateGesture,
+  node: string,
   nodes: RetentionNode[],
   domains: RetentionDomain[],
   servedBy?: string,
@@ -943,7 +958,7 @@ function overtaken(
       at.applied_through !== null &&
       at.applied_through >= d.position.seq &&
       row !== undefined &&
-      !row.evictions_unreadable
+      evictionsRead(row, node)
     );
   });
 }
@@ -962,7 +977,7 @@ export function heldGestures(
     Object.entries(gestures).filter(
       ([key, g]) =>
         !reflected(g, key, report.nodes, report.domains) &&
-        !overtaken(g, report.nodes, report.domains, report.node_id),
+        !overtaken(g, key.split(":")[0]!, report.nodes, report.domains, report.node_id),
     ),
   );
 }

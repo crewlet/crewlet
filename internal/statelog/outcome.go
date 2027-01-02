@@ -125,6 +125,10 @@ type Result struct {
 	// StandsAt is the record this node stands at for good where a `pending` node gate lies above it: on the log, and never
 	// applied here by catching up ([BadRecord.PendingAt]). Nil beside any other outcome.
 	StandsAt *BadRecord
+
+	// Hidden is why nobody can tell where the node of a `pending` node gate stands, though that gate is on the log: it goes on being
+	// counted there ([Hides.CountsOn]). Nil beside any other outcome.
+	Hidden *Hides
 }
 
 // Wrote reports whether this result speaks for a record a caller has to

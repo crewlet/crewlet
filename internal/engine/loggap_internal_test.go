@@ -320,11 +320,11 @@ func TestANodeWhoseLogLostRecordsEvictsOnEveryLog(t *testing.T) {
 	}
 	counts := func() {
 		t.Helper()
-		tombs, read := logTombstones(t.Context(), e.backends.Store, running.domain, running, at.Generation, nil)
+		on := logTombstones(t.Context(), e.backends.Store, running.domain, running, at.Generation, nil)
 		clock := coord.LogAt(time.Now().Add(2 * statelog.EvictionFenceWindow))
-		counted := statelog.CountedSet(clock, []statelog.NodePosition{{NodeID: s.nodeID, Seq: at.Seq}, {NodeID: "node-x", Seq: 1}}, nil, tombs)
-		if !read || len(counted) != 1 || counted[0].NodeID != s.nodeID || counted[0].Seq != at.Seq {
-			t.Errorf("the trim of %s counts %+v (the evictions read: %v), want this node alone, at %d", running.domain.Name(), counted, read, at.Seq)
+		counted := statelog.CountedSet(clock, []statelog.NodePosition{{NodeID: s.nodeID, Seq: at.Seq}, {NodeID: "node-x", Seq: 1}}, nil, on.Tombstones)
+		if !on.Read || len(counted) != 1 || counted[0].NodeID != s.nodeID || counted[0].Seq != at.Seq {
+			t.Errorf("the trim of %s counts %+v (the evictions read: %v), want this node alone, at %d", running.domain.Name(), counted, on.Read, at.Seq)
 		}
 	}
 	counts()
@@ -849,14 +849,14 @@ func TestAnEvictionTheLogLostStandsWhileItsNodeAsks(t *testing.T) {
 	holdHeartbeat(t, s)
 	out := func(when string) {
 		t.Helper()
-		tombs, read := logTombstones(t.Context(), e.backends.Store, running.domain, running, running.runner.Committed().Generation, nil)
+		on := logTombstones(t.Context(), e.backends.Store, running.domain, running, running.runner.Committed().Generation, nil)
 		var nodes []string
-		for _, tomb := range tombs {
+		for _, tomb := range on.Tombstones {
 			nodes = append(nodes, tomb.NodeID)
 		}
 		slices.Sort(nodes)
-		if want := []string{"node-after", "node-before", "node-lost"}; !read || !slices.Equal(nodes, want) {
-			t.Errorf("%s the trim leaves %v out (the evictions read: %v), want %v", when, nodes, read, want)
+		if want := []string{"node-after", "node-before", "node-lost"}; !on.Read || !slices.Equal(nodes, want) {
+			t.Errorf("%s the trim leaves %v out (the evictions read: %v), want %v", when, nodes, on.Read, want)
 		}
 	}
 	out("before it asks")

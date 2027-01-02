@@ -421,6 +421,8 @@ func TestNoGateEndsWhatAnUnreadGenerationRecordHides(t *testing.T) {
 	a.follow(t.Context())
 	if res, err := a.gates("c", false, w.op(), at); err != nil || res.Outcome != statelog.OutcomePending {
 		t.Fatalf("a's eviction of c past a generation record nobody reads ended as %+v, %v, want it pending", res, err)
+	} else if res.Hidden == nil || !res.Hidden.Everybody || res.Hidden.By[0].At.Seq != at.Seq {
+		t.Errorf("a's eviction of c says that %+v hides c still, want the generation record at %d, and everybody", res.Hidden, at.Seq)
 	}
 	for _, node := range []string{"b", "c"} {
 		if got := standsBy(t, a, node); got != "unknown unknown unknown" {
@@ -455,12 +457,37 @@ func TestAGateByANodeWhoseOwnGateIsUnreadEndsNothing(t *testing.T) {
 	if got := standsBy(t, a, "b"); got != "unknown unknown in" {
 		t.Errorf("b, evicted by c after a gate of c that nobody reads, is %s, want it unknown, and counted", got)
 	}
-	if _, err := a.gates("b", false, w.op(), at); err != nil {
-		t.Fatal(err)
+	if res, err := a.gates("b", false, w.op(), at); err != nil || res.Hidden != nil {
+		t.Fatalf("a's eviction of b ended as %+v, %v, want nothing left that hides b", res, err)
 	}
 	for _, node := range []string{"b", "c"} {
 		if got := standsBy(t, a, node); got != "out out out" {
 			t.Errorf("with both evicted by a, %s is %s, want it out", node, got)
+		}
+	}
+}
+
+// AND THE ANSWER SAYS SO: what a node writes past an unread gate about itself is on the log, and its target goes on being counted until
+// another node that counts writes it. Mutation: leave what still hides the target out of the answer.
+func TestAGatePastOnesOwnUnreadGateSaysThatItsNodeStillCounts(t *testing.T) {
+	w := newFleetWorld(t, "a", "b", "c")
+	a, c := w.nodes[0], w.nodes[2]
+	a.opensRoom(1)
+	at := statelog.Position{Stream: chatlet.Domain{}.Stream().Name, Seq: w.bad(statelog.BadForged, gateSubject("c"))}
+	for _, node := range []*fleetNode{a, c} {
+		node.runner.ObserveEnd(node.runner.Stance(), at.Seq)
+		node.follow(t.Context())
+	}
+	res, err := c.gates("b", false, w.op(), at)
+	if err != nil || res.Outcome != statelog.OutcomePending {
+		t.Fatalf("c's eviction of b past a gate about c ended as %+v, %v, want it pending", res, err)
+	}
+	if res.Hidden == nil || res.Hidden.Everybody || res.Hidden.By[0].Node != "c" || res.Hidden.By[0].At.Seq != at.Seq {
+		t.Errorf("c's eviction of b says that %+v hides b still, want the gate about c at %d", res.Hidden, at.Seq)
+	}
+	for _, node := range []string{"c", "b"} {
+		if res, err = a.gates(node, false, w.op(), at); err != nil || res.Hidden != nil {
+			t.Errorf("a's eviction of %s ended as %+v, %v, want nothing left that hides it", node, res, err)
 		}
 	}
 }

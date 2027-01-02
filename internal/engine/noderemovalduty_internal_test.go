@@ -298,6 +298,12 @@ func TestWhatARemovalWaitsForIsOnItsRecord(t *testing.T) {
 				"on by itself. look at it"},
 		"its record waits above one that the node can't get past": {fleet: removalFleet{seenFleet: counted, gates: says(taken, DomainGate{Domain: "chatlet",
 			Outcome: statelog.OutcomePending, StandsAt: &statelog.BadRecord{Kind: statelog.BadForged}})}, step: coord.RemovalLeaves},
+		"its record is on a log that counts it all the same": {fleet: removalFleet{seenFleet: counted, gates: says(taken, DomainGate{Domain: "chatlet",
+			Outcome: statelog.OutcomePending, StandsAt: &statelog.BadRecord{Kind: statelog.BadForged}, Hidden: &statelog.Hides{By: statelog.UnreadGates{{
+				At: statelog.Position{Stream: "CREWLET_CHAT_LOG", Seq: 9}, Node: "node-a"}}}})}, step: coord.RemovalLeaves,
+			want: "the chatlet log has the record. Nobody can tell from it whether the node is evicted all the same, so it goes on counting the node: " +
+				"CREWLET_CHAT_LOG@0:9 (about \"node-a\") can't be read here. It ends with an eviction or a readmission by a data node that no such " +
+				"record is about"},
 		"an operation that can't finish": {fleet: removalFleet{seenFleet: counted, gates: says(taken, DomainGate{Domain: "iam", Err: &statelog.Unavailable{
 			Reason: statelog.ReasonSuperseded}})}, step: coord.RemovalLeaves, renewed: true},
 		"back, and behind": {fleet: removalFleet{seenFleet: seenFleet{evicted: map[string]int{goes: 3}}, refuses: map[removalDeed]error{

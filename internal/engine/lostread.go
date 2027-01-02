@@ -462,7 +462,7 @@ func (s *stateLog) ReadMore(ctx context.Context, rows []coord.NodePositions, evi
 		var asks sync.WaitGroup
 		for i, on := range running {
 			name := on.domain.Name()
-			if evicted[name][row.NodeID] {
+			if evicted[name].evicted[row.NodeID] {
 				continue
 			}
 			asks.Go(func() {
