@@ -1,6 +1,7 @@
 package executorkeep
 
 import (
+	"encoding/json/jsontext"
 	"slices"
 	"strings"
 )
@@ -31,12 +32,9 @@ var qwenUnited = []string{"advanced.excludedEnvVars", "context.includeDirectorie
 	"skills.disabled", "skills.disabledLevels", "skills.enabled", "slashCommands.disabled", "tools.disabled",
 	"tools.exclude", "tools.visible"}
 
-var qwenCut = settingsCut{
-	members: func(string) bool { return true },
-	items: func(name, member string) bool {
-		return name == settingsHooks || slices.Contains(qwenUnited, name+"."+member)
-	},
-}
+var qwenCut = settingsCut{apart: func(kind jsontext.Kind, at ...string) bool {
+	return kind == '{' && len(at) == 1 || kind == '[' && len(at) == 2 && ListsQwenSettings(at[0], at[1])
+}}
 
 // qwenObjects is every member of the file that is an object to Qwen Code (the same two, read).
 var qwenObjects = []string{"advanced", "agents", "artifact", "autofixPr", "batch", "channels", "context", "dualOutput",
@@ -51,7 +49,9 @@ func HoldsQwenSettings(name string) bool { return slices.Contains(qwenObjects, n
 
 // ListsQwenSettings reports whether an item of member, of the file's object name, is a setting of its own, and
 // so member a list in every file Qwen Code reads.
-func ListsQwenSettings(name, member string) bool { return qwenCut.items(name, member) }
+func ListsQwenSettings(name, member string) bool {
+	return name == settingsHooks || slices.Contains(qwenUnited, name+"."+member)
+}
 
 // Split keys a setting by where it stands: `<object>.<member>`, `<object>.<list>/<digest>` for an item of a
 // united list, `hooks.<Event>/<digest>` for a hook with what its group says of it, and `~version`.
@@ -77,13 +77,7 @@ func uncommented(content string) string {
 		n := 1
 		switch rest := content[i:]; {
 		case rest[0] == '"':
-			for n < len(rest) && rest[n] != '"' {
-				if rest[n] == '\\' {
-					n++
-				}
-				n++
-			}
-			n = min(n+1, len(rest))
+			n = quotedLen(rest)
 			out.WriteString(rest[:n])
 		case strings.HasPrefix(rest, "//"):
 			if n = strings.IndexAny(rest, "\r\n"); n < 0 {
@@ -102,4 +96,16 @@ func uncommented(content string) string {
 		i += n
 	}
 	return out.String()
+}
+
+// quotedLen is how much of rest, which begins with a quote, is that text, all of it where the text never ends.
+func quotedLen(rest string) int {
+	n := 1
+	for n < len(rest) && rest[n] != '"' {
+		if rest[n] == '\\' {
+			n++
+		}
+		n++
+	}
+	return min(n+1, len(rest))
 }

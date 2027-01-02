@@ -361,10 +361,10 @@ func TestAModelIsToldWhatTheEngineKnows(t *testing.T) {
 		"from outside the company", `address is "tom@example.org"`, "- It is proven by SPF and DKIM.", `is "Tom Baker"`,
 		"ever answered", "answered them before", "postmaster", `such as "example.org opens evil.example"`, "odd: a server without a name.", "Nothing odd",
 	}
-	// A name has the room that the longest address has, and no more.
+	// A name has the room that the longest address has, and no more: a longer one shows that it was cut.
 	long := outsider
-	long.Writer.Name = strings.Repeat("Tom Baker ", 100)
-	if user := mailcheck.QuestionIn(token, long, false, "").User; !strings.Contains(user, strings.Repeat("Tom Baker ", 25)) || strings.Contains(user, strings.Repeat("Tom Baker ", 26)) {
+	long.Writer.Name = strings.Repeat("Tom Baker", 100)
+	if user := mailcheck.QuestionIn(token, long, false, "").User; !strings.Contains(user, `is "`+provenance.Shortened(long.Writer.Name, 254)+`"`) {
 		t.Errorf("of a long name stands in the question:\n%s", user)
 	}
 	for name, c := range map[string]struct {

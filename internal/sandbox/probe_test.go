@@ -68,14 +68,32 @@ func TestTheContainerCellIsReadyWhenItsDaemonAnswers(t *testing.T) {
 	}
 }
 
-// A RUNTIME THAT IS NOT INSTALLED IS NOT READY, and the fix says PATH is read
-// at start: installing it under a running engine changes nothing until the
-// engine restarts.
-func TestAMissingRuntimeIsNotReady(t *testing.T) {
-	t.Setenv("PATH", t.TempDir())
-	got := ProbeContainer(t.Context(), "docker", nil, nil)
-	if got.Ready || !strings.Contains(got.Fix, "restart the engine") {
-		t.Fatalf("probe = %+v, want not ready, saying to restart after installing", got)
+// A RUNTIME THAT IS NOT INSTALLED IS NOT READY, AND READY ONCE IT IS, and a cell is asked about
+// through the runtime that its boxes are made through: never through another one, installed since,
+// that a cell built now would take.
+//
+// Mutations, each red: look for the runtime anew although the cell has one; go by the one that was
+// there as the cell was built.
+func TestACellIsAskedThroughTheRuntimeItsBoxesAreMadeThrough(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	cell, err := NewLocal(LocalOptions{Placement: Container, Image: "img", StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, of := range []Provider{nil, cell} {
+		if got := ProbeContainer(t.Context(), of, "", nil, nil); got.Ready || !strings.HasPrefix(got.Fix, "Install Docker") {
+			t.Fatalf("with no runtime the cell %v is said to be %+v, want not ready, saying to install one", of, got)
+		}
+	}
+	for _, name := range []string{"podman", "docker"} {
+		writeExecutable(t, filepath.Join(bin, name), "#!/bin/sh\necho "+name+"-answers\n")
+		if got := ProbeContainer(t.Context(), cell, "", nil, nil); !got.Ready || !strings.Contains(got.Detail, "podman-answers") {
+			t.Errorf("with %s installed the cell is said to be %+v, want ready, as podman answers", name, got)
+		}
+	}
+	if got := ProbeContainer(t.Context(), nil, "", nil, nil); !got.Ready || !strings.Contains(got.Detail, "docker-answers") {
+		t.Errorf("a cell built now is said to be %+v, want ready, as docker answers", got)
 	}
 }
 
@@ -91,7 +109,7 @@ func TestTheProbeAsksTheRuntimeAsItsBackendDoes(t *testing.T) {
 	t.Setenv("PATH", filepath.Dir(docker))
 	t.Setenv("CREWLET_TEST_KEY", "a-key-of-the-engine's")
 	t.Setenv("DOCKER_HOST", "tcp://docker.example.com:2376")
-	got := ProbeContainer(t.Context(), "docker", map[string]string{"DECLARED_FOR_IT": "a role"}, nil)
+	got := ProbeContainer(t.Context(), nil, "docker", map[string]string{"DECLARED_FOR_IT": "a role"}, nil)
 	if want := "Docker at tcp://docker.example.com:2376 with a role and no key"; !got.Ready || got.Detail != want {
 		t.Fatalf("probe = %+v, want ready, saying %q", got, want)
 	}

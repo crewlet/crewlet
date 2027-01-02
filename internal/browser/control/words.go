@@ -116,10 +116,12 @@ func noteLabel(self, holder string) provenance.Label {
 		[]provenance.Author{{Kind: iam.ActorHuman, Seat: holder}}, true)
 }
 
-// holderName is holder as the words name them: neutralised under the job's
-// session fence, so no name can open or close a fence the session's tools
-// answer in, whatever the lease's record carries.
-func holderName(b provenance.Boundary, holder string) string { return provenance.Neutralise(b, holder) }
+// holderName is holder as the words name them: on their line, and neutralised
+// under the job's session fence, so no name can open or close a fence the
+// session's tools answer in, whatever the lease's record carries.
+func holderName(b provenance.Boundary, holder string) string {
+	return provenance.OneLine(b, holder, iam.MaxLogin)
+}
 
 // clockOf is an instant as the words show it: hours and minutes, UTC, the
 // zone every reader of a run shares.

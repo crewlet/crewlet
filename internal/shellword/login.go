@@ -2,6 +2,16 @@ package shellword
 
 import "strings"
 
+// HostPathVar is the variable that hands a box on the engine's own host the engine's PATH
+// ([LoginPath]). Every other box has a PATH of its own, and no such variable.
+const HostPathVar = "CREWLET_HOST_PATH"
+
+// LoginPath opens whatever runs in a login shell of a box: PATH as the profile left it, and behind
+// that the engine's own ([HostPathVar]). A PROFILE REPLACES PATH (Debian's /etc/profile does), so what
+// the engine finds would be missing in a box on its own host, such as a harness in ~/.local/bin, where
+// its maker's installer puts it.
+const LoginPath = `PATH="$PATH${` + HostPathVar + `:+:$` + HostPathVar + `}"; export PATH; `
+
 // LoginReady is the line [Login] prints between what the login profile printed and what
 // its script does.
 const LoginReady = "crewlet-login-shell-ready"
@@ -12,7 +22,7 @@ const LoginReady = "crewlet-login-shell-ready"
 // shell in a box, read or not (TestALoginShellIsStartedThroughLogin): a second one without
 // the mark would be the one the next read takes.
 func Login(script string) string {
-	return "sh -lc " + Quote(`printf '\n%s\n' `+LoginReady+"\n"+script)
+	return "sh -lc " + Quote(LoginPath+`printf '\n%s\n' `+LoginReady+"\n"+script)
 }
 
 // LoginSaid is what [Login]'s script printed, of the shell's whole output, and false where

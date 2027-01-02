@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"cmp"
 	"maps"
 	"slices"
 	"strings"
@@ -70,14 +71,11 @@ func (Generic) DigestNote(map[string]string) string { return "" }
 // mentioned in is noise, and an unaddressed wake — which every generic one is
 // ([Generic.Addressed]) — has nothing but this text keeping it quiet.
 func (Generic) Build(n Inbound, _ Parties) string {
-	subject := n.Subject
-	if subject == "" {
-		subject = n.Source + " notification"
-	}
+	subject := cmp.Or(n.Quoted(n.Subject), n.Source+" notification")
 	var b strings.Builder
 	b.WriteString("You received a notification from " + n.Source + ": " + subject + "\n\n")
 	b.WriteString("**Message:**\n" + n.Body + "\n")
-	if meta := renderMetadata(n.Metadata); meta != "" {
+	if meta := renderMetadata(n); meta != "" {
 		b.WriteString("\n**Notification metadata:**\n" + meta + "\n")
 	}
 	b.WriteString(evaluationBlock)
@@ -109,12 +107,13 @@ func EvaluationBlock() string { return evaluationBlock }
 // SORTED, because map order is randomised and a trigger that reorders itself
 // between two identical events makes every diff of a turn's prompt useless.
 // Empty values are dropped: a key with nothing behind it tells the seat
-// nothing and costs a line it has to read.
-func renderMetadata(metadata map[string]string) string {
+// nothing and costs a line it has to read. QUOTED, each value: which of them
+// the source's own users chose, the spine can't know.
+func renderMetadata(n Inbound) string {
 	var lines []string
-	for _, key := range slices.Sorted(maps.Keys(metadata)) {
-		if value := metadata[key]; value != "" {
-			lines = append(lines, "  "+key+": "+value)
+	for _, key := range slices.Sorted(maps.Keys(n.Metadata)) {
+		if value := n.Quoted(n.Metadata[key]); value != "" {
+			lines = append(lines, "  "+OneLine(n.Fence, key)+": "+value)
 		}
 	}
 	return strings.Join(lines, "\n")

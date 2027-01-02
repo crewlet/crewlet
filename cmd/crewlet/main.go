@@ -2131,7 +2131,8 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			Usage: e.UsageReads(),
 			// Read through the engine's epoch, not a captured company: an
 			// apply replaces it.
-			Company: func() (*config.Company, *org.Organization) { return companyConfig(e) },
+			Company:        func() (*config.Company, *org.Organization) { return companyConfig(e) },
+			PlacementSeats: func() []placement.Seat { return e.Company().Seats() },
 			// The web pages Ask Crewlet reads, through the check of every
 			// address a model picks (ADR-0072, ADR-0151).
 			Research: research.New(httpx.GuardedOffHost(research.Timeout), time.Now),

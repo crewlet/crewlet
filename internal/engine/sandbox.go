@@ -76,10 +76,9 @@ import (
 //
 // Nil is an ordinary outcome only for a company with no agent seat that can
 // launch one — config refuses an agent seat with an executor and no
-// providers.sandbox — and, until its first entry, for one with no models. What
-// is NOT ordinary is a configured provider that cannot be constructed: that
-// fails the apply, because the alternative publishes a company whose seats
-// cannot run a single turn.
+// providers.sandbox — and, until its first entry, for one with no models. A cell
+// that only this machine cannot have is built, its boxes refused
+// ([sandbox.NoCell]); what no node could build fails the apply.
 //
 // fake is the engine's double ([fakeCell]); owner names this node's boxes
 // ([boxOwners]); uses keeps what kubernetes boxes used.
@@ -269,7 +268,8 @@ func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, pl
 		}
 		api, err := kubeAPI()
 		if err != nil {
-			return nil, fmt.Errorf("providers.sandbox.kubernetes: %w", err)
+			// A MACHINE OUTSIDE THE CLUSTER, which the company is no less for.
+			return sandbox.NoCell(fmt.Errorf("providers.sandbox.kubernetes: %w", err)), nil
 		}
 		opts := kubeOptions(spec.Kubernetes, owner.fleet, spec.HostGrace())
 		opts.API, opts.Uses, opts.Activated, opts.Admit = api, uses, activated, owner.admit

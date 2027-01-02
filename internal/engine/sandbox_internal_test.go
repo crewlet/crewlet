@@ -447,26 +447,12 @@ func TestTheOperatorsSandboxEnvWinsOverTheResolvedCredential(t *testing.T) {
 // a company that actually runs code, so a boot proves nothing. Hence a test
 // that walks the set.
 //
-// NOT PARALLEL: it puts a stub container runtime first on PATH, and t.Setenv
-// refuses a parallel test.
+// NOT PARALLEL: it takes the place of the cluster's API.
 func TestEveryConfiguredPlacementCanBeBuilt(t *testing.T) {
-	// A STUB `docker`, FIRST ON PATH. Building the `container` cell looks
-	// its runtime up there ([sandbox.ResolveContainerRuntime]) — on
-	// purpose, so a host that cannot run the cell is told when the config
-	// is applied rather than at the first executor. Left to the host's
-	// PATH, this case failed on every machine with neither docker nor
-	// podman (a contributor's workstation, a runner with no container CLI)
-	// and passed wherever one was installed, so its verdict was about the
-	// machine; a skip there would leave the property unchecked on exactly
-	// those machines. The stub is only found, never run: building a
-	// provider starts no container.
-	stubVendorHarness(t, "docker")
 	spec := &config.SandboxProvider{
 		// An image, because one of the two cells needs it and a backend
 		// that cannot be built for `container` is exactly what this test
-		// exists to catch. That cell needs a runtime on PATH as well, which
-		// the stub above stands in for, so a failure here means the engine
-		// cannot build the cell, never that this machine has no docker.
+		// exists to catch.
 		Local: &config.LocalSandbox{Image: "example.invalid/box:1"},
 		// And a cluster for the kubernetes cell, stood in for: building it
 		// calls nothing either.
@@ -496,6 +482,31 @@ func TestEveryConfiguredPlacementCanBeBuilt(t *testing.T) {
 			t.Errorf("run_in %q built no provider and no error, so an "+
 				"executor placed there plans around a box it never gets", placement)
 		}
+	}
+}
+
+// A MACHINE OUTSIDE THE CLUSTER TAKES A COMPANY THAT KEEPS BOXES IN ONE, for the agents whose runs are in
+// other cells: the cell is one that the node lacks, and says what it wants.
+//
+// Not parallel: it takes the place of the cluster's API.
+//
+// Mutation: refuse the cell as it is built, and the node is kept from the whole company.
+func TestAMachineOutsideTheClusterTakesTheCompany(t *testing.T) {
+	inCluster := kubeAPI
+	kubeAPI = func() (*sandbox.KubeAPI, error) { return nil, errors.New("no cluster around this machine") }
+	t.Cleanup(func() { kubeAPI = inCluster })
+	spec := &config.SandboxProvider{Kubernetes: &config.KubernetesSandbox{Namespace: "acme-box",
+		Image: "registry.example/box@sha256:" + strings.Repeat("a", 64)}}
+	provider, err := buildSandboxProvider(spec, nil, config.PlacementKubernetes, nil, nil, boxOwners{fleet: "node-1"}, nil,
+		time.Time{})
+	if err != nil {
+		t.Fatalf("the cell could not be built: %v", err)
+	}
+	if _, err := provider.Create(t.Context(), sandbox.Spec{}); err == nil || !strings.Contains(err.Error(), "no cluster around") {
+		t.Errorf("a box there is refused with %v, want what the cell wants", err)
+	}
+	if got := sandbox.ProbeKubernetes(t.Context(), provider); got.Ready || !strings.Contains(got.Detail, "no cluster around") || got.Fix == "" {
+		t.Errorf("the cell is said to be %+v, want not ready, with why and what to do", got)
 	}
 }
 

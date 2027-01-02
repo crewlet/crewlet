@@ -1,6 +1,7 @@
 package executorkeep
 
 import (
+	"encoding/json/jsontext"
 	"slices"
 	"strings"
 
@@ -40,10 +41,10 @@ const (
 var settingsApart = []string{settingsEnv, settingsPermissions, settingsHooks, settingsPlugins, settingsOptions,
 	settingsMarketplaces}
 
-var claudeCut = settingsCut{
-	members: HoldsClaudeSettings,
-	items:   func(name, _ string) bool { return name == settingsPermissions || name == settingsHooks },
-}
+var claudeCut = settingsCut{apart: func(kind jsontext.Kind, at ...string) bool {
+	return kind == '{' && len(at) == 1 && HoldsClaudeSettings(at[0]) ||
+		kind == '[' && len(at) == 2 && (at[0] == settingsPermissions || at[0] == settingsHooks)
+}}
 
 // HoldsClaudeSettings reports whether a settings file's member name holds settings, an entry each, and
 // so is an object in every file Claude Code reads.

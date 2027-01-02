@@ -132,6 +132,9 @@ func registryHas(reg *notify.Registry) func(string) bool {
 	}
 }
 
+// untitled is the subject of a wake about an artifact whose record names no title.
+const untitled = "an artifact"
+
 // inboundOf is the wake one recipient is given: its own reason and
 // addressing, the record's remark as the body, and what the snapshot says of
 // where the comment was made.
@@ -149,7 +152,7 @@ func inboundOf(record MutationRecord, payload any, n CommentNotify, recordID str
 	if c.Addressed {
 		meta[MetaAddressed] = "true"
 	}
-	subject := "an artifact"
+	subject := untitled
 	if a := n.About; a != nil {
 		if a.Title != "" {
 			subject = a.Title

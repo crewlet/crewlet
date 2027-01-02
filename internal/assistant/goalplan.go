@@ -532,7 +532,7 @@ func (s *surface) reopenPlanStep(ctx context.Context, tool catalog.Tool, args ma
 	}
 	s.t.stepEnd(ctx, clock, wire.StepDone, "Made current again", nil, 0, 0)
 	s.t.onPlan(&built)
-	return toolloop.ToolResult{Output: "“" + oneLine(title) + "” is no longer done: the plan " +
+	return toolloop.ToolResult{Output: quoted(title) + " is no longer done: the plan " +
 		"cleared what it recorded of it and of every later step, and nothing outside Crewlet " +
 		"was undone. The plan on the card now: " + plan.Said(built, s.t.boundary) + "\n" +
 		plan.Next(built, s.t.asked(built)) + "\nWhere the step is a change, prepare it with " +
@@ -672,22 +672,22 @@ func chatMoveSaid(move PlanMove, mode wire.PlanMode, built wire.PlanCard, step s
 	switch move {
 	case PlanResumeStep:
 		if st, ok := plan.Step(built, step); ok && st.Kind == wire.PlanOutside && st.Browser != nil {
-			return "Recorded as the person's go-ahead on “" + oneLine(title) + "”: " +
+			return "Recorded as the person's go-ahead on " + quoted(title) + ": " +
 				"the plan's tab in the Crewlet desktop app runs it in their browser once this answer " +
 				"ends, and the app asks them to allow it. Say so in one sentence; nothing is theirs " +
 				"to press."
 		}
-		return "Recorded as the person's “" + wire.PlanLabelContinue + "” on “" + oneLine(title) + "”: " +
+		return "Recorded as the person's “" + wire.PlanLabelContinue + "” on " + quoted(title) + ": " +
 			"the plan goes on with it once this answer ends."
 	case PlanCheckStep:
 		if st, ok := plan.Step(built, step); ok && st.Check != nil {
-			said := "Checked “" + oneLine(title) + "” as the person: " + string(st.Check.Outcome)
+			said := "Checked " + quoted(title) + " as the person: " + string(st.Check.Outcome)
 			if st.Check.Authored {
 				return said + "." // the plan below holds what it read, as its author's words
 			}
 			return said + ", " + oneLine(st.Check.Said)
 		}
-		return "Checked “" + oneLine(title) + "” as the person."
+		return "Checked " + quoted(title) + " as the person."
 	case PlanChooseMode:
 		if mode == wire.PlanAuto {
 			return "Recorded as the person's “" + wire.PlanLabelAuto + "”: the plan's tab in the " +
@@ -697,7 +697,7 @@ func chatMoveSaid(move PlanMove, mode wire.PlanMode, built wire.PlanCard, step s
 		return "Recorded as the person's “" + wire.PlanLabelGuide + "”: any run of the plan in " +
 			"their browser ends, and each step is theirs to do with the card's buttons."
 	case PlanSkipStep:
-		return "Skipped “" + oneLine(title) + "”."
+		return "Skipped " + quoted(title) + "."
 	}
 	return "The plan is stopped; what was saved stays saved."
 }

@@ -40,6 +40,8 @@ func TestASeatsFilesNameTheHomeOfTheBoxTheyAreIn(t *testing.T) {
 			switch {
 			case row.Formats[s.stored()] == executorkeep.ClaudeServers.Name(): // laid as its format lays it
 				f = sandbox.HarnessMemoryFile{Path: s.stored(), Content: laidOut(t, `{"mcpServers":{"mapped":{"command":"${BOX_HOME}/notes/a.md"}}}`)}
+			case row.Formats[s.stored()] == executorkeep.OpenCodeSettings.Name():
+				f = sandbox.HarnessMemoryFile{Path: s.stored(), Content: laidOut(t, `{"shell":"${BOX_HOME}/notes/a.md"}`)}
 			case s.File: // its harness's own state
 				f = sandbox.HarnessMemoryFile{Path: s.stored(), Content: `{"read":"${BOX_HOME}/notes/a.md"}`}
 			case s.Kind == executorkeep.FileSkill:

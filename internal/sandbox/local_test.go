@@ -65,25 +65,34 @@ func TestContainerModeRefusesToStartWithoutAnImage(t *testing.T) {
 	}
 }
 
-// A HOST THAT CANNOT RUN THE CONTAINER CELL IS REFUSED WHEN ITS PROVIDER IS
-// BUILT (NewLocal, when the config is applied), not by Create at the first
-// box, which would fail minutes into a turn after the config was accepted.
-// Every spelling of the runtime is refused, as a [LocalError] that says what
-// to change. A direct cell on the same host still builds: it drives no runtime.
-func TestContainerModeRefusesToStartWithoutARuntimeOnThePath(t *testing.T) {
+// A HOST WITHOUT A CONTAINER RUNTIME HOLDS THE CONTAINER CELL ALL THE SAME, so a company that
+// uses it is run there too, in its other cells. A box of it is refused before anything is made, in
+// every spelling of the runtime, as a [LocalError] that says what to change.
+//
+// Mutations, each red: refuse the cell as it is built; look for the runtime once the box's directory
+// is made.
+func TestAHostWithoutAContainerRuntimeRefusesItsBoxesAlone(t *testing.T) {
 	// Not parallel: PATH is how the backend finds its runtime, and this case
 	// empties it, as TestTheRuntimeGetsWhatItsRuntimeEnvDeclares fills it.
 	t.Setenv("PATH", t.TempDir())
 	for _, runtime := range []string{"", "auto", "docker", "podman"} {
-		_, err := NewLocal(LocalOptions{
-			Placement: Container, Image: "img", Runtime: runtime, StateDir: t.TempDir(),
+		state := t.TempDir()
+		local, err := NewLocal(LocalOptions{
+			Placement: Container, Image: "img", Runtime: runtime, StateDir: state,
 		})
+		if err != nil {
+			t.Errorf("runtime %q with no container CLI on PATH: NewLocal = %v, want the cell, whose "+
+				"company runs here in others", runtime, err)
+			continue
+		}
+		_, err = local.Create(t.Context(), Spec{Placement: Container})
 		var refusal *LocalError
 		if !errors.As(err, &refusal) {
-			t.Errorf("runtime %q with no container CLI on PATH: NewLocal = %v, want a "+
-				"*LocalError, since a cell built here fails only at its first executor",
-				runtime, err)
+			t.Errorf("runtime %q with no container CLI on PATH: Create = %v, want a *LocalError", runtime, err)
 			continue
+		}
+		if made, _ := os.ReadDir(filepath.Join(local.root, "boxes")); len(made) > 0 {
+			t.Errorf("runtime %q: a refused box left %v", runtime, made)
 		}
 		// A runtime named outright is a field whose command is missing; "auto"
 		// found neither (the line the docs' failure modes quote) and points to
@@ -94,8 +103,7 @@ func TestContainerModeRefusesToStartWithoutARuntimeOnThePath(t *testing.T) {
 			want = []string{"neither docker nor podman is on the engine host's PATH",
 				fmt.Sprintf("use run_in %q", Direct)}
 			// AND NOT THE RUNTIME FIELD: every value of it is looked up on this
-			// same PATH and refused above, so offering it leads to a second
-			// refusal.
+			// same PATH, so offering it leads to a second refusal.
 			if strings.Contains(refusal.Error(), "providers.sandbox.local.runtime") {
 				t.Errorf("runtime %q: the refusal offers providers.sandbox.local.runtime, "+
 					"though no value of it builds this cell on this PATH: %v", runtime, refusal)
@@ -107,8 +115,32 @@ func TestContainerModeRefusesToStartWithoutARuntimeOnThePath(t *testing.T) {
 			}
 		}
 	}
-	if _, err := NewLocal(LocalOptions{Placement: Direct, StateDir: t.TempDir()}); err != nil {
-		t.Fatalf("a direct cell drives no runtime, and was refused on a host without one: %v", err)
+	if _, err := NewLocal(LocalOptions{Placement: Container, Image: "img", Runtime: "lxc",
+		StateDir: t.TempDir()}); err == nil {
+		t.Error("a runtime that the engine drives none of was taken")
+	}
+}
+
+// A RUNTIME INSTALLED SINCE SERVES THE CELL AT ONCE, AND NO OTHER EVER AFTER: a second one installed
+// beside it holds no box that was made through the first.
+//
+// Mutations, each red: look for a runtime as the cell is built alone; look for it at every call.
+func TestAContainerRuntimeInstalledSinceIsTheCells(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	local, err := NewLocal(LocalOptions{Placement: Container, Image: "img", StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("NewLocal: %v", err)
+	}
+	if got := local.cli.binary(); got != "docker" {
+		t.Errorf("with none installed a call starts %q, want the name it fails by", got)
+	}
+	for _, installed := range []string{"podman", "docker"} {
+		writeExecutable(t, filepath.Join(bin, installed), "#!/bin/sh\n")
+		if got := local.cli.binary(); got != filepath.Join(bin, "podman") || local.cli.missing() != nil {
+			t.Errorf("with %s installed a call starts %q (%v), want the first that was there", installed, got,
+				local.cli.missing())
+		}
 	}
 }
 

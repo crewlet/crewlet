@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"cmp"
 	"slices"
 	"strconv"
 	"strings"
@@ -156,16 +157,19 @@ func digest(prompt Prompt, ordered []constituent, shown []int) string {
 // speaker's words unlabelled beside a later one's fenced. It begins at the
 // message itself ([fromTheMessage]).
 func digestLine(prompt Prompt, c constituent, again string, fence provenance.Boundary) string {
-	sender := c.event.Sender
-	if sender == "" {
-		sender = "(unknown sender)"
+	// ITS HEAD IS THE ENGINE'S LINE, so nothing a source says in it begins another, and a
+	// sender whom an app names stands in quotes, which say where that name ends. One whom
+	// a first-party record names is a handle or a login.
+	sender := OneLine(fence, c.event.Sender)
+	if c.event.Writer == nil {
+		sender = Quoted(fence, c.event.Sender)
 	}
-	when := c.event.Metadata["timestamp"]
+	when := OneLine(fence, c.event.Metadata["timestamp"])
 	if when == "" && !c.at.IsZero() {
 		when = c.at.UTC().Format(time.RFC3339)
 	}
-	label := "- **" + sender + "** (" + when
-	if kind := eventTypeOf(c.event); kind != "" {
+	label := "- **" + cmp.Or(sender, unknownSender) + "** (" + when
+	if kind := OneLine(fence, eventTypeOf(c.event)); kind != "" {
 		label += ", " + kind
 	}
 	if note := prompt.DigestNote(c.event.Metadata); note != "" {
@@ -203,6 +207,9 @@ func fromTheMessage(fenced []string, own provenance.Boundary, message string) []
 	}
 	return fenced
 }
+
+// unknownSender is who a merged trigger says sent what names no sender.
+const unknownSender = "(unknown sender)"
 
 // eventTypeOf prefers the third-party app's own metadata over the envelope field.
 //
@@ -291,11 +298,8 @@ func told(ordered []constituent, shown []int) []int {
 func mergedSalient(ordered []constituent, places []int) *string {
 	var lines []string
 	for _, i := range places {
-		sender := ordered[i].event.Sender
-		if sender == "" {
-			sender = "(unknown sender)"
-		}
-		lines = append(lines, sender+": "+ordered[i].text())
+		sender := OneLine("", ordered[i].event.Sender)
+		lines = append(lines, cmp.Or(sender, unknownSender)+": "+ordered[i].text())
 	}
 	merged := strings.Join(lines, "\n\n")
 	return &merged

@@ -61,18 +61,21 @@ func (s *suite) runLane(t *testing.T) {
 	waitingIs := func(t *testing.T, q queue.EventQueue, topic string, want queue.Waiting) {
 		t.Helper()
 		var got queue.Waiting
+		// NAMED WHERE THE WAIT ENDS WITHOUT IT: a count that went past want and one
+		// that never came to it are two faults.
+		defer func() {
+			if got != want {
+				t.Logf("the last count read was %+v", got)
+			}
+		}()
 		awaitState(t, fmt.Sprintf("the subscription waiting %+v", want), func() bool {
 			w, err := q.Waiting(ctx, topic, "g")
 			if err != nil {
-				t.Errorf("Waiting: %v", err)
-				return true
+				t.Fatalf("Waiting: %v", err)
 			}
 			got = w
 			return got == want
 		})
-		if got != want {
-			t.Fatalf("waiting %+v, want %+v", got, want)
-		}
 	}
 
 	t.Run("a_priority_event_is_taken_before_the_backlog_it_arrived_behind", func(t *testing.T) {
@@ -299,6 +302,9 @@ func (s *suite) runLane(t *testing.T) {
 		for _, ev := range append(backlog(2), person()) {
 			publish(ctx, t, q, topic, ev)
 		}
+		// COUNTED BEFORE THE DRAIN, or the contract lets the background run, and
+		// settle, ahead of a person the lane had not counted (lane.go in internal/queue).
+		waitingIs(t, q, topic, queue.Waiting{Priority: 1, Background: 2})
 		go func() {
 			if err := q.ResumeTopic(context.WithoutCancel(ctx), topic, "g", attachmentOf(context.WithoutCancel(ctx), t, q, topic, "g"), holdReason); err != nil {
 				t.Errorf("ResumeTopic: %v", err)

@@ -158,7 +158,7 @@ type ModelNode struct {
 	Reported bool   `json:"reported"`
 }
 
-// ModelsAlarm is one of the five model alarms as this node last evaluated it.
+// ModelsAlarm is one of the model alarms as this node last evaluated it.
 type ModelsAlarm = statelog.Alarm
 
 // ModelEntry is one entry, the admin's reading.

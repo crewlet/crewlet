@@ -31,21 +31,24 @@ type openCodePolicyDoc struct {
 	Type string `json:"type"`
 	Path string `json:"path"`
 	Info struct {
-		Policies    []openCodePolicyRule `json:"policies"`
-		Plugins     []json.RawMessage    `json:"plugins"`
-		Skills      []string             `json:"skills"`
-		Permissions []openCodePolicyRule `json:"permissions"`
-		Agents      map[string]struct {
-			Disabled    *bool                `json:"disabled"`
-			Permissions []openCodePolicyRule `json:"permissions"`
-		} `json:"agents"`
-		Experimental map[string]any `json:"experimental"`
+		Policies     []openCodePolicyRule           `json:"policies"`
+		Plugins      []json.RawMessage              `json:"plugins"`
+		Skills       []string                       `json:"skills"`
+		Permissions  []openCodePolicyRule           `json:"permissions"`
+		Agents       map[string]openCodePolicyAgent `json:"agents"`
+		Experimental map[string]any                 `json:"experimental"`
 		MCP          struct {
 			Servers map[string]struct {
 				Disabled *bool `json:"disabled"`
 			} `json:"servers"`
 		} `json:"mcp"`
 	} `json:"info"`
+}
+
+// openCodePolicyAgent is what such a document says of one agent.
+type openCodePolicyAgent struct {
+	Disabled    *bool                `json:"disabled"`
+	Permissions []openCodePolicyRule `json:"permissions"`
 }
 
 // openCodePolicyRule is one `policies` or permission entry, with the document
@@ -306,14 +309,26 @@ type openCodeGiven struct {
 // run refuses, whatever the other allows (2.7.0; 2.3.2 knows no such policy and drops it).
 var openCodeCallPolicies = []string{"tool.use", "experimental.tool.auto"}
 
-// openCodePolicy refuses a run where home ([openCodeAsked]) would deny
-// one of given's plugins, its seat skills (skill.use), its own MCP server
+// openCodePolicy refuses a run home ([openCodeAsked]) would take something of given's from, naming the
+// document and the rule of each ([openCodeTaken]).
+func openCodePolicy(home openCodeHome, given openCodeGiven) error {
+	said := openCodeTaken(home, given)
+	if len(said) == 0 {
+		return nil
+	}
+	return fmt.Errorf("executor: this box's OpenCode takes away what the run works by, and no run there would say "+
+		"what did: %s; remove that policy, permission rule, plugin or server, or allow after the deny what it denies",
+		strings.Join(said, "; "))
+}
+
+// openCodeTaken is what home would take from a run of what its launch gives it, a sentence each: where it
+// would deny one of given's plugins, its seat skills (skill.use), its own MCP server
 // (mcp.use), a call of either's or its model, or, under the run's own rules
 // (top and agent), its agent the `skill` permission for a seat skill, which
 // hides it, or a tool of the bridge, ranked without the run's agent rules,
-// which would otherwise override it (each measured on 2.3.2): naming the
-// document and the rule.
-func openCodePolicy(home openCodeHome, given openCodeGiven) error {
+// which would otherwise override it (each measured on 2.3.2), or where it
+// switches that agent off or has a server of Crewlet's name.
+func openCodeTaken(home openCodeHome, given openCodeGiven) []string {
 	docs, resolved, top, agent := home.docs, home.rules(given.top), given.top, given.agent
 	var said []string
 	deny := func(action, target, what string) bool {
@@ -354,25 +369,15 @@ func openCodePolicy(home openCodeHome, given openCodeGiven) error {
 				r.Resource, skill, openCodeAgent, openCodeAgent))
 		}
 	}
-	// A DOCUMENT'S SWITCH OF THE RUN'S AGENT OR SERVER, which the run's own
-	// entry of that name replaces whole (measured on 2.3.2: the bridge and the
-	// agent ran under the home's `enabled: false` and `disable: true`), so the
-	// run would switch back on what a person switched off. The last document
+	// A DOCUMENT'S SWITCH OF THE RUN'S AGENT, which the run's own entry replaces
+	// whole (measured on 2.3.2: the agent ran under the home's `disable: true`), so
+	// the run would switch back on what a person switched off. The last document
 	// that sets it decides, as OpenCode merges them in config.get's order. What no
 	// document says, an agent file's switch among it, OpenCode's own answer does.
 	agentOff := ""
-	serverOff := map[string]string{}
 	for _, d := range docs {
-		if d.Type != "document" {
-			continue
-		}
 		if v := d.Info.Agents[openCodeAgent].Disabled; v != nil {
 			agentOff = map[bool]string{true: d.Path, false: ""}[*v]
-		}
-		for _, name := range crewletServers(given.servers) {
-			if v := d.Info.MCP.Servers[name].Disabled; v != nil {
-				serverOff[name] = map[bool]string{true: d.Path, false: ""}[*v]
-			}
 		}
 	}
 	if agentOff != "" {
@@ -386,12 +391,15 @@ func openCodePolicy(home openCodeHome, given openCodeGiven) error {
 			"say) switches it off", openCodeAgent, openCodeAgent))
 	}
 	for _, name := range crewletServers(given.servers) {
-		if serverOff[name] != "" {
-			said = append(said, fmt.Sprintf("%s switches Crewlet's MCP server %s off (mcp.%s.enabled false)",
-				serverOff[name], name, name))
+		// A SERVER OF THAT NAME IS ANOTHER'S, or its switch: of each name OpenCode keeps the
+		// last document's alone, the run's over a person's, and /etc/opencode's over the run's,
+		// which then stood in for the bridge with `mcp.list` reading as ever (measured on 2.3.2).
+		for _, d := range docs {
+			if _, declared := d.Info.MCP.Servers[name]; declared {
+				said = append(said, fmt.Sprintf("%s has an MCP server %s of its own, the name of Crewlet's, which the "+
+					"run's tools go through, and OpenCode keeps one of each name", d.Path, name))
+			}
 		}
-	}
-	for _, name := range crewletServers(given.servers) {
 		deny("mcp.use", name, "Crewlet's MCP server "+name+", which the run's tools go through")
 		// A tool the bridge has not listed yet is held to by a name no rule
 		// spells, which only a pattern covering every tool of the server matches.
@@ -412,10 +420,5 @@ func openCodePolicy(home openCodeHome, given openCodeGiven) error {
 			}
 		}
 	}
-	if len(said) == 0 {
-		return nil
-	}
-	return fmt.Errorf("executor: this box's OpenCode takes away what the run works by, and no run there would say "+
-		"what did: %s; remove that policy, permission rule or plugin, or allow after the deny what it denies",
-		strings.Join(said, "; "))
+	return said
 }

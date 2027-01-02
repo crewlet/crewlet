@@ -35,7 +35,7 @@ func controlTake(launch uuid.UUID, seat string) coord.BrowserControlTake {
 // every tenure marked answered, the longest cause, four ends and twelve spent
 // takes carried and the newest ended with its instant.
 //
-// Mutation: carry fifteen spent takes (coord.MaxBrowserControlSpent = 15),
+// Mutation: carry nineteen spent takes (coord.MaxBrowserControlSpent = 19),
 // and no quarter is spare.
 func TestABrowserControlAtItsWorstFitsTheLeaseMetaBound(t *testing.T) {
 	t.Parallel()

@@ -38,14 +38,14 @@ const (
 // qwenSettingsFile is the home's, and qwenWorkSettingsFile that of the directory a run starts in, which Qwen
 // Code ranks over it: so that one is asked about beside the home's, whose models it may name.
 var (
-	qwenSettingsFile = layeredFile{Refuses: qwenSettingRefused, Faults: qwenFaultsOf(qwenSettingsStored), AtLaunch: true,
+	qwenSettingsFile = layeredFile{Refuses: qwenSettingRefused, Faults: qwenFaultsBeside(), AtLaunch: true,
 		MovesPoint: qwenMovesPoint}
-	qwenWorkSettingsFile = layeredFile{Refuses: qwenSettingRefused, Faults: qwenFaultsOf(qwenWorkSettingsStored, qwenSettingsStored),
+	qwenWorkSettingsFile = layeredFile{Refuses: qwenSettingRefused, Faults: qwenFaultsBeside(qwenSettingsStored),
 		AtLaunch: true, MovesPoint: qwenMovesPoint}
 )
 
 // qwenSettingRefused is why no run has e, a setting of the seat's ([layeredFile.Refuses]). A value Qwen Code
-// can't take is its own to say, where a start ends for it ([qwenFaultsOf]).
+// can't take is its own to say, where a start ends for it ([qwenFaultsBeside]).
 func qwenSettingRefused(e executorkeep.Entry, in layeredIn) (why executorkeep.LeftOutReason, does string) {
 	place, value := qwenSettingOf(e)
 	if does = qwenMisshapen(place, value); does != "" {
@@ -409,7 +409,7 @@ func qwenMovesPoint(key string) bool {
 	return false
 }
 
-// qwenAskedHome is the home Qwen Code is asked in what it can read of a seat's settings ([qwenFaultsOf]).
+// qwenAskedHome is the home Qwen Code is asked in what it can read of a seat's settings ([qwenFaultsBeside]).
 func (p Paths) qwenAskedHome() string { return p.WorkDir() + "/qwen-settings-ask" }
 
 // qwenAskWait bounds one such question, in the box as well ([sandbox.BoundedInBox]), and qwenFaultsWait all of them,
@@ -420,19 +420,16 @@ const (
 	qwenFaultsWait = time.Minute
 )
 
-// qwenFaultsOf is every setting of a seat's file, kept at stored, that box's Qwen Code can't read over the setup's
+// qwenFaultsBeside is every setting of a seat's file that box's Qwen Code can't read over the setup's
 // ([layeredFile.Faults]), beside what the box has at each of beside. ONE ENDS EVERY START, `qwen --acp` with no
 // message to answer among them: it reads its settings, starts no server of theirs, runs no hook and ends, with
 // another status for each that ended a run (measured, 0.28.4 and 0.35.1). It names none by its place, so they are
 // looked for ([unreadable]). In a home of its own, since it writes into every file it reads.
-func qwenFaultsOf(stored string, beside ...string) func(ctx context.Context, box sandbox.Sandbox, paths Paths, switches string,
-	setups, seats []executorkeep.Entry) ([]string, error) {
-
-	return func(ctx context.Context, box sandbox.Sandbox, paths Paths, switches string,
-		setups, seats []executorkeep.Entry) ([]string, error) {
-
+func qwenFaultsBeside(beside ...string) func(ctx context.Context, box sandbox.Sandbox, ask layeredAsk) ([]string, error) {
+	return func(ctx context.Context, box sandbox.Sandbox, ask layeredAsk) ([]string, error) {
 		ctx, cancel := context.WithTimeout(ctx, qwenFaultsWait)
 		defer cancel()
+		paths := ask.paths
 		home, room := paths.qwenAskedHome(), clearLaunchFiles(paths.WorkDir(), paths.qwenAskedHome())
 		laid := map[string]string{qwenAskedSystem: `{"security": {"folderTrust": {"enabled": false}}}`} // as a run's own say
 		for _, other := range beside {
@@ -444,17 +441,17 @@ func qwenFaultsOf(stored string, beside ...string) func(ctx context.Context, box
 				laid[other] = paths.kept(string(held))
 			}
 		}
-		return unreadable(seats, func(some []executorkeep.Entry) (bool, error) {
+		return unreadable(ask.seats, func(some []executorkeep.Entry) (bool, error) {
 			if err := execOK(ctx, box, room, "making room to ask Qwen Code about the seat's settings"); err != nil {
 				return false, err
 			}
-			laid[stored] = executorkeep.QwenSettings.Join(laidOver(setups, some))
+			laid[ask.at] = executorkeep.QwenSettings.Join(laidOver(ask.setups, some))
 			for _, at := range slices.Sorted(maps.Keys(laid)) {
 				if err := box.WriteFile(ctx, home+"/"+at, []byte(executorkeep.WithHome(laid[at], home))); err != nil {
 					return false, fmt.Errorf("executor: writing the seat's settings to ask Qwen Code about: %w", err)
 				}
 			}
-			res, err := box.Exec(ctx, sandbox.BoundedInBox(qwenReadsCommand(paths, switches), qwenAskWait),
+			res, err := box.Exec(ctx, sandbox.BoundedInBox(qwenReadsCommand(paths, ask.switches), qwenAskWait),
 				sandbox.ExecOptions{TimeoutSec: 2 * qwenAskWait.Seconds()})
 			if err != nil {
 				return false, fmt.Errorf("executor: asking Qwen Code about the seat's settings: %w", err)

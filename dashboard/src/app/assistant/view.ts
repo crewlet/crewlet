@@ -25,11 +25,11 @@ import {
   type AssistantViewNode,
 } from "~/contract/assistant.ts";
 import { pageContextFits, wireBytes } from "~/protocol/assistantWire.ts";
+import { oneLine } from "~/lib/format.ts";
 import { SCREEN_SCROLL_ID } from "~/lib/scroller.ts";
 import {
   byIds,
   fieldKind,
-  fold,
   isPrivate,
   labelOf,
   nameOf,
@@ -45,7 +45,7 @@ const MAX_DEPTH = 8;
 
 /** Text cut to `max` characters at a whole character, its runs of space folded. */
 function clip(text: string, max: number): string {
-  const runes = [...fold(text)];
+  const runes = [...oneLine(text)];
   return runes.length <= max ? runes.join("") : `${runes.slice(0, max - 1).join("")}…`;
 }
 
@@ -54,7 +54,7 @@ const CHOSEN = '[aria-checked="true"], [aria-selected="true"], input:checked';
 
 /** Whether `node` shows any words but a private subtree's or a placeholder's. */
 function written(node: Node): boolean {
-  if (node.nodeType === 3) return fold(node.textContent ?? "") !== "";
+  if (node.nodeType === 3) return oneLine(node.textContent ?? "") !== "";
   if (node.nodeType !== 1) return false;
   const el = node as Element;
   if (!shown(el) || el.matches(`[${PRIVATE_ATTRIBUTE}], .is-placeholder`)) return false;

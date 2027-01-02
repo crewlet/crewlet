@@ -866,15 +866,10 @@ func (e *Engine) composeWake(handle string, ev *events.Event, o wakeOrigin, what
 	}, true
 }
 
-// nameCut is a writer's name or account as a wake files it, at most
+// nameCut is a writer's name or account, or a title, as a wake files it, at most
 // [steer.MaxNameRunes] characters: what its header shows, and no more of the
 // item's bytes for a name its writer chose.
-func nameCut(name string) string {
-	if runes := []rune(name); len(runes) > steer.MaxNameRunes {
-		return string(runes[:steer.MaxNameRunes])
-	}
-	return name
-}
+func nameCut(name string) string { return provenance.Shortened(name, steer.MaxNameRunes) }
 
 // seatIsHuman reports whether the live chart holds handle as a person's seat.
 func (e *Engine) seatIsHuman(handle string) bool {

@@ -32,10 +32,10 @@ type Reading struct {
 	About string
 	Chat  *Place
 
-	Title string
-	Link  string
+	Title string `untrusted:"name"`
+	Link  string `untrusted:"name"`
 
-	Text   string
+	Text   string `untrusted:"fence"`
 	Writer string
 
 	// Comment is what a comment is on, and nil for an event that is none.
@@ -104,13 +104,13 @@ func (p Place) inChannel(anchor string) string {
 // Fact is one pair of [module.Event.Facts] the message has a value for.
 type Fact struct {
 	Name  string
-	Value string
+	Value string `untrusted:"name"`
 }
 
 // Comment is the part of its thing that a comment is on, empty for the whole, and whether it is
 // on one that the message doesn't name.
 type Comment struct {
-	Part    string
+	Part    string `untrusted:"name"`
 	Unnamed bool
 }
 

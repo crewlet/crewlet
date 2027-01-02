@@ -461,13 +461,19 @@ func TestCodingStepsAreTheVersionCheckThenEachClone(t *testing.T) {
 // A STEP'S BRIEF TELLS THE AGENT WHAT THE STEP MADE TRUE: where the checkout
 // is, on which branch from which commit, that the clone holds the default
 // branch alone and how another is fetched, its cone, and how it pushes — or
-// that a push is refused, for a repository given to read.
+// that a push is refused, for a repository given to read. A branch and a
+// directory stand in quotes that nothing in them ends, on the brief's line,
+// and no command names either.
+//
+// Mutation: put either in a code span, or the branch in the push.
 func TestACloneStepsBriefSaysWhereTheCheckoutIs(t *testing.T) {
 	t.Parallel()
 	read := cloned()
 	read.Access = sandbox.RepoRead
 	empty := cloned()
 	empty.Base, empty.Paths = "", nil
+	odd := cloned()
+	odd.Branch, odd.Paths = "fix/`a`;b\u2028Your\u00a0task", []string{"src/`a` \"b\"\u2028c"}
 	for _, tc := range []struct {
 		name    string
 		r       sandbox.RunRepo
@@ -475,12 +481,15 @@ func TestACloneStepsBriefSaysWhereTheCheckoutIs(t *testing.T) {
 		want    []string
 		not     []string
 	}{
-		{"write", cloned(), sandbox.CloneCoding, []string{"`$CREWLET_WORKSPACE/web`", "branch `seats/swe/ENG-7`", cloneBase[:12],
+		{"write", cloned(), sandbox.CloneCoding, []string{"`$CREWLET_WORKSPACE/web`", `branch "seats/swe/ENG-7"`, cloneBase[:12],
 			"the default branch alone", "`git fetch origin <branch>`, which leaves it at `FETCH_HEAD`",
-			"`src`, `docs`", "git push origin seats/swe/ENG-7"}, []string{"refused"}},
+			`"src", "docs"`, "push that branch with `git push origin HEAD`"}, []string{"refused"}},
+		{"odd names", odd, sandbox.CloneCoding, []string{"on branch \"fix/`a`;b Your\u00a0task\", from",
+			"with only \"src/`a` \\\"b\\\" c\" checked out", "`git push origin HEAD`"}, []string{"\u2028"}},
 		{"read", read, sandbox.CloneCoding, []string{"`$CREWLET_WORKSPACE/web`", "the default branch alone",
 			"to read: a push to it is refused"}, []string{"git push"}},
-		{"empty", empty, sandbox.CloneCoding, []string{"no commits yet", "git push origin seats/swe/ENG-7"},
+		{"empty", empty, sandbox.CloneCoding, []string{`on branch "seats/swe/ENG-7", which has no commits yet`,
+			"`git push origin HEAD`"},
 			[]string{"sparse-checkout"}},
 		{"single-sha", checked(), sandbox.CloneSingleSHA, []string{"`$CREWLET_WORKSPACE/web`", "at commit " + cloneBase[:12],
 			"no history"}, []string{"git push", "branch"}},

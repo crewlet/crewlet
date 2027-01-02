@@ -57,6 +57,9 @@ func (e *Engine) installEpoch(ctx context.Context, c *Company) {
 		// Its chart as Gitlet judges a seat by, built at the first agent
 		// read that asks rather than at every apply.
 		c.roster = rosterOf(c)
+		// And what each seat's work needs of the node it is on, which is this one.
+		c.work, c.needs = e.seatNeeds(c)
+		c.here = e.itself
 		// And which rules of email it breaks and what checks its email, asked at the first
 		// question.
 		if c.Config != nil {
@@ -373,8 +376,8 @@ func (e *Engine) Buildable(cfg *config.Company) error {
 }
 
 // seatsMoved reports whether two epochs differ in what placement reads of
-// them: which seats exist, or where any of them may run. Either epoch may be
-// absent — a node's first company moves every seat it has.
+// them: which seats exist, where any of them may run, or what its work needs of
+// a node. Either epoch may be absent — a node's first company moves every seat it has.
 //
 // BY HANDLE, never by position: [Company.Seats] walks the org, and the same
 // seats in another order are not a change anybody has to claim.
@@ -383,13 +386,14 @@ func seatsMoved(previous, next *Company) bool {
 	if len(was) != len(now) {
 		return true
 	}
-	where := make(map[string]placement.SeatPlacement, len(was))
+	where := make(map[string]placement.Seat, len(was))
 	for _, s := range was {
-		where[s.Handle] = s.Placement
+		where[s.Handle] = s
 	}
 	for _, s := range now {
 		old, ok := where[s.Handle]
-		if !ok || old.Node != s.Placement.Node || !maps.Equal(old.Labels, s.Placement.Labels) {
+		if !ok || old.Placement.Node != s.Placement.Node || !maps.Equal(old.Placement.Labels, s.Placement.Labels) ||
+			!old.Needs.Equal(s.Needs) {
 			return true
 		}
 	}

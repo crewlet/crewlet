@@ -3,7 +3,7 @@
  * is wrong, who it stops, and the ONE gesture that fixes it.
  *
  * THE ENGINE DECIDES WHAT IS AN ALARM. The page never raises one from a
- * model's condition: it draws the engine's five kinds, each listing the models
+ * model's condition: it draws the engine's kinds, each listing the models
  * it holds for, so the list, `/health` and the log lines cannot disagree. What
  * the page adds is the reading a person needs: one alarm per credential or
  * plan rather than per model (models sharing a plan pause together, models
@@ -27,6 +27,7 @@
 import type { ReactNode } from "react";
 import { ChevronDownGlyph } from "@crewlethq/icons/glyphs";
 import { Button, Callout, Disclosure, InlineCode, Menu, RelativeTime, Text } from "@crewlethq/ui";
+import { href } from "~/app/router.tsx";
 import type { ModelAlarmKind } from "~/contract/models.ts";
 import { AlarmFinding, useAlarmFindings } from "~/lib/alarmFindings.tsx";
 import { useNow } from "~/lib/clock.ts";
@@ -143,11 +144,12 @@ function credentialNoun(model: ModelView | undefined): string {
  * The models one alarm groups together. A credential alarm is about the
  * secret, so the models reading one variable are one alarm and one fix; a
  * limit is the plan's, so the models sharing one sign-in (`plan`) pause
- * together and are one alarm. Anything else stands alone.
+ * together and are one alarm. Anything else stands alone: what a model runs in
+ * is its own.
  */
 function groupOf(kind: ModelAlarmKind, key: string, model: ModelView | undefined): string {
   const admin = model?.admin;
-  if (!admin) return `key:${key}`;
+  if (!admin || kind === "llm_no_server") return `key:${key}`;
   if (CREDENTIAL_KINDS.includes(kind) && admin.sign_in.variable)
     return `var:${admin.sign_in.variable}`;
   return admin.plan ? `plan:${admin.plan}` : `key:${key}`;
@@ -261,6 +263,14 @@ function waitingOf(models: readonly ModelView[], seats: readonly Seat[]) {
   return { names: [...handles].map(name).sort(), since };
 }
 
+/** The gesture that fixes an alarm of `kind` about these models, the first of which has `key`. */
+function fixOf(kind: ModelAlarmKind, model: ModelView | undefined, key: string): AlarmFix | null {
+  if (CREDENTIAL_KINDS.includes(kind)) return credentialFix(model, key);
+  return kind === "llm_no_server"
+    ? { label: "Change where it runs", flow: "edit", key, at: { step: "runs" } }
+    : { label: "Retry now", flow: "retry", key };
+}
+
 /** The fix a credential alarm offers: the model's own credential gesture, or its Method step. */
 function credentialFix(model: ModelView | undefined, key: string): AlarmFix | null {
   if (!model?.admin) return null;
@@ -314,9 +324,7 @@ export function alarmCards(data: Pick<ModelsData, "alarms" | "models" | "seats">
         body: said.body,
         recorded: entries.map((e) => ({ key: e.key, detail: e.detail })),
         stops: said.saysStops ? [] : stops,
-        fix: CREDENTIAL_KINDS.includes(alarm.kind)
-          ? credentialFix(models[0], keys[0]!)
-          : { label: "Retry now", flow: "retry", key: keys[0]! },
+        fix: fixOf(alarm.kind, models[0], keys[0]!),
         move: LIMIT_KINDS.includes(alarm.kind) ? moveOf(models, data.models) : null,
       });
     }
@@ -399,6 +407,23 @@ function words(
       saysStops: true,
     };
   }
+
+  // WHAT IS MISSING WHERE is the engine's line, under Details, and the Nodes page's.
+  if (kind === "llm_no_server")
+    return {
+      title: <>Agents on {theModels(keys, false)} have no node to run on</>,
+      body: (
+        <>
+          No node they may run on has all that the model needs, so they wait. Install what is
+          missing on one, and they start within a minute:{" "}
+          <a className="t-link prose-link" href={href(["settings", "nodes"])}>
+            see what is missing where
+          </a>
+          .
+        </>
+      ),
+      saysStops: true,
+    };
 
   // A LIMIT: the plan's, or the one model's where the window is the model's.
   const out = models.find((m) => m.entry.sitting_out)?.entry.sitting_out ?? null;

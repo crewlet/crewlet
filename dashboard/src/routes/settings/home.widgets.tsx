@@ -31,6 +31,7 @@ import { useNow } from "~/lib/clock.ts";
 import { plural, relTime } from "~/lib/format.ts";
 import { configStanding, offRevision } from "~/lib/configStanding.ts";
 import { standingCaption } from "./standingWords.ts";
+import { strandedOf } from "./stranded.ts";
 import { readReferenceIndex } from "./secretReferences.ts";
 import { STATE as SERVER_STATE } from "~/routes/settings/mcp-tools/words.ts";
 import { useQuery } from "~/lib/useQuery.ts";
@@ -137,7 +138,7 @@ function Nodes() {
         .filter((n) => offRevision(data, n))
         .map((n) => ({ node: n, caption: standingCaption(configStanding(data, n)) }))
     : [];
-  const stranded = data?.unplaceable ?? [];
+  const stranded = strandedOf(data?.unplaceable);
   return (
     <WidgetCard title="Nodes" from="settings-nodes">
       <WidgetQuery

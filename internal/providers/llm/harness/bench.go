@@ -185,15 +185,19 @@ func (b *bench) record(report limitReport) time.Time {
 // for an answer heard at `at` once those windows are over: the limit has lifted,
 // so a later report naming no reset starts the backoff from its first step, and
 // no refusal names the reset of a limit that is over. The answer is the
-// sign-in's last ([PlanState.LastAnswer]).
+// sign-in's last ([PlanState.LastAnswer]), and speaks for what it began on.
 //
 // NOT AN ANSWER FROM INSIDE THE WINDOW, OR FROM BEFORE IT. A run already going
 // when another call's report opened the window can answer inside it, and a run's
 // ending is read when its job is collected, hours later, and again on every
-// collection; neither says the limit lifted. Taken as one it erased the reset the
-// vendor named, so every refusal read "resume time unknown". One comparison holds
-// both: a window runs from the report that opened it ([Provider.bench]).
-func (p *Provider) answered(at time.Time) {
+// collection; neither says the limit lifted. One comparison holds both: a window
+// runs from the report that opened it ([Provider.bench]).
+func (p *Provider) answered(at time.Time, began string) {
+	// FOR THE SIGN-IN AS IT WAS READ BEFORE THE CALL, and not where it changed since: a
+	// harness answers on with a token it holds when its login is taken away.
+	if began == p.signInRead() {
+		p.registry().vouch(p.key, began)
+	}
 	plan := p.Plan()
 	model := p.ModelArgument()
 	plan.mu.Lock()
@@ -354,7 +358,8 @@ type RunEnd struct {
 // INSTANT, SO ONCE ([RunEnd.At]): the same ending read again is the same report
 // ([Provider.bench]); one whose window is over sits nothing out and reports so.
 // A run that SUCCEEDED on no limit is an answer once dated after the window
-// ([Provider.answered]).
+// ([Provider.answered]), on the sign-in there is: the ending of one launched on
+// another is none of this entry's, and is the caller's to keep away.
 func (p *Provider) RunEnded(ctx context.Context, end RunEnd) bool {
 	at := end.At
 	if at.IsZero() {
@@ -371,7 +376,7 @@ func (p *Provider) RunEnded(ctx context.Context, end RunEnd) bool {
 	}
 	if !ok || hit.Kind != llm.KindRateLimit {
 		if !end.Failed {
-			p.answered(at)
+			p.answered(at, p.signInRead())
 		}
 		return false
 	}

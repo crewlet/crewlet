@@ -592,7 +592,7 @@ func TestAStepWhoseFormTakesAFileNamesThatForm(t *testing.T) {
 				now.Steps[at].Watch = wire.PlanWatchRead
 			}
 			next := plan.Next(now, plan.Asked{Desktop: true})
-			for _, want := range []string{"press “" + wire.PlanLabelOpen + " ", "their Downloads", "save the form",
+			for _, want := range []string{"press \"" + wire.PlanLabelOpen + " ", "their Downloads", "save the form",
 				"You never see or handle that file"} {
 				if !strings.Contains(next, want) {
 					t.Errorf("%s, read %v: the step is said as %q, want %q in it", mode, read, next, want)
