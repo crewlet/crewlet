@@ -23,7 +23,7 @@ Colour is spent in exactly three places:
 | | What it means | How many |
 |---|---|---|
 | **State** | *what a piece of work is doing*: info is working, warning needs a person, danger is stopped, success is done | 4, fixed |
-| **Accent** | *what to do*: the primary action, the focus ring, the Inbox's count of what is waiting, the on filter | 1 |
+| **Accent** | *what to do*: the primary action, the focus ring, the Inbox's count of what is waiting, the on filter; and how far a project under way is, the ring on its card, which takes the success tone once everything is done | 1 |
 | **Data** | a chart series, inside a figure that names it (a legend, or the label of a one-series figure such as a meter) | 4 + a neutral residual |
 
 Everything else (a seat, a unit, a **phase**, an event category, an
@@ -37,7 +37,7 @@ Review, the rest Auxiliary), so one
 phase is one colour on every chart. `contract/spend.ts`' `PHASE_BANDS` is that
 fold by phase; `internal/api/queries` holds it against the engine's in both directions.
 
-There are eight exceptions, each held to exactly what makes it one.
+There are nine exceptions, each held to exactly what makes it one.
 
 **First: a third-party app's own mark** on Company › Integrations
 (`VendorMark`, from `@crewlethq/icons`): Google's four colours, Atlassian's blue, as the app draws them. A mark is identity by
@@ -72,7 +72,7 @@ renaming the seat keeps it. Its six colours are the design system's node hues
 (`--color-node-*`), a family no state, accent or data series draws from. A
 part a seat left out is picked by the engine from the seat's handle (minted once, never changed), so agents that chose nothing are still told
 apart; the dashboard picks nothing and draws the look it is served. Only an agent wears one: a person is drawn as
-themself and a unit is neutral. It is drawn as the agent's own badge
+themself and a team wears its tile (ninth exception). It is drawn as the agent's own badge
 (`SeatAvatar`) and its node on the two charts, and nothing reads state from
 it: the status glyph on its corner and the word beside it say what
 the seat is doing. It is drawn wherever the seat is, with the name as the badge's accessible name and hover title
@@ -124,6 +124,15 @@ Inbox's code notice (`codehost.test.ts`, `tone.test.ts`).
 **Eighth: a diff's lines**: every diff of lines tints an added line light
 green and a removed one light red, with its glyph and word beside the tint (see
 [Every diff is tinted](#every-diff-is-tinted)).
+
+**Ninth: a team's tile** (`ui/TeamTile.tsx`): the first letter of its name on a
+quiet tint, which is a team's face as a character is an agent's. Two teams that
+start with one letter stand side by side on a card or in a menu, where the letter
+alone doesn't tell them apart. The tint comes from the team's **key**, minted once,
+so a rename keeps it and everybody sees the same one. It is one of four of the
+kit's node hues: amber and rose are left out, since beside a state they read as
+one. Nothing reads state from it, and the team's name always stands beside it.
+A team's node on the Org chart stays neutral.
 
 **A readiness is a meter of its conditions, each in the tone of where it stands**: met in
 success, measured or waiting on an agent in info, waiting on a person in warning, a failed
@@ -1035,6 +1044,8 @@ Cards, rows and settings are the parts of `ui/surface.tsx`, with `Column` and `P
 - **Two lines at most**: the name, then quiet words or amber ones, never both (the type refuses it). **Amber is for what waits for the reader and for a limit that is near**, and the diamond says the same as a mark: on the face beside amber words, or after the name (`mark`), where a screen reader hears "Waits for you". In a list with `beside`, quiet words stand next to the name and amber ones under it.
 - **Nothing appears only on pointing.** What a row offers is drawn, and the whole row is its link, with the button at its end pressed on its own.
 - **A control that this reader may not use is drawn held**, with the reason in the second line's place. `SetRow` hands it to the control (`useHeld`), so the two never differ.
+- **A reason that holds a whole part is said once**, under its heading (`<Part held>`), or by the page's own notice (`HeldAll`). A row in it keeps its quiet line, and says a reason only where its own is a different one.
+- **A card's name and second line are one line each**, cut with an ellipsis, so the cards of a grid are equally high. Its key (`code`) is never cut.
 - **A list answers `j`, `k` and Enter** as a grid does (`app/frame/listKeys.ts`).
 - **A page that is read down is a `Column`**, centred at `--page-column`. A page that is compared across (a table, a board, a chart) takes the window.
 - **A part's heading stands on the page**, above its surface, with one link or button at its end.
@@ -1835,7 +1846,7 @@ Every layout action then fits whatever it draws, however wide (`CHART_FIT_FLOOR`
 
 A unit's card carries its **Reports to** pill on its bottom edge ("Reports to: CTO", marked inherited where it is), the one label for a reporting line everywhere (the unit editor's field); the choice of none reads **No one**. The root card and the Table's company row carry the company's logo: the square mark of the brand adopted in Company › Brand, else its primary logo (`useAdoptedMark`), else the company glyph.
 
-**A team's panel** (`routes/agents/UnitPeek.tsx`) says who leads it (marked inherited where a team above names them), how many people and agents it has with the teams inside it counted, and the projects its tasks are in; then what it is for, its own members as rows (what each does now, amber where an agent waits for somebody, their role at the end) and **Teams inside**, each opening its own panel.
+**A team's panel** (`routes/agents/UnitPeek.tsx`) opens with the team's tile and name and says who leads it (marked inherited where a team above names them), how many people and agents it has with the teams inside it counted, and the projects its tasks are in; then what it is for, its own members as rows (what each does now, amber where an agent waits for somebody, their role at the end) and **Teams inside**, each opening its own panel.
 
 **The status chips** stand over the Table, each a filter: All agents, Working, Needs you, Paused or stopped, Idle, No state yet (drawn only while some agent has none) and **Agents with problems**, named apart from the toolbar's configuration check pill ("Configuration OK", or "*N* configuration problems"), which is about the document, not the agents (`routes/org/structureParts.tsx`). No chip is counted before the first state arrives (a row of zeros is a claim nobody made). Every chip, legend key and Home tile counts a seat in one state group (`countedStateOf` in `lib/seats.ts`), so the groups add up to All agents: a paused seat is in Paused or stopped from the moment it is paused, while the turn it is on finishes or its executor asks too, and its Status still says what it is doing ("Working · pausing"). A chip prunes the tree to the seats it keeps (a team stays while it holds one); one matching nobody says so, with **Show all agents**.
 
@@ -5805,14 +5816,14 @@ Structure shows the draft as an Org chart and a Table, both reading one module (
 
 1. **Colour is state, never a derived identity.** No hash-to-hue, no tint the
    dashboard picks for an agent, no per-category chip colour. To tell two
-   things apart, use their names. The eight bounded exceptions (see "The one
+   things apart, use their names. The nine bounded exceptions (see "The one
    rule" above): third-party app marks in `@crewlethq/icons`; the toned agent
    nodes of Company › Structure's chart and Table; an agent's own profile icon;
    a Crewlet character in its author's colour; a QR code's black on white
    (`@crewlethq/ui`'s `QrCode`, inks are the fixed `color.qr` tokens); a
    collaborator's presence colour in an artifact; a colour value's swatch
-   (`ColorChip`); code read in Gitlet (the kit's code host colours) and a diff's
-   lines. **Every diff is tinted, never in a state's hue**: a line's kind is
+   (`ColorChip`); code read in Gitlet (the kit's code host colours); a diff's
+   lines; and a team's tile, tinted by its key. **Every diff is tinted, never in a state's hue**: a line's kind is
    its glyph, the diff family's tint and, on an edited line, an underline (see
    [Every diff is tinted](#every-diff-is-tinted)). The character and colour
    lists are the contract's (`contract/avatar.ts`), held to the engine's and the

@@ -13,12 +13,14 @@ import { useMemo } from "react";
 import {
   DescriptionList,
   EmptyState,
-  IconTile,
+  HeadingLevelProvider,
   Skeleton,
+  headingTag,
+  nextHeadingLevel,
+  useHeadingLevel,
   type DescriptionListEntry,
 } from "@crewlethq/ui";
 import { ArrowRightGlyph, NetworkGlyph } from "@crewlethq/icons/glyphs";
-import { ObjectHeader } from "~/app/frame/ObjectHeader.tsx";
 import { peekHref } from "~/app/frame/peekAddress.ts";
 import { href } from "~/app/router.tsx";
 import { PROJECT_PAGE } from "~/contract/work.ts";
@@ -43,6 +45,7 @@ import { useAgents, useConnection, useOrg } from "~/lib/store-hooks.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import { useViewer } from "~/lib/viewer.ts";
 import { SeatAvatar } from "~/ui/SeatAvatar.tsx";
+import { TeamTile } from "~/ui/TeamTile.tsx";
 import { Part, Row, RowList } from "~/ui/surface.tsx";
 
 /**
@@ -60,15 +63,6 @@ function useUnitProjects(): Map<string, string[]> {
   );
   const rows = projects.error ? undefined : projects.data?.projects;
   return useMemo(() => projectsByUnit(rows ?? []), [rows]);
-}
-
-/** A team's sign: its first letter, without a colour, which would say nothing about it. */
-function TeamTile({ name, size }: { name: string; size: "sm" | "lg" }) {
-  return (
-    <IconTile tone="neutral" size={size}>
-      {[...name][0]?.toUpperCase()}
-    </IconTile>
-  );
 }
 
 /** A seat's face. One that waits for somebody is marked by its row, never twice. */
@@ -132,7 +126,7 @@ function TeamsInside({ teams }: { teams: readonly Unit[] }) {
       {teams.map((team) => (
         <Row
           key={team.key}
-          face={<TeamTile name={team.name} size="sm" />}
+          face={<TeamTile team={team} />}
           name={team.name}
           end={
             <>
@@ -213,6 +207,7 @@ export function UnitPeek({ id }: { id: string }) {
   const index = useMemo(() => indexOrg(org), [org]);
   const nameOf = useMemo(() => seatResolvers(index).seatName, [index]);
   const unit = unitByKey(index, id);
+  const level = useHeadingLevel();
 
   if (!unit) {
     // THE STORE STARTS WITH AN EMPTY TREE, so until the connection is up an unknown key is a tree
@@ -228,56 +223,65 @@ export function UnitPeek({ id }: { id: string }) {
     );
   }
 
+  const Heading = headingTag(level);
   const people = unit.allSeats.filter((s) => s.kind === "human").length;
   const agents = unit.allSeats.length - people;
   return (
     <>
-      <ObjectHeader
-        size="peek"
-        kind="Team"
-        mark={<TeamTile name={unit.name} size="lg" />}
-        title={unit.name}
-        description={
-          unit.parent ? (
-            <>
-              Inside{" "}
-              <a className="prose-link" href={peekHref({ kind: "unit", id: unit.parent.id })}>
-                {unit.parent.name}
-              </a>
-            </>
-          ) : (
-            `${plural(people, "person", "people")}, ${plural(agents, "agent")}`
-          )
-        }
-      />
-      <div className="team-panel">
-        <DescriptionList
-          fit
-          aria-label="About the team"
-          items={facts(unit, people, agents, projects.get(unit.id) ?? [])}
-        />
-        {/* ALWAYS SAID, also where nobody wrote one: a purpose that is missing from the panel reads
-            as one the reader did not scroll to. */}
-        <p className="t-body measure">
-          {unit.purpose || <span className="muted">Nobody has written what this team is for.</span>}
-        </p>
-        <Part title="Members">
-          {unit.seats.length > 0 ? (
-            <Members seats={unit.seats} nameOf={nameOf} />
-          ) : (
-            <p className="t-body muted">
-              {unit.allSeats.length > 0
-                ? "Everybody in it is in one of the teams inside."
-                : "Nobody is in this team. Tasks filed to it go to its lead, if it has one."}
-            </p>
-          )}
-        </Part>
-        {unit.children.length > 0 && (
-          <Part title="Teams inside">
-            <TeamsInside teams={unit.children} />
-          </Part>
-        )}
+      <div className="team-head">
+        <TeamTile team={unit} size="lg" />
+        <div>
+          <Heading className="team-name">
+            <span className="sr-only">Team </span>
+            {unit.name}
+          </Heading>
+          <p className="t-caption muted">
+            {unit.parent ? (
+              <>
+                Inside{" "}
+                <a className="prose-link" href={peekHref({ kind: "unit", id: unit.parent.id })}>
+                  {unit.parent.name}
+                </a>
+              </>
+            ) : (
+              `${plural(people, "person", "people")}, ${plural(agents, "agent")}`
+            )}
+          </p>
+        </div>
       </div>
+      <HeadingLevelProvider level={nextHeadingLevel(level)}>
+        <div className="team-panel">
+          <DescriptionList
+            fit
+            className="team-facts"
+            aria-label="About the team"
+            items={facts(unit, people, agents, projects.get(unit.id) ?? [])}
+          />
+          {/* ALWAYS SAID, also where nobody wrote one: a purpose that is missing from the panel reads
+              as one the reader did not scroll to. */}
+          <p className="t-body measure">
+            {unit.purpose || (
+              <span className="muted">Nobody has written what this team is for.</span>
+            )}
+          </p>
+          <Part title="Members">
+            {unit.seats.length > 0 ? (
+              <Members seats={unit.seats} nameOf={nameOf} />
+            ) : (
+              <p className="t-body muted">
+                {unit.allSeats.length > 0
+                  ? "Everybody in it is in one of the teams inside."
+                  : "Nobody is in this team. Tasks filed to it go to its lead, if it has one."}
+              </p>
+            )}
+          </Part>
+          {unit.children.length > 0 && (
+            <Part title="Teams inside">
+              <TeamsInside teams={unit.children} />
+            </Part>
+          )}
+        </div>
+      </HeadingLevelProvider>
     </>
   );
 }

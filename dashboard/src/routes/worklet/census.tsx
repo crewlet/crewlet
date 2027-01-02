@@ -38,11 +38,11 @@
  * Done is the success tone, active the info tone (working — `in_review` is
  * working too, per `docs/reference/dashboard-design.md` §"The one rule"), and
  * still-to-do is the remainder's quiet hairline colour. Nothing is tinted by
- * WHICH project it is.
+ * WHICH project it is. A card's ring is one figure, how far the project is, so
+ * it takes the accent on the way and the success tone once everything is done.
  */
 
-import { EmptyValue, Legend, SegmentedMeter } from "@crewlethq/ui";
-import { FolderKanbanGlyph } from "@crewlethq/icons/glyphs";
+import { EmptyValue, Legend, SegmentedMeter, cx } from "@crewlethq/ui";
 import type { WorkTaskCounts } from "~/protocol/index.ts";
 import { fmtCount } from "~/lib/format.ts";
 import { unfinished } from "~/lib/work.ts";
@@ -113,7 +113,7 @@ export function progressWords(counts: WorkTaskCounts): string {
 
 /** The ring's radius in its own 48 units, and how much of the circle it takes: open at the foot. */
 const RING_R = 21;
-const RING_TURN = 0.75;
+const RING_TURN = 2 / 3;
 
 /**
  * The share of a project's work that is done, as a ring in a face's place.
@@ -121,6 +121,15 @@ const RING_TURN = 0.75;
  * DONE ALONE, in the meter's tone: a ring this size holds one reading, and the words beside it
  * (`progressWords`) say it exactly. ROUNDED DOWN, so nothing reads 100% with a task still open.
  */
+/** A project's sign: a stack of what is filed in it. */
+function ProjectSign() {
+  return (
+    <svg className="project-sign" viewBox="0 0 24 24">
+      <path d="M8 3.25h8M5.25 7.25h13.5M4.9 11.25h14.2a1.6 1.6 0 0 1 1.58 1.83l-1 6.3A1.6 1.6 0 0 1 18.1 20.75H5.9a1.6 1.6 0 0 1-1.58-1.37l-1-6.3A1.6 1.6 0 0 1 4.9 11.25z" />
+    </svg>
+  );
+}
+
 export function ProjectRing({ counts }: { counts: WorkTaskCounts }) {
   const whole = progressWhole(counts);
   const share = whole > 0 ? counts.done / whole : 0;
@@ -129,14 +138,14 @@ export function ProjectRing({ counts }: { counts: WorkTaskCounts }) {
     strokeDasharray: `${of * RING_TURN} 1`,
   });
   return (
-    <span className="project-ring" aria-hidden="true">
+    <span className={cx("project-ring", share === 1 && "is-all")} aria-hidden="true">
       <svg viewBox="0 0 48 48">
         <circle cx="24" cy="24" r={RING_R} {...arc(1)} />
         {share > 0 && (
           <circle className="project-ring-done" cx="24" cy="24" r={RING_R} {...arc(share)} />
         )}
       </svg>
-      <FolderKanbanGlyph size="sm" />
+      <ProjectSign />
       {whole > 0 && <span className="project-ring-share">{Math.floor(share * 100)}%</span>}
     </span>
   );

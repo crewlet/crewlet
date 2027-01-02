@@ -46,12 +46,9 @@ export function ProjectCards({
           <li key={row.key}>
             <SubjectCard
               face={<ProjectRing counts={row.task_counts} />}
-              name={
-                <>
-                  {row.name || row.key} <span className="key-mark">{row.key}</span>
-                </>
-              }
-              quiet={row.purpose && <span className="clamp">{row.purpose}</span>}
+              name={row.name || row.key}
+              code={row.key}
+              quiet={row.purpose}
               href={href(projectPath(row.key))}
             >
               <div className="project-card-foot">

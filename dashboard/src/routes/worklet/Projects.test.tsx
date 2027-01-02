@@ -945,22 +945,32 @@ test("a card says what the project is for, how far it is and its target day", as
           name: "New",
           task_counts: { todo: 0, active: 0, done: 0, closed: 0 },
         }),
+        project({
+          key: "OLD",
+          name: "Old",
+          task_counts: { todo: 0, active: 0, done: 7, closed: 1 },
+        }),
       ],
-      total: 2,
+      total: 3,
       complete: true,
     },
   });
   const { container } = mount();
-  await waitFor(() => expect(cards(container)).toHaveLength(2));
-  const [eng, fresh] = container.querySelectorAll<HTMLElement>(".surface-card");
+  await waitFor(() => expect(cards(container)).toHaveLength(3));
+  const [eng, fresh, old] = container.querySelectorAll<HTMLElement>(".surface-card");
   expect(eng!.querySelector("a")!.getAttribute("href")).toBe(href(projectPath("ENG")));
   expect(within(eng!).getByText("Ships the product")).toBeTruthy();
   // CLOSED WORK IS NOT PART OF THE WHOLE, as in the table's bar.
   expect(within(eng!).getByText("6/9 tasks")).toBeTruthy();
   expect(within(eng!).getByText("66%")).toBeTruthy();
+  expect(eng!.querySelector(".project-ring.is-all")).toBeNull();
   expect(within(eng!).getByText(targetLabel("2027-02-27"))).toBeTruthy();
   expect(within(fresh!).getByText("Nothing filed yet")).toBeTruthy();
   expect(fresh!.textContent).not.toContain("%");
+  expect(fresh!.querySelector(".project-ring.is-all")).toBeNull();
+  // DONE IS A STATE, and only then does the ring take its tone.
+  expect(within(old!).getByText("100%")).toBeTruthy();
+  expect(old!.querySelector(".project-ring.is-all")).toBeTruthy();
 });
 
 // WHO WORKS ON IT NOW is who has a turn on one of ITS tasks, never who leads it.

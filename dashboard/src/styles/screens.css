@@ -1020,6 +1020,36 @@ a.unit-key:hover {
   gap: var(--spacing-5);
   padding-top: var(--spacing-2);
 }
+.team-head {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+  padding-top: var(--spacing-3);
+}
+.team-head p {
+  margin: 0;
+}
+.team-name {
+  margin: 0;
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-primary);
+  overflow-wrap: anywhere;
+}
+/* A LINE UNDER EACH FACT, across both of its columns. */
+dl.team-facts {
+  align-items: stretch;
+  gap: 0;
+}
+.team-facts :is(dt, dd) {
+  display: flex;
+  align-items: center;
+  min-height: var(--size-row-md);
+  border-bottom: 1px solid var(--color-border-default);
+}
+.team-facts dt {
+  padding-inline-end: var(--spacing-5);
+}
 .team-projects {
   display: inline-flex;
   flex-wrap: wrap;
@@ -4829,12 +4859,25 @@ span.list-position-step {
   inset: 0;
   fill: none;
   stroke: var(--color-border-strong);
-  stroke-width: 3.5;
+  stroke-width: 3;
   stroke-linecap: round;
-  rotate: 135deg;
+  rotate: 150deg;
 }
 .project-ring-done {
+  stroke: var(--color-brand-accent);
+}
+.project-ring.is-all .project-ring-done {
   stroke: var(--color-feedback-success);
+}
+.project-sign {
+  width: 17px;
+  height: 17px;
+  margin-bottom: 3px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .project-ring-share {
   position: absolute;
@@ -4842,6 +4885,9 @@ span.list-position-step {
   font-size: var(--font-size-badge);
   font-variant-numeric: tabular-nums;
   color: var(--color-text-primary);
+}
+.project-ring.is-all > .project-ring-share {
+  color: var(--color-feedback-success-ink);
 }
 .project-card-foot {
   display: flex;
