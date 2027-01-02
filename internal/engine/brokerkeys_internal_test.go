@@ -38,7 +38,7 @@ func twoKeyBootstrap(t *testing.T) config.Bootstrap {
 // Which listeners open is the jetstream package's call; a solo member's
 // credentials simply go unpresented.
 //
-// Mutation: leave FleetAuth zero → every row, red.
+// Mutations: leave FleetAuth zero → every row, red; the links in clear → every row, red.
 func TestTheBrokerIsKeyedFromTierA(t *testing.T) {
 	t.Parallel()
 	for name, shape := range map[string]func(*config.Bootstrap){
@@ -62,7 +62,7 @@ func TestTheBrokerIsKeyedFromTierA(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want, err := jetstream.FleetAuthFrom(material)
+		want, err := jetstream.FleetAuthFrom(material, "node")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -73,6 +73,9 @@ func TestTheBrokerIsKeyedFromTierA(t *testing.T) {
 		if got := cfg.FleetAuth.String(); got != "presents test-2, accepts test,test-2" {
 			t.Errorf("%s's broker: %s — it must accept both keys and present the active one",
 				name, got)
+		}
+		if cfg.LinksInClear {
+			t.Errorf("%s's links to the others are in clear", name)
 		}
 	}
 }
@@ -115,7 +118,7 @@ func TestOpenStreamCountsItsBrokersRefusals(t *testing.T) {
 	port := b.Stream.Leaf.Port
 
 	stranger, err := jetstream.FleetAuthFrom(runtoken.OneKey("k9",
-		"another fleet's placeholder material"))
+		"another fleet's placeholder material"), "stranger")
 	if err != nil {
 		t.Fatal(err)
 	}

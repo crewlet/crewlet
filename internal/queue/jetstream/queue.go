@@ -80,11 +80,10 @@ type Config struct {
 	//
 	// Empty binds EVERY interface, which is wrong on a multi-homed host,
 	// where it is a security setting: the route port admits only a member
-	// presenting a route credential of [Config.FleetAuth]'s ring, and that
-	// credential and every byte of the cluster's traffic cross the network
-	// in clear, so a member binding a public interface offers both to
-	// anyone who can reach it. On a private network it also says which
-	// address that is. What peers are TOLD to dial is ClusterAdvertise.
+	// presenting a route credential of [Config.FleetAuth]'s ring, but whoever
+	// reaches it may try one, and keep it busy. On a private network it also
+	// says which address that is. What peers are TOLD to dial is
+	// ClusterAdvertise.
 	ClusterHost string
 
 	// ClusterAdvertise is the address peers should dial to reach this
@@ -127,10 +126,8 @@ type Config struct {
 	// whichever port the OS hands out, read back with [Server.LeafPort].
 	//
 	// It admits only a leaf whose link presents a leaf nkey of
-	// [Config.FleetAuth]'s ring and signs this member's nonce with it — no
-	// secret crosses the network — and everything the link carries after
-	// crosses it in clear, as the route port's traffic does. Both belong on
-	// the network the fleet's operator controls and nowhere else.
+	// [Config.FleetAuth]'s ring and signs this member's nonce with it, inside
+	// TLS that the member proves itself by, as the route port does.
 	LeafPort int
 
 	// LeafHost is the interface the leaf listener binds, empty for all of
@@ -148,13 +145,16 @@ type Config struct {
 	// that alone: on loopback, at a port of the OS's, and told to no leaf.
 	LeavesOverAPI bool
 
-	// Identity is what this node proves itself with to a member that it
-	// reaches over that member's API, and holds the member to.
-	Identity *nodetls.Identity
+	// LinksInClear leaves the TLS off this broker's routes and leaf links. For
+	// a case that tells the links of one leaf apart by what crosses them
+	// (linktest, "Per account, on every link"), on the brokers at both ends;
+	// the engine never sets it (its TestTheBrokerIsKeyedFromTierA).
+	LinksInClear bool
 
 	// FleetAuth is what this broker presents and accepts on its fleet
-	// listeners: credentials derived from Tier A's secrets.keys
-	// ([FleetAuthFrom]). REQUIRED on a member that opens a route or a leaf
+	// listeners: credentials derived from Tier A's secrets.keys, and the
+	// certificate that it proves itself with there and over another member's
+	// API ([FleetAuthFrom]). REQUIRED on a member that opens a route or a leaf
 	// listener or names a peer, and on a leaf ([ErrNoFleetKeys]); a solo
 	// member and a cluster that is only named open and dial nothing, and
 	// need none. The embedded branch's alone: an external cluster is

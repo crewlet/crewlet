@@ -32,8 +32,14 @@ func loneMember(t *testing.T) *Server {
 // startedAlone is what start makes of a clustered member of this name whose one peer is nobody.
 func startedAlone[T any](t *testing.T, name string, start func(context.Context, Config) (T, error), stop func(T)) T {
 	t.Helper()
+	return startedBeside(t, name, fmt.Sprintf("127.0.0.1:%d", freePort(t.Context(), t)), start, stop)
+}
+
+// startedBeside is [startedAlone] where the one peer is whoever holds the address given.
+func startedBeside[T any](t *testing.T, name, peer string, start func(context.Context, Config) (T, error), stop func(T)) T {
+	t.Helper()
 	cfg := Config{ServerName: name, ClusterName: name, ClusterHost: "127.0.0.1",
-		ClusterURLs: []string{fmt.Sprintf("nats://127.0.0.1:%d", freePort(t.Context(), t))},
+		ClusterURLs: []string{"nats://" + peer},
 		StoreDir:    brokertest.TempDir(t), StoreMaxBytes: brokertest.StoreMaxBytes, FleetAuth: testFleetAuth()}
 	for attempt := 1; ; attempt++ {
 		cfg.ClusterPort = freePort(t.Context(), t)

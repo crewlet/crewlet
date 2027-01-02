@@ -299,8 +299,8 @@ updates.
   alone. The keyring is the root of trust: keep it out of the store's backup
   domain. See
   [Encrypted at rest, and authenticated](docs/concepts/configuration.md#encrypted-at-rest-and-authenticated).
-- **The fleet's embedded broker admits only its own nodes, encrypts nothing,
-  and what crosses it as an instruction is still signed.** A fleet's embedded
+- **The fleet's embedded broker admits only its own nodes, encrypts every link
+  between them, and what crosses it as an instruction is still signed.** A fleet's embedded
   members route to each other on `stream.cluster.port`, and a node without
   `data` reaches them on `stream.leaf.port`. Every connection to an embedded
   broker presents a key derived from the Tier A keyring — a route its
@@ -308,9 +308,10 @@ updates.
   member's challenge, a node's own clients in process — and anything else is
   refused, counted and logged
   ([ADR-0094](adr/0094-the-fleets-broker-admits-only-a-key-derived-from-secrets-keys.md)).
-  That admission is per connection, and a route's credential crosses the
-  fleet network in clear once per connection, so it is only as private as that
-  network; an external cluster (`stream.type: nats`) admits whom its own
+  Each link runs inside TLS whose listening end proves itself by a certificate
+  made from the same keyring, before the other end presents anything. But
+  admission is per connection, and says nothing of who wrote a message; an
+  external cluster (`stream.type: nats`) admits whom its own
   operator chooses, and a node dials one only where its servers authenticate
   their clients. So every state-log record is still signed under the
   keyring and verified before any node applies it, and so is every request one
@@ -354,11 +355,11 @@ updates.
   under anybody's name. So are the frames a node broadcasts for its peers to
   show: who is in a room, an Ask Crewlet turn as it streams, which is also
   encrypted under the keyring because it carries the person's conversation,
-  and a watched seat's browser screen as its box shows it, which is not: the
-  pages a watched browser shows cross the fleet network in clear, in that
+  and a watched seat's browser screen as its box shows it, which is not: every
+  node of the fleet can read the pages a watched browser shows, in that
   broadcast and in a watch's reply. A person's input is signed and not
-  encrypted too: what they type and paste, and what a copy reads, cross the
-  fleet network in clear, in the request and in its reply.
+  encrypted too: every node can read what they type and paste, and what a copy
+  reads, in the request and in its reply.
   Each request is bound to an id and a deadline inside its signature, and a
   node refuses an id it has taken for as long as the request's deadline, with
   the allowance its channel gives two machines' clocks, could still admit it;
@@ -369,16 +370,17 @@ updates.
   for its owner that ends nothing twice, and a person's input applies once and
   only under its hold, by its epoch and its number. A frame under a key the
   receiver does not hold is not applied, or not run; one that fails under a key
-  it holds is refused and logged. Neither the admission nor the signing
-  encrypts: the records, the event stream and the coordination store cross the
-  fleet network in clear, the coordination store's writes are guarded by
+  it holds is refused and logged. The links hide what crosses them from the
+  network and from nobody the broker admits: every node can read the records,
+  the event stream and the coordination store, whose writes are guarded by
   compare-and-set rather than a signature — except a person's answer to a
   parked executor and a person's note to a turn whose executor is in its box,
   which the executor's record carries sealed under the keyring and which
   nothing hands to a model until it opens — and the scatters that only answer
   the question their asker put — history, search, a sandbox's tail — are not
-  signed. Keep both ports on a private network, and coding boxes
-  off a member's host network. The decisions are
+  signed. An external cluster's links are as private as its operator makes
+  them. Keep both ports on a private network all the same, and coding boxes
+  off a node's host network. The decisions are
   [ADR-0031](adr/0031-every-state-log-record-is-signed.md) and ADR-0094, and
   the note's
   [ADR-0067](adr/0067-a-note-to-an-executor-waits-sealed-on-its-record.md).

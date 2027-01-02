@@ -3,6 +3,7 @@ package jetstream
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -20,26 +21,15 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/fleetlink"
-	"github.com/crewlet/crewlet/internal/nodetls"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/runtoken"
 )
 
-// identityOf is node's, with the key given.
-func identityOf(t *testing.T, node, key string) *nodetls.Identity {
-	t.Helper()
-	id, err := nodetls.New(runtoken.OneKey("k1", key), node)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return id
-}
-
-// apiOf serves links to whoever has the key given, as the API of a member does that broker leads to, and gives the
+// apiOf serves links to whoever has the keys given, as the API of a member does that broker leads to, and gives the
 // address of it.
-func apiOf(t *testing.T, key string, broker func(context.Context) (net.Conn, error)) string {
+func apiOf(t *testing.T, keys FleetAuth, broker func(context.Context) (net.Conn, error)) string {
 	t.Helper()
-	links := fleetlink.NewServer(identityOf(t, "member", key), broker)
+	links := fleetlink.NewServer(keys.Identity(), broker)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(httpjson.EngineHeader, httpjson.EngineHeaderValue)
 		links.Take(w, r, r.RemoteAddr)
@@ -60,10 +50,10 @@ func TestALeafJoinsOverTheAPIOfAMember(t *testing.T) {
 	memberCfg.ServerName, memberCfg.LeavesOverAPI = "member", true
 	memberCfg.StoreDir, memberCfg.StoreMaxBytes = brokertest.TempDir(t), brokertest.StoreMaxBytes
 	member := startTestServer(t, memberCfg)
-	api := apiOf(t, "ours", member.DialLeafListener)
+	api := apiOf(t, testFleetAuth(), member.DialLeafListener)
 
 	leafCfg := cfg
-	leafCfg.ServerName, leafCfg.LeafURLs, leafCfg.Identity = "leaf", []string{api}, identityOf(t, "leaf", "ours")
+	leafCfg.ServerName, leafCfg.LeafURLs = "leaf", []string{api}
 	leaf := startTestServer(t, leafCfg)
 	for link, await := range map[string]func(context.Context) error{
 		"data": leaf.AwaitLeafReady, "lease": leaf.AwaitLeaseLink,
@@ -144,7 +134,7 @@ func TestALeafJoinsOverTheAPIOfAMember(t *testing.T) {
 // is.
 func TestAListNamesMembersByTheirListenerOrTheirAPI(t *testing.T) {
 	t.Parallel()
-	both := Config{ServerName: "leaf", FleetAuth: testFleetAuth(), Identity: identityOf(t, "leaf", "ours"), LeafURLs: []string{
+	both := Config{ServerName: "leaf", FleetAuth: testFleetAuth(), LeafURLs: []string{
 		"https://crewlet.example.com", " nats-leaf://member-1.example.com:7422 ", "http://10.0.0.7:8080/company",
 	}}
 	opts, _, err := embeddedOptions(both, authFor(t, both))
@@ -177,7 +167,7 @@ func TestAListNamesMembersByTheirListenerOrTheirAPI(t *testing.T) {
 	}
 
 	var said bytes.Buffer
-	l := newNATSLogger(both, newDeath(), nil)
+	l := newNATSLogger(both, nil, newDeath(), nil)
 	l.log = slog.New(slog.NewJSONHandler(&said, nil))
 	l.Warnf("Error trying to connect as leafnode to remote server %q (attempt %v): %v", "192.0.2.1:3", 1, "refused")
 	if line := decode(t, &said)["detail"]; line !=
@@ -290,9 +280,10 @@ func TestAMembersOwnListenerTakesWhatComesOverItsAPI(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer conn.Close()
-			// A leaf listener speaks first.
+			// A leaf listener speaks first, once it has proved itself.
 			greeting := make([]byte, len("INFO {"))
-			if _, err := io.ReadFull(conn, greeting); err != nil || string(greeting) != "INFO {" {
+			proven := tls.Client(conn, testFleetAuth().Identity().Link(leafProtocol, nil))
+			if _, err := io.ReadFull(proven, greeting); err != nil || string(greeting) != "INFO {" {
 				t.Errorf("it was greeted with %q, %v; want a broker's INFO", greeting, err)
 			}
 		})
@@ -306,12 +297,11 @@ func TestAMembersOwnListenerTakesWhatComesOverItsAPI(t *testing.T) {
 // Mutants: the reason not kept; kept past a dial that the member took; one reason for both links; the last one's alone.
 func TestALeafIsToldWhyAnAPITookNoLink(t *testing.T) {
 	t.Parallel()
-	api := apiOf(t, "a stranger's", func(context.Context) (net.Conn, error) {
+	api := apiOf(t, fleetAuthOf(t, runtoken.OneKey("k1", "a stranger's")), func(context.Context) (net.Conn, error) {
 		t.Error("a broker was asked for a connection")
 		return nil, io.EOF
 	})
-	tun, err := startTunnel(t.Context(), Config{LeafURLs: []string{api}, Identity: identityOf(t, "leaf", "ours")},
-		newDeath())
+	tun, err := startTunnel(t.Context(), Config{LeafURLs: []string{api}, FleetAuth: testFleetAuth()}, newDeath())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -373,7 +363,7 @@ func TestTheLogNamesEachAPIByItsAddress(t *testing.T) {
 		cfg.LeafURLs = append(cfg.LeafURLs, fmt.Sprintf("https://crewlet-%d.example.com", i+1))
 	}
 	var said bytes.Buffer
-	l := newNATSLogger(cfg, newDeath(), nil)
+	l := newNATSLogger(cfg, nil, newDeath(), nil)
 	l.log = slog.New(slog.NewJSONHandler(&said, nil))
 	for place, want := range map[int]string{1: "https://crewlet-1.example.com", 12: "https://crewlet-12.example.com"} {
 		said.Reset()

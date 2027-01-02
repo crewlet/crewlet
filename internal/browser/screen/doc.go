@@ -153,9 +153,9 @@
 // count of what it broadcast, with the view and the frame as of that count
 // where the asker lacks them, the frame to a watch alone; a read's view has no
 // tabs, dialogs, select, file chooser, boot or rev, so the page's words cross
-// the fleet only for a watch. A reply is signed and not encrypted, so the
-// page a watch's reply carries crosses the fleet network in clear, as the
-// broadcast does. A reply carrying a frame, or a watch's view, holds its
+// the fleet only for a watch. A reply is signed and not encrypted, so whatever
+// the broker admits can read the page a watch's reply carries, as it can the
+// broadcast. A reply carrying a frame, or a watch's view, holds its
 // weight of the node's answer budget (internal/queue) until it is written,
 // and a watch whose reply the budget does not admit within its share of the
 // asker's wait, counted from the request's arrival (sandbox.ShareLeft), is
@@ -169,8 +169,8 @@
 // job listening, the holder's own included: the newest frame and the view
 // ([View]), each in a message sealed one way under [FrameChannel], so a forged
 // one cannot show a person a page the box never showed, and not encrypted, so
-// the pages a watched browser shows cross the fleet network in clear, as the
-// state logs' records do. Nothing is broadcast while nobody watches. The view
+// whatever the broker admits can read the pages a watched browser shows, as it
+// can the state logs' records. Nothing is broadcast while nobody watches. The view
 // names who controls the browser, as the job's control shows it, and whether
 // the hub serves control at all; the query and a stream mark the person asking
 // among its holder, as among its watchers.

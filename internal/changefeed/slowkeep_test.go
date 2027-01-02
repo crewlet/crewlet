@@ -21,7 +21,7 @@ import (
 // each other: a literal placeholder, never a key anybody deploys.
 var slowKeepAuth = sync.OnceValue(func() js.FleetAuth {
 	auth, err := js.FleetAuthFrom(runtoken.OneKey("feed-leaf",
-		"the wake feed's leaf case's placeholder key material"))
+		"the wake feed's leaf case's placeholder key material"), "feed-leaf")
 	if err != nil {
 		panic(err)
 	}

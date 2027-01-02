@@ -78,8 +78,7 @@ administrator on both.
 
 ## What this does not decide
 
-The route port and the leaf port are as ADR-0094 left them: in clear, for a network that is
-private. How a new server comes by its file and its keys isn't decided here either.
+What the route port and the leaf port carry is ADR-0094's to say. How a new server comes by its file and its keys isn't decided here either.
 
 ## Amendments to earlier records
 

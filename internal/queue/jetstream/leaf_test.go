@@ -66,6 +66,7 @@ func openLeafAcross(t *testing.T, cfg Config, link *linktest.Link, opts ...queue
 	if cfg.FleetAuth.IsZero() {
 		cfg.FleetAuth = testFleetAuth()
 	}
+	cfg.LinksInClear = link != nil
 
 	memberCfg := cfg
 	memberCfg.ServerName = "member"

@@ -2,6 +2,7 @@ package jetstreamtest
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"os"
@@ -23,7 +24,7 @@ import (
 // fleetOf is the fleet credentials of a ring of keys, active the one named.
 func fleetOf(t testing.TB, active string, keys ...runtoken.KeyMaterial) js.FleetAuth {
 	t.Helper()
-	auth, err := js.FleetAuthFrom(runtoken.Material{ActiveID: active, Keys: keys})
+	auth, err := js.FleetAuthFrom(runtoken.Material{ActiveID: active, Keys: keys}, "jetstreamtest")
 	if err != nil {
 		t.Fatalf("derive fleet credentials: %v", err)
 	}
@@ -107,35 +108,43 @@ func strangerMember(t *testing.T, name, cluster, route string, auth js.FleetAuth
 	}
 }
 
-// A ROUTE WITHOUT THE FLEET'S KEY IS REFUSED, and counted for what it
-// presented.
+// A ROUTE WITHOUT THE FLEET'S KEY IS REFUSED, and counted for what it presented.
 //
-// Three dial member 0 of a formed cluster: a nats-server configured as any
-// member of it would be but presenting nothing; a member of the cluster on
-// another keyring; and a member on the fleet's own key id with other material.
-// Each is refused — counted as `route/none`, `route/unknown` and
-// `route/invalid` — and none appears among member 0's route peers. The counts
-// are the wait condition.
+// Member 0 is dialled by a nats-server that names no key (`none`), a member on
+// another keyring (`unknown`) and one with other material under the fleet's own
+// key id (`invalid`); member 1 by one that names the fleet's key, believes
+// whatever answers and presents nothing once inside (`none`). None appears among
+// the route peers of whom it dialled. The counts are the wait condition.
 //
-// Mutation: the router authenticator admits every route → none is counted and
-// each joins, red.
+// Mutations: the router authenticator admits every route → the last joins, red;
+// the routes without TLS → the second is counted by nobody, red.
 func TestARouteWithoutTheFleetsKeyIsRefused(t *testing.T) {
 	t.Parallel()
 	c := StartCluster(t, 3, js.Config{})
-	refused := countRefusalsOf(c.Servers[0])
+	refused, inside := countRefusalsOf(c.Servers[0]), countRefusalsOf(c.Servers[1])
 	cluster, toMember0 := c.Configs[0].ClusterName, routeURL(c.Configs[0].ClusterPort)
 
 	// NATS-SERVER'S OWN, presenting nothing.
-	rogue, err := server.NewServer(&server.Options{ServerName: "rogue", Host: "127.0.0.1",
-		Port: -1, NoSigs: true, Cluster: server.ClusterOpts{Name: cluster,
-			Host: "127.0.0.1", Port: -1}, Routes: server.RoutesFromStr(toMember0)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	go rogue.Start()
-	t.Cleanup(func() { rogue.Shutdown(); rogue.WaitForShutdown() })
-	if !rogue.ReadyForConnections(30 * time.Second) {
-		t.Fatal("the rogue server never started")
+	named := fleetAuth().Identity().Link("crewlet-route/1", nil)
+	named.InsecureSkipVerify, named.VerifyConnection = true, nil
+	for name, dials := range map[string]struct {
+		to   string
+		with *tls.Config
+	}{
+		"rogue":    {toMember0, &tls.Config{InsecureSkipVerify: true, NextProtos: named.NextProtos}}, //nolint:gosec // a stranger's
+		"intruder": {routeURL(c.Configs[1].ClusterPort), named},
+	} {
+		rogue, err := server.NewServer(&server.Options{ServerName: name, Host: "127.0.0.1",
+			Port: -1, NoSigs: true, Cluster: server.ClusterOpts{Name: cluster, TLSConfig: dials.with, TLSTimeout: 5,
+				Host: "127.0.0.1", Port: -1}, Routes: server.RoutesFromStr(dials.to)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		go rogue.Start()
+		t.Cleanup(func() { rogue.Shutdown(); rogue.WaitForShutdown() })
+		if !rogue.ReadyForConnections(30 * time.Second) {
+			t.Fatalf("the %s server never started", name)
+		}
 	}
 	strangerMember(t, "foreign", cluster, toMember0, fleetOf(t, "k9",
 		runtoken.KeyMaterial{ID: "k9", Material: "another fleet's placeholder material"}))
@@ -150,9 +159,13 @@ func TestARouteWithoutTheFleetsKeyIsRefused(t *testing.T) {
 		eventually(t, 30*time.Second, fmt.Sprintf("member 0 to count a %s/%s refusal",
 			want.Listener, want.Presented), func() bool { return refused.of(want) > 0 })
 	}
-	for _, stranger := range []string{"rogue", "foreign", "impostor"} {
-		if slices.Contains(c.Servers[0].RoutePeers(), stranger) {
-			t.Errorf("%s routes to member 0: %v", stranger, c.Servers[0].RoutePeers())
+	none := js.PeerRefusal{Listener: js.ListenerRoute, Presented: js.PresentedNone}
+	eventually(t, 30*time.Second, "member 1 to count who presents nothing inside", func() bool { return inside.of(none) > 0 })
+	for _, stranger := range []string{"rogue", "foreign", "impostor", "intruder"} {
+		for i, member := range c.Servers[:2] {
+			if slices.Contains(member.RoutePeers(), stranger) {
+				t.Errorf("%s routes to member %d: %v", stranger, i, member.RoutePeers())
+			}
 		}
 	}
 }

@@ -739,10 +739,10 @@ stream:
   #   host: 10.0.0.11               #   the interface the route port binds.
                                     #   Unset binds EVERY interface. The port
                                     #   admits only a member presenting a key
-                                    #   derived from `secrets.keys`, but that
-                                    #   credential and every byte after it
-                                    #   cross the network in clear — set it to
-                                    #   the private address the peers reach.
+                                    #   derived from `secrets.keys` and is
+                                    #   encrypted, but whoever reaches it can
+                                    #   knock — set it to the private address
+                                    #   the peers reach.
                                     #   A peer URL carries no `user:pass@`: the
                                     #   engine presents the derived one itself
   #   advertise: "node-1.internal:6222"
@@ -792,12 +792,9 @@ stream:
                                     #   everything they do)
   #   host: 10.0.0.11               #   the interface the listener binds. It
                                     #   admits only a leaf whose link presents
-                                    #   a key derived from `secrets.keys` (no
-                                    #   secret crosses the network), but what
-                                    #   the link carries after crosses it in
-                                    #   clear, as the route port's does: bind
-                                    #   it to the private network the leaves
-                                    #   are on
+                                    #   a key derived from `secrets.keys`, and
+                                    #   is encrypted, as the route port is:
+                                    #   bind it to the network the leaves are on
   #   advertise: "node-1.internal:7422"
                                     #   what leaves should dial for this member,
                                     #   when it differs from what it binds

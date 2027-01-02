@@ -41,7 +41,7 @@ func overASlowLeaf(t *testing.T, rate int64) (member, leaf *FleetStore, link *li
 	// A MEMBER THAT SERVES LEAVES PERSISTS, or it is refused.
 	srv, err := js.StartServer(t.Context(), js.Config{ServerName: "member",
 		LeafHost: "127.0.0.1", LeafPort: js.AnyPort, LeafAdvertise: link.Addr(), StoreDir: brokertest.TempDir(t),
-		StoreMaxBytes: brokertest.StoreMaxBytes, FleetAuth: leafFleetAuth()})
+		StoreMaxBytes: brokertest.StoreMaxBytes, FleetAuth: leafFleetAuth(), LinksInClear: true})
 	if err != nil {
 		t.Fatalf("start a member serving leaves: %v", err)
 	}
@@ -59,7 +59,8 @@ func overASlowLeaf(t *testing.T, rate int64) (member, leaf *FleetStore, link *li
 	// THE MEMBER'S FIRST, which creates the buckets; the leaf's adopts them.
 	prefix := fmt.Sprintf("x%d", bucketSeq.Add(1))
 	member = openFleetVia(t, client, InProcess, prefix)
-	leaf = openFleetVia(t, leafClientAt(t, link.Addr(), "leaf"), AcrossLink, prefix)
+	leaf = openFleetVia(t, leafClientAt(t, js.Config{ServerName: "leaf",
+		LeafURLs: []string{"nats-leaf://" + link.Addr()}, LinksInClear: true}), AcrossLink, prefix)
 	return member, leaf, link
 }
 
