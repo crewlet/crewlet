@@ -227,7 +227,7 @@ export interface ModuleRewording {
 /** A module that was looked up or handed over, and what installing it would ask for. */
 export interface ModuleOffer {
   module: ModuleRow;
-  /** Who the store's list says made it: empty where it isn't listed, null where the node has no list. */
+  /** Who the store's list says made it: empty where it isn't listed, null where the node can't read that. */
   publisher: string | null;
   /** The version installed under the same name. */
   installed: ModuleRow | null;

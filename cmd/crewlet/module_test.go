@@ -176,7 +176,7 @@ func TestAPackageNobodyVouchesForSaysSo(t *testing.T) {
 	unlisted := ""
 	for want, by := range map[string]*string{
 		"It isn't in the store, so nobody says who made it.":                    &unlisted,
-		"The node can't read the store's list now, so nobody says who made it.": nil,
+		"The node can't read the store now, so nobody says who made it.": nil,
 	} {
 		var out bytes.Buffer
 		if describe(&out, modulesapi.Offer{Publisher: by}, "tracker"); !strings.Contains(out.String(), want) {

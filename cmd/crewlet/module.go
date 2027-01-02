@@ -230,7 +230,7 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 	fmt.Fprintf(w, "%s %s: %s\nFrom %s\n%s\n", m.Title, m.Version, m.Summary, cmp.Or(m.Source, "a file"), m.Digest)
 	switch by := offer.Publisher; {
 	case by == nil:
-		fmt.Fprintln(w, "The node can't read the store's list now, so nobody says who made it.")
+		fmt.Fprintln(w, "The node can't read the store now, so nobody says who made it.")
 	case *by == "":
 		fmt.Fprintln(w, "It isn't in the store, so nobody says who made it.")
 	default:

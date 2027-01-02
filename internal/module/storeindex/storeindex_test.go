@@ -40,17 +40,23 @@ type shelf struct {
 	fetched int
 	// answers holds every question until it is closed, where there is one.
 	answers chan struct{}
-	// slow is how long a fetch takes.
-	slow time.Duration
+}
+
+func (s *shelf) held(ctx context.Context) error {
+	if s.answers == nil {
+		return nil
+	}
+	select {
+	case <-s.answers:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (s *shelf) Resolve(ctx context.Context, r registry.Reference) (string, error) {
-	if s.answers != nil {
-		select {
-		case <-s.answers:
-		case <-ctx.Done():
-			return "", ctx.Err()
-		}
+	if err := s.held(ctx); err != nil {
+		return "", err
 	}
 	if digest, ok := s.tags[r.String()]; ok || s.away != nil {
 		return digest, s.away
@@ -60,7 +66,6 @@ func (s *shelf) Resolve(ctx context.Context, r registry.Reference) (string, erro
 
 func (s *shelf) Fetch(_ context.Context, _ registry.Reference, digest string) ([]byte, error) {
 	s.fetched++
-	time.Sleep(s.slow)
 	if file, ok := s.files[digest]; ok || s.away != nil {
 		return file, s.away
 	}
@@ -68,6 +73,9 @@ func (s *shelf) Fetch(_ context.Context, _ registry.Reference, digest string) ([
 }
 
 func (s *shelf) FetchWithin(ctx context.Context, r registry.Reference, digest string, most int64) ([]byte, error) {
+	if err := s.held(ctx); err != nil {
+		return nil, err
+	}
 	file, err := s.Fetch(ctx, r, digest)
 	if int64(len(file)) > most {
 		return nil, errors.New("more than its size")
@@ -422,7 +430,7 @@ func TestOneRequestServesEverybodyWhoWaits(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s.fetched, s.slow = 0, time.Second
+		s.fetched, s.answers = 0, make(chan struct{})
 		var all sync.WaitGroup
 		for range 20 {
 			all.Go(func() {
@@ -431,6 +439,8 @@ func TestOneRequestServesEverybodyWhoWaits(t *testing.T) {
 				}
 			})
 		}
+		synctest.Wait()
+		close(s.answers)
 		all.Wait()
 		if s.fetched != 1 {
 			t.Errorf("twenty readers took %d requests", s.fetched)

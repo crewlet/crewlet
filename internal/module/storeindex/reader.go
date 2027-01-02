@@ -147,7 +147,7 @@ func (r *Reader) once(ctx context.Context, key string, do func(context.Context) 
 
 // Details are what the page of one module of the list shows.
 func (r *Reader) Details(ctx context.Context, of Item) (*Details, error) {
-	file, err := r.file(ctx, of.Details)
+	file, err := r.file(ctx, of.Name, of.Details)
 	if err != nil {
 		return nil, err
 	}
@@ -156,12 +156,13 @@ func (r *Reader) Details(ctx context.Context, of Item) (*Details, error) {
 
 // Logo is the logo of one module of the list, an SVG file.
 func (r *Reader) Logo(ctx context.Context, of Item) (string, error) {
-	file, err := r.file(ctx, of.Logo)
+	file, err := r.file(ctx, of.Name, of.Logo)
 	return string(file), err
 }
 
-// file is one that the list names, fetched from beside the list and kept.
-func (r *Reader) file(ctx context.Context, of File) ([]byte, error) {
+// file is one that the list has of the module named name, fetched from beside the list and
+// kept.
+func (r *Reader) file(ctx context.Context, name string, of File) ([]byte, error) {
 	if r.at == nil {
 		return nil, ErrNone
 	}
@@ -172,11 +173,12 @@ func (r *Reader) file(ctx context.Context, of File) ([]byte, error) {
 		if had, known := r.had(of); known {
 			return had.file, had.err
 		}
-		got, err := r.from.FetchWithin(ctx, *r.at, of.Digest, of.Size)
+		at := registry.Reference{Host: r.at.Host, Repository: r.at.Repository, Version: name}
+		got, err := r.from.FetchWithin(ctx, at, of.Digest, of.Size)
 		// ONLY WHAT THE LIST NAMES IS SHOWN, whatever fetched it: the signature holds for
 		// a file through its digest alone.
 		if err == nil && pack.Digest(got) != of.Digest {
-			got, err = nil, fmt.Errorf("%s: %w: asked for %s", r.at, registry.ErrOtherBytes, of.Digest)
+			got, err = nil, fmt.Errorf("%s: %w: asked for %s", at, registry.ErrOtherBytes, of.Digest)
 		}
 		r.files.Put(of.Digest, kept{file: got, err: err, tried: r.now()})
 		return got, err

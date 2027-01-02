@@ -151,7 +151,7 @@ type Installed struct {
 type Offer struct {
 	Module Module `json:"module"`
 
-	// Publisher is who made it, by the store's list, whichever of the listed
+	// Publisher is who made it, by the store, whichever of the listed
 	// versions it is. It is empty where the store doesn't have this package, and
 	// null where this node can't ask it.
 	Publisher *string `json:"publisher"`

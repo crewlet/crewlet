@@ -1222,7 +1222,7 @@ test("an older version of the store's is said to be its maker's", async () => {
   const older = { ...STRIPE, version: "2.0.0", digest: digest("d") };
   for (const [publisher, words] of [
     ["acme", "Version 2.0.0, made by acme."],
-    [null, "This node can't read the store's list now, so Crewlet can't say who made it."],
+    [null, "This node can't read the store now, so Crewlet can't say who made it."],
   ] as const) {
     await open(STORE, { offer: { ...FRESH, module: older, publisher } });
     fireEvent.click(
