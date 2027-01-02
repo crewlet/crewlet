@@ -253,8 +253,8 @@ func (e *Engine) besideRuns(ctx context.Context, rt *sandboxRuntime, handle stri
 				// run whose turn is over, nor, for a lead's message about no
 				// run's work, one that is parked or whose end waits only for its
 				// session to be saved. NOT FROM THE END'S DECISION ON: what waits
-				// is handed back as that wait begins, and a later message of the
-				// conversation would go first.
+				// is handed back as that wait begins, or as the run leaves, and a
+				// later message of the conversation would go first.
 				if at.run.Status != sandbox.StatusFinishing &&
 					(at.rule != ruleLead || slices.Contains(sandbox.Holding, at.run.Status) &&
 						!rt.coordinator.OnlySaves(at.run.TurnID)) {

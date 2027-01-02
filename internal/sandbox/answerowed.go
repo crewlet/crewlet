@@ -1680,8 +1680,9 @@ func (c *Coordinator) waitBegins(ctx context.Context, run PendingRun) {
 // onlySavesNow marks run's end as waiting for nothing but its turn's session ([Coordinator.OnlySaves])
 // and hands back the mail set aside under the run's own key, to be asked about again: a lead's message
 // about no run's work starts a turn now, one that waited before any later one, and what is about the run's
-// work is set aside again. AFTER THE RUN'S NOTES HAVE THEIR ENDS, so none it read starts a turn, and BEFORE
-// THE INBOX OPENS ([Coordinator.waitBegins]), so none behind it goes first.
+// work is set aside again. NOT AS THE END IS DECIDED: until the run's notes have their ends, a message it
+// read whose claim did not land would start a turn. And BEFORE THE INBOX OPENS ([Coordinator.waitBegins]),
+// so none behind it goes first.
 func (c *Coordinator) onlySavesNow(ctx context.Context, run PendingRun) {
 	c.mu.Lock()
 	c.onlySaves[run.TurnID] = true

@@ -550,22 +550,21 @@ func aboutRun(run sandbox.PendingRun, o wakeOrigin, work runWork) routeRule {
 // about none of them joins: the one whose conversation is in the chat room it
 // was written in, else the only one there is. NEVER A GUESS AMONG SEVERAL: which
 // of them the lead meant is then not known, and the message runs as a turn of
-// its own. A run whose end is decided reads nothing more, and is one of them only
-// where no other is there.
+// its own. A run whose end is decided reads nothing more, so it is that only one
+// where no other is there; but it keeps its ROOM's, or a later message there would
+// go before one that waits for it.
 func leadRun(runs []sandbox.PendingRun, o wakeOrigin) (sandbox.PendingRun, bool) {
 	var here, on []sandbox.PendingRun
 	for _, run := range runs {
 		if run.Ending == nil {
 			on = append(on, run)
 		}
-	}
-	if len(on) > 0 {
-		runs = on
-	}
-	for _, run := range runs {
 		if o.room != "" && (run.ConversationKey == o.room || strings.HasPrefix(run.ConversationKey, o.room+":")) {
 			here = append(here, run)
 		}
+	}
+	if len(on) > 0 {
+		runs = on
 	}
 	switch {
 	case len(here) == 1:

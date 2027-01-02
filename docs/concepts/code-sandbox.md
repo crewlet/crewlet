@@ -4620,9 +4620,9 @@ who [leads the seat](organization-model.md#management-hierarchy), a person or a
 seat, who mentions it, writes to it directly or asks it something about none of
 its runs' work joins the run whose chat room they wrote in, else the only run
 the seat has, one waiting on a person counted, one whose end is decided only
-where no other is there. With several runs and nothing to say which was meant, the message is a
-turn of its own. So is one that a run handed back, or left unanswered as it ended:
-the run its writer meant has had it.
+where no other is there. With several runs and nothing to say which was meant,
+the message is a turn of its own. So is one that a run handed back, or left
+unanswered as it ended: the run its writer meant has had it.
 
 **The agent decides what to do with each.** The engine writes, outside the
 message's fence, [who wrote it, their relation to the run and whose permissions

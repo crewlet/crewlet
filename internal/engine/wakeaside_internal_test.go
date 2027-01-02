@@ -568,6 +568,48 @@ func TestALeadsMessageWaitsForARunUntilItsEndOnlySaves(t *testing.T) {
 	startedOn("once the run was gone", flag, rename)
 }
 
+// A LEAD'S MESSAGES IN THE ROOM OF A RUN THAT ENDS STAY IN THEIR ORDER where another run is at work: the
+// one written once the end was decided waits for the ended run as the one before it does, and both join the
+// other as that run leaves. Joining it at once, the later one would be read first: here, the correction
+// before what it corrects.
+//
+// Mutation: in leadRun leave a run whose end is decided out of its own room.
+func TestALeadsMessagesInAnEndedRunsRoomStayInOrder(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r := chartRigFor(t, newRouterRigFor(t, "lead", "chatlet:room-1:root-a"))
+	coordinator := besideRigOf(t, r, 3)
+	ran := subscribeBeside(t, r)
+	recount := func(turn string) {
+		if err := coordinator.OnStarted(ctx, types.ExecutorLaunched{AgentHandle: "swe", TurnID: turn}); err != nil {
+			t.Fatalf("OnStarted %s: %v", turn, err)
+		}
+	}
+	r.startRun(t, "run-2", "chat:C9")
+	recount("run-2")
+	plan := r.postChatlet(t, "boss", "chatlet:room-1:root-b", "deploy it to staging", 7)
+	decided, ok, err := r.store.DecideEnding(ctx, "run-1", sandbox.Decision{
+		License: sandbox.License{WhileIn: sandbox.Active, Launch: sandbox.EveryLaunch}})
+	if err != nil || !ok {
+		t.Fatalf("DecideEnding = %v, %v", ok, err)
+	}
+	stop := r.postChatlet(t, "boss", "chatlet:room-1:root-b", "no, wait for me", 8)
+	if held, turns := r.heldBy(t, "run-2"), ran(); held != 0 || len(turns) != 0 {
+		t.Errorf("beside the ended run the other holds %d messages and turns ran on %v, want both to wait", held, turns)
+	}
+	if _, gone, err := r.store.Finish(ctx, "run-1", decided.Ending.ID); err != nil || !gone {
+		t.Fatalf("Finish = %v, %v", gone, err)
+	}
+	recount("run-1")
+	var got []string
+	for _, wake := range r.wakesOn(t, "run-2") {
+		got = append(got, wake.ID)
+	}
+	if want := []string{plan.ID.String(), stop.ID.String()}; !slices.Equal(got, want) || len(ran()) != 0 {
+		t.Errorf("once the run was gone the other was given %v and turns ran on %v, want it given %v", got, ran(), want)
+	}
+}
+
 // runLeaves takes run-1 out of Holding, parked on a question, and has the
 // coordinator recount it: the transition that readmits what waited on it.
 func runLeaves(t *testing.T, r *routerRig, coordinator *sandbox.Coordinator) {
