@@ -281,6 +281,7 @@ func wireAPI(
 		FleetNodes:    e.FleetNodes(),
 		NodeRemovals:  e.NodeRemovals(),
 		NodeJoins:     e.NodeJoins(),
+		FleetGrowth:   e.FleetGrowing(),
 		FleetSettings: e.FleetSettings(),
 		// THE WAKE FEEDS' DEAD LETTERS, through the engine's one ledger, as
 		// cmd/crewlet hands them: api.New requires them.

@@ -67,6 +67,7 @@ const ANSWER: FleetAnswer = {
   away: [],
   removals: [],
   joins: [],
+  growth: null,
   this_node: "harness-10",
   target_epoch: 3,
 };

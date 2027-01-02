@@ -297,3 +297,55 @@ func TestAFileThatNamesNoEngineIDIsNeverDrawnOver(t *testing.T) {
 		t.Errorf("put back it reads as %v, %v, %v; want %v", got, drawn, err, id)
 	}
 }
+
+// A NODE THAT IS TO HAVE ANOTHER STORE IS THE SAME NODE: its boxes stay its own, and where its engine can't start with that store it goes on
+// trying, as one that has run. What it left beside the old one stays, for it may come back to that.
+//
+// Mutations, each red: keep the id that was drawn beside the new store; don't say that it has run; take the files and not copies of them; leave
+// one of them at the old store for good.
+func TestANodeIsTheSameBesideAnotherStore(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	from, to := nodestart.Beside(filepath.Join(dir, "old.db")), nodestart.Beside(filepath.Join(dir, "new.db"))
+	id, _, err := from.EngineID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = to.EngineID(); err != nil { // As an engine draws one that was started beside it before.
+		t.Fatal(err)
+	}
+	if err = to.Take(from); err != nil {
+		t.Fatal(err)
+	}
+	if ran, err := to.HasRun(); ran || err != nil {
+		t.Errorf("a node that never ran has beside its next store: %v, %v", ran, err)
+	}
+	if err = from.Started(); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err = to.Take(from); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for what, files := range map[string]nodestart.Files{"its next store": to, "its old one": from} {
+		if got, drawn, err := files.EngineID(); got != id || drawn || err != nil {
+			t.Errorf("beside %s it is %v, %v, %v, want %v", what, got, drawn, err, id)
+		}
+		if ran, err := files.HasRun(); !ran || err != nil {
+			t.Errorf("beside %s it has run: %v, %v", what, ran, err)
+		}
+	}
+	// Once it is never to come back to the old one, nothing is left there, which the next one is told apart from by nothing else.
+	for range 2 {
+		if err = from.Remove(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if left, err := filepath.Glob(filepath.Join(dir, "old.db*")); len(left) != 0 || err != nil {
+		t.Errorf("beside its old store it left %q (%v)", left, err)
+	}
+	if ran, err := to.HasRun(); !ran || err != nil {
+		t.Errorf("beside its next store it has run: %v, %v", ran, err)
+	}
+}

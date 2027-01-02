@@ -88,6 +88,7 @@ import { downTag, GoneNode, GoneNodes } from "./GoneNodes.tsx";
 import { AwayTag } from "./AwayTag.tsx";
 import { FleetSettingsView } from "./FleetSettings.tsx";
 import { NodeAlarms } from "./NodeAlarms.tsx";
+import { CompanyData, GrowthUnderWay } from "./FleetGrowth.tsx";
 import { AddServer, JoiningServers } from "./NodeJoins.tsx";
 import { NodeLacksCard, unplaceableNotices } from "./NodeLacks.tsx";
 import { strandedOf } from "./stranded.ts";
@@ -326,6 +327,7 @@ function FleetScreen() {
                 }
           }
         >
+          <GrowthUnderWay answer={data} now={now} onTold={told} />
           <JoiningServers answer={data} now={now} onTold={told} />
           <NodeAlarms answer={data} />
           <AwayNodes away={data.away.filter((a) => !removalOf(data, a.node))} now={now} />
@@ -547,6 +549,8 @@ function FleetScreen() {
           </Card>
 
           {data.box_pods && <BoxPodsCard pods={data.box_pods} />}
+
+          <CompanyData answer={data} now={now} onTold={told} />
 
           <RemovedNodes answer={data} now={now} />
           <GoneNodes known={known} now={now} />

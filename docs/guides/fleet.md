@@ -275,7 +275,64 @@ proves it holds the same key
 A leaf that joins [at the dashboard's address](satellite-nodes.md#1-give-the-satellite-a-tier-a-config)
 needs neither port.
 
+### Growing from one node to three
+
+**A company that runs on one node goes down with it. On three, any one of them can be
+down and the company works on.** Two are no step on the way: neither can change anything
+without the other.
+
+1. [Add two servers](adding-a-server.md). They run agents from then on.
+2. Let the three reach each other at TCP port 6222, and nobody else. A server that only
+   runs agents needs no open port. One that keeps the data does, since every change is
+   copied to the others.
+3. See what it comes to. Nothing is done yet:
+
+   ```sh
+   crewlet fleet grow node-b node-c
+   ```
+
+   The three try every way between them, and the command names each one that is shut, and
+   whatever else is in the way.
+4. Begin, with the node that keeps the data now:
+
+   ```sh
+   crewlet fleet grow node-b node-c -confirm node-a
+   ```
+
+**The company stands still once, while its data moves**: about a minute for each GB. What
+happens, in order:
+
+1. The two new ones finish their agents' work and get ready for the data. The company
+   works on.
+2. The first node finishes its agents' work and goes down. It takes a last backup, and
+   puts that onto all three. Its address says so meanwhile.
+3. All three come back, each with everything.
+
+`crewlet fleet growth` says how far it is, and `-stop` calls it off until the first node
+goes down.
+
+**Where something fails before all the data is there, the company goes on as it was**, on
+the one node, and says why. Each server keeps the place that its data was in for a week,
+under the old name. A node that is started again on the way, as by a power cut, goes on
+where it was.
+
+**What stays as it was:**
+
+- The dashboard and every webhook still arrive at the first node alone. While that is
+  away, the agents work on and nobody reaches the dashboard. To change that, give another
+  node [the role `ingress`](#node-roles) and put a load balancer before the two.
+- A server that only runs agents goes on as it did. It is linked to the first node, and
+  waits while that is away.
+
+Each of the three has to run under [`crewlet run`](../reference/cli.md#crewlet-run), and
+Crewlet has to be allowed to [change its settings file](node-settings.md#changing-a-setting).
+On Kubernetes, [crewlet-operator](https://github.com/crewlet/crewlet-operator) decides how
+many pods keep the data.
+
 ### From one node to several
+
+This is the way by hand, as for a node that is all that is left of its cluster, or for more
+than three. From one node to three, [Crewlet does it](#growing-from-one-node-to-three).
 
 **The embedded broker of a node that ran alone can't become a member of a cluster
 with what it holds.** A cluster goes by its own list of streams, which knows none

@@ -856,6 +856,7 @@ describe("which nodes run a revision", () => {
       away: [],
       removals: [],
       joins: [],
+      growth: null,
       this_node: nodes[0]!.id,
       target_epoch: 3,
       activation: { epoch: 3, revision_id: id, at: "2026-08-23T15:00:00Z", summary: "" },

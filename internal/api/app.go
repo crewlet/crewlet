@@ -191,6 +191,7 @@ type App struct {
 
 	// nodeRemovals removes nodes for good and has them back. See fleetremovals.go.
 	nodeRemovals NodeRemovalControl
+	fleetGrowth  FleetGrowthControl
 
 	// nodeJoins is how servers join the fleet. See fleetjoins.go.
 	nodeJoins NodeJoinControl
@@ -336,7 +337,7 @@ type guardedMounter interface {
 // Runtime, Inbox, Credentials, Sources.Company, Sources.Chart, Sources.Holders,
 // Sources.WithheldContacts, Sources.Events, Sources.NodeID, Sources.Coord, the
 // Inbound edge's Publisher, Claims and Secrets, Config, Secrets, Setup, Retention,
-// StateLogs, Code, FleetBroker, FleetNodes, NodeRemovals, NodeJoins, FleetSettings,
+// StateLogs, Code, FleetBroker, FleetNodes, NodeRemovals, NodeJoins, FleetGrowth, FleetSettings,
 // DeadLetters, Backup, Nodes, AuthEvents and Audit are REQUIRED; [New] refuses a missing one by name. The
 // engine beside the API holds each, so a nil is a wiring mistake a narrower
 // answer (a 503, an unregistered /config) would hide. What a node can lack is
@@ -732,6 +733,10 @@ type Options struct {
 	// NodeJoins is how servers join the fleet — see [NodeJoinControl].
 	NodeJoins NodeJoinControl
 
+	// FleetGrowth is how the company's data comes to be kept on three nodes in place of one — see [engine.FleetGrowing]. Every engine has one, so
+	// it is required like [NodeRemovalControl].
+	FleetGrowth FleetGrowthControl
+
 	// FleetSettings is what the whole fleet has one value of — see [FleetSettingsControl].
 	FleetSettings FleetSettingsControl
 
@@ -953,6 +958,9 @@ func New(opts Options) (*App, error) {
 	}
 	if sources.NodeJoins == nil {
 		sources.NodeJoins = opts.NodeJoins
+	}
+	if sources.FleetGrowth == nil {
+		sources.FleetGrowth = opts.FleetGrowth
 	}
 	if sources.NodeLooks == nil && opts.FleetNodes != nil {
 		sources.NodeLooks = nodeLooks{opts.FleetNodes}
@@ -1238,6 +1246,7 @@ func New(opts Options) (*App, error) {
 	a.fleetBroker = opts.FleetBroker
 	a.fleetNodes = opts.FleetNodes
 	a.nodeRemovals = opts.NodeRemovals
+	a.fleetGrowth = opts.FleetGrowth
 	a.nodeJoins = opts.NodeJoins
 	a.fleetSettings = opts.FleetSettings
 	a.deadLetters = opts.DeadLetters
@@ -1639,6 +1648,7 @@ func (o Options) missing() error {
 		{"FleetNodes", o.FleetNodes == nil},
 		{"NodeRemovals", o.NodeRemovals == nil},
 		{"NodeJoins", o.NodeJoins == nil},
+		{"FleetGrowth", o.FleetGrowth == nil},
 		{"FleetSettings", o.FleetSettings == nil},
 		{"DeadLetters", o.DeadLetters == nil},
 		{"Backup", o.Backup == nil},
@@ -1711,6 +1721,8 @@ func (a *App) deploymentRoutes(mount func(string, authz.Effect, http.HandlerFunc
 	a.mountNodeRemovals(mount)
 	// A code for a server to join with, and who is let in. See fleetjoins.go.
 	a.mountNodeJoins(mount)
+	// The company's data kept on three nodes in place of one. See fleetgrowth.go.
+	a.mountFleetGrowth(mount)
 	// The wake feeds' dead letters: the listing, and an operator's discard
 	// of an entry whose wake they have decided to lose. See
 	// feeddeadletters.go.

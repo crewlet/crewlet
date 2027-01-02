@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/api/webhooks"
 	"github.com/crewlet/crewlet/internal/browser/control"
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -190,10 +191,14 @@ func TestADrainedNodeTakesWhatBringsItBack(t *testing.T) {
 	for path, status := range map[string]int{"/fleet/restart/node-a?confirm=node-a": http.StatusAccepted,
 		"/fleet/drain/node-a?confirm=node-a&now=true": http.StatusAccepted, "/fleet/start/node-b?confirm=node-b": http.StatusAccepted,
 		"/fleet/settings/node-b/keep": http.StatusOK, "/fleet/remove/node-a?dry_run=true": http.StatusOK,
-		"/fleet/remove/node-a?confirm=node-a": http.StatusAccepted, "/fleet/readmit/node-b?confirm=node-b": http.StatusAccepted} {
+		"/fleet/remove/node-a?confirm=node-a": http.StatusAccepted, "/fleet/readmit/node-b?confirm=node-b": http.StatusAccepted,
+		"/fleet/growth?with=node-b,node-c&now=true&confirm=" + config.DefaultNodeID: http.StatusAccepted} {
 		if rec := send(t, a, http.MethodPost, path); rec.Code != status {
 			t.Errorf("POST %s answered %d %s on a drained node, want the order taken", path, rec.Code, rec.Body)
 		}
+	}
+	if rec := send(t, a, http.MethodDelete, "/fleet/growth"); rec.Code != http.StatusAccepted {
+		t.Errorf("DELETE /fleet/growth answered %d %s on a drained node, and the company's one server drains on its way", rec.Code, rec.Body)
 	}
 	for _, path := range []string{"/auth/login", "/auth/step-up", "/auth/oidc/start"} {
 		if rec := send(t, a, http.MethodPost, path); refusedForDraining(t, rec) {

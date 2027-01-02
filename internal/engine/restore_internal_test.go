@@ -363,6 +363,34 @@ func TestARestoreIsRefusedOnANodeThatCannotTakeOneAlone(t *testing.T) {
 	}
 }
 
+// A RESTORE THAT WAITS FOR ITS CLUSTER'S OTHER SERVERS NO LONGER THAN IT IS GIVEN has written nothing where they don't come: whoever gave
+// it that time goes on with what there was.
+//
+// Mutations: wait for as long as it takes; begin without them.
+func TestARestoreWaitsForTheOthersAsLongAsItIsGiven(t *testing.T) {
+	t.Parallel()
+	e := mixedNode(t)
+	dir, _ := backUp(t, e)
+	boot := *e.boot
+	e.Stop(context.Background())
+	target := restoreTarget(t, boot)
+	target.Stream.Replicas = 3
+	target.Stream.Cluster = config.StreamCluster{Name: "acme", Host: "127.0.0.1", Port: freeLoopbackPort(t),
+		Peers: []string{fmt.Sprintf("nats://127.0.0.1:%d", freeLoopbackPort(t)), fmt.Sprintf("nats://127.0.0.1:%d", freeLoopbackPort(t))}}
+	_, err := Restore(t.Context(), target, RestoreOptions{From: dir, meetWithin: time.Second})
+	if !errors.Is(err, ErrRestoreServer) || !strings.Contains(err.Error(), "within 1s") {
+		t.Errorf("a restore that nobody else came to ends with %v, want the others that weren't there", err)
+	}
+	if _, err := os.Stat(RestoreMarker(target)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("it left its marker (%v)", err)
+	}
+	for _, path := range []string{target.Store.Path, store.ReplicatedPath(target.Store.Path, "")} {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("it left %s behind (%v)", path, err)
+		}
+	}
+}
+
 // A BACKUP IS REFUSED ON A NODE THAT CANNOT TAKE ALL OF IT: files that ride the
 // broker's bucket onto `s3`, and a backup without streams onto the node's own
 // broker, which has them from nowhere else. IN HOW MANY COPIES THE STREAMS WERE

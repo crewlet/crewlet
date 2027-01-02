@@ -119,6 +119,29 @@ func TestAStartingNodeIsNotReadyAndServesNothingElse(t *testing.T) {
 	}
 }
 
+// A NODE THAT STARTS IN THE MIDDLE OF THE COMPANY'S MOVE ONTO THREE SAYS HOW FAR THAT IS, to whoever asks for anything: it is the only one that can,
+// for nothing of the company runs. Once that is over it is a start like any other.
+//
+// Mutations: say what it says of any start; say it after the move; leave out how far it is.
+func TestAStartingNodeSaysHowFarTheCompanysDataIs(t *testing.T) {
+	t.Parallel()
+	boot := bootFor(t, closedPosture())
+	detail := func() string {
+		_, body := askBoot(t, boot.Handler(), http.MethodGet, "/fleet")
+		said, _ := body["detail"].(string)
+		return said
+	}
+	was := detail()
+	boot.Moves("taking a last backup")
+	if said := detail(); said == was || !strings.Contains(said, "moves onto three servers") || !strings.HasSuffix(said, ": taking a last backup") {
+		t.Errorf("in the middle of it the node says %q", said)
+	}
+	boot.Moves("")
+	if said := detail(); said != was {
+		t.Errorf("once that is over the node says %q, want %q", said, was)
+	}
+}
+
 // A NODE TOLD TO STOP BEFORE IT SERVED ANSWERS A DRAIN'S ANSWERS, as far as a
 // starting node can: shutting down outranks starting on /health as it outranks
 // every status, /ready names the drain, and a route is refused as the drain

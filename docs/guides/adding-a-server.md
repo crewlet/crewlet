@@ -2,7 +2,7 @@
 
 Another server gives your agents more room, or a place that has what they need: a GPU, a private network, a licensed program. You run one line on it, let it in from the dashboard, and start it. There is no settings file to write and no key to copy, and it takes no SSH, no root and no open port.
 
-**Such a server runs agents and nothing else.** It keeps no copy of the company's data, so it can go at any time. To keep the data on several servers, see [Running a Fleet](fleet.md#from-one-node-to-several).
+**Such a server runs agents and nothing else.** It keeps no copy of the company's data, so it can go at any time. Once you have two of them, [all three can keep the data](fleet.md#growing-from-one-node-to-three), and the company works on while any one is down.
 
 **Where crewlet-operator runs the company on Kubernetes, add a [seat pool](https://github.com/crewlet/crewlet-operator/blob/main/docs/guides/topology.md) instead.** It pins every agent to a pool of its own pods, so none would go to a server that you add here.
 

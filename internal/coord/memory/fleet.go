@@ -270,6 +270,10 @@ type Fleet struct {
 	fleetSettingsWatchers map[*watcher[coord.FleetSettingsUpdate]]struct{}
 	fleetSettingsState    coord.FleetSettingsState
 
+	// growth is the last growth, version 0 until one was asked for, and growWatchers the open watches of it.
+	growth       coord.FleetGrowth
+	growWatchers map[*watcher[coord.FleetGrowthUpdate]]struct{}
+
 	// fleetKeys is the fleet's keys and the uses of them, by their entries' names.
 	fleetKeys entryRecords[coord.FleetKey, coord.FleetKeyUpdate]
 

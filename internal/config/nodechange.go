@@ -68,6 +68,16 @@ func (e *FleetSettingError) Error() string {
 // [*ProcedureError] comes before every other refusal, then a [*FleetSettingError], and the others are faults
 // ([Problems]).
 func (f *NodeFile) Change(patch map[string]any, r *Resolver) (*NodeChange, error) {
+	return f.change(patch, r, true)
+}
+
+// Becomes is what patch makes of the file where the engine itself carries out the procedure that the settings in it are for: as
+// [NodeFile.Change] answers it, less the refusals of what is a procedure's, or the whole fleet's.
+func (f *NodeFile) Becomes(patch map[string]any, r *Resolver) (*NodeChange, error) {
+	return f.change(patch, r, false)
+}
+
+func (f *NodeFile) change(patch map[string]any, r *Resolver, ruled bool) (*NodeChange, error) {
 	if r == nil {
 		r = EnvOnly()
 	}
@@ -98,10 +108,10 @@ func (f *NodeFile) Change(patch map[string]any, r *Resolver) (*NodeChange, error
 			fleets.Moves = append(fleets.Moves, *move)
 		}
 	}
-	if len(refused.Moves) > 0 {
+	if ruled && len(refused.Moves) > 0 {
 		return nil, refused
 	}
-	if len(fleets.Moves) > 0 {
+	if ruled && len(fleets.Moves) > 0 {
 		return nil, fleets
 	}
 	if err = t.faults.err(); err != nil {

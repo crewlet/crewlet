@@ -245,6 +245,69 @@ export interface NodeJoinStarted {
 }
 
 /**
+ * How far a company's growth from one server to three is, `coord.FleetGrowthSteps`, in order: the
+ * two others get ready, the one that has the data goes down for it to move, and all three keep it.
+ * And the one of a growth that came to nothing.
+ */
+export const FLEET_GROWTH_STEPS = ["preparing", "moving", "done", "failed"] as const;
+
+/**
+ * How long the look at a growth may take before the dialog gives up on it: past
+ * `engine.FleetGrowthLookWait`, by an order's own margin.
+ */
+export const FLEET_GROWTH_TIMEOUT_MS = 92_000;
+
+/** One of the three, `coord.FleetGrowthServer`. */
+export interface FleetGrowthServer {
+  node: string;
+  /** Where the others reach it, "" in a look that found no such address. */
+  address: string;
+}
+
+/** A growth as it is on record, `engine.FleetGrowthView`. */
+export interface FleetGrowth {
+  id: string;
+  /** The server that had the data alone. */
+  keeper: string;
+  servers: FleetGrowthServer[];
+  /** Where the three listen for each other. */
+  port: number;
+  /** Nobody waits for the agents' work on them. */
+  now: boolean;
+  by: string;
+  by_kind: string;
+  operator_id?: string;
+  at: string;
+  /** One of [FLEET_GROWTH_STEPS], a string so that a newer node's is still shown. */
+  step: string;
+  since: string;
+  /** What it waits for, and what it failed by, each a sentence's words with no end. */
+  waits?: string;
+  why?: string;
+}
+
+/** What a growth comes to, `engine.FleetGrowthSaid`. */
+export interface FleetGrowthSaid {
+  ready: boolean;
+  /** What is in the way, and what to know beforehand, a sentence each. */
+  whys: string[];
+  warnings: string[];
+  servers: FleetGrowthServer[];
+  port: number;
+  bytes: number;
+  still_seconds: number;
+}
+
+/** What beginning one is answered with, `engine.FleetGrowthStarted`. */
+export interface FleetGrowthStarted {
+  growth: FleetGrowth;
+  /** It was under way already. */
+  again: boolean;
+  warnings: string[];
+  still_seconds: number;
+}
+
+/**
  * Which of the three things the object collector's record was when the fleet
  * view read it — `queries.ObjectsStates`. `not_yet` is a fleet whose collector
  * has not finished a pass; `unavailable` a record the coordination store

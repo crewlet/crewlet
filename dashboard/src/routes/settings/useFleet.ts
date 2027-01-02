@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { AwayNode } from "~/contract/fleet.ts";
 import { underWay } from "~/lib/nodeAway.ts";
+import { isGrowing } from "~/lib/fleetGrowth.ts";
 import { comesSoon } from "~/lib/nodeJoin.ts";
 import { goesOn } from "~/lib/nodeRemoval.ts";
 import { useQuery } from "~/lib/useQuery.ts";
@@ -17,7 +18,7 @@ export const FLEET_POLL_MS = 15_000;
 
 /**
  * And how often while a node restarts, drains or stops, or is removed and waits for nobody, or a
- * new server is about to ask: a restart is over in seconds, so the ordinary poll would show one step
+ * new server is about to ask, or the company's data is to move: a restart is over in seconds, so the ordinary poll would show one step
  * of it, and whoever has just run a line looks for its server here. The command line's `-wait` asks
  * as often.
  */
@@ -49,7 +50,10 @@ export function useFleet(enabled = true) {
   const some =
     data !== undefined &&
     data !== null &&
-    (data.away.some(underWay) || data.removals.some(goesOn) || data.joins.some(comesSoon));
+    (data.away.some(underWay) ||
+      data.removals.some(goesOn) ||
+      data.joins.some(comesSoon) ||
+      Boolean(data.growth && isGrowing(data.growth)));
   useEffect(() => setMoving(some), [some]);
   const told = (by?: AwayNode) => {
     if (read.data && by) setSaid({ over: read.data, by });

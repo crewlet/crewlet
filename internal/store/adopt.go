@@ -127,6 +127,15 @@ func RemoveCopy(path string) error {
 	return remove(path + lockSuffix)
 }
 
+// RemoveNodes deletes a database that a node kept, once no process of it goes by that any more: what [RemoveCopy] does of a copy, and the proof
+// of its last start.
+func RemoveNodes(path string) error {
+	if err := RemoveCopy(path); err != nil {
+		return err
+	}
+	return remove(path + startSuffix)
+}
+
 // checkpointAndClose opens path, folds its -wal into it, and closes: a
 // checkpoint that left any of the log out is an error ([Checkpoint]), so no
 // caller removes a sidecar still holding its pages.

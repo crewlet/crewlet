@@ -228,7 +228,7 @@ A node told to [stop or restart](#restarting-and-draining-a-node), or to stop by
 | A new git fetch: `GET`/`HEAD /git/{repo}/info/refs` asking for `git-upload-pack` (or no service) | `503`, `text/plain` | The advertisement begins every fetch, and a fetch runs git's upload-pack here after syncing the repository from the object store: new work the shutdown would wait out. Refused at its first request, a clone fails at once and is retried against a peer rather than cut part way. A box's under `/box/git/` (a coding box's or a check's) is the same. |
 | A download: `GET /git/{repo}/-/raw`, `GET /git/{repo}/-/archive.zip` | `503`, `text/plain` | New work: a sync and a git process on the transfer lane. One begun before the drain finishes before the listener closes. |
 | A git push: `GET`/`HEAD /git/{repo}/info/refs` asking for any other service, `POST /git/{repo}/git-receive-pack`, and every other path under `/git/` but the two downloads | `503`, `text/plain` | Every request of a push is refused, its advertisement included, because the `GET` is where git prints the reason (`remote: this node is draining …`); on the `POST` it prints only `RPC failed; HTTP 503`. In git's own form, not the JSON below, which git prints as nothing. A coding box's push under `/box/git/` is refused the same. |
-| `POST /fleet/restart/{node}`, `POST /fleet/drain/{node}`, `POST /fleet/stop/{node}` and `POST /fleet/start/{node}`, `POST /fleet/remove/{node}` and `POST /fleet/readmit/{node}`, `PATCH /fleet/settings/{node}` and `POST /fleet/settings/{node}/keep`, and everything under `/auth/` | Served | An order to restart, or a change of its settings, is what brings a drained node back, and it needs a sign-in and a recent proof. In a company of one node there is no other to ask. Many a node is drained to be removed, which starts nothing on it. |
+| `POST /fleet/restart/{node}`, `POST /fleet/drain/{node}`, `POST /fleet/stop/{node}` and `POST /fleet/start/{node}`, `POST /fleet/remove/{node}` and `POST /fleet/readmit/{node}`, `PATCH /fleet/settings/{node}` and `POST /fleet/settings/{node}/keep`, `POST` and `DELETE /fleet/growth`, and everything under `/auth/` | Served | An order to restart, or a change of its settings, is what brings a drained node back, and it needs a sign-in and a recent proof. In a company of one node there is no other to ask. Many a node is drained to be removed, which starts nothing on it. The one node of a company that [grows](#growing-from-one-node-to-three) drains on its way, and the growth can still be called off then. |
 | The stop of [agents' email](#agents-email), `PUT /email/stop` | Served | It writes one record and starts nothing, and what waits to go out would leave as soon as the node is back. In a company of one node there is no other to ask. Its lift is `503` like every other write. |
 | Every `/operate/*` route, writes included | Served | The operate grant's holder runs the drain itself: a backup after it is the copy to roll back to, and the stop of every box ends what the drain does not wait for ([Operating an engine](../guides/operate.md)). |
 | Every `/webhooks/*` route, whatever its method | `503` | A delivery is new work. The `GET` landings are refused with the rest, since a per-route carve-out is what refusing by default avoids. |
@@ -302,6 +302,9 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `POST` | `/fleet/start/{node}` | Start a node that was stopped, or that can't run its engine now, rather than at its next try. An engine that runs is left as it is. `?confirm=` repeats the node id. **Takes `admin`** and a recent proof |
 | `POST` | `/fleet/remove/{node}` | Take a node out of the fleet for good: others are given its copies, it goes down, and nothing counts it any more. `?confirm=` repeats the node id; `?dry_run=true` says what that comes to and does nothing. **Takes `admin`** and a recent proof (see [Removing a node](#removing-a-node)) |
 | `POST` | `/fleet/readmit/{node}` | Have a removed node back, so that it may start again. `?confirm=` repeats the node id. **Takes `admin`** and a recent proof |
+| `GET` | `/fleet/growth` | What it takes for three nodes to keep the company's data in place of one, and what is in the way. Changes nothing. **Takes `admin`** (see [Growing from one node to three](#growing-from-one-node-to-three)) |
+| `POST` | `/fleet/growth` | Begin that. `?confirm=` names the node that keeps the data now. **Takes `admin`** and a recent proof |
+| `DELETE` | `/fleet/growth` | Call it off, until that node goes down for the data to move. **Takes `admin`** and a recent proof |
 | `POST` | `/fleet/joins` | Make a code that one new server joins the fleet with. No body. **Takes `admin`** and a recent proof (see [A server that joins](#a-server-that-joins)) |
 | `POST` | `/fleet/joins/{id}/approve` | Let the server in that asked with a code, as the node that the body names. **Takes `admin`** and a recent proof |
 | `DELETE` | `/fleet/joins/{id}` | End a join wherever it stands: a code that nobody used, a server that waits, or one that was let in. **Takes `admin`** and a recent proof |
@@ -3882,7 +3885,7 @@ or not it went through:
 | `fleet_settings_changed` | Every [change of the whole fleet's settings](#changing-the-whole-fleets-settings) but a check or one that changes nothing, refused ones included: each of the `settings` by `name`, with what it was (`before`) and is to be (`after`), `""` for not set, or of a change that wasn't made the names alone; the caller's `remote` address, and the `outcome`, with its `refusal`. `unknown` is a change that the store gave no answer to. One that [Crewlet makes by itself](../guides/node-settings.md#settings-of-the-whole-fleet) has the `actor_kind` `system` and no `remote` |
 | `object_store_given_up` | Every [`POST /objects/give-up`](#post-objectsgive-up) whose confirmation matched but one for a store that was given up before, refused ones included: the `store`, left out for one that the files were never in, the caller's `remote` address, and the `outcome`, with its `refusal`. `unknown` is one that the store of the fleet's records gave no answer to |
 | `fleet_key_acted` | Every `POST /secrets/rekey`, refused ones included, with the `action` `renew`: which key came of it (`key_id`), the caller's `remote` address, and the `outcome`, with its `refusal`. `pending` is one whose key comes into use once each node has it, and `unknown` one that the store of the fleet's keys gave no answer to, which leaves `key_id` out as a refusal does. And with the `action` `use` each further key that comes into use, once, by `Crewlet`: most come [without anybody asking](../concepts/secret-store.md#renewing-the-fleets-own-keys) |
-| `node_ordered` | Every [`POST /fleet/restart/{node}`, `/drain`, `/stop` and `/start`](#restarting-and-draining-a-node) whose confirmation matched, every [removal of a node](#removing-a-node) but a check, every readmission, and every [change of a node's settings](#changing-a-nodes-settings) but a check or one that changes nothing, refused ones included: the node told (`ordered_node`), the `action` (`change` for its settings, with the path of each in `settings` and never a value), its `mode`, `now` and `force`, for a removal `without_roles` and `without_copies` as they were asked for, the caller's `remote` address, and the `outcome`, with its `refusal`. `unknown` is a node that gave no answer |
+| `node_ordered` | Every [`POST /fleet/restart/{node}`, `/drain`, `/stop` and `/start`](#restarting-and-draining-a-node) whose confirmation matched, every [removal of a node](#removing-a-node) but a check, every readmission, and every [change of a node's settings](#changing-a-nodes-settings) but a check or one that changes nothing, and every [growth](#growing-from-one-node-to-three) that somebody begins or calls off, refused ones included: the node told (`ordered_node`), the `action` (`change` for its settings, with the path of each in `settings` and never a value; `grow` with the two other nodes in `with`, and `stay_alone` for one that is called off), its `mode`, `now` and `force`, for a removal `without_roles` and `without_copies` as they were asked for, the caller's `remote` address, and the `outcome`, with its `refusal`. `unknown` is a node that gave no answer |
 | `node_join_acted` | Every [`POST /fleet/joins`, approval and `DELETE`](#a-server-that-joins), refused ones included, and each time a server is given its settings. The `action` is `make`, `approve`, `end` or, by `Crewlet`, `give`. With it the `join` (the first part of its code), for an `end` the step that the join `was` at, the node that the server is let in as (`ordered_node`), the name that the `machine` gives itself, the `remote` address of whoever asked, for a `give` the server's own, and the `outcome`, with its `refusal`. `unknown` is one that the store gave no answer to |
 | `code_repair_requested` | Every [`POST /gitlet/repair`](#post-gitletrepair), refused ones included: how many damaged `copies` the Gitlet servers are repairing, and the `outcome`, with its `refusal` |
 | `assistant_conversation_read` | Every administrator's compliance read of a person's Ask Crewlet conversation: the reader, `conversation_id`, `owner_id` and the reason given, and `file_id` for a compliance download of one file. The conversation itself is never copied here |
@@ -4375,6 +4378,7 @@ REST route calls, so the two surfaces cannot diverge:
 | `schedule_runs` | `{scope_type, scope_id, name, limit}` | `GET /schedules/{scope_type}/{scope_id}/{name}/runs`. ONE schedule's fires and what became of each, newest due first, fifty to a page, fires skipped in a row being one of the fifty, read from the replicated usage history (every data node's fires, kept 181 days; see [`GET /schedules`](#get-schedules) for each run's fields and outcomes). Registered on every node that reads the usage domain. `scope_id` is the scope's IDENTITY (a seat's agent id, a unit's key), which is what a `schedules` row carries and what the dispatch ledger keys a fire on: hand back what that row gave you rather than the handle beside it. `schedules.recent_runs` is the COMPANY's fifty newest rows across every schedule, so twenty hourly ones fill it in two and a half hours, so "did the standup fire this week" was unanswerable while every row of the answer sat in the table. The identity is all THREE parts and each is required: two units may each declare a `standup`, and a role and a unit may both, so a name alone merges two teams' histories. `truncated` says older fires are past this page, so a schedule that has fired exactly fifty times is not called cut |
 | `schedules` | `{}` | `GET /schedules` |
 | `fleet_broker` | `{}` | `GET /fleet/broker`: what every live node advertises about its broker, the metadata group as a member reports it, and where the two disagree. **Takes `admin`**. See [below](#the-brokers-membership) |
+| `fleet_growth` | `{with: [], port?: 6222, addresses?: []}` | `GET /fleet/growth`: what it takes for three nodes to keep the company's data in place of one, and what is in the way. **Takes `admin`**. See [below](#growing-from-one-node-to-three) |
 | `machine_histories` | `{}` | `GET /fleet/history`: which nodes' machines have a history, a node that is gone included. **Takes `admin`**. See [below](#what-each-nodes-machine-did) |
 | `machine_history` | `{node, window, until, points}` | `GET /fleet/history/{node}`: what one node's machine did over a window. **Takes `admin`**. See [below](#what-each-nodes-machine-did) |
 | `node_log` | `{node, level, since, until, q, limit}` | `GET /fleet/log/{node}`: what one node logged in a window. **Takes `admin`**. See [below](#what-a-node-logged) |
@@ -9329,6 +9333,20 @@ is under way or done, until it is had back. One that is done is `out`, and in ne
 | `unless` | The [parameter](#removing-a-node) that has it go past that, `without_roles` or `without_copies`. Absent where nothing but time or a repair does |
 | `behind` | The node whose removal comes first. Absent where it is this one's turn |
 
+**`growth` is the last [growth from one node to three](#growing-from-one-node-to-three)**, `null` where there never was one.
+
+| Field | What it is |
+|---|---|
+| `id` | Which one it is. The new places for the data have its first eight characters in their names |
+| `keeper` | The node that kept the data alone |
+| `servers`, `port` | The three, each with the `address` and all with the port at which they reach each other |
+| `step` | `preparing` (the two others get ready), `moving` (the keeper goes down and the data moves), `done` (all three keep it), or `failed` (the keeper goes on alone) |
+| `since` | When it last came any further |
+| `waits` | What it waits for, in a sentence's words. Absent where it waits for nothing |
+| `why` | What it failed by, in a sentence's words. Absent but for `failed` |
+| `now` | Whether none of the three waits for its agents' work |
+| `by`, `by_kind`, `operator_id`, `at` | Who asked for it, and when |
+
 **`joins` is every server that [joins with a code](#a-server-that-joins)**, from the making of its code until it runs, when it is in `nodes`.
 
 | Field | What it is |
@@ -9527,6 +9545,7 @@ a cluster that does not answer.
      "now": true, "without_roles": false, "without_copies": false, "stays_out": false, "copies": 4, "since": "2026-09-23T07:41:30Z",
      "behind": "core-7"}
   ],
+  "growth": null,
   "joins": [
     {"id": "7k3m9qxv", "step": "asked", "by": "jane-founder", "by_kind": "human",
      "operator_id": "session:0192f0aa-61c2-7d1e-9b40-3c5d7e8f9a01", "at": "2026-09-23T08:02:11Z",
@@ -9982,6 +10001,52 @@ POST /fleet/readmit/{node}?confirm={node}
 | `409` | `node_needed` | The others could not go on without it, or would lose something with it: `detail` says each reason |
 | `503` | `no_leader` | None of the broker's servers leads the others right now, so nobody can tell whether they can go on without it. Nothing was done. Start those that are down, as more than half of them have to run, and ask again. Where that can't be had back, [the company goes on on one server alone, or from a backup](../guides/fleet.md#a-member-that-is-gone-for-good) |
 | `503` | `unavailable` | Whether they can, or for a readmission whether the node was removed, could not be told, or somebody else changed the removal each time it was to be kept: nothing was done. Or the store gave no answer, and `detail` says that it may have been kept: read `GET /fleet` first |
+| `500` | `node_order_failed` | Anything else |
+
+### Growing from one node to three
+
+```
+GET    /fleet/growth?with={node},{node}[&port=6222][&addresses={node}={address},…]
+POST   /fleet/growth?with={node},{node}&confirm={this node}[&port=6222][&addresses={node}={address},…][&now=true]
+DELETE /fleet/growth
+```
+
+[The company's data kept on three nodes](../guides/fleet.md#growing-from-one-node-to-three) in place of one. Ask the node that keeps it now. `crewlet fleet grow` and `crewlet fleet growth` are clients.
+
+| Parameter | |
+|---|---|
+| `with` | The two nodes that are to keep the data too. They only run agents until then |
+| `port` | The TCP port at which the three reach each other, `6222` unless given |
+| `addresses` | Where the others reach a node, for one whose own addresses lead nowhere. Each node is asked for its own otherwise, and those that both others reach are taken |
+| `confirm` | The node that keeps the data now: the company stands still while that moves |
+| `now` | Don't wait for the agents' work on the three. It is ended, and run again afterwards |
+
+**`GET` looks and changes nothing.** It takes some seconds, in which the three try every way between them:
+
+```json
+{
+  "ready": false,
+  "whys": ["node-c doesn't reach node-b at port 6222: dial tcp 10.0.0.2:6222: i/o timeout."],
+  "warnings": ["The company stands still for about 4 minutes while its data, about 2.1 GiB, moves."],
+  "servers": [{"node": "node-a", "address": "10.0.0.1"}, {"node": "node-b", "address": ""}, {"node": "node-c", "address": "10.0.0.3"}],
+  "port": 6222, "bytes": 2254857830, "still_seconds": 228
+}
+```
+
+`whys` are sentences on what is in the way, and `ready` is that there are none. `address` is empty where one of the others doesn't reach that node.
+
+**`POST` begins it** once more such a look finds nothing in the way, and answers `202` with `growth`, which is [`GET /fleet`](#get-fleet)'s, and with `warnings` and `still_seconds`. It goes on whether or not anybody waits. Asked again with the same two it says `"again": true`, and takes `now` on. **`DELETE` calls it off** and answers `202` with the same `growth`, which has `failed` then.
+
+**Both take `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are). Every refusal carries `detail` and `hint`:
+
+| Status | `error` | When |
+|---|---|---|
+| `400` | `bad_params` | `with` doesn't name two others, or `port` or `addresses` can't be one |
+| `400` | `confirm_required` | `?confirm=` does not name the node that is asked |
+| `404` | `fleet_growth_unknown` | None is under way to call off |
+| `409` | `fleet_growth_refused` | Something is in the way, each in `whys` |
+| `409` | `fleet_growth_under_way` | One is under way with two others |
+| `503` | `unavailable` | Whether one is under way couldn't be read, or it changed each time it was to be kept: nothing was done. Or the store gave no answer, and `detail` says that it may have been kept all the same: read `GET /fleet` first |
 | `500` | `node_order_failed` | Anything else |
 
 ### A server that joins
