@@ -437,18 +437,18 @@ func TestAContinuedOpenCodeRunIsChargedWhatItsSessionGained(t *testing.T) {
 	}
 }
 
-// AN OPENCODE RUN IS CHARGED EVERY SESSION UNDER ITS OWN: a subagent's steps
-// are a child session's, never in its parent's totals (measured on 2.3.2,
-// testdata/opencode/2.3.2/holdings/child-session.json.gz), and a child may
-// start one of its own. So the run pays its session, its children and theirs,
-// each once, less what a continued session had spent before; never another
-// session's tree its server lists beside it. A run whose session is not listed
-// is charged nothing, its spend unknown; one whose sessions may run past the
-// list is charged what was listed, cut. Each says why.
+// AN OPENCODE RUN IS CHARGED EVERY SESSION UNDER ITS OWN, a subagent's being a child
+// session (measured on 2.3.2) that may start one of its own: each once, less what a continued
+// session had spent before, and never another session's tree listed beside it. ONE THAT WORKED
+// IN ITS SERVER, or one since deleted, is charged as its plugin's last line of it states; and
+// so is every one, cut, where the list, or what a continued session had spent, did not read.
+// With no line either a run is charged nothing, its spend unknown. A full list is cut.
 //
-// Mutation: drop the walk or stop at the children, count a child twice, charge
-// another session's tree, mark a full list only where it ends in the run's
-// own, or give either short list no mark or another's, and a case goes red.
+// Mutation: drop the walk or stop at the children, count a child twice, charge another
+// session's tree, one beside the run its totals, its every line, those ahead of the list
+// alone, or with a child the list holds, or a run with no list no line of its own, or each
+// less what its session had spent before; mark a full list only where it ends in the run's
+// own, or either short list as another's: each goes red.
 func TestAnOpenCodeRunIsChargedEverySessionUnderItsOwn(t *testing.T) {
 	t.Parallel()
 	session := func(id, parent string, cost float64, in, out int) string {
@@ -462,6 +462,11 @@ func TestAnOpenCodeRunIsChargedEverySessionUnderItsOwn(t *testing.T) {
 	run, child, grandchild := session("ses_run", "", 0.5, 100, 20), session("ses_c", "ses_run", 0.25, 1000, 200),
 		session("ses_g", "ses_c", 0.125, 10000, 2000)
 	beside := []string{session("ses_old", "", 4, 7, 7), session("ses_oldchild", "ses_old", 8, 9, 9)}
+	spent := func(session string) string { return `{"type":"crewlet.spent","spent":` + session + `}` }
+	var past []string
+	for i := range executor.OpenCodeTreeSessions + 1 {
+		past = append(past, spent(session(fmt.Sprintf("ses_gone%d", i), "", 0, 1, 0)))
+	}
 	for name, tc := range map[string]struct {
 		stream []string
 		want   spend
@@ -477,6 +482,30 @@ func TestAnOpenCodeRunIsChargedEverySessionUnderItsOwn(t *testing.T) {
 			`{"data":{"id":"ses_run","cost":0.5,"tokens":{"input":100,"output":20,"reasoning":1,` +
 			`"cache":{"read":10,"write":2}}}}}`, usage("ses_run", run, child, grandchild)},
 			want: spend{input: 11000 + 2*12, output: 2200 + 2, cacheRead: 20, cacheWrite: 4, cost: 0.375}},
+		"one beside it that worked": {stream: []string{spent(session("ses_old", "", 1, 2, 2)),
+			usage("ses_run", append([]string{run}, beside...)...), spent(session("ses_old", "", 2, 5, 5))},
+			want: spend{input: 105 + 2*12, output: 25 + 2, cacheRead: 20, cacheWrite: 4, cost: 2.5}},
+		"one of its own since deleted": {stream: []string{spent(child), usage("ses_run", run)},
+			want: spend{input: 1100 + 2*12, output: 220 + 2, cacheRead: 20, cacheWrite: 4, cost: 0.75}},
+		"one deleted once it was listed": {stream: []string{usage("ses_run", run, child), spent(child)},
+			want: spend{input: 1100 + 2*12, output: 220 + 2, cacheRead: 20, cacheWrite: 4, cost: 0.75}},
+		"its server lost": {stream: []string{spent(run), spent(child), spent(session("ses_old", "", 2, 5, 5))},
+			want: spend{input: 1105 + 3*12, output: 225 + 3, cacheRead: 30, cacheWrite: 6, cost: 2.75},
+			gap:  types.SpendCut, why: types.SpendWhyReportAfter},
+		"continued, what it had spent unread": {stream: []string{`{"type":"crewlet.usage_before_unread"}`,
+			usage("ses_run", session("ses_run", "", 9, 90000, 9000), child), spent(run), spent(child)},
+			want: spend{input: 1100 + 2*12, output: 220 + 2, cacheRead: 20, cacheWrite: 4, cost: 0.75},
+			gap:  types.SpendCut, why: types.SpendWhyReportBefore},
+		"continued, its server lost": {stream: []string{`{"type":"crewlet.usage_before","report":` +
+			`{"data":{"id":"ses_run","cost":0.5,"tokens":{"input":100,"output":20,"reasoning":1,` +
+			`"cache":{"read":10,"write":2}}}}}`, spent(run), spent(child)},
+			want: spend{input: 1100 + 2*12, output: 220 + 2, cacheRead: 20, cacheWrite: 4, cost: 0.75},
+			gap:  types.SpendCut, why: types.SpendWhyReportAfter},
+		"more beside it than it may hold": {stream: append(slices.Clone(past), usage("ses_run", run)),
+			want: spend{input: 100 + executor.OpenCodeTreeSessions + (executor.OpenCodeTreeSessions+1)*12, output: 20 + executor.OpenCodeTreeSessions + 1,
+				cacheRead: 10 * (executor.OpenCodeTreeSessions + 1), cacheWrite: 2 * (executor.OpenCodeTreeSessions + 1), cost: 0.5},
+			note: fmt.Sprintf("this run's server may have worked in more sessions than the %d it is charged for", executor.OpenCodeTreeSessions),
+			gap:  types.SpendCut, why: types.SpendWhySessionsPastList},
 		"its session not listed": {stream: []string{usage("ses_run", child, grandchild)},
 			note: "this run's session ses_run was not among the 2 sessions its server listed",
 			gap:  types.SpendUnknown, why: types.SpendWhySessionUnlisted},

@@ -27,7 +27,13 @@ func probeOver(t *testing.T, events string) string {
 // probeOverAt is [probeOver] with the word left at file.
 func probeOverAt(t *testing.T, file, events string) string {
 	t.Helper()
-	options, _ := json.Marshal(map[string]string{"file": file})
+	return probeOverWith(t, map[string]any{"file": file}, events)
+}
+
+// probeOverWith is [probeOver] with its options, and the probe's own among them.
+func probeOverWith(t *testing.T, with map[string]any, events string) string {
+	t.Helper()
+	options, _ := json.Marshal(with)
 	cmd := exec.CommandContext(t.Context(), nodeForNotes(t), "opencode_count_probe.mjs", "opencode_over.js", string(options), events) //nolint:gosec // the probe under test
 	cmd.Env = append(os.Environ(), "CREWLET_RUN_SESSION=ses_main")
 	out, err := cmd.Output()
@@ -89,6 +95,48 @@ func TestAnOpenCodeRunIsOverThoughAShellStillRuns(t *testing.T) {
 	// A SECOND INSTANCE HEARS THE SAME EVENTS LATE, up to the main's start.
 	if got := probeOver(t, "[["+started+","+shell+","+answered+"],["+started+"]]"); got != "msg_2\n" {
 		t.Errorf("a copy heard late: the word is %q, want it to stand", got)
+	}
+}
+
+// A SESSION BESIDE THE RUN'S HOLDS NO RUN, one a plugin of the box's opened for itself:
+// neither it or a sub-agent of its at work, nor its end, which wakes nobody, nor a shell of
+// its, which the client does not wait for.
+//
+// Mutations, each red: hear its events as the run's own; ask whose a session's own events
+// are alone, not its shell's.
+func TestAnOpenCodeRunIsOverWhateverASessionBesideItDoes(t *testing.T) {
+	t.Parallel()
+	n := 0
+	event := func(kind, data string) string {
+		n++
+		return fmt.Sprintf(`{"id":"evt_%d","type":%q,"data":{%s}}`, n, kind, data)
+	}
+	begun := func(session string) string {
+		return event("session.created", `"sessionID":"`+session+`"`) + "," + event("session.execution.started", `"sessionID":"`+session+`"`)
+	}
+	ended := func(session string) string { return event("session.execution.succeeded", `"sessionID":"`+session+`"`) }
+	shell := func(id, session string) string {
+		return event("shell.created", `"info":{"id":"`+id+`","metadata":{"sessionID":"`+session+`"}}`)
+	}
+	main := event("session.execution.started", `"sessionID":"ses_main"`)
+	answered := event("session.step.ended", `"sessionID":"ses_main","assistantMessageID":"msg_1"`) + "," + ended("ses_main")
+	for name, c := range map[string]struct {
+		events []string
+		want   string
+	}{
+		"at work":                  {[]string{main, begun("ses_own"), shell("sh_1", "ses_main"), answered}, "msg_1\n"},
+		"its sub-agent at work":    {[]string{main, begun("ses_own"), begun("ses_ownsub"), shell("sh_1", "ses_main"), answered}, "msg_1\n"},
+		"ended":                    {[]string{main, begun("ses_own"), shell("sh_1", "ses_main"), ended("ses_own"), answered}, "msg_1\n"},
+		"a shell of its alone":     {[]string{main, begun("ses_own"), shell("sh_own", "ses_own"), answered}, ""},
+		"a sub-agent of the run's": {[]string{main, begun("ses_sub"), shell("sh_1", "ses_main"), answered}, ""},
+	} {
+		dir := t.TempDir()
+		with := map[string]any{"file": filepath.Join(dir, "over"), "spent": filepath.Join(dir, "spent"), "sessions": map[string]any{
+			"ses_own": map[string]string{"id": "ses_own"}, "ses_ownsub": map[string]string{"id": "ses_ownsub", "parentID": "ses_own"},
+			"ses_sub": map[string]string{"id": "ses_sub", "parentID": "ses_main"}}}
+		if got := probeOverWith(t, with, "["+strings.Join(c.events, ",")+"]"); got != c.want {
+			t.Errorf("%s: the word is %q, want %q", name, got, c.want)
+		}
 	}
 }
 

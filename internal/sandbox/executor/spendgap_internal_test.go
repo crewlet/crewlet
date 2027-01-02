@@ -177,10 +177,13 @@ func TestEveryCodexSpendGapIsMarked(t *testing.T) {
 // AN OPENCODE RUN WITHOUT ITS SESSION'S REPORTS IS UNKNOWN: one that made a
 // request and has no report after it, and one that continued a session whose
 // report before it did not read, which is charged nothing rather than the
-// session's lifetime. A run with its reports, or none to read, has no gap.
+// session's lifetime. A run with its reports, or none to read, has no gap. What
+// worked beside the run is charged in each, its own then cut, and in one that never began;
+// AND WHAT THAT WROTE IS SAID APART, as no answer of the run's model.
 //
-// Mutation: charge the report after when the one before is unread, or drop a
-// case of openCodeEvents.spendGap, and a check here goes red.
+// Mutation: charge the report after when the one before is unread, drop a
+// case of openCodeEvents.spendGap, charge what worked beside a run with its
+// report alone, or say none of it apart, or the run's own with it, and a check here goes red.
 func TestAnOpenCodeRunWithoutItsSessionsReportsIsUnknown(t *testing.T) {
 	t.Parallel()
 	step := `{"type":"step_start","part":{"messageID":"msg_1"}}`
@@ -204,6 +207,34 @@ func TestAnOpenCodeRunWithoutItsSessionsReportsIsUnknown(t *testing.T) {
 		if res := decodeAll(&openCodeEvents{}, []byte(strings.Join(whole, "\n"))); res.SpendGap != "" {
 			t.Errorf("a run read whole has gap %q (%q)", res.SpendGap, res.SpendGapWhy)
 		}
+	}
+	const beside = `{"type":"crewlet.spent","spent":{"id":"ses_own","cost":0.25,"tokens":{"input":3,"output":2},"beside":true}}`
+	for name, c := range map[string]struct {
+		lines []string
+		gap   types.SpendGap
+	}{
+		"no report after it":     {[]string{step, text, beside}, types.SpendCut},
+		"none before it":         {[]string{before, step, text, report, beside}, types.SpendCut},
+		"neither":                {[]string{beside, before, step}, types.SpendCut},
+		"its session not listed": {[]string{step, strings.Replace(report, `"session":"ses_abc"`, `"session":"ses_gone"`, 1), beside}, types.SpendCut},
+		"one that never began":   {[]string{beside}, ""},
+		"one that printed text":  {[]string{"done", beside}, ""},
+	} {
+		res := decodeAll(&openCodeEvents{}, []byte(strings.Join(c.lines, "\n")))
+		if res.InputTokens != 3 || res.OutputTokens != 2 || res.CostUSD != 0.25 || res.SpendGap != c.gap {
+			t.Errorf("%s: charged %d+%d ($%v), gap %q; want the 3+2 ($0.25) of what worked beside it, gap %q", name,
+				res.InputTokens, res.OutputTokens, res.CostUSD, res.SpendGap, c.gap)
+		}
+		if never := len(c.lines) == 1; never != (res.Error == "the harness produced no output") {
+			t.Errorf("%s: its error is %q", name, res.Error)
+		}
+		if res.OutputBeside != 2 {
+			t.Errorf("%s: %d tokens of its output are said to be another's, want the 2", name, res.OutputBeside)
+		}
+	}
+	own := strings.NewReplacer(`,"beside":true`, "", "ses_own", "ses_abc").Replace(beside)
+	if res := decodeAll(&openCodeEvents{}, []byte(strings.Join([]string{step, own, beside}, "\n"))); res.OutputTokens != 4 || res.OutputBeside != 2 {
+		t.Errorf("a run that wrote 2 tokens beside another's 2 is charged %d, %d of them another's", res.OutputTokens, res.OutputBeside)
 	}
 }
 

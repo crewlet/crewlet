@@ -124,7 +124,8 @@ func TestASessionNoRunStartsInIsGivenUpOnlyForAFreshOneItsModelAnswers(t *testin
 // request or is not known to have made none, one stopped, lost or parked, and
 // one its ending or its box accounts for says nothing of its session.
 //
-// Mutation: drop a condition from didNotStart, and its case goes red.
+// Mutation: drop a condition from didNotStart, or go by all the output a job is charged, and its
+// case goes red.
 func TestOnlyAFailureNothingAccountsForDidNotStart(t *testing.T) {
 	t.Parallel()
 	if !didNotStart(PendingRun{}, neverStarted(true)) {
@@ -135,13 +136,16 @@ func TestOnlyAFailureNothingAccountsForDidNotStart(t *testing.T) {
 		change(&r)
 		return r
 	}
+	if !didNotStart(PendingRun{}, with(func(r *Result) { r.OutputTokens, r.OutputBeside = 7, 7 })) {
+		t.Error("what another session wrote beside a job reads as the job's own answer")
+	}
 	for name, tc := range map[string]struct {
 		run    PendingRun
 		result Result
 	}{
 		"its turn begun, or not known": {result: with(func(r *Result) { r.NotStarted = false })},
 		"its model not reached":        {result: with(func(r *Result) { r.ModelUnreached = true })},
-		"it wrote":                     {result: with(func(r *Result) { r.OutputTokens = 1 })},
+		"it wrote":                     {result: with(func(r *Result) { r.OutputTokens, r.OutputBeside = 8, 7 })},
 		"its harness refused in words": {result: with(func(r *Result) { r.ResumeRefused = true })},
 		"out of context":               {result: with(func(r *Result) { r.ContextExhausted = true })},
 		"refused by its provider":      {result: with(func(r *Result) { r.RequestRefused = true })},

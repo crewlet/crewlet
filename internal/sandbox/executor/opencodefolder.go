@@ -289,7 +289,7 @@ func openCodeAlone(paths Paths, part string) string {
 // openCodeOwnPlugins are the engine's plugins a run may have, by their directories.
 func openCodeOwnPlugins(paths Paths) []string {
 	return []string{paths.OpenCodeToolEnvPlugin(), paths.OpenCodeOverPlugin(), paths.OpenCodeCountPlugin(),
-		paths.OpenCodeSteerPlugin(), paths.OpenCodeSkillsPlugin(), paths.OpenCodeCheckoutsPlugin()}
+		paths.OpenCodeSteerPlugin(), paths.OpenCodeSkillsPlugin(), paths.OpenCodeCheckoutsPlugin(), paths.OpenCodeSessionsPlugin()}
 }
 
 // openCodeAnySkill is a seat skill by a name no rule spells, which only a pattern over all of them matches.

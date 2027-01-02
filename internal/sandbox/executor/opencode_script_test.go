@@ -24,17 +24,16 @@ import (
 )
 
 // fakeOpenCode is an `opencode` answering as OpenCode 2 does, recording each call in
-// FAKE_DIR. `serve` writes its password down before printing it, as a real
-// server does: written after, a loaded runner's script presented it first and
-// was refused. A server's end is read off `serve.alive`, which only it holds
-// open and the kernel closes as it exits ([serverPipe]), never its pid, which
-// kill -0 finds until reaped (#1164); `up` reads the pid's state as
-// internal/procgroup does, since sh cannot ask a pipe without blocking. Pages
-// print byte for byte; config.get declares both bridge names; session.list
-// holds session.get's totals, then FAKE_TREE's sessions (a grandchild among them).
-// FAKE_RUN_SLEEP alone `exec`s the sleep: dash holds a SIGINT landing as it
-// forks a foreground command, so a shell in front could miss a group SIGINT.
-// Exports are slowed by a sleep, not a packer stand-in busybox would bypass.
+// FAKE_DIR. `serve` writes its password down before printing it, as a real server does:
+// written after, a loaded runner's script presented it first and was refused. A server's
+// end is read off `serve.alive`, which only it holds open and the kernel closes as it
+// exits ([serverPipe]), never its pid, which kill -0 finds until reaped (#1164); `up` reads
+// the pid's state as internal/procgroup does, since sh cannot ask a pipe without blocking.
+// Pages print byte for byte; config.get declares both bridge names; session.list holds
+// session.get's totals, then FAKE_TREE's sessions (a grandchild among them); FAKE_SPENT_LAST
+// is what the sessions plugin keeps as the server ends. FAKE_RUN_SLEEP alone `exec`s the
+// sleep: dash holds a SIGINT landing as it forks a foreground command, so a shell in front
+// could miss a group SIGINT. Exports are slowed by a sleep, not a packer busybox would bypass.
 const fakeOpenCode = `#!/bin/sh
 d="$FAKE_DIR"
 docs=${FAKE_DOCUMENTS-} # a launch's own question is answered before anything is recorded
@@ -61,7 +60,9 @@ hangs() {
 hold() { mkdir -p "$d/sessions" && : > "$d/sessions/$1"; }
 held() { [ -n "$1" ] && [ -e "$d/sessions/$1" ]; }
 serving() {
-  : > "$d/serve-settled"; [ -n "${FAKE_SERVE_ENDS-}" ] || exec sleep 60
+  : > "$d/serve-settled"
+  [ -z "${FAKE_SPENT_LAST-}" ] || { trap 'printf "%s\n" "$FAKE_SPENT_LAST" > "$HOME/.crewlet/opencode-spent"; exit 0' TERM; while :; do sleep 0.05; done; }
+  [ -n "${FAKE_SERVE_ENDS-}" ] || exec sleep 60
   until [ -e "$d/serve-ends" ]; do sleep 0.05; done; exit 3
 }
 up() {
@@ -1720,6 +1721,63 @@ func TestTheScriptReportsTheSessionsUsageAndKeepsTheRunsExit(t *testing.T) {
 			res.SessionID != ran || ran != session.ID {
 			t.Errorf("result = %+v, want the run's session and the two under it read: in 1151 out 225 "+
 				"cost 0.875 session %s", res, ran)
+		}
+	})
+}
+
+// WHAT A SESSION BESIDE THE RUN SPENT GOES INTO ITS STREAM, the lines its plugin keeps, AS THEY
+// STAND ONCE ITS SERVER HAS GONE, since it works on until then; so do they where the run failed
+// to start, or was torn down, or its server ended by itself and no list can be had. The list
+// speaks for the run's own alone: of one beside it, stopped or not, nothing more is asked.
+//
+// Mutations, each red: leave the lines out; read them with the list alone; say none where the
+// script gives up before the run, or is torn down, or has lost its server; charge what the list
+// says of one beside the run, or ask about it.
+func TestTheScriptReportsWhatASessionBesideTheRunSpent(t *testing.T) {
+	t.Parallel()
+	const (
+		kept = `{"type":"crewlet.spent","spent":{"id":"ses_own","cost":0.125,"tokens":{"input":50,"output":10},"beside":true}}`
+		last = `{"type":"crewlet.spent","spent":{"id":"ses_own","cost":0.25,"tokens":{"input":100,"output":20},"beside":true,"unsaid":true}}`
+		tree = `{"id":"ses_own","cost":4,"tokens":{"input":9000},"outcome":"interrupted"}`
+	)
+	p := executor.Paths{Home: "/h"}
+	lost := map[string]sandbox.MCPServer{"crewlet": {Name: "crewlet", Command: "false", AlwaysLoaded: true}}
+	forEachShell(t, func(t *testing.T, sh boxShell) {
+		for name, c := range map[string]struct {
+			servers map[string]sandbox.MCPServer
+			env     []string
+			down    bool
+			code    int
+			// own is how often the run's own 51, 5 and 0.5 are charged, and beside how often the 50, 10
+			// and 0.125 of kept, which last doubles.
+			own, beside int
+		}{
+			"to its end":              {code: 0, own: 1, beside: 2},
+			"its own server lost":     {servers: lost, env: []string{`FAKE_MCP_LIST={"data":[{"name":"crewlet","status":{"status":"failed","error":"refused"}}]}`}, code: 1, beside: 2},
+			"its OpenCode lost":       {env: []string{"FAKE_SERVE_ENDS=run", "FAKE_SPENT_LAST="}, code: 1, beside: 1},
+			"torn down while it runs": {env: []string{"FAKE_RUN_UNTIL=never"}, down: true, code: 143, beside: 2},
+		} {
+			j := startScript(t, scriptOpts{shell: sh, req: sandbox.RunRequest{MCPServers: c.servers},
+				env:       append([]string{"FAKE_TREE=" + tree, "FAKE_SPENT_LAST=" + last}, c.env...),
+				times:     &executor.OpenCodeTimes{Sync: time.Hour},
+				inWorkDir: map[string]string{strings.TrimPrefix(p.OpenCodeSpent(), p.WorkDir()+"/"): kept + "\n"}})
+			if c.down {
+				j.await("the run to start", func() bool { return readIn(t, j.dir, "brief") != "" })
+				j.signalScript(syscall.SIGTERM)
+			}
+			run := j.waitWithin(promptEnd, name+", it waited for what worked beside it")
+			res := executor.OpenCode{}.Parse([]byte(run.stdout))
+			if run.code != c.code || res.InputTokens != 51*c.own+50*c.beside || res.OutputTokens != 5*c.own+10*c.beside ||
+				res.OutputBeside != 10*c.beside || res.CostUSD != 0.5*float64(c.own)+0.125*float64(c.beside) {
+				t.Errorf("%s: exit %d, charged %d in, %d out, %d of them another's, $%v; want %d, %d times the run's own 51, 5 and 0.5, and %d times the 50, 10 and 0.125 beside it\n%s",
+					name, run.code, res.InputTokens, res.OutputTokens, res.OutputBeside, res.CostUSD, c.code, c.own, c.beside, run.stderr)
+			}
+			if listed := readIn(t, run.dir, "listed"); strings.Contains(listed, "ses_own") {
+				t.Errorf("%s: the pages asked for were %q, want none of one beside the run", name, listed)
+			}
+			if got := executor.OpenCodeUnanswered([]byte(run.stdout)); got != (c.beside == 2) {
+				t.Errorf("%s: a request in flight is said to be unanswered: %v, want what its last line says", name, got)
+			}
 		}
 	})
 }

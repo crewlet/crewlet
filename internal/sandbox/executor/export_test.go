@@ -249,7 +249,7 @@ var OpenCodeSaveRoom = openCodeSaveRoom
 // ([openCodeExporter]) at sync into file: a case about stopping the exporter
 // runs the two alone, since a run of the whole script cannot choose the
 // instant it is stopped.
-func OpenCodeStops(stop time.Duration) string { return endFunction(stop) + openCodeStops() }
+func OpenCodeStops(stop time.Duration) string { return endFunction(stop) + openCodeStops(Paths{}) }
 
 // OpenCodeExporter is [OpenCodeStops]' other half.
 func OpenCodeExporter(sync time.Duration, file string) string {

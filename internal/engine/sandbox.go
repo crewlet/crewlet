@@ -2309,7 +2309,7 @@ func limitedBeforeWork(ctx context.Context, in resumeInput, spent bool) *runner.
 	run := in.Run
 	if !spent || in.Asked != nil || in.Lost != nil || in.Rotated != nil || in.Refused != nil ||
 		run.Launch.FollowUp == sandbox.FollowUpLimitedBeforeWork ||
-		len(in.Bridged.Calls) > 0 || in.OutputTokens > 0 {
+		len(in.Bridged.Calls) > 0 || in.Ended.Wrote {
 		return nil
 	}
 	log.InfoContext(ctx, "run_relaunched_after_limit", "turn_id", run.TurnID, "seat", run.AgentHandle,
@@ -4922,7 +4922,7 @@ func sessionRefused(ctx context.Context, in resumeInput) *runner.Refused {
 	case in.Ended.Unstarted && len(in.Bridged.Calls) == 0:
 		// A ROUND THAT ACTED is not carried on for this, or it acts twice.
 		refused.Cause = executorkeep.LossResumeUnstarted
-	case in.Ended.ContextExhausted && len(in.Bridged.Calls) == 0 && in.OutputTokens == 0 &&
+	case in.Ended.ContextExhausted && len(in.Bridged.Calls) == 0 && !in.Ended.Wrote &&
 		in.SpendGap != types.SpendUnknown:
 		// ONLY WHERE THE RUN IS KNOWN TO HAVE DONE NOTHING: one that worked and
 		// then filled its context is collected, its work the round's, and so is

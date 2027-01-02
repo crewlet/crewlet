@@ -32,6 +32,10 @@
 // ANSWERED: at none the engine ends the run over a subagent at work, that request
 // cut with it.
 //
+// A SESSION BESIDE THE RUN'S (opencode_sessions.js) IS NO WORK OF THE RUN'S: no run waits
+// for it, none tells the engine of it. Its requests count against the run's cap all the
+// same, as opencode_count.js counts them.
+//
 // HOW EACH SHELL ENDED is a line of `file`.shells, for the run's script to add to
 // the stream, which says of a command left running only that it was (2.3.2). So is
 // each subagent whose end the main agent will not be told (unheard).
@@ -184,34 +188,10 @@ const stateFor = (file, main, cap, counter, hold, prompt) => {
       failed = JSON.stringify({ type: "error", timestamp: Date.now(), sessionID: main, error }) + "\n"
     }
   }
-  // MEASURED on OpenCode 2.3.2, not inferred: a sub-agent runs in a session of
-  // its own, created with its parent's id, and a shell's info.metadata.sessionID
-  // is the session that ran it, the sub-agent's for its own commands.
-  const on = {
-    "session.created": (d) => {
-      parent.set(d.sessionID, d.parentID)
-      titles.set(d.sessionID, d.title)
-    },
-    "session.execution.started": (d) => {
-      // A SUB-AGENT'S WORK IS OF THE TURN THAT GAVE IT, each round of it anew.
-      if (d.sessionID !== main) startedIn.set(d.sessionID, turnOf(parentOf(d.sessionID)))
-      else if (!working.has(main)) turns.opened()
-      if (d.sessionID === main) begun = true
-      untold.delete(d.sessionID)
-      working.add(d.sessionID)
-    },
-    "session.execution.succeeded": (d) => ended(d.sessionID),
-    "session.execution.failed": (d) => {
-      closed(d)
-      ended(d.sessionID, d.error ?? { type: "unknown", message: "Session failed" })
-    },
-    "session.execution.interrupted": (d) => {
-      closed(d)
-      ended(d.sessionID, { type: "aborted", message: `Session interrupted: ${d.reason}` })
-    },
-    "session.step.started": (d) => {
-      for (const child of untold) if (parentOf(child) === d.sessionID) untold.delete(child)
-    },
+  // counted is what comes of a session's requests, every session's.
+  const counted = {
+    "session.execution.failed": closed,
+    "session.execution.interrupted": closed,
     // STREAMED IS ITS ANSWER WHOLE, whatever tools it called still running.
     "session.step.streamed": (d) => {
       closed(d).answered++
@@ -226,6 +206,30 @@ const stateFor = (file, main, cap, counter, hold, prompt) => {
     "session.retry.scheduled": closed,
     // A COMPACTION STARTS BETWEEN A SESSION'S REQUESTS: one open was too long for its model.
     "session.compaction.started": closed,
+  }
+  // on is what the run's own sessions do. MEASURED on OpenCode 2.3.2, not inferred: a
+  // sub-agent runs in a session of its own, created with its parent's id, and a shell's
+  // info.metadata.sessionID is the session that ran it, the sub-agent's for its own
+  // commands.
+  const on = {
+    "session.created": (d) => {
+      parent.set(d.sessionID, d.parentID)
+      titles.set(d.sessionID, d.title)
+    },
+    "session.execution.started": (d) => {
+      // A SUB-AGENT'S WORK IS OF THE TURN THAT GAVE IT, each round of it anew.
+      if (d.sessionID !== main) startedIn.set(d.sessionID, turnOf(parentOf(d.sessionID)))
+      else if (!working.has(main)) turns.opened()
+      if (d.sessionID === main) begun = true
+      untold.delete(d.sessionID)
+      working.add(d.sessionID)
+    },
+    "session.execution.succeeded": (d) => ended(d.sessionID),
+    "session.execution.failed": (d) => ended(d.sessionID, d.error ?? { type: "unknown", message: "Session failed" }),
+    "session.execution.interrupted": (d) => ended(d.sessionID, { type: "aborted", message: `Session interrupted: ${d.reason}` }),
+    "session.step.started": (d) => {
+      for (const child of untold) if (parentOf(child) === d.sessionID) untold.delete(child)
+    },
     "session.step.ended": (d) => {
       if (d.sessionID !== main) return
       step = d.assistantMessageID
@@ -332,16 +336,18 @@ const stateFor = (file, main, cap, counter, hold, prompt) => {
     }
   }
   state = {
-    hear(event) {
+    // hear takes an event of a session that is owner's, every one's but a session's
+    // beside the run for the run's own.
+    hear(event, owner) {
       const id = event?.id
       if (typeof id === "string" && id !== "") {
         if (seen.has(id)) return
         seen.add(id)
         if (seen.size > SEEN_IDS) seen.delete(seen.values().next().value)
       }
-      const read = Object.hasOwn(on, event?.type) ? on[event.type] : undefined
-      if (read === undefined) return
-      read(event.data ?? {})
+      const reads = (owner === "beside" ? [counted] : [counted, on]).filter((read) => Object.hasOwn(read, event?.type))
+      if (reads.length === 0) return
+      for (const read of reads) read[event.type](event.data ?? {})
       say()
       tell()
     },
@@ -373,6 +379,9 @@ const stateFor = (file, main, cap, counter, hold, prompt) => {
   return state
 }
 
+// whose is whose the session of an event's data is (opencode_sessions.js).
+const whose = (data) => globalThis[Symbol.for("crewlet.whose")]?.(data?.sessionID ?? data?.info?.metadata?.sessionID)
+
 export default {
   id: "crewlet.over",
   async setup(ctx) {
@@ -396,7 +405,7 @@ export default {
         try {
           for await (const event of ctx.event.subscribe({})) {
             wait = 100
-            state.hear(event)
+            state.hear(event, await whose(event?.data))
           }
         } catch {
           // Said by what follows: the subscription is opened again.

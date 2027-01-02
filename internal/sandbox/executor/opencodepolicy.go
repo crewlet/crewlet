@@ -151,9 +151,9 @@ func openCodeRuleList(rules []openCodePolicyRule) []map[string]string {
 // openCodePluginIDs is each of the run's plugins' id, by its directory's
 // name, read off the plugin's own source (opencode_steer.js,
 // opencode_skills.js, opencode_toolenv.js, opencode_checkouts.js,
-// opencode_count.js, opencode_over.js) so the two cannot disagree. BUILT AT
-// FIRST USE: scanning the six sources costs every push's hook about 76 KB at
-// init under the race detector (cmd/crewlet's hook init bound).
+// opencode_count.js, opencode_over.js, opencode_sessions.js) so the two cannot
+// disagree. BUILT AT FIRST USE: scanning six of them cost every push's hook about
+// 76 KB at init under the race detector (cmd/crewlet's hook init bound).
 var openCodePluginIDs = sync.OnceValue(func() map[string]string {
 	return map[string]string{
 		path.Base(Paths{}.OpenCodeSteerPlugin()):     openCodePluginID(openCodeSteerPlugin),
@@ -162,6 +162,7 @@ var openCodePluginIDs = sync.OnceValue(func() map[string]string {
 		path.Base(Paths{}.OpenCodeCheckoutsPlugin()): openCodePluginID(openCodeCheckoutsPlugin),
 		path.Base(Paths{}.OpenCodeCountPlugin()):     openCodePluginID(openCodeCountPlugin),
 		path.Base(Paths{}.OpenCodeOverPlugin()):      openCodePluginID(openCodeOverPlugin),
+		path.Base(Paths{}.OpenCodeSessionsPlugin()):  openCodePluginID(openCodeSessionsPlugin),
 	}
 })
 

@@ -308,6 +308,9 @@ type RunEnding struct {
 	// NoLimitExit says the run's exit names no limit — see [Result.NoLimitExit].
 	NoLimitExit bool
 	Success     bool
+	// Wrote says the run's model wrote output: work the run did, which
+	// [ResumeRequest.OutputTokens] may hold of others too ([Result.OutputBeside]).
+	Wrote bool
 	// Refused says the provider refused the request its harness made as built
 	// ([requestRefused]): the resume carries its round on once in a fresh
 	// session, or ends the turn on the provider's message.
@@ -2196,7 +2199,8 @@ func (c *Coordinator) completeAdmitted(adm admitted, ev types.ExecutorFinished,
 // runEnding is how run's collected job said it ended, as its resume reads it.
 func runEnding(run PendingRun, result Result) RunEnding {
 	return RunEnding{Text: result.Text, Error: result.Error, Event: result.Event,
-		Limits: result.Limits, NoLimitExit: result.NoLimitExit, Success: result.Success, At: run.Launch.CollectedAt,
+		Limits: result.Limits, NoLimitExit: result.NoLimitExit, Success: result.Success, Wrote: result.wrote(),
+		At:      run.Launch.CollectedAt,
 		Refused: requestRefused(run, result), ResumeRefused: resumeRefused(run, result),
 		Unstarted: run.Unstarted != nil && run.Unstarted.Aside && !run.Unstarted.Answered &&
 			run.Unstarted.Launch == run.LaunchID,

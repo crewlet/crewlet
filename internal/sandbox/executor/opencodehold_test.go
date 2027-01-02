@@ -552,6 +552,34 @@ func TestAnOpenCodeRequestCountsAsItIsMade(t *testing.T) {
 	}
 }
 
+// THE ENGINE IS TOLD OF NO SESSION BESIDE THE RUN'S: neither one at work nor a command of
+// its is among what the main agent rests beside. Its requests count under the run's cap as
+// any other's.
+//
+// Mutations, each red: hear its events as the run's own, or none of them; ask whose a
+// session's own events are alone, not its shell's.
+func TestAnOpenCodeRunTellsTheEngineOfNoSessionBesideIt(t *testing.T) {
+	t.Parallel()
+	var h holdEvents
+	with := map[string]any{"cap": 6, "spent": 3, "kept": filepath.Join(t.TempDir(), "spent"),
+		"sessions": map[string]any{"ses_own": map[string]string{"id": "ses_own"}}}
+	play := playHold(t, with,
+		h.emit(h.event("session.created", `"sessionID":"ses_own","title":"tidy"`), h.of("session.execution.started", "ses_own"),
+			h.shellOf("sh_own", "ses_own"), h.shellOf("sh_1", "ses_main"), h.answers("stop"), h.of("session.execution.succeeded", "ses_main")),
+		ocRequest("ses_own"), h.emit(h.of("session.step.started", "ses_own"), h.of("session.retry.scheduled", "ses_own")), ocRequest("ses_own"),
+		h.emit(h.of("session.step.streamed", "ses_own"), h.of("session.step.ended", "ses_own")),
+		h.emit(h.of("session.execution.succeeded", "ses_own")))
+	for _, work := range rests(play) {
+		if want := []any{heldWork("sh_1", "shell", "make all")}; !reflect.DeepEqual(work, want) {
+			t.Errorf("it rests beside %v, want the run's own %v", work, want)
+		}
+	}
+	// told at rest and after each step, its first request taken back once it is to be tried again.
+	if want := []any{2., 1., 2., 1., 1., 1.}; len(rests(play)) == 0 || !slices.Equal(play.left, want) {
+		t.Errorf("it told of %v left, want %v", play.left, want)
+	}
+}
+
 // ocRequest is a request of session's about to be made with messages.
 func ocRequest(session string, messages ...string) string {
 	return `{"request":{"sessionID":"` + session + `","messages":[` + strings.Join(messages, ",") + `]}}`

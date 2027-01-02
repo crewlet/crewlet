@@ -6,8 +6,12 @@
 // one instance a list, each after the first from the module imported afresh,
 // as a server running several instances may. It waits for every instance to
 // read its events and prints one JSON object: `file`, what the record it
-// names holds ("" where it names none). Nothing here decides anything.
+// names holds ("" where it names none). Where the options hold `sessions`, what
+// OpenCode answers of each by its id, the sessions plugin is loaded first, as in
+// every run, hears nothing and keeps its lines at `spent`. Nothing here decides
+// anything.
 
+import { resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { readFileSync } from "node:fs"
 
@@ -16,6 +20,14 @@ const options = JSON.parse(process.argv[3])
 const given = JSON.parse(process.argv[4])
 const streams = given.length > 0 && Array.isArray(given[0]) ? given : [given]
 const reads = []
+if (options.sessions) {
+  const sessions = (await import(pathToFileURL(resolve("opencode_sessions.js")).href)).default
+  await sessions.setup({
+    options: { file: options.spent },
+    session: { get: async ({ sessionID }) => options.sessions[sessionID], hook: async () => {} },
+    event: { subscribe: () => (async function* () { await new Promise(() => {}) })() },
+  })
+}
 for (const [i, events] of streams.entries()) {
   const plugin = (await import(i === 0 ? url : `${url}?instance=${i}`)).default
   let served = false

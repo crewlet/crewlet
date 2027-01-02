@@ -56,10 +56,12 @@ func TestAnOpenCodeRunEndedInARequestIsMarked(t *testing.T) {
 // run's does not: no page, or one that does not decode, may hide a request cut
 // short; a session begun again and never settled was stopped as surely as one
 // interrupted; a continued session's last request from before the run is an
-// earlier run's.
+// earlier run's. Of a session beside the run, and of a summary of its own, its
+// plugin's line says it. A text nobody answered is a side request.
 //
-// Mutation: read a missing page as whole, drop the unsettled session, or the
-// look at the report before, and a row goes red.
+// Mutation: read a missing page as whole, drop the unsettled session, the look at
+// the report before, or what such a line says, or take either of its marks for the
+// other, and a row goes red.
 func TestWhatAStoppedOpenCodeSessionDoesNotSayMarksItsRun(t *testing.T) {
 	t.Parallel()
 	const (
@@ -80,27 +82,40 @@ func TestWhatAStoppedOpenCodeSessionDoesNotSayMarksItsRun(t *testing.T) {
 	page := func(body string) string {
 		return `{"type":"crewlet.stopped","session":"ses_a","page":` + body + `}`
 	}
+	line := func(session, more string) string {
+		return `{"type":"crewlet.spent","spent":{"id":"` + session + `","tokens":{"input":3}` + more + `}}`
+	}
+	const unsaid, side = `,"unsaid":true`, `,"side":true`
 	for _, c := range []struct {
 		name  string
 		lines []string
-		want  bool
+		// want is whether a request of an agent's, or a summary, is unanswered, and aside whether a text is.
+		want, aside bool
 	}{
-		{"interrupted, its request stating none", []string{usage(interrupted), page(unstated)}, true},
-		{"interrupted, its request stating its tokens", []string{usage(interrupted), page(stated)}, false},
-		{"interrupted before any request", []string{usage(interrupted), page(`{"data":[]}`)}, false},
-		{"interrupted, no page read", []string{usage(interrupted)}, true},
-		{"interrupted, its page no list", []string{usage(interrupted), page(`{"error":"gone"}`)}, true},
-		{"never settled", []string{usage(unsettled), page(unstated)}, true},
-		{"settled", []string{usage(settled)}, false},
-		{"the request an earlier run's", []string{before(60), usage(interrupted), page(unstated)}, false},
-		{"the request this run's", []string{before(59), usage(interrupted), page(unstated)}, true},
+		{"interrupted, its request stating none", []string{usage(interrupted), page(unstated)}, true, false},
+		{"interrupted, its request stating its tokens", []string{usage(interrupted), page(stated)}, false, false},
+		{"interrupted before any request", []string{usage(interrupted), page(`{"data":[]}`)}, false, false},
+		{"interrupted, no page read", []string{usage(interrupted)}, true, false},
+		{"interrupted, its page no list", []string{usage(interrupted), page(`{"error":"gone"}`)}, true, false},
+		{"never settled", []string{usage(unsettled), page(unstated)}, true, false},
+		{"settled", []string{usage(settled)}, false, false},
+		{"the request an earlier run's", []string{before(60), usage(interrupted), page(unstated)}, false, false},
+		{"the request this run's", []string{before(59), usage(interrupted), page(unstated)}, true, false},
+		{"one beside it asking", []string{line("ses_b", unsaid), usage(settled)}, true, false},
+		{"one beside it answered", []string{line("ses_b", ""), usage(settled)}, false, false},
+		{"one beside it answered since", []string{line("ses_b", unsaid), usage(settled), line("ses_b", ""), usage(settled)}, false, false},
+		{"its summary stopped", []string{line("ses_a", unsaid), usage(settled)}, true, false},
+		{"a text of one beside it unanswered", []string{line("ses_b", side), usage(settled)}, false, true},
+		{"a text of its own unanswered", []string{usage(settled), line("ses_a", side)}, false, true},
+		{"a text answered since", []string{line("ses_b", side), usage(settled), line("ses_b", "")}, false, false},
+		{"a text and a step of one beside it", []string{line("ses_b", unsaid+side), usage(settled)}, true, true},
 	} {
 		dec := &openCodeEvents{}
 		if got, why := gapOf(dec, strings.Join(c.lines, "\n")); got != "" {
 			t.Errorf("%s: marked %q (%q) beside its request, want none", c.name, got, why)
 		}
-		if got := dec.unanswered(); got != c.want {
-			t.Errorf("%s: a request is unanswered: %v, want %v", c.name, got, c.want)
+		if got := lostSignsOf(dec, recordMarks{}); got.unanswered != c.want || got.side != c.aside {
+			t.Errorf("%s: a request is unanswered: %v, a side one: %v, want %v and %v", c.name, got.unanswered, got.side, c.want, c.aside)
 		}
 	}
 }

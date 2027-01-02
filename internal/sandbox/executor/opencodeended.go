@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+
+	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
 // openCodeStoppedEvent is the type of the line a run's script adds after its
@@ -109,8 +111,13 @@ func (d *openCodeEvents) stoppedLine(line []byte) {
 // states none, or a stopped session whose newest request was not read. Never
 // one older than the run: a session it continued may hold an earlier run's
 // last request, stopped the same way, and the report before the run says when
-// that session last changed ([openCodeUsageBefore]).
+// that session last changed ([openCodeUsageBefore]). A session's line says it too
+// ([openCodeSpent]), and alone of one beside the run, of a summary, of one stopped
+// before its answer began, and of one whose session went on.
 func (d *openCodeEvents) cutShort() bool {
+	if slices.ContainsFunc(d.spent, func(s openCodeSpent) bool { return s.Unsaid }) {
+		return true
+	}
 	var before int64
 	if d.usageBefore != nil {
 		before = d.usageBefore.Data.Time.Updated
@@ -125,20 +132,31 @@ func (d *openCodeEvents) cutShort() bool {
 	return false
 }
 
-// ownSpend is the run's own spend, off its sessions' totals.
+// ownSpend is what every session its server worked in spent on the run: those the list
+// holds under the run's, off their totals, any other off its line ([openCodeSpentEvent]),
+// and each off its line where no list was read.
 //
 // AS REPORTED, a negative price included, like the counts: a provider OpenCode
 // cannot price reports zero, which a result's zero already means, and a
 // negative one is the coordinator's to floor and SAY ([sandbox.Result]'s
 // floor, and its sandbox_usage_negative warning). For a run that continued a
 // session the totals are the session's lifetime, so what it said before the
-// run took it up is taken off ([openCodeUsageBefore]).
+// run took it up is taken off ([openCodeUsageBefore]), and NOTHING OF THEM IS A
+// FIGURE WITHOUT THAT REPORT: charged whole, they would charge every earlier job's
+// again ([openCodeEvents.spendGap]), so there too the lines say it.
 func (d *openCodeEvents) ownSpend() runSpend {
-	if d.usage == nil {
-		return runSpend{}
+	var all openCodeTotals
+	known := d.usage != nil && !d.beforeUnread
+	if known {
+		all = d.usage.Data
 	}
-	spent := d.usage.Data.spend()
-	if d.usageBefore != nil {
+	for _, s := range d.spent {
+		if !known || !slices.Contains(d.listed, s.ID) {
+			all.add(s.openCodeTotals)
+		}
+	}
+	spent := all.spend()
+	if known && d.usageBefore != nil {
 		was := d.usageBefore.Data.spend()
 		spent.input -= was.input
 		spent.cacheRead -= was.cacheRead
@@ -147,6 +165,18 @@ func (d *openCodeEvents) ownSpend() runSpend {
 		spent.costUSD -= was.costUSD
 	}
 	return spent
+}
+
+// charged is result charged [openCodeEvents.ownSpend], with how much of its output was
+// written beside the run.
+func (d *openCodeEvents) charged(result sandbox.Result) sandbox.Result {
+	result = d.ownSpend().on(result)
+	for _, s := range d.spent {
+		if s.Beside {
+			result.OutputBeside += s.spend().output
+		}
+	}
+	return result
 }
 
 // spend is the totals as a run's spend, the reasoning billed as output.
