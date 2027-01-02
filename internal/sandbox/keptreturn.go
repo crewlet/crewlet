@@ -69,6 +69,8 @@ func (c *Coordinator) returnTaken(ctx context.Context, m *Manager, r KeptBox, bo
 	facts, from, err := c.clearTaken(bounded, m, keeper, r, set)
 	switch {
 	case errors.Is(err, ErrSetupUnknown):
+		log.WarnContext(ctx, "sandbox_kept_setup_unknown", "turn_id", r.TakenBy, "sandbox_id", box,
+			"error", err.Error(), "detail", "no turn could take the box, so it is deleted")
 		drop(executorkeep.BoxSetupUnknown) // AS A TAKE WOULD
 		return
 	case errors.Is(err, errMarkedBox):

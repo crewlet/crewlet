@@ -108,7 +108,7 @@ func WhoHolds(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 	}
 	var dropped map[uint32]standingRecord
 	if g, gated := gateReaderOf(d, spec, log); gated && len(records) > 0 {
-		gates, foldErr := g.fold(ctx, nil)
+		gates, foldErr := g.fold(ctx)
 		if foldErr != nil {
 			return foldErr
 		}

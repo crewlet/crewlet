@@ -15,8 +15,10 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
+	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -484,6 +486,194 @@ func subscribeBeside(t *testing.T, r *routerRig, with ...func(*routerRig, *Dispa
 		mu.Lock()
 		defer mu.Unlock()
 		return slices.Clone(ran)
+	}
+}
+
+// A LEAD'S MESSAGE ABOUT NO RUN'S WORK WAITS FOR THE RUN UNTIL ITS END WAITS FOR NOTHING BUT ITS SESSION,
+// which may take hours to save: the run reads nothing more. Until then the messages of one conversation wait
+// together, the end decided between them, and then start in their order, as a later one does at once. What is
+// about the run's work goes on waiting for it, whenever it was written. So it is for a run that the first of
+// them carried on in a meet, and that ends before its next job opens.
+//
+// Mutations: let the run go as its end is decided, or never, each where it works and where it waits in a
+// meet; or wait for nothing that is about its work.
+func TestALeadsMessageWaitsForARunUntilItsEndOnlySaves(t *testing.T) {
+	t.Parallel()
+	for _, state := range []string{runWorks, runWaitsInMeet} {
+		t.Run(state, func(t *testing.T) { t.Parallel(); leadsMessagesBesideAnEnd(t, state) })
+	}
+}
+
+// leadsMessagesBesideAnEnd is [TestALeadsMessageWaitsForARunUntilItsEndOnlySaves] for a run in state.
+func leadsMessagesBesideAnEnd(t *testing.T, state string) {
+	t.Helper()
+	ctx := t.Context()
+	r := newChartRig(t)
+	heads, retries := newHeadLog(), &capturedRetries{}
+	coordinator := besideRigOf(t, r, 2, func(_ *routerRig, opts *sandbox.CoordinatorOptions) {
+		opts.Restore, opts.Sessions, opts.Keep = headRestore{heads}, executorRecordsOf(heads, nil), conversingKeep{}
+		// NO RETRY BEFORE THE RECOVERY IS OVER: an engine's seat takes no mail until then, and this inbox is open.
+		opts.After = retries.after
+	})
+	r.e.runWaits.deliver = func(context.Context, sandbox.PendingRun) error { return nil } // No next job opens.
+	t.Cleanup(r.e.stopRunWaits)
+	ran := subscribeBeside(t, r)
+	var want []string
+	startedOn := func(when string, evs ...*events.Event) {
+		t.Helper()
+		for _, ev := range evs {
+			want = append(want, ev.ID.String())
+		}
+		// WAITED FOR: a hand-back still going runs a message posted meanwhile itself, after the post returned.
+		waitFor(t, "the turns "+when, func() bool { return len(slices.Concat(ran()...)) >= len(want) })
+		if got := slices.Concat(ran()...); !slices.Equal(got, want) {
+			t.Fatalf("%s turns had run on %v, want %v", when, got, want)
+		}
+	}
+	ledger := newBridgeLedger(r.store)
+	ledger.bind(sandbox.OpenedJob{LaunchID: r.job, Round: mustRow(t, r.store, "run-1").Round})
+	if err := ledger.Record(ctx, "run-1", mcpbridge.Call{Call: tools.Call{Name: "code_open_change"}, Seq: 1,
+		StartedAt: time.Date(2026, 11, 21, 9, 0, 0, 0, time.UTC),
+		Wrote:     []types.WrittenRecord{types.ConversationWritten(gitlet.ChangeConversation("c-1"))}}); err != nil {
+		t.Fatalf("record the call that opened the change: %v", err)
+	}
+	r.putIn(t, "run-1", state, "")
+	r.recount(t, "run-1")
+	row := mustRow(t, r.store, "run-1")
+	saving := sandbox.SessionCapture{LaunchSeq: row.LaunchSeq, CaptureSeq: 1, Launch: row.LaunchID,
+		State: sandbox.CaptureBegun, Final: true, Through: new(0), At: time.Now().UTC(), Harness: "claude-code",
+		HarnessVersion: "2.1.310", SessionID: "s-1", ArchiveFormat: 1}
+	if took, err := r.store.StampCapture(ctx, "run-1", saving); err != nil || !took {
+		t.Fatalf("StampCapture = %v, %v", took, err)
+	}
+	if owed, err := coordinator.OweEnd(ctx, "run-1", executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted},
+		sandbox.EndFacts{}); err != nil || !owed {
+		t.Fatalf("OweEnd = %v, %v", owed, err)
+	}
+
+	plan := r.post(t, "boss", "chat:C2", "deploy it to staging", 7)
+	flag := r.commentOn(t, "boss", "c-1", "drop the old flag with it", 8)
+	startedOn("while the run was on")
+	if wait := mustRow(t, r.store, "run-1").MeetWait; state == runWaitsInMeet && !wait.Over() {
+		t.Fatalf("premise: the run's wait in the meet is %+v, want it carried on by the message", wait)
+	}
+	if _, ok, err := r.store.DecideEnding(ctx, "run-1", sandbox.Decision{
+		License: sandbox.License{WhileIn: sandbox.Active, Launch: sandbox.EveryLaunch}}); err != nil || !ok {
+		t.Fatalf("DecideEnding = %v, %v", ok, err)
+	}
+	stop := r.post(t, "boss", "chat:C2", "no, wait for me", 9)
+	startedOn("once the end was decided")
+
+	// THE NEXT HOLDER FINISHES THE END: its retry comes to the wait for the session.
+	if err := coordinator.RecoverSeat(ctx, "swe", "node-b:1", 2, 1, nil); err != nil {
+		t.Fatalf("RecoverSeat: %v", err)
+	}
+	go retries.fire() // It waits there for the session.
+	startedOn("as the end waited for the session", plan, stop)
+	startedOn("for somebody else in that conversation", r.post(t, "ceo", "chat:C2", "and for Monday?", 10))
+	startedOn("for the lead elsewhere", r.post(t, "boss", "chat:C3", "who is on call?", 11))
+	rename := r.commentOn(t, "boss", "c-1", "and rename the other one", 12)
+	startedOn("for the ended run's change")
+
+	saving.State, saving.Reason = sandbox.CaptureRefused, "the object store had no room for the session"
+	if took, err := r.store.StampCapture(ctx, "run-1", saving); err != nil || !took {
+		t.Fatalf("StampCapture = %v, %v", took, err)
+	}
+	startedOn("once the run was gone", flag, rename)
+}
+
+// EVERY MESSAGE OF AN ENDED RUN'S CONVERSATION WAITS WITHOUT SPENDING A DELIVERY, more of them than the inbox
+// keeps aside too: the run, in its harness's passes, has no slot, and a message put back each time would use
+// up its tries. Once the run is gone they run, each once and in order.
+//
+// Mutation: put back a message past the bound rather than leave it on the inbox.
+func TestEveryMessageBehindAnEndedRunWaitsPastTheBound(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r, coordinator := besideRigCapped(t, 1)
+	aside := 0
+	ran := subscribeBeside(t, r, func(_ *routerRig, d *Dispatcher) {
+		setAside := d.SetAside
+		d.SetAside = func(ctx context.Context, handle string, at besideAnswer, evs []*events.Event) error {
+			aside += len(evs)
+			return setAside(ctx, handle, at, evs)
+		}
+	})
+	runFinishes(t, r, coordinator)
+	if count := coordinator.SeatCount("swe"); count.Holding != 0 || count.Waiting != 1 {
+		t.Fatalf("premise: the seat counts %+v, want the run with no slot and its conversation kept", count)
+	}
+	var want []string
+	for i := range queue.MaxAside + 3 {
+		want = append(want, r.post(t, "ceo", "chat:C1", "and this", uint64(100+i)).ID.String())
+	}
+	if aside != queue.MaxAside+1 || len(ran()) != 0 {
+		t.Fatalf("%d messages wait aside and turns ran on %v, want %d aside, the rest left on the inbox", aside,
+			ran(), queue.MaxAside+1)
+	}
+	run := mustRow(t, r.store, "run-1")
+	if _, won, err := r.store.ClaimPasses(ctx, "run-1", r.job, sandbox.PassCollector{ID: "c-1"}); err != nil || !won {
+		t.Fatalf("ClaimPasses = %v, %v", won, err)
+	}
+	if _, won, err := r.store.CollectPasses(ctx, "run-1", sandbox.PassCollection{Ending: run.Ending.ID, Launch: r.job,
+		Collector: "c-1"}); err != nil || !won {
+		t.Fatalf("CollectPasses = %v, %v", won, err)
+	}
+	if _, gone, err := r.store.Finish(ctx, "run-1", run.Ending.ID); err != nil || !gone {
+		t.Fatalf("Finish = %v, %v", gone, err)
+	}
+	if err := coordinator.OnStarted(ctx, types.ExecutorLaunched{AgentHandle: "swe", TurnID: "run-1"}); err != nil {
+		t.Fatalf("OnStarted: %v", err)
+	}
+	if got := slices.Concat(ran()...); !slices.Equal(got, want) {
+		t.Fatalf("once the run was gone turns ran on %d messages, want each of the %d once, in order:\n%v\n%v",
+			len(got), len(want), got, want)
+	}
+}
+
+// A LEAD'S MESSAGES IN THE ROOM OF A RUN THAT ENDS STAY IN THEIR ORDER where another run is at work: the
+// one written once the end was decided waits for the ended run as the one before it does, and both join the
+// other as that run leaves. Joining it at once, the later one would be read first: here, the correction
+// before what it corrects.
+//
+// Mutation: in leadRun leave a run whose end is decided out of its own room.
+func TestALeadsMessagesInAnEndedRunsRoomStayInOrder(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	const room = chatlet.Source + ":room-1"
+	r := chartRigFor(t, newRouterRigFor(t, "lead", room+":root-a"))
+	coordinator := besideRigOf(t, r, 3)
+	ran := subscribeBeside(t, r)
+	recount := func(turn string) {
+		if err := coordinator.OnStarted(ctx, types.ExecutorLaunched{AgentHandle: "swe", TurnID: turn}); err != nil {
+			t.Fatalf("OnStarted %s: %v", turn, err)
+		}
+	}
+	r.startRun(t, "run-2", "chat:C9")
+	recount("run-2")
+	plan := r.postChatlet(t, "boss", room+":root-b", "deploy it to staging", 7)
+	if here, other := r.heldBy(t, "run-1"), r.heldBy(t, "run-2"); here != 1 || other != 0 {
+		t.Fatalf("premise: the room's run was given %d messages and the other %d, want the first for the room's", here, other)
+	}
+	decided, ok, err := r.store.DecideEnding(ctx, "run-1", sandbox.Decision{
+		License: sandbox.License{WhileIn: sandbox.Active, Launch: sandbox.EveryLaunch}})
+	if err != nil || !ok {
+		t.Fatalf("DecideEnding = %v, %v", ok, err)
+	}
+	stop := r.postChatlet(t, "boss", room+":root-b", "no, wait for me", 8)
+	if held, turns := r.heldBy(t, "run-2"), ran(); held != 0 || len(turns) != 0 {
+		t.Errorf("beside the ended run the other holds %d messages and turns ran on %v, want both to wait", held, turns)
+	}
+	if _, gone, err := r.store.Finish(ctx, "run-1", decided.Ending.ID); err != nil || !gone {
+		t.Fatalf("Finish = %v, %v", gone, err)
+	}
+	recount("run-1")
+	var got []string
+	for _, wake := range r.wakesOn(t, "run-2") {
+		got = append(got, wake.ID)
+	}
+	if want := []string{plan.ID.String(), stop.ID.String()}; !slices.Equal(got, want) || len(ran()) != 0 {
+		t.Errorf("once the run was gone the other was given %v and turns ran on %v, want it given %v", got, ran(), want)
 	}
 }
 

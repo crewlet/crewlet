@@ -386,9 +386,9 @@ func (a *attachment) newest(items []delivery) []delivery {
 
 // setBackLate hands back what late answers left in a's mailboxes, for a loop
 // whose gate is shut: as mail a pull left open over a hold delivers is.
-func (a *attachment) setBackLate(ctx context.Context) {
+func (a *attachment) setBackLate(ctx context.Context, shut string) {
 	if late := a.lateMail(); len(late) > 0 {
-		a.setBack(ctx, late, a.blockedBy())
+		a.setBack(ctx, late, shut)
 	}
 }
 
@@ -397,7 +397,7 @@ func (a *attachment) setBackLate(ctx context.Context) {
 // context reaches.
 func (a *attachment) handBackIdle(m mail) {
 	if d, ok := a.toDelivery(m); ok {
-		a.handBackUndispatched(context.Background(), []delivery{d}, a.blockedBy())
+		a.handBackUndispatched(context.Background(), []delivery{d}, cmp.Or(a.gate(), handBackNoReader))
 	}
 }
 

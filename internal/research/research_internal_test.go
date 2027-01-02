@@ -111,21 +111,37 @@ func TestTheCacheIsBoundedByItsBytes(t *testing.T) {
 
 // A PAGE IS READ IN THE ENCODING IT NAMES, by its header or its own markup, and as
 // UTF-8 where it names none and is that: also past the first KiB a guess goes by.
+// What a <meta> says is a page's own word, and only a quote in any other text.
 //
-// Mutation: drop the bytes that are not UTF-8, or take the guess for a page that
-// names none.
+// Mutation: drop the bytes that are not UTF-8, take the guess for a page that
+// names none, look for a name in the first KiB alone, or look for one in a text.
 func TestAPageIsReadInItsEncoding(t *testing.T) {
 	t.Parallel()
-	plain := strings.Repeat("a", 2000) + " café"
+	const privet = "<p>\xcf\xf0\xe8\xe2\xe5\xf2</p>" // in windows-1251
+	plain, long := strings.Repeat("a", 2000)+" café", "<style>"+strings.Repeat("a", 2000)+"</style>"
+	quote := "<meta charset=utf-8> and <meta charset=koi8-r>: "
 	pages := map[string]struct{ as, body, want string }{
-		"header": {"text/html; charset=iso-8859-1", "<p>caf\xe9</p>", "café"},
-		"markup": {"text/html", "<meta charset=windows-1251><p>\xcf\xf0\xe8\xe2\xe5\xf2</p>", "Привет"},
-		"unsaid": {"text/html", "<p>caf\xe9</p>", "café"},
-		"utf8":   {"text/html", "<p>" + plain + "</p>", plain},
-		"text":   {"text/plain; charset=shift_jis", "\x93\xfa\x96\x7b", "日本"},
-		"quotes": {"text/plain", "<meta charset=iso-8859-1> café", "<meta charset=iso-8859-1> café"},
-		"utf16":  {"text/plain", "\xff\xfeh\x00i\x00", "hi"},
-		"broken": {"text/plain; charset=utf-8", "a\xffb", "a\uFFFDb"},
+		"header":   {"text/html; charset=iso-8859-1", "<p>caf\xe9</p>", "café"},
+		"markup":   {"text/html", "<meta charset=windows-1251>" + privet, "Привет"},
+		"behind":   {"text/html", long + "<meta charset=windows-1251><meta charset=koi8-r>" + privet, "Привет"},
+		"xhtml":    {"application/xhtml+xml", long + "<meta charset='windows-1251' />" + privet, "Привет"},
+		"typed":    {"text/html", long + "<meta name=a content=b><meta http-equiv=Content-Type content='text/html charset=windows-1251'>" + privet, "Привет"},
+		"untyped":  {"text/html", long + "<meta name=description content='text/html; charset=koi8-r'><p>caf\xe9", "café"},
+		"twice":    {"text/html", long + "<meta charset=koi8-r charset=windows-1251>" + privet, "Привет"},
+		"script":   {"text/html", long + "<script>'<meta charset=koi8-r>'</script><meta charset=windows-1251>" + privet, "Привет"},
+		"unread":   {"text/html", long + "<meta charset=hz-gb-2312><p>caf\xe9", "café"},
+		"broad":    {"text/html", long + "<meta charset=utf-16><p>caf\xc3\xa9 \xff</p>", "café \uFFFD"},
+		"mistaken": {"text/html", "<meta charset=iso-2022-jp><p>日本</p>", "日本"},
+		"ascii":    {"text/html", "<meta charset=iso-2022-jp><p>\x1b$BF|K\\\x1b(B</p>", "日本"},
+		"unsaid":   {"text/html", "<p>caf\xe9</p>", "café"},
+		"utf8":     {"text/html", "<p>" + plain + "</p>", plain},
+		"text":     {"text/plain; charset=shift_jis", "\x93\xfa\x96\x7b", "日本"},
+		"quotes":   {"text/plain", quote + "café", quote + "café"},
+		"quoting":  {"text/plain", quote + "caf\xe9", quote + "café"},
+		"css":      {"text/css", plain[:2000] + quote + "caf\xe9", plain[:2000] + quote + "café"},
+		"letters":  {"text/markdown", "café " + plain + "\xff", "café " + plain + "\uFFFD"},
+		"utf16":    {"text/plain", "\xff\xfeh\x00i\x00", "hi"},
+		"broken":   {"text/plain; charset=utf-8", "a\xffb", "a\uFFFDb"},
 	}
 	r, _, _ := reading(t, func(w http.ResponseWriter, req *http.Request) {
 		page := pages[strings.TrimPrefix(req.URL.Path, "/")]

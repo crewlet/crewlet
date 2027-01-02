@@ -23,18 +23,17 @@ import (
 	"github.com/crewlet/crewlet/internal/toolname/toolnametest"
 )
 
-// EVERY REGISTERED RUNNER DECLARES ITS MEMORY STORE ([harnessMemory]): what
-// was measured or read; an on row's root, scopes and a kept format
-// ([executorkeep.BuiltinFormats]), no other row any; an on or vendor row's pins
-// or why none (Unswitched), an off row's pins; a vendor row's Told, and only a
-// vendor row OffWhen and Kept; its memory's own calls (a counted one its
-// reader); each pin's layer and what is above it; a carried path a Never glob
-// names; an on row's web marks, no other row any; a file scope never keyed,
-// placed, shared, stated, announced or the root ([memoryScope.File]).
-// Mutations, each red: drop a row; empty a Why or an on row's Name; name an
-// unkept format; scope a none or vendor row; leave a background unsaid; give an
-// on or vendor row neither pins nor Unswitched, or both, or an off row one; drop
-// WebMarks, Told or Kept; carry a path no glob names; share a file scope.
+// EVERY REGISTERED RUNNER DECLARES ITS MEMORY STORE ([harnessMemory]): what was measured
+// or read; an on row's root, scopes, web marks and a kept format
+// ([executorkeep.BuiltinFormats]), no other row any; an on row's pins or why none
+// (Unswitched), an off row's pins; a vendor's memory beside files every home keeps; its
+// memory's own calls; each pin's layer and what is above it; a carried path a Never glob
+// names; a file scope never keyed, placed, shared or the root ([memoryScope.File]).
+// Mutations, each red: drop a row; empty a Why or an on row's Name; name an unkept format;
+// scope a none row; leave a background unsaid; give an on row neither pins nor Unswitched,
+// or both, or an off row one; drop WebMarks or Told; name a vendor's memory where no file is
+// kept, in some home or in any, or leave out its Kept; carry a path no glob names; share a
+// file scope.
 func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 	t.Parallel()
 	formats := executorkeep.BuiltinFormats()
@@ -49,7 +48,7 @@ func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 				"its row to harnessMemory, on, off with why, or none", name)
 			continue
 		case !row.State.Valid():
-			t.Errorf("%s's memory store is of state %q, want one of on, off, vendor, none", name, row.State)
+			t.Errorf("%s's memory store is of state %q, want one of on, off, none", name, row.State)
 		case row.Why == "":
 			t.Errorf("%s's memory store says nothing of what was measured or read", name)
 		case !strings.Contains(row.Why, "measured") && !strings.Contains(row.Why, "read"):
@@ -64,37 +63,32 @@ func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 			t.Errorf("%s's %s row is named %q: an on row names its harness for the seat's prompt, no other row",
 				name, row.State, row.Name)
 		}
-		vendor := row.State == memoryVendor
-		if (on || vendor) && row.Loader == "" {
-			t.Errorf("%s's memory is %s and its row says not what its loader reads", name, row.State)
+		if on && row.Loader == "" {
+			t.Errorf("%s's memory is on and its row says not what its loader reads", name)
 		}
-		if (vendor && row.Told == "") || (!on && !vendor && row.Told != "") {
-			t.Errorf("%s's %s row tells the seat %q: a vendor row says where its vendor keeps the memory "+
-				"and who can see and delete it, and only an on or vendor row tells", name, row.State, row.Told)
+		if !on && row.Told != "" {
+			t.Errorf("%s's %s row tells the seat %q: only an on row tells of what the box keeps", name, row.State, row.Told)
 		}
-		if vendor != (row.Kept != "") {
-			t.Errorf("%s's %s row says %q to a reader of the seat's memory: a vendor row says where its vendor "+
-				"keeps it, since the screen lists none of it, and no other row does", name, row.State, row.Kept)
+		if v := row.Vendor; v != nil && (len(v.Pins) == 0 || v.Loader == "" || v.Told == "" || len(v.Tools) == 0 ||
+			v.Kept == "" || !strings.Contains(v.Why, "measured")) {
+			t.Errorf("%s's vendor keeps a memory of which its row leaves something out: the switch that turns it on, what is "+
+				"read of it into a run, what the seat and who reads its memory are told of where it is, the tools that are "+
+				"the one way to it, and what was measured: %+v", name, *v)
 		}
-		if !vendor && row.OffModel != nil {
-			t.Errorf("%s's %s row judges a run's model for its vendor's memory: only a vendor row may", name,
-				row.State)
-		}
-		if !vendor && len(row.OffWhen) > 0 {
-			t.Errorf("%s's %s row names %v as leaving its vendor's memory off: only a vendor row may", name,
-				row.State, row.OffWhen)
+		if row.Vendor != nil && (!on || row.HomeOff != nil) {
+			t.Errorf("%s's vendor keeps a memory, and its %s row keeps no file in every home: the seat's prompt tells of such a "+
+				"memory beside what the box keeps (prompts.SeatMemory)", name, row.State)
 		}
 		if on != (len(row.WebMarks) > 0) {
 			t.Errorf("%s's %s row names %d web marks: an on row names how its stream shows its harness's web "+
 				"tools, no other row any", name, row.State, len(row.WebMarks))
 		}
 		switch {
-		case (on || vendor) && (len(row.Pins) > 0) == (row.Unswitched != ""):
-			t.Errorf("%s's %s row pins %d switches and says %q of having none: an on or vendor row pins its "+
-				"switches or says why it has none, never both", name, row.State, len(row.Pins), row.Unswitched)
-		case !on && !vendor && row.Unswitched != "":
-			t.Errorf("%s's %s row says %q of having no switch: only an on or vendor row may", name, row.State,
-				row.Unswitched)
+		case on && (len(row.Pins) > 0) == (row.Unswitched != ""):
+			t.Errorf("%s's on row pins %d switches and says %q of having none: an on row pins its switches or says "+
+				"why it has none, never both", name, len(row.Pins), row.Unswitched)
+		case !on && row.Unswitched != "":
+			t.Errorf("%s's %s row says %q of having no switch: only an on row may", name, row.State, row.Unswitched)
 		case row.State == memoryOff && len(row.Pins) == 0:
 			t.Errorf("%s's memory is off and its row pins no switch that keeps it off", name)
 		}
@@ -104,7 +98,11 @@ func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 		case row.Background == backgroundOff && len(row.Pins) == 0:
 			t.Errorf("%s's background memory calls are off and its row pins no switch that turns them off", name)
 		}
-		for _, p := range row.Pins {
+		pins := row.Pins
+		if row.Vendor != nil {
+			pins = slices.Concat(pins, row.Vendor.Pins)
+		}
+		for _, p := range pins {
 			if p.Setting == "" || !p.Layer.Valid() || p.Above == "" {
 				t.Errorf("%s pins %q at layer %q, saying %q of what is above it: a pin names its setting, its "+
 					"layer and why no layer above flips it", name, p.Setting, p.Layer, p.Above)
@@ -656,7 +654,7 @@ func TestAChainsMemoryNoteNamesEachCarryingHarnessOnceInOrder(t *testing.T) {
 		"second":  {State: memoryOn, Told: "SECOND keeps it there."},
 		"silent":  {State: memoryOn},
 		"off":     {State: memoryOff, Told: "OFF would say this."},
-		"vendor":  {State: memoryVendor, Told: "VENDOR keeps it elsewhere."},
+		"vendor":  {State: memoryNone, Vendor: &vendorMemory{Told: "VENDOR keeps it elsewhere."}},
 		"homed":   {State: memoryOn, Told: "HOMED keeps it.", HomeOff: func(m MemoryMember) bool { return m.Home == "/scratch" }},
 	}
 	for _, tc := range []struct {
@@ -743,7 +741,7 @@ func TestGrokKeepsNoMemoryInACellWhoseHomesAreTemporary(t *testing.T) {
 
 // A CHAIN'S KEEPERS ARE EACH CARRYING HARNESS ONCE, in chain order, by the
 // name its model knows, and a member whose memory does not travel with the
-// seat (off, vendor, none, or a runner with no row) makes the chain one a run
+// seat (off, none, its vendor's alone, or a runner with no row) makes the chain one a run
 // can start without the seat's memory on.
 func TestAChainsMemoryKeepersNameEachCarryingHarnessOnceAndSayWhereNone(t *testing.T) {
 	t.Parallel()
@@ -751,7 +749,8 @@ func TestAChainsMemoryKeepersNameEachCarryingHarnessOnceAndSayWhereNone(t *testi
 		"a":      {State: memoryOn, Name: "A Code"},
 		"b":      {State: memoryOn, Name: "B Agent"},
 		"off":    {State: memoryOff},
-		"vendor": {State: memoryVendor, Told: "VENDOR keeps it elsewhere."},
+		"vendor": {State: memoryNone, Vendor: &vendorMemory{Told: "VENDOR keeps it elsewhere."}},
+		"both":   {State: memoryOn, Name: "Both", Vendor: &vendorMemory{Told: "BOTH's vendor keeps more."}},
 		"none":   {State: memoryNone},
 		"homed":  {State: memoryOn, Name: "Homed", HomeOff: func(m MemoryMember) bool { return m.Home == "/scratch" }},
 	}
@@ -765,6 +764,7 @@ func TestAChainsMemoryKeepersNameEachCarryingHarnessOnceAndSayWhereNone(t *testi
 		{[]string{"b", "off", "a"}, []string{"B Agent", "A Code"}, true, false},
 		{[]string{"none"}, nil, true, false},
 		{[]string{"a", "vendor"}, []string{"A Code"}, true, false},
+		{[]string{"both", "a"}, []string{"Both", "A Code"}, false, false},
 		{[]string{"unknown", "a"}, []string{"A Code"}, true, false},
 		{[]string{"homed@/home/user", "a"}, []string{"Homed", "A Code"}, false, false},
 		{[]string{"homed@/scratch", "a"}, []string{"A Code"}, true, false},
@@ -779,17 +779,17 @@ func TestAChainsMemoryKeepersNameEachCarryingHarnessOnceAndSayWhereNone(t *testi
 	}
 }
 
-// A CHAIN'S ELSEWHERE NOTE NAMES EACH HARNESS WHOSE VENDOR KEEPS ITS MEMORY,
-// once and in chain order, whatever else the chain holds: a run on it writes
-// to its vendor's store, so the seat is told where that is and who can see
-// and delete it; a keeper's note never rides here.
+// A CHAIN'S ELSEWHERE NOTE NAMES EACH HARNESS WHOSE VENDOR KEEPS A MEMORY,
+// once and in chain order, whatever else the chain holds and whatever the box
+// keeps of it: a run on it writes to its vendor's store, so the seat is told
+// where that is and who can see and delete it; a keeper's own note never rides here.
 //
-// Mutation, each red: read on rows into it; drop the once-each guard.
+// Mutation, each red: read what the box keeps into it; drop the once-each guard.
 func TestAChainsElsewhereNoteNamesEachVendorHarnessOnceInOrder(t *testing.T) {
 	t.Parallel()
 	rows := map[string]memoryStore{
-		"v1":   {State: memoryVendor, Told: "V1 keeps it at its vendor."},
-		"v2":   {State: memoryVendor, Told: "V2 keeps it at its vendor."},
+		"v1":   {State: memoryNone, Vendor: &vendorMemory{Told: "V1 keeps it at its vendor."}},
+		"v2":   {State: memoryOn, Told: "V2 keeps files here.", Vendor: &vendorMemory{Told: "V2 keeps it at its vendor."}},
 		"told": {State: memoryOn, Told: "TOLD keeps it here."},
 		"none": {State: memoryNone},
 	}
@@ -817,14 +817,14 @@ func TestAChainsElsewhereNoteNamesEachVendorHarnessOnceInOrder(t *testing.T) {
 //
 // Mutation, each red: drop what Copilot saves, either scope or where
 // "repository" is offered, the shared account, an audience or the recall's
-// writers; say "repository" is never offered, or "this run"; make the row on.
+// writers; say "repository" is never offered, or "this run"; carry what GitHub keeps.
 func TestCopilotsMemoryIsGitHubsAndItsNoteLetsTheSeatJudgeExposure(t *testing.T) {
 	t.Parallel()
 	row := harnessMemory[CopilotName]
-	if row.State != memoryVendor || CarriesMemory(CopilotName) {
-		t.Fatalf("Copilot's memory row is %s (carried %v), want vendor: GitHub keeps it, the box carries nothing",
-			row.State, CarriesMemory(CopilotName))
+	if row.Vendor == nil {
+		t.Fatal("Copilot's row names no memory of its vendor's: GitHub keeps one")
 	}
+	told := row.Vendor.Told
 	for _, c := range []struct{ want, why string }{
 		{"What GitHub Copilot CLI saves to its memory", "that it says what becomes of what Copilot saves"},
 		{"outside the company", "that the memory leaves the company"},
@@ -838,20 +838,20 @@ func TestCopilotsMemoryIsGitHubsAndItsNoteLetsTheSeatJudgeExposure(t *testing.T)
 		{"<memories>", "what the recall is called in the prompt"},
 		{"not only this seat", "that others wrote what it recalls"},
 	} {
-		if !strings.Contains(row.Told, c.want) {
-			t.Errorf("Copilot's memory note lacks %q (%s): %q", c.want, c.why, row.Told)
+		if !strings.Contains(told, c.want) {
+			t.Errorf("Copilot's memory note lacks %q (%s): %q", c.want, c.why, told)
 		}
 	}
 	for _, never := range []string{"never offered", "collaborators", "write access"} {
-		if strings.Contains(row.Told, never) {
-			t.Errorf("Copilot's memory note says %q, which neither measured case bears out: %q", never, row.Told)
+		if strings.Contains(told, never) {
+			t.Errorf("Copilot's memory note says %q, which neither measured case bears out: %q", never, told)
 		}
 	}
-	if strings.Contains(row.Told, "this run") {
+	if strings.Contains(told, "this run") {
 		t.Errorf("Copilot's memory note says \"this run\", which a run of any member of the chain reads as "+
-			"itself: %q", row.Told)
+			"itself: %q", told)
 	}
-	if got := MemoryElsewhere([]string{ClaudeCodeName, CopilotName}); got != row.Told {
+	if got := MemoryElsewhere([]string{ClaudeCodeName, CopilotName}); got != told {
 		t.Errorf("a chain holding Copilot is told %q of memory kept elsewhere, want Copilot's note", got)
 	}
 }
@@ -864,8 +864,8 @@ func TestCopilotsMemoryIsGitHubsAndItsNoteLetsTheSeatJudgeExposure(t *testing.T)
 // GitHub-signed entry keeps the note.
 //
 // Mutation, each red: drop OffWhen or OffModel; refuse on the providers file's
-// variable beside a model; leave COPILOT_MODEL unread; offer a row that is not
-// the vendor's.
+// variable beside a model; leave COPILOT_MODEL unread; offer one where no vendor
+// keeps any.
 func TestACopilotEntryOnItsOwnProviderIsToldOfNoMemory(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -895,27 +895,26 @@ func TestACopilotEntryOnItsOwnProviderIsToldOfNoMemory(t *testing.T) {
 	}
 }
 
-// A VENDOR ROW NAMES ITS MEMORY TOOLS, AND EVERY ROW ONLY THOSE ITS WHY SAYS
-// WERE MEASURED OR READ: a vendor's store is reached only through its
-// harness's tools, which the seat's prompt may never name
-// (TestTheSeatsMemorySectionNamesNoToolALaunchDecides), so a vendor row that
-// named none would leave them unswept, and a tool no measurement found would
-// sweep for a name no harness offers.
+// EVERY MEMORY TOOL A ROW NAMES WAS MEASURED OR READ, as its Why says, the
+// vendor's memory's by the vendor's: the seat's prompt may never name one
+// (TestTheSeatsMemorySectionNamesNoToolALaunchDecides), and a tool no
+// measurement found would sweep for a name no harness offers.
 //
-// Mutations, each red: drop Copilot's Tools; declare a tool its Why does not
-// name.
-func TestAVendorRowNamesItsMemoryToolsAndEachIsMeasuredOrRead(t *testing.T) {
+// Mutation, red: declare a tool its Why does not name.
+func TestEveryMemoryToolARowNamesIsMeasuredOrRead(t *testing.T) {
 	t.Parallel()
-	for name, row := range harnessMemory {
-		if row.State == memoryVendor && len(row.Tools) == 0 {
-			t.Errorf("%s's vendor row names no tool its harness offers for that memory: a vendor's store is "+
-				"reached only through them", name)
-		}
-		for _, tool := range row.Tools {
-			if !strings.Contains(row.Why, tool) {
+	held := func(name, why string, tools []string) {
+		for _, tool := range tools {
+			if !strings.Contains(why, tool) {
 				t.Errorf("%s's row declares %s a memory tool, which its Why does not say was measured or read",
 					name, tool)
 			}
+		}
+	}
+	for name, row := range harnessMemory {
+		held(name, row.Why, row.Tools)
+		if v := row.Vendor; v != nil {
+			held(name, v.Why, v.Tools)
 		}
 	}
 }
@@ -937,6 +936,9 @@ func TestTheSeatsMemorySectionNamesNoToolALaunchDecides(t *testing.T) {
 		kimiWorkflowTools, qwenDenied)
 	for _, row := range harnessMemory {
 		declared = append(declared, row.Tools...)
+		if row.Vendor != nil {
+			declared = append(declared, row.Vendor.Tools...)
+		}
 	}
 	for _, row := range sessionPlans {
 		declared = append(declared, row.Tools...)
@@ -962,9 +964,11 @@ func TestTheSeatsMemorySectionNamesNoToolALaunchDecides(t *testing.T) {
 		return out
 	}
 	for runner, row := range harnessMemory {
-		if tools := named(row.Told); len(tools) > 0 {
-			t.Errorf("%s's note names %v, which a run of another member of the chain is not offered: %q",
-				runner, tools, row.Told)
+		for _, told := range row.tells() {
+			if tools := named(told); len(tools) > 0 {
+				t.Errorf("%s's note names %v, which a run of another member of the chain is not offered: %q",
+					runner, tools, told)
+			}
 		}
 	}
 	runners, temp := Names(), GrokName+"@/tmp/crewlet/boxes"
@@ -1042,11 +1046,22 @@ func TestEveryRunnersNoteSaysItsFactsOfItsHarnessNeverOfYou(t *testing.T) {
 	t.Parallel()
 	you := regexp.MustCompile(`(?i)\byou(r|rs|rself)?\b`)
 	for runner, row := range harnessMemory {
-		if word := you.FindString(row.Told); word != "" {
-			t.Errorf("%s's note says %q, which a run of every member of the chain reads as itself: say it of "+
-				"the harness: %q", runner, word, row.Told)
+		for _, told := range row.tells() {
+			if word := you.FindString(told); word != "" {
+				t.Errorf("%s's note says %q, which a run of every member of the chain reads as itself: say it of "+
+					"the harness: %q", runner, word, told)
+			}
 		}
 	}
+}
+
+// tells is each note row hands the seat's prompt: of what the box keeps, and of
+// what the harness's vendor does.
+func (row memoryStore) tells() []string {
+	if row.Vendor == nil {
+		return []string{row.Told}
+	}
+	return []string{row.Told, row.Vendor.Told}
 }
 
 // EVERY RUNNER'S NOTE, TOGETHER, FITS THE ROOM THE PROMPT'S BUDGET CHARGES

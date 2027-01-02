@@ -40,14 +40,19 @@
   - `internal/api/mcpbridge.TestARelayedCallWhoseOpeningLeftAfterItsAdmissionIsAnsweredAsTheNodeCanNow`
   - `internal/api/mcpbridge.TestARequestOpeningASessionAsItsOpeningEndsIsTurnedAwayToAskAgain`
   - `internal/api/mcpbridge.TestAnOpeningsEndWaitsForASessionItLetOpenAndThenClosesIt`
+  - `internal/api/mcpbridge.TestABoxIsSentToTheFleetsOwnAddressOnceItHasAnswered`
+  - `internal/api/mcpbridge.TestOnlyThisFleetsBridgeIsBelievedAtItsAddress`
+  - `internal/api/mcpbridge.TestWhatTheVariableNamesIsNeverAsked`
+  - `internal/engine.TestACellIsReadyOnceItsBoxesReachTheFleet`
+  - `internal/engine.TestAContainersOwnWordCountsAtTheFleetsAddress`
+  - `internal/engine.TestNoContainerIsMadeForAnAddressThatNoneDials`
 - **Cost-when-tried:** the box dialled its launching node's own address. A load balancer in front of several nodes sent calls to peers that never held the session, and they answered 401 to a live run. A run whose seat moved to a peer kept dialling the node that lost it, which answered that the run's tools were closed until the run ended. And a node without the ingress role had to bind a public listener for its seats' bridge alone, so a satellite that accepts no inbound connection could run no seat whose executor ran in a box.
 - **Tag-status:** unreleased
 
 ## The decision
 
-**`CREWLET_MCP_BRIDGE_URL` is the fleet's address, the same on every node.**
-It is any node that serves the API, and that includes a load balancer in
-front of several. The bridge's route is served where the API is, by the
+**A box dials the fleet's address, the same from every node.** It is any node
+that serves the API, and that includes a load balancer in front of several. The bridge's route is served where the API is, by the
 `ingress` nodes. A node without that role serves its probes and nothing else.
 
 **Only the node holding the run's seat answers a call.** A session is a live
@@ -126,7 +131,7 @@ through the same address.
 The fleet's address is for a box not on its launching node's loopback. A `direct`
 box is a process of that host, so every node that runs seats and binds
 `api.port` hands it that listener on loopback, and builds its bridge from that
-address when `CREWLET_MCP_BRIDGE_URL` is unset. A node with the `ingress` role
+address where no other is known. A node with the `ingress` role
 serves the route there as it always did. A node without the role serves the
 same route on `api.port` beside its probes, to a caller on this host's
 loopback alone, read from the connection's address. Every other caller meets
@@ -300,3 +305,42 @@ terminated without response`; the seat leaving the node and a recovery's
 opening had not returned when the measurement stopped waiting, at 15.6 and 31.1
 seconds; and each time the ledger took the call's record and then the session's
 end, after the release.
+
+## Amendment: a box dials the fleet's own address, once it has been tried
+
+The fleet's address is the one its settings already state: where vendors reach
+it, `api.public.external_url`, where it has a public listener, else
+`api.external_url`. `CREWLET_MCP_BRIDGE_URL` names another for a node whose
+boxes don't get to that one, and `CREWLET_BOX_GIT_URL` does for Gitlet, which
+is there as well where every node that serves the API is a Gitlet node. A
+loopback address is never the fleet's: each machine has one of its own.
+
+**It is tried before a box is sent there**, since it may be right for every
+machine, as a proxy's name is, or for one alone, and something else may answer.
+The node asks a question there that only this fleet's keys answer. Then a
+container of its own tries it, because a container may not get where its host
+does: rootless Podman gives one the addresses of its machine, so on the one that
+serves the fleet it comes to itself (measured with Podman 6.2.1, whose
+container was refused at its host's own address while the host got through). Until
+both get there the node starts no run in such a box, and its agents go to a node
+that can run them (ADR-4657). Both are tried every minute until then, and neither on a
+node whose runs all reach it beside them: the address may be closed to it, or
+far, and no box there would go by it. A launch makes no container for it, since a
+person waits for it, and asks the node's own question once more only where its
+run would otherwise get no git.
+
+**What a variable names is handed on untried**: a box may know a name that its
+host doesn't, as `host.containers.internal` is. And a container is tried only
+once its image is on the node, which the first run fetches: until then the
+host's answer counts.
+
+**Cost-when-tried:** the variables were the only way to name it, so a node
+without them refused every run in a container and every repository of Gitlet's,
+on a fleet whose settings said on the same node where it is reached. A node that
+joins with nothing but its settings file could run no agent in a container, the
+cell that the docs recommend.
+
+**Not taken:** passing one node's variables on to the others (they may name
+what only its own machine has); giving each container its host's name for
+itself by `--add-host` (it changes every launch for the one set-up that needs
+it); a default for telemetry, which stays off until somebody asks for it.

@@ -336,7 +336,7 @@ func TestABackendsOwnHandBackIsInFlightUntilSettled(t *testing.T) {
 			if err := json.Unmarshal(msg.data, &ev); err != nil {
 				t.Errorf("decode the delivery: %v", err)
 			}
-			a.handBackUndispatched(t.Context(), []delivery{{msg: msg, ev: &ev}}, a.blockedBy())
+			a.handBackUndispatched(t.Context(), []delivery{{msg: msg, ev: &ev}}, a.gate())
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

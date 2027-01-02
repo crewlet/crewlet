@@ -23,17 +23,23 @@ type Login struct{ User, Token string }
 func (c *Client) as(login Login) *Client { return &Client{http: c.http, login: login} }
 
 // The image a module travels as: one layer, and the empty configuration the
-// protocol names for an artifact that has none.
+// protocol names for an artifact that has none. A store's list travels the same
+// way, and the files it names of one module are the two layers of another.
 const (
 	manifestKind = "application/vnd.oci.image.manifest.v1+json"
 	moduleKind   = "application/vnd.crewlet.module.v1"
 	storeKind    = "application/vnd.crewlet.store.v1"
+	listedKind   = "application/vnd.crewlet.store.module.v1"
+	logoKind     = "image/svg+xml"
 	emptyKind    = "application/vnd.oci.empty.v1+json"
 	emptyConfig  = "{}"
 )
 
-// layerSuffix says how the layer is written.
-var layerSuffix = map[string]string{moduleKind: ".tar+gzip", storeKind: "+json"}
+// layer is one file of an image, and what it is.
+type layer struct {
+	kind string
+	file []byte
+}
 
 // ErrPublished is a version the registry already has, with other bytes. Its
 // installs name those, so an author publishes a new version instead.
@@ -46,7 +52,7 @@ var errRefused = errors.New("the registry refused the sign-in: check its user an
 func (c *Client) Push(ctx context.Context, r Reference, archive []byte, login Login) error {
 	ctx, cancel := context.WithTimeoutCause(ctx, fetchWithin, errSlow)
 	defer cancel()
-	if err := c.push(ctx, r, archive, moduleKind, login); err != nil {
+	if err := c.push(ctx, r, moduleKind, login, layer{moduleKind + ".tar+gzip", archive}); err != nil {
 		return fmt.Errorf("%s: %w", r, err)
 	}
 	return nil
@@ -68,28 +74,52 @@ func (c *Client) Published(ctx context.Context, r Reference, login Login) (strin
 func (c *Client) Replace(ctx context.Context, r Reference, list []byte, login Login) error {
 	ctx, cancel := context.WithTimeoutCause(ctx, fetchWithin, errSlow)
 	defer cancel()
-	if err := c.push(ctx, r, list, storeKind, login); err != nil {
+	if err := c.push(ctx, r, storeKind, login, layer{storeKind + "+json", list}); err != nil {
 		return fmt.Errorf("%s: %w", r, err)
 	}
 	return nil
 }
 
-func (c *Client) push(ctx context.Context, r Reference, archive []byte, kind string, login Login) error {
+// ReplaceListed publishes at r the two files that a store's list names of one module, in
+// place of those there. A node asks for each by its digest. The image is what keeps them in
+// the registry, and one that lost its tag to this keeps them for as long as it is there.
+func (c *Client) ReplaceListed(ctx context.Context, r Reference, details, logo []byte, login Login) error {
+	ctx, cancel := context.WithTimeoutCause(ctx, fetchWithin, errSlow)
+	defer cancel()
+	if err := c.push(ctx, r, listedKind, login, layer{listedKind + "+json", details}, layer{logoKind, logo}); err != nil {
+		return fmt.Errorf("%s: %w", r, err)
+	}
+	return nil
+}
+
+func (c *Client) push(ctx context.Context, r Reference, kind string, login Login, files ...layer) error {
 	if r.Version == "" {
 		return errors.New("the address names no version; end it with one, such as :2.1.0")
 	}
 	p := &publisher{c: c.as(login), r: r}
-	switch there, err := p.layer(ctx); {
-	case err != nil:
-		return err
-	case there == pack.Digest(archive):
-		return nil
-	case there != "" && kind == moduleKind:
-		return ErrPublished
-	}
-	layer, err := p.upload(ctx, archive, kind+layerSuffix[kind])
+	there, published, err := p.layers(ctx)
 	if err != nil {
 		return err
+	}
+	digests, layers := make([]string, len(files)), make([]any, len(files))
+	for i, f := range files {
+		digests[i] = pack.Digest(f.file)
+		layers[i] = described(f.kind, digests[i], len(f.file))
+	}
+	switch {
+	case slices.Equal(there, digests):
+		return nil
+	case published && kind == moduleKind:
+		return ErrPublished
+	}
+	for i, f := range files {
+		// What the image there has already is in the registry.
+		if slices.Contains(there, digests[i]) {
+			continue
+		}
+		if _, err = p.upload(ctx, f.file, f.kind); err != nil {
+			return err
+		}
 	}
 	config, err := p.upload(ctx, []byte(emptyConfig), emptyKind)
 	if err != nil {
@@ -97,7 +127,7 @@ func (c *Client) push(ctx context.Context, r Reference, archive []byte, kind str
 	}
 	manifest, err := json.Marshal(map[string]any{
 		"schemaVersion": 2, "mediaType": manifestKind, "artifactType": kind,
-		"config": config, "layers": []any{layer},
+		"config": config, "layers": layers,
 	})
 	if err != nil {
 		return err
@@ -115,22 +145,30 @@ type publisher struct {
 	auth string
 }
 
-// layer is the digest of the version as the registry has it, and "" for one it
-// doesn't have.
-func (p *publisher) layer(ctx context.Context) (string, error) {
+// layers are the digests of what the registry has under the version, and false where it
+// has nothing there.
+func (p *publisher) layers(ctx context.Context) (digests []string, published bool, err error) {
 	a, err := p.do(ctx, http.MethodGet, p.r.api("manifests/"+p.r.Version), "", nil, http.StatusOK, http.StatusNotFound)
 	if err != nil || a.status == http.StatusNotFound {
-		return "", err
+		return nil, false, err
 	}
 	var manifest struct {
 		Layers []struct {
 			Digest string `json:"digest"`
 		} `json:"layers"`
 	}
-	if err := json.Unmarshal(a.body, &manifest); err != nil || len(manifest.Layers) != 1 {
-		return "other", nil //nolint:nilerr // Whatever stands there, it isn't this module.
+	if err := json.Unmarshal(a.body, &manifest); err != nil {
+		return nil, true, nil //nolint:nilerr // Whatever stands there, it isn't this module.
 	}
-	return manifest.Layers[0].Digest, nil
+	for _, l := range manifest.Layers {
+		digests = append(digests, l.Digest)
+	}
+	return digests, true, nil
+}
+
+// described is how a manifest names a blob.
+func described(kind, digest string, size int) map[string]any {
+	return map[string]any{"mediaType": kind, "digest": digest, "size": size}
 }
 
 // upload hands over one blob in one request, and answers how a manifest names
@@ -155,7 +193,7 @@ func (p *publisher) upload(ctx context.Context, blob []byte, kind string) (map[s
 	if _, err := p.do(ctx, http.MethodPut, to.String(), "application/octet-stream", blob, http.StatusCreated); err != nil {
 		return nil, err
 	}
-	return map[string]any{"mediaType": kind, "digest": digest, "size": len(blob)}, nil
+	return described(kind, digest, len(blob)), nil
 }
 
 type answer struct {

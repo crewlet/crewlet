@@ -112,13 +112,6 @@ func codexTurnDue(paths Paths, wait codexMemoryWait) string {
 // write its last turn's end: five seconds, for a line that follows at once.
 const codexTurnWritten = 50
 
-// codexPassesEnded writes [Paths.PassesEnded] whole, outcome a shell word.
-func codexPassesEnded(paths Paths, outcome string) string {
-	ended := shellword.Quote(paths.PassesEnded())
-	return fmt.Sprintf(`printf '{"v":%d,"passes":[{"pass":"%s","outcome":"%%s"}]}\n' %s > %s.next && mv -f %s.next %s`,
-		passesEndedVersion, sandbox.PassMemory, outcome, ended, ended, ended)
-}
-
 // codexPasses is the end of [codexRun] for a run whose answer stands and which
 // nothing stops: what its turns left is read into the stream (`answered`), the
 // marker says only the memory is left ([Paths.Finishing]), and the server is held
@@ -131,9 +124,7 @@ func codexPasses(paths Paths, wait codexMemoryWait) string {
 		return ""
 	}
 	q := shellword.Quote
-	marker, said := q(paths.Finishing()), q(paths.CodexMemoryTurns()+".said")
-	mark, _ := json.Marshal(finishingMarker{V: markerVersion, Code: new(0), Passes: []sandbox.HarnessPass{sandbox.PassMemory},
-		BoundS: waitSeconds(wait.pass())}) // strings and ints cannot fail to encode
+	said := q(paths.CodexMemoryTurns() + ".said")
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	line(`if [ "$c" = 0 ] && [ ! -s %s ] && [ ! -e %s ] && [ ! -e %s ]; then`, q(paths.CodexCapFired()),
@@ -145,12 +136,12 @@ func codexPasses(paths Paths, wait codexMemoryWait) string {
 	line(`found; pw=; while [ -n "$r" ] && [ "${#pw}" -lt %d ] && crpast "$before" "$r" 2> /dev/null | grep -E '^[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":"event_msg","payload":[{]"type":"(task_started|task_complete|turn_aborted)"' | tail -n 1 | grep -q '"type":"task_started"'; do pw=x$pw; sleep 0.1; done`,
 		codexTurnWritten)
 	line(`settled; answered; cp=`)
-	line(`trap 'end "$cp"; %s; exit 143' TERM`, strings.ReplaceAll(codexPassesEnded(paths, string(sandbox.PassCut)), "'", `'\''`))
-	line(`printf '%%s\n' %s > %s.next && mv -f %s.next %s`, q(string(mark)), marker, marker, marker)
+	line(`trap 'end "$cp"; %s; exit 143' TERM`, strings.ReplaceAll(memoryPassEnded(paths, string(sandbox.PassCut)), "'", `'\''`))
+	line(`%s`, memoryPassBegan(paths, wait.pass()))
 	line(`%s < /dev/null > %s & cp=$!; wait "$cp"`, codexMemoriesWait(paths), said)
 	line(`case $(cat %s 2> /dev/null) in %s) mo=%s;; %s) mo=%s;; *) mo=%s;; esac`, said,
 		memoriesSaidDone, sandbox.PassDone, memoriesSaidCrashed, sandbox.PassCrashed, sandbox.PassCut)
-	line(`%s`, codexPassesEnded(paths, `"$mo"`))
+	line(`%s`, memoryPassEnded(paths, `"$mo"`))
 	line(`fi`)
 	line(`fi`)
 	return b.String()

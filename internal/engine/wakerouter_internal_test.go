@@ -168,6 +168,8 @@ func TestALeadsMessageJoinsTheRunItWasMeantForOrNone(t *testing.T) {
 		return sandbox.PendingRun{TurnID: turn, ConversationKey: conversation}
 	}
 	one, two, three := inRoom("run-1", "slack:C1:171"), inRoom("run-2", "slack:C2:172"), inRoom("run-3", "slack:C1:173")
+	ended := inRoom("run-4", "slack:C4:174")
+	ended.Ending = &sandbox.RecordedEnding{}
 	said := func(addressed bool) *events.Event {
 		return events.New(types.ExternalNotification{NotificationSource: "slack", SourceEventType: "message",
 			Sender: "boss", Body: "stop, roll it back", Addressed: addressed,
@@ -195,6 +197,12 @@ func TestALeadsMessageJoinsTheRunItWasMeantForOrNone(t *testing.T) {
 			wakeOrigin{conversation: "slack:C1:9", room: "slack:C1"}, aLead, "", ruleNone},
 		{"several, a room whose name one's begins with", []sandbox.PendingRun{one, two}, said(true),
 			wakeOrigin{conversation: "slack:C:9", room: "slack:C"}, aLead, "", ruleNone},
+		{"one at work, and one whose end is decided", []sandbox.PendingRun{ended, one}, said(true),
+			wakeOrigin{conversation: "slack:C9:1", room: "slack:C9"}, aLead, "run-1", ruleLead},
+		{"one at work, in the room of one whose end is decided", []sandbox.PendingRun{ended, one}, said(true),
+			wakeOrigin{conversation: "slack:C4:9", room: "slack:C4"}, aLead, "run-4", ruleLead},
+		{"only one whose end is decided", []sandbox.PendingRun{ended}, said(true),
+			wakeOrigin{conversation: "slack:C9:1", room: "slack:C9"}, aLead, "run-4", ruleLead},
 		{"about one run's work, in another's room", []sandbox.PendingRun{one, two}, said(true),
 			wakeOrigin{conversation: "slack:C1:171", room: "slack:C2"}, aLead, "run-1", ruleConversation},
 		{"a remark to the room", []sandbox.PendingRun{one}, said(false),
@@ -782,12 +790,13 @@ func TestAHeldRunsAnswerThatWasNotRecordedIsOfferedAgain(t *testing.T) {
 
 // A BUSY SEAT'S ROUTER READS AGAIN WITHIN SECONDS WHILE ONE OF ITS RUNS IS IN
 // A MEET, a parked one included: a joined run between its own steps is
-// carried by the next read, never by a nudge alone. With none in a meet it
-// keeps the two-minute backstop, and a pass that read nothing says nothing,
-// so the router keeps what it decided last.
+// carried by the next read, never by a nudge alone. With none in a meet, or
+// only one whose end is decided, it keeps the two-minute backstop, and a pass
+// that read nothing says nothing, so the router keeps what it decided last.
 //
 // Mutation: read the meets off the routable runs alone, or answer the long
-// backstop whatever the rows say, and the parked run's meet goes unread.
+// backstop whatever the rows say, and the parked run's meet goes unread; or
+// count the meets of a run whose end is decided.
 func TestTheRouterReadsAgainWithinSecondsWhileARunIsInAMeet(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -823,6 +832,14 @@ func TestTheRouterReadsAgainWithinSecondsWhileARunIsInAMeet(t *testing.T) {
 	r.e.dispatch.enter("swe") // a turn of the seat dispatching: nothing is read
 	if got := r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute()).next; got != 0 {
 		t.Fatalf("an unread listing answers %v, want 0 (the router keeps its last)", got)
+	}
+	r.e.dispatch.leave("swe")
+	if _, ok, err := r.store.DecideEnding(ctx, "run-2", sandbox.Decision{
+		License: sandbox.License{WhileIn: sandbox.Active, Launch: sandbox.EveryLaunch}}); err != nil || !ok {
+		t.Fatalf("DecideEnding = %v, %v", ok, err)
+	}
+	if got := r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute()).next; got != routeBackstop {
+		t.Errorf("only an ended run in a meet: the next read in %v, want %v", got, routeBackstop)
 	}
 }
 

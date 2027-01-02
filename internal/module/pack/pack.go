@@ -44,6 +44,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/module"
@@ -85,10 +86,14 @@ type Files struct {
 	Licence    []byte
 }
 
-// LicenceName is the first line of the licence, which names it.
+// LicenceName is the first line of the licence, which names it, with one space wherever the
+// file has a tab, or another character that is no part of a line.
 func (f Files) LicenceName() string {
-	named, _, _ := strings.Cut(strings.TrimSpace(string(f.Licence)), "\n")
-	return strings.TrimSpace(named)
+	named := strings.TrimSpace(string(f.Licence))
+	if end := strings.IndexAny(named, "\r\n"); end >= 0 {
+		named = named[:end]
+	}
+	return strings.Join(strings.FieldsFunc(named, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
 }
 
 // part is one file a package may hold.
@@ -109,7 +114,7 @@ var parts = []part{
 	{name: Program, max: 64 << 20, optional: true, check: program, held: func(f *Files) *[]byte { return &f.Program }},
 	{name: Logo, max: 256 << 10, check: drawing, held: func(f *Files) *[]byte { return &f.Logo }},
 	{name: Readme, max: 512 << 10, check: text, held: func(f *Files) *[]byte { return &f.Readme }},
-	{name: Licence, max: 256 << 10, check: text, held: func(f *Files) *[]byte { return &f.Licence }},
+	{name: Licence, max: 256 << 10, check: licence, held: func(f *Files) *[]byte { return &f.Licence }},
 }
 
 // Digest is the archive's name: `sha256:` and the hash of its bytes, as a
@@ -360,6 +365,17 @@ func tooLarge(what string, size, most int64) error {
 func text(body []byte) string {
 	if !utf8.Valid(body) || strings.ContainsRune(string(body), 0) {
 		return "is not UTF-8 text"
+	}
+	return ""
+}
+
+// licence accepts text that names itself, which a store shows of every module.
+func licence(body []byte) string {
+	if wrong := text(body); wrong != "" {
+		return wrong
+	}
+	if (Files{Licence: body}).LicenceName() == "" {
+		return "has no words in its first line"
 	}
 	return ""
 }

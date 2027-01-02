@@ -361,6 +361,7 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 		return statelog.ReanchorInputs{}, err
 	}
 	in := streamFacts(stream, stats, checkpoint.At, checkpoint.KeyedTo)
+	in.StandsAt = badRecordOf(running.runner)
 	// AND WHETHER THE LOG STILL HOLDS THE RECORD THE ROW NAMES, read now: the
 	// case is decided from the log as the operator asks, and a restored log
 	// written past this node's rows is the restored case before any
@@ -1172,6 +1173,14 @@ func streamFacts(stream string, stats jetstream.LogStats, at statelog.Position,
 		Generation:      at.Generation,
 		Position:        at.Seq,
 	}
+}
+
+// badRecordOf is the record runner stands at for good, as the reanchor's inputs hold it.
+func badRecordOf(runner *statelog.Runner) *statelog.BadRecord {
+	if bad, stands := runner.StandsAt(); stands {
+		return &bad
+	}
+	return nil
 }
 
 // ReanchorView is what an operator reads before confirming a reanchor.

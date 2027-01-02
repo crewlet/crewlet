@@ -230,7 +230,7 @@ test("a model that no node can run says so for itself alone, with where it runs 
       remedy: "",
       entries: ["aux", "default"].map((key) => ({
         key,
-        detail: `no node can run "qa" on ${key}: no container starts on "core-1"`,
+        detail: `no node can run "qa" on ${key}: no run starts in a container on "core-1"`,
       })),
     },
   ];
@@ -251,7 +251,7 @@ test("a model that no node can run says so for itself alone, with where it runs 
   expect(onFlow).toHaveBeenCalledWith("edit", "default", { step: "runs" });
   fireEvent.click(within(el).getByRole("button", { name: "Details" }));
   expect(el.textContent).toContain(
-    'no node can run "qa" on default: no container starts on "core-1"',
+    'no node can run "qa" on default: no run starts in a container on "core-1"',
   );
   expect(el.textContent).not.toContain("Stops");
 });

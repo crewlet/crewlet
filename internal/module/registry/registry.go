@@ -229,7 +229,7 @@ func (c *Client) resolve(ctx context.Context, r Reference) (string, error) {
 			return "", err
 		}
 	}
-	body, err := c.read(ctx, r, "manifests/"+at, maxManifest, manifestKinds...)
+	body, err := c.read(ctx, http.MethodGet, r, "manifests/"+at, maxManifest, manifestKinds...)
 	switch {
 	case r.Digest != "" && errors.Is(err, ErrNotFound):
 		return r.Digest, nil
@@ -270,7 +270,7 @@ const maxVersions = 1000
 // newest is the highest version r's repository has. One with a suffix is not
 // final, so somebody has to ask for it by name.
 func (c *Client) newest(ctx context.Context, r Reference) (string, error) {
-	body, err := c.read(ctx, r, "tags/list?n="+strconv.Itoa(maxVersions), maxManifest)
+	body, err := c.read(ctx, http.MethodGet, r, "tags/list?n="+strconv.Itoa(maxVersions), maxManifest)
 	if err != nil {
 		return "", err
 	}
@@ -313,33 +313,54 @@ func final(tag string) ([3]uint64, bool) {
 // Fetch answers the archive digest names, from r's repository. The version
 // plays no part: what is pinned is the digest.
 func (c *Client) Fetch(ctx context.Context, r Reference, digest string) ([]byte, error) {
-	archive, err := c.fetch(ctx, r, digest)
+	return c.FetchWithin(ctx, r, digest, pack.MaxArchive)
+}
+
+// FetchWithin is [Client.Fetch] of a file whose size is known, and reads no more than most
+// bytes of whatever the registry sends instead.
+func (c *Client) FetchWithin(ctx context.Context, r Reference, digest string, most int64) ([]byte, error) {
+	file, err := c.fetch(ctx, r, digest, most)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", r, err)
 	}
-	return archive, nil
+	return file, nil
 }
 
-func (c *Client) fetch(ctx context.Context, r Reference, digest string) ([]byte, error) {
+func (c *Client) fetch(ctx context.Context, r Reference, digest string, most int64) ([]byte, error) {
 	if !digestShape().MatchString(digest) {
 		return nil, fmt.Errorf("the digest %.80q must be sha256: and 64 hex digits", digest)
 	}
 	ctx, cancel := context.WithTimeoutCause(ctx, fetchWithin, errSlow)
 	defer cancel()
-	archive, err := c.read(ctx, r, "blobs/"+digest, pack.MaxArchive)
+	file, err := c.read(ctx, http.MethodGet, r, "blobs/"+digest, min(most, pack.MaxArchive))
 	if err != nil {
 		return nil, err
 	}
-	if got := pack.Digest(archive); got != digest {
+	if got := pack.Digest(file); got != digest {
 		return nil, fmt.Errorf("%w: asked for %s, got %s", ErrOtherBytes, digest, got)
 	}
-	return archive, nil
+	return file, nil
+}
+
+// Find asks whether r's repository has the archive digest names, without fetching it: nil
+// where it has, and [ErrNotFound] where it says it has not. A registry may answer this
+// question alone with a refusal, so only a [Client.Fetch] is sure that an archive is gone.
+func (c *Client) Find(ctx context.Context, r Reference, digest string) error {
+	if !digestShape().MatchString(digest) {
+		return fmt.Errorf("the digest %.80q must be sha256: and 64 hex digits", digest)
+	}
+	ctx, cancel := context.WithTimeoutCause(ctx, 3*answerWithin, errSlow)
+	defer cancel()
+	if _, err := c.read(ctx, http.MethodHead, r, "blobs/"+digest, pack.MaxArchive); err != nil {
+		return fmt.Errorf("%s: %w", r, err)
+	}
+	return nil
 }
 
 // read answers one path of r's repository whole, signing in where the registry
 // asks for that.
-func (c *Client) read(ctx context.Context, r Reference, path string, most int64, accept ...string) ([]byte, error) {
-	data, err := c.get(ctx, r.api(path), "", most, accept)
+func (c *Client) read(ctx context.Context, method string, r Reference, path string, most int64, accept ...string) ([]byte, error) {
+	data, err := c.ask(ctx, method, r.api(path), "", most, accept)
 	var asked *signIn
 	if !errors.As(err, &asked) {
 		return data, err
@@ -348,7 +369,7 @@ func (c *Client) read(ctx context.Context, r Reference, path string, most int64,
 	if err != nil {
 		return nil, err
 	}
-	data, err = c.get(ctx, r.api(path), auth, most, accept)
+	data, err = c.ask(ctx, method, r.api(path), auth, most, accept)
 	if errors.As(err, &asked) {
 		return nil, &NotFound{Answer: "401 again after a sign-in"}
 	}
@@ -362,13 +383,13 @@ type signIn struct{ challenge string }
 func (*signIn) Error() string { return ErrNotFound.Error() }
 func (*signIn) Unwrap() error { return &NotFound{Answer: "401"} }
 
-// get sends one request and reads its answer to the end, at most most bytes.
+// ask sends one request and reads its answer to the end, at most most bytes.
 // A registry that has not begun to answer within [answerWithin] is given up
 // on; the answer itself stays under ctx's own bound.
-func (c *Client) get(ctx context.Context, address, auth string, most int64, accept []string) ([]byte, error) {
+func (c *Client) ask(ctx context.Context, method, address, auth string, most int64, accept []string) ([]byte, error) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	req, err := http.NewRequestWithContext(ctx, method, address, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -392,7 +413,7 @@ func (c *Client) get(ctx context.Context, address, auth string, most int64, acce
 	case http.StatusOK:
 	case http.StatusUnauthorized:
 		return nil, &signIn{challenge: resp.Header.Get("WWW-Authenticate")}
-	case http.StatusForbidden, http.StatusNotFound:
+	case http.StatusForbidden, http.StatusNotFound, http.StatusGone, http.StatusUnavailableForLegalReasons:
 		return nil, &NotFound{Answer: strconv.Itoa(resp.StatusCode)}
 	default:
 		if words := httpx.ReadRefusal(resp); words != "" {
@@ -449,7 +470,7 @@ func (c *Client) token(ctx context.Context, challenge string, r Reference, actio
 	// The scope is ours to state, never the registry's to widen.
 	query.Set("scope", "repository:"+r.Repository+":"+actions)
 	realm.RawQuery = query.Encode()
-	answer, err := c.get(ctx, realm.String(), basic, maxToken, nil)
+	answer, err := c.ask(ctx, http.MethodGet, realm.String(), basic, maxToken, nil)
 	if err != nil {
 		return "", fmt.Errorf("signing in at %s: %w", realm.Host, err)
 	}

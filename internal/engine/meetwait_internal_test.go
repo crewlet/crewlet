@@ -168,7 +168,7 @@ func TestAHeldWaitHearsTheMeetsNextMessageAtBothCallSites(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if rest, _ := r.e.routeMeets(t.Context(), "swe", listed, []*events.Event{ev}); len(rest) != 0 {
+		if rest, _ := r.e.routeMeets(t.Context(), "swe", listed, []*events.Event{ev}, newRouteMemo()); len(rest) != 0 {
 			t.Fatalf("the router left %v to routing", rest)
 		}
 	})

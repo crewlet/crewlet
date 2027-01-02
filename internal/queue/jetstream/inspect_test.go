@@ -299,6 +299,55 @@ func TestMailThatDoesNotDecodeIsReportedNotPassedOver(t *testing.T) {
 	}
 }
 
+// ONE THAT DOES NOT DECODE COUNTS TOWARDS THE LIMIT OVER BOTH MAILBOXES: a read that answers more than it was asked
+// for is no full page to whoever reads on by that, and the mail behind it is left unread. Where the lane alone fills
+// the page, nothing of the topic's own is answered, nor its place moved, so the next read begins there.
+//
+// Mutation: leave those of the lane out of the room for the topic's own.
+func TestMailThatDoesNotDecodeTakesRoomFromTheOtherMailbox(t *testing.T) {
+	t.Parallel()
+	q := newQueue(t)
+	for name, tc := range map[string]struct {
+		lane        []int // in the lane behind the one that does not decode
+		first, next []int
+		own         bool // whether the first read comes to the topic's own mailbox
+	}{
+		"room for one more":           {nil, []int{1}, []int{2}, true},
+		"the lane alone fills a page": {[]int{3}, []int{3}, []int{1, 2}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx, topic, group := t.Context(), seatInbox(name), seatGroup(name)
+			if _, err := q.EnsureSubscription(ctx, topic, group); err != nil {
+				t.Fatalf("EnsureSubscription: %v", err)
+			}
+			if _, err := q.js.Publish(ctx, queue.LaneOf(topic), []byte("no event")); err != nil {
+				t.Fatalf("publish the garbled one: %v", err)
+			}
+			for _, n := range append([]int{1, 2}, tc.lane...) {
+				e := ev(n)
+				if slices.Contains(tc.lane, n) {
+					queue.Prioritize(e)
+				}
+				if err := q.Publish(ctx, topic, e); err != nil {
+					t.Fatalf("Publish: %v", err)
+				}
+			}
+			evs, at, err := q.BacklogFrom(ctx, topic, group, queue.MailPlace{}, 2)
+			var undecoded *queue.UndecodedError
+			if !errors.As(err, &undecoded) || len(undecoded.Letters) != 1 || !slices.Equal(probesOf(evs), tc.first) {
+				t.Errorf("BacklogFrom with limit 2 = %v, %v, want %v and the lane's one that does not decode", probesOf(evs), err, tc.first)
+			}
+			if (at.Own != 0) != tc.own {
+				t.Errorf("its place in the topic's own mailbox is %d, want it moved: %v", at.Own, tc.own)
+			}
+			if evs, _, err = q.BacklogFrom(ctx, topic, group, at, 2); err != nil || !slices.Equal(probesOf(evs), tc.next) {
+				t.Errorf("BacklogFrom its place = %v, %v, want %v", probesOf(evs), err, tc.next)
+			}
+		})
+	}
+}
+
 // A PLACE PAST ALL A STREAM HOLDS IS OF THE STREAM IT WAS BEFORE A RESTORE, which counts from
 // lower again: the mail is read from its front, or the letters up to there would be read by nobody.
 //

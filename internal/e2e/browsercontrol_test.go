@@ -162,7 +162,7 @@ func TestAPersonTakesASeatsBrowserFromItsAgentInAContainer(t *testing.T) {
 	}
 
 	// THE ANSWER: the continued job refused once with both ends, then not.
-	answerOf(t, jane.act(n.node, builtin.AnswerExecutorTool, map[string]any{"turn_id": l1.TurnID,
+	answerOf(t, jane.insistedAct(n.node, builtin.AnswerExecutorTool, map[string]any{"turn_id": l1.TurnID,
 		"launch_id": l1.LaunchID, "choice": "main"}))
 	l2 := n.browsingRun(t, l1.LaunchID)
 	calls := callsFiled(t, release, 3)

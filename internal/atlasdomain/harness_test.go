@@ -305,6 +305,8 @@ func (w *nodeWaiter) Reached() statelog.Position {
 	return w.at
 }
 
+func (*nodeWaiter) StandsAt() (statelog.BadRecord, bool) { return statelog.BadRecord{}, false }
+
 func (w *nodeWaiter) StreamIdentity() error                               { return nil }
 func (w *nodeWaiter) Truncated() error                                    { return nil }
 func (w *nodeWaiter) Voided(uint32, uint64, bool) (statelog.Reason, bool) { return "", false }

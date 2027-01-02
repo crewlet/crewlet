@@ -496,6 +496,42 @@ func TestTheLLMDoctorReportsARefusedBridgeURL(t *testing.T) {
 	}
 }
 
+// THE DOCTOR KNOWS THE FLEET'S OWN ADDRESS, as the node's settings file names it: a
+// box dials it where no variable names another, so an entry whose boxes need one is
+// not faulted for the variable, and what the variable names goes before it.
+//
+// Mutations, each red: read the variable alone; let the file's address go first.
+func TestTheLLMDoctorKnowsTheFleetsOwnAddress(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	company := writeFile(t, dir, "company.yaml", "name: Acme\nproviders:\n"+
+		"  sandbox: {fake: true}\n  llm:\n    sub:\n      harness: claude-code\n      model: sonnet\n      run_in: container\n"+
+		"      state_dir: "+filepath.Join(dir, "sub")+"\n"+
+		"      overrides: {binary: crewlet-no-such-cli-binary}\n"+
+		"roles:\n  - name: CEO\n    handle: ceo\n    llm: sub\n")
+	file, err := os.ReadFile(bootstrapForURL(t, "http://192.0.2.7:8000"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := writeFile(t, dir, "config.yaml", strings.Replace(string(file), "http://192.0.2.7:8000", "https://crewlet.example.com", 1))
+	for name, tc := range map[string]struct {
+		environ config.MapSource
+		want    string
+	}{
+		"no variable": {want: "tool bridge: https://crewlet.example.com, the fleet's own address"},
+		"a variable": {environ: config.MapSource{mcpbridge.BaseURLVar: "http://172.17.0.1:8000"},
+			want: "tool bridge: http://172.17.0.1:8000"},
+	} {
+		var out, notes bytes.Buffer
+		// The harness is not there, which is a problem of every report: the bridge is the case.
+		_ = runLLM(tc.environ, []string{"doctor", "sub", "-no-smoke", "-company", company, "-config", settings},
+			strings.NewReader(""), &out, &notes)
+		if report := out.String(); !strings.Contains(report, tc.want+"\n") || strings.Contains(report, "tool bridge: unset") {
+			t.Errorf("%s: the report lacks %q:\n%s\n%s", name, tc.want, report, notes.String())
+		}
+	}
+}
+
 // A BOX URL THE ENGINE REFUSES ITS BOOT ON FAILS THE DOCTOR, WHATEVER THE
 // COMPANY'S ENTRIES SERVE. Reading the bridge's URL only for an entry an executor
 // launches on (and the receiver's never) gave a company serving only this host's

@@ -1632,12 +1632,13 @@ func (c *Coordinator) oweEndingAfter(ctx context.Context, run PendingRun, e endi
 	c.reconcileHold(ctx, run.AgentHandle)
 }
 
-// finishKeeping has this node's retry finish the ending e of run, whose box is still to be
-// kept, after delay. NOT OWED BY THE SEAT, as [Coordinator.oweEndingAfter] has it: the keep takes
-// minutes, and holds up only what waits for this run (its slot, its conversation), counted by
-// the caller. One that fails is kept, and owed, as any ending ([Coordinator.keepEnding]).
+// finishWaiting has this node's retry finish the ending e of run after delay, where what it waits
+// for may take long: its box's keep, its turn's captures, its messages' marks beside a silent ledger.
+// NOT OWED BY THE SEAT, as [Coordinator.oweEndingAfter] has it: it holds up only what waits for this
+// run (its slot, its conversation), which the run must be counted for ([Coordinator.holdsItsOwn]).
+// A step that fails is kept, and owed, as any ending ([Coordinator.keepEnding]).
 // unlooked is one whose cell did not answer ([errKeepUnlooked]), tried from the first of them.
-func (c *Coordinator) finishKeeping(run PendingRun, e ending, delay time.Duration, unlooked bool) {
+func (c *Coordinator) finishWaiting(run PendingRun, e ending, delay time.Duration, unlooked bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	r := c.retries[run.TurnID]
@@ -1652,18 +1653,80 @@ func (c *Coordinator) finishKeeping(run PendingRun, e ending, delay time.Duratio
 	c.scheduleOwedLocked(run.TurnID, delay)
 }
 
-// keepBegins lifts what run's seat owed for its ending: owed for a step before the keep (its
-// decision or its row unanswered), the ending would hold the whole seat for the keep's minutes,
-// where the replies it owed the seat are handed back by now and only the run's slot and
-// conversation wait. A later step that fails owes it again ([Coordinator.keepEnding]).
-func (c *Coordinator) keepBegins(ctx context.Context, run PendingRun) {
+// waitBegins lifts what run's seat owed for its ending, as a wait of [Coordinator.finishWaiting]'s
+// kind begins: owed for a step before it, the ending would hold the whole seat for as long, where the
+// replies it owed the seat are handed back by now and only the run's slot and conversation wait. A
+// later step that fails owes it again ([Coordinator.keepEnding]).
+//
+// NOT FOR A RUN THAT HOLDS NEITHER HERE, as one parked on a person: lifted, its conversation's next
+// message would start a turn beside an end still to be recorded.
+func (c *Coordinator) waitBegins(ctx context.Context, run PendingRun) {
 	c.mu.Lock()
+	if !c.holdsItsOwnLocked(run) {
+		c.mu.Unlock()
+		return
+	}
+	if c.finishing[run.TurnID] {
+		c.endWaits[run.TurnID] = true
+	}
 	_, owed := c.owed[run.AgentHandle][run.TurnID]
 	c.unoweLocked(run.AgentHandle, run.TurnID)
 	c.mu.Unlock()
 	if owed {
 		c.reconcileHold(ctx, run.AgentHandle)
 	}
+}
+
+// onlySavesNow marks run's end as waiting for nothing but its turn's session ([Coordinator.OnlySaves])
+// and hands back the mail set aside under the run's own key, to be asked about again: a lead's message
+// about no run's work starts a turn now, one that waited before any later one, and what is about the run's
+// work is set aside again. NOT AS THE END IS DECIDED: until the run's notes have their ends, a message it
+// read whose claim did not land would start a turn. And BEFORE THE INBOX OPENS ([Coordinator.waitBegins]),
+// so none behind it goes first.
+func (c *Coordinator) onlySavesNow(ctx context.Context, run PendingRun) {
+	c.mu.Lock()
+	c.onlySaves[run.TurnID] = true
+	c.freed[run.AgentHandle] = append(c.freed[run.AgentHandle],
+		freedKey{key: RunKey(run.TurnID), turn: run.TurnID, resumed: true})
+	c.mu.Unlock()
+	c.readmitFreed(ctx, run.AgentHandle)
+}
+
+// OnlySaves reports whether the end of turnID's run waits on this node for nothing but its turn's session
+// to be saved, which may take hours: the run reads nothing more, and no message waits for it but one about
+// its work.
+func (c *Coordinator) OnlySaves(turnID string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.onlySaves[turnID]
+}
+
+// holdsItsOwn reports whether run holds its conversation here, and a slot where it takes one, without
+// the seat owing it.
+func (c *Coordinator) holdsItsOwn(run PendingRun) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.holdsItsOwnLocked(run)
+}
+
+// holdsItsOwnLocked is [Coordinator.holdsItsOwn] under mu. A run with a write out, as every one a takeover
+// lists has, holds them once that is answered, where its record's status does: one parked on a person
+// holds nothing.
+func (c *Coordinator) holdsItsOwnLocked(run PendingRun) bool {
+	_, holds := c.heldRuns[run.TurnID]
+	_, waits := c.waitingRuns[run.TurnID]
+	return holds || waits ||
+		c.writing[run.TurnID] != nil && (slices.Contains(Holding, run.Status) || keepsKeys(run, run.Status))
+}
+
+// waitsApart reports whether run's ending, which another attempt on this node is finishing, is at a wait
+// that holds the run's slot and its conversation alone ([Coordinator.waitBegins]) or has its box's keep
+// ahead.
+func (c *Coordinator) waitsApart(run PendingRun) bool {
+	c.mu.Lock()
+	at := c.endWaits[run.TurnID]
+	c.mu.Unlock()
+	return at || c.keepAhead(run)
 }
 
 // unlookedSince is when run's box first got no answer of its cell here, zero where it has

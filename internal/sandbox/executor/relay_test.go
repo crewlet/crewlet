@@ -556,9 +556,10 @@ func TestARelayThatLeftOnItsOwnIsSignalledNoMore(t *testing.T) {
 		// gone is the relay started, left and reaped, and $relay then naming
 		// a process that is not it, started in a later tick of the clock the
 		// kernel's start times count, whose survival the step after it
-		// reports.
+		// reports. One started too early goes by KILL: mksh loses a TERM
+		// that meets its fork before the sleep, which then sleeps on.
 		gone := start + `[ -z "$relay" ] || wait "$relay"` + "\n" + `while :; do sleep 30 & other=$!; ` +
-			`[ "$(relay=$other; relayborn)" = "$relayat" ] || break; kill "$other"; wait "$other"; done; ` +
+			`[ "$(relay=$other; relayborn)" = "$relayat" ] || break; kill -9 "$other"; wait "$other"; done; ` +
 			"relay=$other\n"
 		// said is how the other process ended: by the KILL it sends now, where
 		// nothing signalled it before, and with $relay forgotten.

@@ -38,6 +38,7 @@ type slidePart struct {
 // slideLook is what the letters of a slide have behind them, and how they look themselves where
 // they don't say it.
 type slideLook struct {
+	o                   *officeFile
 	own, layout, master *slidePart
 	theme               *officeTheme
 	usual               []officeLook
@@ -59,7 +60,7 @@ func colorName(name string) uint8 { return uint8(max(0, slices.Index(slideColors
 
 // open reads a slide, with what it follows where no other slide did before.
 func (d *slideDeck) open(part string) *slideLook {
-	s := &slideLook{own: d.part(part, "slideLayout", true), usual: d.usual}
+	s := &slideLook{o: d.o, own: d.part(part, "slideLayout", true), usual: d.usual}
 	s.layout = d.shared(s.own.follows, "slideMaster")
 	s.master = d.shared(s.layout.follows, "theme")
 	theme := cmp.Or(s.master.follows, d.theme)
@@ -133,21 +134,24 @@ func (d *slideDeck) part(name, follows string, isSlide bool) *slidePart {
 					p.things = append(p.things, t)
 				}
 			case "grpSp":
-				around, was := in, askew
+				around, was, group := in, askew, d.group
 				x.each(func(e *officeTag) {
 					if e.name != "grpSpPr" {
 						look(e)
 						return
 					}
+					var fill *color
 					x.each(func(e *officeTag) {
 						if e.name == "a:xfrm" {
 							askew = askew || e.number("rot", 0) != 0 || e.has("flipH") || e.has("flipV")
-							_, group := d.placed()
-							in = group.then(around)
+							_, moves := d.placed()
+							in = moves.then(around)
 						}
+						fill = cmp.Or(d.fillOf(e), fill)
 					})
+					d.group = fill
 				})
-				in, askew = around, was
+				in, askew, d.group = around, was, group
 			case "spTgt": // of an animation
 				p.moving = true
 			default:
@@ -209,19 +213,21 @@ func (s *slideLook) named(c *color) *color {
 	if !ok || s.isApart() || !isSame && s.own.names == nil {
 		return &pattern
 	}
-	found.a = c.a
-	return &found
+	return new(s.o.changed(found, s.o.shades[c.shade]))
 }
 
 // isApart is whether the slide has a theme of its own, which is not read, or its layout has.
 func (s *slideLook) isApart() bool { return s.own.apart || s.layout.apart }
 
-// painted is what a fill looks like on the slide. One of the theme can have shades and pictures.
+// painted is what a fill looks like on the slide.
 func (s *slideLook) painted(fill *color, style int) *color {
-	if fill != nil && style != 0 && (s.isApart() || !s.theme.plain[style]) {
+	switch {
+	case fill == nil:
+		return nil
+	case style != 0 && s.isApart():
 		return &pattern
 	}
-	return s.named(fill)
+	return s.o.painted(s.theme, s, fill, style)
 }
 
 // background is what the slide is filled with: what it says itself, or else its layout, or else
@@ -273,7 +279,7 @@ func (s *slideLook) complete(t *drawnThing) {
 		if t.reach == everywhere {
 			t.reach, t.tight = from.reach, from.tight
 		}
-		t.lights, t.unsure = from.lights.with(t.lights), t.unsure || from.unsure
+		t.lights, t.unsure = from.lights.with(t.lights), t.unsure || from.unsure || from.beside
 	}
 	t.paints = t.paints || !t.hidden && t.fill.isPaint()
 }
@@ -297,8 +303,10 @@ func (s *slideLook) thing(tag int64) *drawnThing {
 func (s *slideLook) groundOf(r *reader, t *drawnThing) *color {
 	fill := s.painted(t.fill, t.style)
 	switch {
-	case t.unsure && fill.isPaint():
+	case (t.unsure || t.beside && t.tight) && fill.isPaint():
 		return &pattern
+	case t.beside:
+		fill = &color{}
 	case fill != nil && fill.a > 1-faint && !t.tight:
 		return fill
 	}
@@ -366,7 +374,7 @@ func (s *slideLook) look(t *drawnThing, level int) (l officeLook) {
 		}
 	}
 	l = l.with(at(t.levels))
-	l.ink, l.line, l.behind = s.named(l.ink), s.named(l.line), s.named(l.behind)
+	l.ink, l.line, l.shade = s.named(l.ink), s.named(l.line), s.named(l.shade)
 	for i, light := range l.lights {
 		l.lights[i] = s.named(light)
 	}

@@ -71,6 +71,19 @@ func (p Paths) OpenCodeOverPlugin() string { return p.WorkDir() + "/opencode-ove
 // shell still runs ([openCodeOver]), cleared with every run.
 func (p Paths) OpenCodeOver() string { return p.WorkDir() + "/opencode-over" }
 
+// OpenCodeSessionsPlugin is the directory an OpenCode run's plugin that tells its
+// own sessions from those beside it is written in ([openCodeSessionsPlugin]).
+func (p Paths) OpenCodeSessionsPlugin() string { return p.WorkDir() + "/opencode-sessions" }
+
+// OpenCodeSpent is that plugin's lines of what a session spent that the list of the
+// run's will not say ([openCodeSpentEvent]), cleared with every run.
+func (p Paths) OpenCodeSpent() string { return p.WorkDir() + "/opencode-spent" }
+
+// OpenCodePass is that plugin's word on how OpenCode's own work beside the run goes
+// ([openCodePass]), one line, and with `.spent` after it its lines of what that spent,
+// cleared with every run.
+func (p Paths) OpenCodePass() string { return p.WorkDir() + "/opencode-pass" }
+
 // OpenCodeRequestLost marks that the run's server lost a model request and sent
 // it again, as its count plugin saw ([lostRequestMark]).
 func (p Paths) OpenCodeRequestLost() string { return p.WorkDir() + "/opencode-request-lost" }

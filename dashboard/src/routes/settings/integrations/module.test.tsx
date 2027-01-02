@@ -293,9 +293,10 @@ test("a module's whole name is said on pointing at its line", async () => {
 // list is about what works, and says nothing of it.
 test("a connection's page says that the store has a newer version of its module", async () => {
   const source = "ghcr.io/acme/crewlet-desk";
-  const { name, title, summary, category, logo, readme, licence, asks } = DESK;
-  const listed = { name, title, summary, category, publisher: "acme", logo, readme, licence };
-  const newest = { version: "1.1.0", source, digest: `sha256:${"b".repeat(64)}`, asks };
+  const { name, title, summary, category } = DESK;
+  const logo = `sha256:${"c".repeat(64)}`;
+  const listed = { name, title, summary, category, publisher: "acme", products: [], logo };
+  const newest = { version: "1.1.0", source, digest: `sha256:${"b".repeat(64)}` };
   const shelf: StoreAnswer = {
     off: false,
     problem: "",

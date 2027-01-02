@@ -114,17 +114,22 @@ const listed = (
   summary,
   category,
   publisher: "example",
-  logo: LOGO,
-  readme: `# ${title}\n\n${summary}.\n\n## Set it up\n\n1. Create a key.\n2. Paste it here.\n\n\`\`\`\nhttps://registry.example.com/a/very/long/address/that/no/phone/shows/on/one/line/of/its/screen\n\`\`\``,
-  licence: "MIT",
+  products: [],
+  logo: `sha256:${"b".repeat(64)}`,
   newest: {
     version: "2.1.0",
     source: `registry.example.com/a-publisher-with-a-long-name/crewlet-${name}`,
     digest: `sha256:${"a".repeat(64)}`,
     published: "2026-12-14T00:00:00Z",
     format: 1,
-    asks: ASKS,
   },
+});
+
+/** What the store has of one module beside its tile. */
+const beside = ({ title, summary }: StoreModule) => ({
+  readme: `# ${title}\n\n${summary}.\n\n## Set it up\n\n1. Create a key.\n2. Paste it here.\n\n\`\`\`\nhttps://registry.example.com/a/very/long/address/that/no/phone/shows/on/one/line/of/its/screen\n\`\`\``,
+  licence: "MIT",
+  asks: ASKS,
 });
 
 const SHELF = [
@@ -144,7 +149,7 @@ function open(hash: string, looked?: Response) {
     const m = SHELF[0]!;
     if (path === "/modules/look" && looked) return looked.clone();
     if (path === "/modules/look") {
-      const offered = { ...m, ...m.newest!, connections: [] };
+      const offered = { ...m, ...m.newest!, ...beside(m), logo: LOGO, connections: [] };
       return engineAnswer(
         {
           module: offered,
@@ -165,6 +170,9 @@ function open(hash: string, looked?: Response) {
         200,
       );
     }
+    if (path?.endsWith("/logo")) return engineAnswer({ digest: m.logo, logo: LOGO }, 200);
+    const opened = SHELF.find((one) => path === `/modules/store/${one.name}`);
+    if (opened) return engineAnswer({ ...opened, ...beside(opened) }, 200);
     if (path === "/setup/integrations") return engineAnswer({ tools: [], external_url: null }, 200);
     if (path === "/config" && call.method === "PATCH") {
       return engineAnswer({ error: "invalid_config", detail: "Payments is a name it has." }, 400);

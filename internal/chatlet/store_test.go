@@ -406,6 +406,8 @@ func (w *chatWaiter) MayLeaveOut(uint32) bool                             { retu
 
 // StreamIdentity is always the live stream: this harness never rebuilds its
 // log, so every position the waiter holds is a sequence on it.
+func (*chatWaiter) StandsAt() (statelog.BadRecord, bool) { return statelog.BadRecord{}, false }
+
 func (w *chatWaiter) StreamIdentity() error { return nil }
 func (w *chatWaiter) Truncated() error      { return nil }
 

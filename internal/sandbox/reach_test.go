@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"net"
-	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,7 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc/gittest"
 )
 
-var elsewhere = netip.MustParseAddrPort("93.184.215.14:25")
+const elsewhere = "93.184.215.14:25"
 
 // AN ADDRESS IS TRIED FROM WHERE AN AGENT WOULD: in its image, on its network, with the
 // operator's run_args, any of which may open or shut the way. Nothing of an agent's is in the
@@ -82,6 +81,7 @@ func TestOnlyAConnectionDecidesWhatIsReached(t *testing.T) {
 		"a network that is down":   {"echo 'fatal: unable to connect to 93.184.215.14: errno=Network is unreachable' >&2; exit 128", Unanswered},
 		"a firewall that drops":    {"exit 143", Unanswered},
 		"the kernel's own time":    {"echo 'fatal: unable to connect to 93.184.215.14: errno=Connection timed out' >&2; exit 128", Unanswered},
+		"a name that is nowhere":   {"echo 'fatal: unable to look up mx.example.net (port 25) (Name or service not known)' >&2; exit 128", Unresolved},
 		"no git":                   {"echo 'sh: git: not found' >&2; exit 127", ""},
 		"git by another way":       {"echo 'fatal: unable to access https://93.184.215.14:25/x/' >&2; exit 128", ""},
 		"nothing at all":           {"exit 0", ""},
@@ -135,13 +135,13 @@ func TestTheScriptOfATryAsksTheAddressItself(t *testing.T) {
 		}
 	}()
 	for name, c := range map[string]struct {
-		git, seconds string
-		at           net.Addr
-		want         Reach
+		git, seconds, at string
+		want             Reach
 	}{
-		"a mail server":         {suites, "600", mail.Addr(), Reached},
-		"a port that is shut":   {suites, "600", gone.Addr(), TurnedAway},
-		"a git that says never": {hangs, "0", mail.Addr(), Unanswered},
+		"a mail server":          {suites, "600", mail.Addr().String(), Reached},
+		"a port that is shut":    {suites, "600", gone.Addr().String(), TurnedAway},
+		"a name that is nowhere": {suites, "600", "no-such-host.invalid:25", Unresolved},
+		"a git that says never":  {hangs, "0", mail.Addr().String(), Unanswered},
 	} {
 		t.Run(name, func(t *testing.T) {
 			said, err := os.Create(filepath.Join(t.TempDir(), "said"))
@@ -151,7 +151,7 @@ func TestTheScriptOfATryAsksTheAddressItself(t *testing.T) {
 			defer said.Close()
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
-			cmd := exec.CommandContext(ctx, "sh", "-c", tryScript, "try", "git://"+c.at.String()+"/x", c.seconds)
+			cmd := exec.CommandContext(ctx, "sh", "-c", tryScript, "try", "git://"+c.at+"/x", c.seconds)
 			cmd.Env = append([]string{"PATH=" + c.git + ":" + os.Getenv("PATH"), "GIT_CONFIG_GLOBAL=" + settings, "GIT_CONFIG_SYSTEM=" + settings,
 				"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.gitProxy", "GIT_CONFIG_VALUE_0=cat", "GIT_CONFIG_PARAMETERS='core.gitProxy=cat'",
 				"GIT_PROXY_COMMAND=cat"}, tryEnv...)

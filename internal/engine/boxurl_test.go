@@ -24,13 +24,12 @@ import (
 // credential): otherwise every run's endpoints fail silently, inside a box the
 // engine never hears from again.
 //
-// THE CONTROL: plain http to a non-loopback host boots as https does, and a
-// run's endpoints and Gitlet's base start with the value as written, trailing
-// '/' trimmed: code-sandbox.md ("Security model") makes the scheme the
-// operator's call, so a later refusal breaks here rather than silently.
+// THE CONTROL: plain http to a non-loopback host boots as https does, the scheme
+// being the operator's call (code-sandbox.md, "Security model"), and every
+// address starts with the value as written, trailing '/' trimmed.
 //
-// Mutations: read CREWLET_BOX_GIT_URL raw, or outside ReadBoxURLs → red;
-// refuse a non-loopback http:// at boot → the control, red.
+// Mutations, each red: read CREWLET_BOX_GIT_URL raw, or outside ReadBoxURLs; take
+// it without the route that Gitlet serves a box under; refuse plain http.
 func TestABadBoxURLRefusesTheBoot(t *testing.T) {
 	t.Parallel()
 	variables := []string{sandbox.OtelReceiverURLVar, mcpbridge.BaseURLVar, sandbox.BoxGitURLVar}
@@ -44,10 +43,14 @@ func TestABadBoxURLRefusesTheBoot(t *testing.T) {
 		t.Errorf("ReadBoxURLs reads %v, want the box URLs this test boots on, %v", listed, variables)
 	}
 	for _, variable := range variables {
-		for _, tc := range []struct{ name, value string }{
+		unusable := []struct{ name, value string }{
 			{"no scheme", "engine.example.com:80"},
 			{"user information", "https://ops:hunter2@engine.example.com"},
-		} {
+		}
+		if variable == sandbox.BoxGitURLVar {
+			unusable = append(unusable, struct{ name, value string }{"no route of Gitlet's", "https://git.example.com"})
+		}
+		for _, tc := range unusable {
 			t.Run(variable+" with "+tc.name, func(t *testing.T) {
 				t.Parallel()
 				// UNSEEDED: that nothing is at the store's path
@@ -119,6 +122,38 @@ func TestABadBoxURLRefusesTheBoot(t *testing.T) {
 				t.Errorf("a run's bridge endpoints are minted under %q, want %q", got, want)
 			}
 		})
+	}
+}
+
+// A BOX IS GIVEN THE FLEET'S OWN ADDRESS WHERE IT MAY REACH IT: where the box
+// routes are served, which is the public listener's address once there is one,
+// and never this host's loopback, which no other machine reaches, nor one that
+// holds a credential, which a box would be handed.
+//
+// Mutations, each red: read api.external_url alone; give a box a loopback
+// address; hand it the user information.
+func TestTheFleetsOwnAddressIsOneThatABoxMayReach(t *testing.T) {
+	t.Parallel()
+	const address = "https://crewlet.example.com"
+	for name, tc := range map[string]struct {
+		api  config.API
+		want string
+	}{
+		"where people open it": {api: config.API{Port: 8000, ExternalURL: address + "/"}, want: address},
+		"the public listener's": {api: config.API{Port: 8000, ExternalURL: address,
+			Public: config.APIPublic{Port: 8080, ExternalURL: "http://192.0.2.7:8080"}}, want: "http://192.0.2.7:8080"},
+		"a public listener that names none": {api: config.API{Port: 8000, ExternalURL: address,
+			Public: config.APIPublic{Port: 8080}}},
+		"this host's loopback":    {api: config.API{Port: 8000, ExternalURL: "http://127.0.0.1:8000"}},
+		"its loopback by name":    {api: config.API{Port: 8000, ExternalURL: "http://localhost:8000"}},
+		"user information in it":  {api: config.API{Port: 8000, ExternalURL: "https://ops:hunter2@crewlet.example.com"}},
+		"a file that names none":  {api: config.API{Port: 8000}},
+		"no port on this node":    {api: config.API{ExternalURL: address}, want: address},
+		"a path before the route": {api: config.API{Port: 8000, ExternalURL: address + "/crewlet"}, want: address + "/crewlet"},
+	} {
+		if got := engine.FleetBoxURL(tc.api); got != tc.want {
+			t.Errorf("%s: a box dials %q, want %q", name, got, tc.want)
+		}
 	}
 }
 

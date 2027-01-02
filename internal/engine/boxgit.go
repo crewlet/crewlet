@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/crewlet/crewlet/internal/gitlet"
@@ -12,21 +13,29 @@ import (
 // launchBoxGit is the box git environment of each launch of turn turnID's
 // executor ([sandbox.LaunchRequest.RunEnv]), minted per launch by
 // [Engine.boxGitEnv] over run, the run environment the launch assembled, for
-// the engine host's name in the box the launch makes; nil where this node
-// gives a box no git: no [sandbox.BoxGitURLVar], or Gitlet not served now.
+// the engine host's name in the box the launch makes in cell; nil where this
+// node gives one there no git: no address of Gitlet's ([Engine.boxGitBase]), or
+// Gitlet not served now.
 //
-// SERVED IS [OperatorCode]'s ANSWER, the seam every `code_checkout` of the run
-// resolves through ([CodeToolDeps]), so a box gets git exactly where a checkout
-// can grant it a repository. Never [Engine.CodeUnserved]: it answers only once
-// Gitlet was found absent, so gating on it gives no box git on any node and
-// every checkout clones from an empty base.
-func (e *Engine) launchBoxGit(seat *org.Role, turnID string) func(launchID string,
-	engineHost sandbox.EngineHost, run map[string]string) (sandbox.LaunchEnv, error) {
+// SERVED IS [OperatorCode]'s ANSWER, which every `code_checkout` of the run goes
+// by ([CodeToolDeps]), so a box gets git exactly where a checkout can grant it a
+// repository. Never [Engine.CodeUnserved], which answers only once Gitlet was
+// found absent: a box would get no git on any node.
+func (e *Engine) launchBoxGit(ctx context.Context, seat *org.Role, turnID string, cell sandbox.Placement) func(
+	launchID string, engineHost sandbox.EngineHost, run map[string]string) (sandbox.LaunchEnv, error) {
 
-	if _, served := OperatorCode(e); e.boxGitURL == "" || !served {
+	if _, served := OperatorCode(e); !served {
 		return nil
 	}
-	base := e.boxGitURL
+	base, err := e.boxGitBase(cell)
+	if err != nil {
+		// ASKED FOR ONCE MORE: a run keeps for its life what its launch gave it. Without one a checkout
+		// says why ([Engine.resolveRunRepos]), and a clone where it is made once the address answers.
+		e.askFleet(ctx)
+		if base, err = e.boxGitBase(cell); err != nil {
+			return nil
+		}
+	}
 	return func(launchID string, engineHost sandbox.EngineHost, run map[string]string) (sandbox.LaunchEnv, error) {
 		return e.boxGitEnv(seat, base, engineHost, host.BoxRunRef{TurnID: turnID, LaunchID: launchID}, run)
 	}

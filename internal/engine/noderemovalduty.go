@@ -114,17 +114,23 @@ func (e *Engine) nodeRemovalsHere() *nodeRemovalsDuty {
 		holder: e.dutyHolder(nodeRemovalsDutyName), records: e.backends.Fleet, hands: removalByEngine{e}, node: e.id, clock: e.FleetTime}
 }
 
+// logsThatCount is the domains whose logs say whom they count and have evicted: what a node has to have all of to see to a removal. The
+// usage log counts nobody, and one that is stuck on it alone sees to them.
+func logsThatCount() (domains []string) {
+	for _, domain := range registeredDomains() {
+		if domain.ClaimsIdentity() {
+			domains = append(domains, domain.Name())
+		}
+	}
+	return domains
+}
+
 // declinesRemovals is why this node leaves the removals to another now, the zero value where it doesn't. WHOM THE STATE LOGS COUNT it reads from
 // its own copies of them (ADR-0079) and writes to them itself, so it has to have all that they say, and be counted by them. A COPY
 // THAT IS WRONG FOR ANOTHER REASON COMES FIRST, since the eviction it holds may be none. One that is out of service for its eviction alone
 // ([statelog.RefuseEvicted]) is told as that: to look after the copy helps nobody.
 func (e *Engine) declinesRemovals(ctx context.Context) declineReason {
-	var carry []string // the logs that say whom they evicted
-	for _, domain := range registeredDomains() {
-		if domain.ClaimsIdentity() {
-			carry = append(carry, domain.Name())
-		}
-	}
+	carry := logsThatCount()
 	others := slices.DeleteFunc(slices.Clone(carry), func(domain string) bool { return e.copyOutForEviction(ctx, domain) })
 	if out := copyDeclineReason(ctx, nodeRemovalsDecline, e.copyOutOfService, others); out.key != "" {
 		return out
@@ -495,9 +501,18 @@ func (d *nodeRemovalsDuty) gate(ctx context.Context, is coord.NodeRemoval, evict
 	if err != nil {
 		return removalSays(err), is.OpID, false
 	}
+	var past []statelog.Position
+	for _, on := range result.Domains {
+		if refused, is := errors.AsType[*statelog.Unavailable](on.Err); is {
+			past = append(past, refused.Name...)
+		}
+	}
 	for _, on := range result.Domains {
 		switch remedy := on.Remedy(); {
-		case remedy.IsZero():
+		case remedy.IsZero(), on.done() && on.StandsAt != nil: // that log holds the record, which counts from there on
+		case remedy.Offers(statelog.GateNameRecord):
+			why = cmp.Or(why, fmt.Sprintf("the %s log asks for a record to be looked at first. To go past it, run %s on a data node: the "+
+				"removal ends once a data node that isn't stuck there sees to it. %s", on.Domain, pastByHand(is, evict, past), remedy.Detail))
 		case remedy.Offers(statelog.GateNewGesture):
 			return "", newRemovalOp(d.now()), true
 		default:
@@ -505,6 +520,28 @@ func (d *nodeRemovalsDuty) gate(ctx context.Context, is coord.NodeRemoval, evict
 		}
 	}
 	return why, is.OpID, true
+}
+
+// mostByHand is how long a command in what a removal waits for may be, so that the words around it are on the record too.
+const mostByHand = coord.MaxRemovalWaitsBytes * 2 / 3
+
+// pastByHand is the command that writes what the removal is asked about, with each of past named. A PERSON NAMES THEM, never the removal:
+// whoever went past one record didn't go past the next. Under its own operation, so that no log that is done is written again. Where the
+// names don't fit it is the same without them, which lists them.
+func pastByHand(is coord.NodeRemoval, evict bool, past []statelog.Position) string {
+	verb := "readmit"
+	if evict {
+		verb = "evict"
+	}
+	command := fmt.Sprintf("crewlet retention %s %s -confirm %s -op-id %s", verb, is.Node, is.Node, is.OpID)
+	named := command
+	for _, at := range past {
+		named += " -past " + at.String()
+	}
+	if len(named) > mostByHand {
+		named = command
+	}
+	return "`" + named + "`"
 }
 
 // newRemovalOp is the operation that a removal's evictions, or the readmissions after it, are.

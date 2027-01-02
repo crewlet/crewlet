@@ -406,20 +406,20 @@ func TestAKeyringThatCannotSignBuildsNoBridge(t *testing.T) {
 			if b, err := mcpbridge.New(mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: material}); !errors.Is(err, runtoken.ErrNoKeyring) || b != nil {
 				t.Errorf("New = %v, %v, want ErrNoKeyring and no bridge", b, err)
 			}
-			if b, err := mcpbridge.Build(base, material, "", fleettime.New(nil, nil)); !errors.Is(err, runtoken.ErrNoKeyring) || b != nil {
+			if b, err := mcpbridge.Build(base, material, "", "", fleettime.New(nil, nil)); !errors.Is(err, runtoken.ErrNoKeyring) || b != nil {
 				t.Errorf("Build = %v, %v, want ErrNoKeyring and no bridge", b, err)
 			}
 			// THE CONTROL: with no address at all nothing is built,
 			// whatever the keyring, and that is a configuration rather
 			// than a refusal.
-			if b, err := mcpbridge.Build("", material, "", fleettime.New(nil, nil)); err != nil || b != nil {
+			if b, err := mcpbridge.Build("", material, "", "", fleettime.New(nil, nil)); err != nil || b != nil {
 				t.Errorf("Build with no base URL = %v, %v, want nothing and no error", b, err)
 			}
 		})
 	}
 	// A usable keyring builds one, so the rows above are refused for the
 	// keyring and not for something else Build dislikes.
-	if b, err := mcpbridge.Build(base, runtoken.OneKey("k1", "m"), "", fleettime.New(nil, nil)); err != nil || b == nil {
+	if b, err := mcpbridge.Build(base, runtoken.OneKey("k1", "m"), "", "", fleettime.New(nil, nil)); err != nil || b == nil {
 		t.Fatalf("Build with a usable keyring = %v, %v, want a bridge", b, err)
 	}
 }
@@ -450,7 +450,7 @@ func TestABoxOnTheHostDialsTheNodesOwnListener(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			b, err := mcpbridge.Build(tc.base, runtoken.OneKey("k", "k"), tc.host, fleettime.New(nil, nil))
+			b, err := mcpbridge.Build(tc.base, runtoken.OneKey("k", "k"), tc.host, "", fleettime.New(nil, nil))
 			if err != nil || b == nil {
 				t.Fatalf("Build = %v, %v, want a bridge", b, err)
 			}

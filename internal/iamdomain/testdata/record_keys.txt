@@ -37,6 +37,7 @@ iamdomain.Enrolled.invitation
 iamdomain.Enrolled.person
 iamdomain.Enrolled.v
 iamdomain.Eviction.by
+iamdomain.Eviction.past
 iamdomain.Eviction.readmit
 iamdomain.Eviction.stands
 iamdomain.Generation.by
@@ -143,6 +144,11 @@ op trimmed
 op update
 session.IssuerCheck.id
 session.IssuerCheck.since
+statelog.BadKind forged
+statelog.BadKind missing
+statelog.BadKind row_missing
+statelog.BadKind unknown_key
+statelog.BadKind unreadable
 statelog.CarriedEviction.at
 statelog.CarriedEviction.by
 statelog.CarriedEviction.lost
@@ -153,6 +159,9 @@ statelog.DecidedGates.back
 statelog.DecidedGates.evicted
 statelog.DecidedGates.since
 statelog.DecidedGates.through
+statelog.GatePast.at
+statelog.GatePast.kind
+statelog.GatePast.named
 statelog.GivenUp.generation
 statelog.GivenUp.node
 statelog.GivenUp.seq

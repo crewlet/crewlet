@@ -233,6 +233,82 @@ func losesLeaderAsItStarts(back *Backends, goes func()) {
 	back.Queue = &startsLogs{Queue: back.Queue.(*jetstream.Queue), goes: sync.OnceFunc(goes)}
 }
 
+// losesLeaderAt has srv say that nobody leads stream from the first request on subject on, which answer answers as every
+// later one, until back is called.
+func losesLeaderAt(t *testing.T, srv *externaltest.Server, stream, subject string, answer func(*jsapitest.Read) error) (back func()) {
+	t.Helper()
+	var lost atomic.Bool
+	at := jsapitest.AnswerAll(t, srv.NATS(), subject, func(r *jsapitest.Read) error {
+		lost.Store(true)
+		return answer(r)
+	}, nats.Token(externaltest.Token))
+	ends := jsapitest.AnswerAll(t, srv.NATS(), jsapitest.StreamInfo(stream), func(r *jsapitest.Read) error {
+		if lost.Load() {
+			return r.Unled()
+		}
+		return r.Pass()
+	}, nats.Token(externaltest.Token))
+	return func() {
+		at.Release()
+		ends.Release()
+	}
+}
+
+// A LOG THAT LOSES ITS LEADER WHILE THE START IS AT IT IS ONE WITHOUT A LEADER, at whichever of the questions that the
+// start still asks it, refused or met with silence: to make its reader, where the log ends, whether it holds the record that
+// the node had read, and the one at its checkpoint. The node starts without waiting any of them out, serves nothing of the
+// log, and does once its rows were held against a leader.
+//
+// Mutations: ask nobody meanwhile whether the log is led, and the start waits for minutes, which the other logs then lack;
+// go on as with a leader after what it had read or after the checkpoint, and the log is served unheld. (After the reader
+// that costs a few seconds and no more: the next question finds the leader gone too.)
+func TestANodeStartsBesideALogThatLosesItsLeaderMeanwhile(t *testing.T) {
+	t.Parallel()
+	tracker := worklet.Domain{}
+	stream := tracker.Stream().Name
+	silence := func(*jsapitest.Read) error { return nil }
+	for name, tc := range map[string]struct {
+		subject string
+		answer  func(*jsapitest.Read) error
+		rows    bool // whether the node still has them: one without makes its reader anew, and asks for the record it had stood at
+		placed  bool // whether its reader is made by then
+	}{
+		"as its reader is made":                                 {jsapitest.ConsumerCreate(stream), silence, false, false},
+		"before it says where it ends":                          {jsapitest.ConsumerInfo(stream, ">"), (*jsapitest.Read).Pass, true, true},
+		"before it says what it still holds":                    {jsapitest.MsgGet(stream), (*jsapitest.Read).Leaderless, false, true},
+		"before it says what it still holds, in silence":        {jsapitest.MsgGet(stream), silence, false, true},
+		"before it says what it holds at the node's checkpoint": {jsapitest.MsgGet(stream), (*jsapitest.Read).Leaderless, true, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, srv, again := engineWithRecords(t)
+			var back func()
+			began := time.Now()
+			next := again(func(b *config.Bootstrap) {
+				if !tc.rows {
+					(&lostRead{node: *b}).drops(t, false)
+				}
+				back = losesLeaderAt(t, srv, stream, tc.subject, tc.answer)
+				began = time.Now()
+			})
+			if took := time.Since(began); took > 2*time.Minute { //fixedwait:measure a start is seconds, and one that waits for the record's read takes this broker's five minutes or six
+				t.Errorf("the node started after %s, want it not to wait out a question that nobody answers", took)
+			}
+			running := next.core.Load().log.Domain(tracker.Name())
+			if placed := running.consumer.Placed(); placed != tc.placed {
+				t.Errorf("premise: the log's reader is made: %v, want %v", placed, tc.placed)
+			}
+			if err := readOfLog(t, running); err == nil || !running.unverified.Load() {
+				t.Errorf("a read of rows that were held against no leader ends with %v, want it refused", err)
+			}
+			back()
+			waitUntil(t, 60*time.Second, "the log to be served", func() bool {
+				return readOfLog(t, running) == nil && hydrated(t, next)()
+			})
+		})
+	}
+}
+
 // startsLogs runs goes as the start asks for the time that its logs' consumers are given, the first it does once joined.
 type startsLogs struct {
 	*jetstream.Queue
@@ -264,13 +340,15 @@ func (q *startsLogs) Clustered() jsprovision.Clustered {
 func TestAStartWithoutALeaderAsksWhatAnUnreadWitnessSaid(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
-		witness statelog.ReadWitness
-		lose    func(*lostRead, *testing.T)
-		led     bool
+		witness  statelog.ReadWitness
+		lose     func(*lostRead, *testing.T)
+		led      bool
+		midstart bool // the leader goes once the start heard from it
 	}{
-		"its snapshot's manifest":               {statelog.WitnessSnapshot, (*lostRead).spoils, false},
-		"its row in the register":               {statelog.WitnessRegister, (*lostRead).forgetsSnapshots, false},
-		"its row, with a leader from the start": {statelog.WitnessRegister, (*lostRead).forgetsSnapshots, true},
+		"its snapshot's manifest":               {statelog.WitnessSnapshot, (*lostRead).spoils, false, false},
+		"its row in the register":               {statelog.WitnessRegister, (*lostRead).forgetsSnapshots, false, false},
+		"its row, with a leader from the start": {statelog.WitnessRegister, (*lostRead).forgetsSnapshots, true, false},
+		"its row, with a leader for a moment":   {statelog.WitnessRegister, (*lostRead).forgetsSnapshots, false, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -281,14 +359,18 @@ func TestAStartWithoutALeaderAsksWhatAnUnreadWitnessSaid(t *testing.T) {
 			c.lose(n, t)
 			srv := n.together(t)
 			SeedStore(t, &n.node)
-			var unled *jsapitest.Held
+			var leads func()
 			e, back := bootNodeWith(t, &n.node, n.cfg, func(back *Backends) {
 				if c.witness == statelog.WitnessRegister {
 					unreadRow(t, back, n.node.Node.ID, false)
 				}
 				if !c.led {
 					losesLeaderAsItStarts(back, func() {
-						unled = jsapitest.UnledAll(t, srv.NATS(), jsapitest.StreamInfo(tracker.Stream().Name), nats.Token(externaltest.Token))
+						if c.midstart {
+							leads = losesLeaderAt(t, srv, tracker.Stream().Name, jsapitest.ConsumerInfo(tracker.Stream().Name, ">"), (*jsapitest.Read).Pass)
+							return
+						}
+						leads = jsapitest.UnledAll(t, srv.NATS(), jsapitest.StreamInfo(tracker.Stream().Name), nats.Token(externaltest.Token)).Release
 					})
 				}
 			})
@@ -315,7 +397,7 @@ func TestAStartWithoutALeaderAsksWhatAnUnreadWitnessSaid(t *testing.T) {
 			e, back = bootNode(t, &n.node, n.cfg)
 			running = e.core.Load().log.Domain(tracker.Name())
 			if !c.led {
-				unled.Release()
+				leads()
 			}
 			waitUntil(t, 60*time.Second, "the node to ask what it had read", func() bool { return running.runner.LostRead() != nil })
 			if lost := running.runner.LostRead(); lost.By != c.witness || lost.Unread == "" {
@@ -541,7 +623,7 @@ func TestRowsHeldAgainstNoLogYetStayAsTheyAre(t *testing.T) {
 	}
 	rep := next.retention.Load().Report(t.Context())
 	for _, d := range rep.Domains {
-		if d.Domain == tracker.Name() && (d.NotReady == nil || !strings.Contains(d.NotReady.Detail, "started while the log had no leader")) {
+		if d.Domain == tracker.Name() && (d.NotReady == nil || !strings.Contains(d.NotReady.Detail, "the log has had no leader")) {
 			t.Errorf("status says of a log that had no leader since the node started %+v, want what it waits for", d.NotReady)
 		}
 	}

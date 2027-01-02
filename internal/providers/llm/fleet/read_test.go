@@ -82,8 +82,8 @@ func TestReadDerivesStateFromWhatTheSignInReported(t *testing.T) {
 		{
 			name: "one the node can't run takes its work elsewhere, whatever its limit and its sign-in say",
 			in: fleet.Signals{Kind: fleet.KindPlan, SitOut: sitOut, NotSignedIn: true,
-				Elsewhere: "No container starts on node-a"},
-			state: fleet.Elsewhere, why: "No container starts on node-a",
+				Elsewhere: "No run starts in a container on node-a"},
+			state: fleet.Elsewhere, why: "No run starts in a container on node-a",
 		},
 		{
 			name: "a refusal newer than the last answer is signed out",

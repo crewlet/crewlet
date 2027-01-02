@@ -17,6 +17,7 @@ type wordKind struct {
 	levels [wordLevels]*wordLevel
 	counts [wordLevels]int  // the number of the last item on each
 	begun  [wordLevels]bool // whether there was one since the last item on a level before it
+	style  string           // the style whose kind it is instead, or nothing
 }
 
 // wordList is a list, and what it has instead of its kind.
@@ -36,12 +37,12 @@ type wordLevel struct {
 	digits bool   // whether the numbers of all levels are written as 1, 2, 3
 	close  bool   // whether nothing stands between the label and the text
 	look   officeLook
-	way    SignKind // how it hides the whole paragraph, or nothing
+	isOff  bool // whether it puts the whole paragraph off the page
 }
 
 // readLists reads how the items of the lists are labeled.
 func (w *officeText) readLists(part string) {
-	kinds := map[string]*wordKind{}
+	kinds, ofStyles, lists := map[string]*wordKind{}, map[string]*wordKind{}, []*wordList(nil)
 	w.o.read(part, func(x *officeXML) {
 		w.x = x
 		x.each(func(*officeTag) {
@@ -52,14 +53,19 @@ func (w *officeText) readLists(part string) {
 					kind := &wordKind{}
 					kinds[e.attr("abstractNumId")] = kind
 					x.each(func(e *officeTag) {
-						if e.name == "w:lvl" {
+						switch e.name {
+						case "w:lvl":
 							at := levelOf(e, "ilvl")
 							kind.levels[at] = w.levelAt(at)
+						case "w:numStyleLink":
+							kind.style = e.attr("val")
+						case "w:styleLink": // of two for one style the first is its kind
+							style := e.attr("val")
+							ofStyles[style] = cmp.Or(ofStyles[style], kind)
 						}
 					})
 				case "w:num":
-					list := &wordList{kind: &wordKind{}}
-					w.lists[e.attr("numId")] = list
+					id, list := e.attr("numId"), &wordList{kind: &wordKind{}}
 					x.each(func(e *officeTag) {
 						at := levelOf(e, "ilvl")
 						if e.name == "w:abstractNumId" {
@@ -75,10 +81,32 @@ func (w *officeText) readLists(part string) {
 							}
 						})
 					})
+					w.lists[id], lists = list, append(lists, list)
 				}
 			})
 		})
 	})
+	for _, list := range lists { // which can go by one behind it
+		list.kind = w.kindOf(list.kind, ofStyles)
+	}
+}
+
+// kindOf is the kind of a list that says it is k. One can go by a style instead: it is the kind of the list
+// that the style names, or else the one that says it is the style's (sections 17.9.21 and 17.9.27 of the
+// format, and GetAbstractList in LibreOffice's NumberingManager.cxx).
+func (w *officeText) kindOf(k *wordKind, ofStyles map[string]*wordKind) *wordKind {
+	for range maxOfficeStyles {
+		if k.style == "" || !w.r.seek(k.style) {
+			break
+		}
+		next := ofStyles[k.style]
+		name := w.style("numbering", k.style).list
+		if named := w.lists[name]; w.r.seek(name) && named != nil && named.kind != k {
+			next = named.kind
+		}
+		k = cmp.Or(next, k)
+	}
+	return k
 }
 
 // levelOf is the level that an attribute names, counted from 0.
@@ -105,11 +133,11 @@ func (w *officeText) levelAt(at int) *wordLevel {
 		case "w:suff":
 			v.close = e.attr("val") == "nothing"
 		case "w:rPr":
-			w.wordLook(e, &v.look)
+			w.wordLook(e, &v.look, notInLabels)
 		case "w:pPr":
 			around := officeLook{}
-			w.wordLook(e, &around)
-			v.way = around.way
+			w.wordLook(e, &around, notInLists)
+			v.isOff = around.says.way() == SignOffPage
 		}
 	})
 	return v
@@ -161,8 +189,13 @@ func (w *officeText) label(l *officeLook) {
 		label.WriteString(numbered(number, format))
 		text = text[1:]
 	}
-	l.way = cmp.Or(l.way, how.way)
-	text, look := label.String(), l.with(how.look)
+	if how.isOff {
+		l.says.say(leftSide, true)
+	}
+	// It looks as the end of its paragraph does where the list says nothing else.
+	ends := w.style("character", w.ending.style)
+	ends.shade, ends.says = nil, ends.says.without(vanished) // as notOfEnds has it
+	text, look := label.String(), w.inStyle(*l, ends).with(w.ending.own).with(how.look)
 	if how.format == "bullet" && utf8.RuneCountInString(text) == 1 {
 		w.item = "- "
 		return

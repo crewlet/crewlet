@@ -3,8 +3,10 @@ package engine
 import (
 	"context"
 	"errors"
+	"strconv"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -142,7 +144,7 @@ func TestAMessageReadBesideAnOlderListingWaitsForTheRunItCarriedOn(t *testing.T)
 		"carried on":           {want: sandbox.RunKey("run-1")},
 		"its next job open":    {opens: true, want: sandbox.RunKey("run-1")},
 		"on by another, open":  {other: true, opens: true, want: sandbox.RunKey("run-1")},
-		"its record not there": {silent: true, want: sandbox.UnreadKey},
+		"its record not there": {silent: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -150,8 +152,12 @@ func TestAMessageReadBesideAnOlderListingWaitsForTheRunItCarriedOn(t *testing.T)
 			store := &afterListing{PendingStore: r.runs.store} // Before the seat's router reads it.
 			r.runs.store = store
 			inboxMeetRigOf(t, r, 2)
-			r.parksIn(t, "run-1", r.meetOf(t, "run-1"))
+			m := r.meetOf(t, "run-1")
+			r.parksIn(t, "run-1", m)
 			r.e.stopRouters()
+			if tc.silent {
+				tc.want = sandbox.UnreadMeetKey(m.ID)
+			}
 			said := []*events.Event{messageIn("boss", "chat:C9", "stop the release", 7, true)}
 			listed, err := r.store.ListActiveForSeat(t.Context(), "swe")
 			if err != nil {
@@ -257,12 +263,79 @@ func TestARunCarriedOnWithoutAnAnswerOpensItsJobAtOnce(t *testing.T) {
 	r.runs.store = &lostMark{PendingStore: r.runs.store, lands: true} // Before the seat's router reads it.
 	inboxMeetRigOf(t, r, 2)
 	jobs := jobsOf(r)
-	r.parksIn(t, "run-1", r.meetOf(t, "run-1"))
+	m := r.meetOf(t, "run-1")
+	r.parksIn(t, "run-1", m)
 	said := []*events.Event{messageIn("boss", "chat:C9", "stop the release", 7, true)}
-	if at, err := r.e.beside(t.Context(), "swe", said); err != nil || at.Key != sandbox.UnreadKey {
+	if at, err := r.e.beside(t.Context(), "swe", said); err != nil || at.Key != sandbox.UnreadMeetKey(m.ID) {
 		t.Fatalf("the message waits under %q (%v), want to be read again", at.Key, err)
 	}
 	waitFor(t, "the run's job to open", func() bool { return jobs.Load() == 1 })
+}
+
+// refusedMark refuses every mark that carries a run on while down.
+type refusedMark struct {
+	sandbox.PendingStore
+	down  atomic.Bool
+	tries atomic.Int64
+}
+
+func (s *refusedMark) HearInMeet(ctx context.Context, turn string, h sandbox.Hearing) (sandbox.HeardOutcome, error) {
+	if s.down.Load() {
+		s.tries.Add(1)
+		return "", errSilent
+	}
+	return s.PendingStore.HearInMeet(ctx, turn, h)
+}
+
+// A RUN THAT CANNOT BE CARRIED ON STOPS NONE OF THE SEAT'S OTHER MAIL: its own message waits, and is
+// tried at a growing interval, while each of the others runs as it comes; the run is carried on, and
+// the message its, once the write is taken.
+//
+// Mutation: have the message wait as for the seat's runs to be read, and the inbox is held for it.
+func TestARunThatCannotBeCarriedOnStopsNoOtherMail(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r := newChartRig(t)
+		store := &refusedMark{PendingStore: r.runs.store} // Before the seat's router reads it.
+		r.runs.store = store
+		_, c := inboxMeetRigOf(t, r, 2)
+		m := r.meetOf(t, "run-1")
+		r.parksIn(t, "run-1", m)
+		store.down.Store(true)
+		ran := subscribeBeside(t, r, routesMeets)
+		r.post(t, "boss", "chat:C9", "stop the release", 7)
+		synctest.Wait()
+		if !c.AwaitsMeet("swe", m.ID) || c.AwaitsRuns(t.Context(), "swe") {
+			t.Fatalf("its message waits with the meet %v, for the seat's runs %v; want the meet alone",
+				c.AwaitsMeet("swe", m.ID), c.AwaitsRuns(t.Context(), "swe"))
+		}
+		const others = 10
+		for i := range others {
+			r.post(t, "peer", "chat:D"+strconv.Itoa(i), "a question", uint64(50+i))
+			time.Sleep(time.Minute)
+			synctest.Wait()
+			if got := len(ran()); got != i+1 {
+				t.Fatalf("%d of the %d other messages ran by a minute after the last came", got, i+1)
+			}
+		}
+		if r.carried(t, "run-1") {
+			t.Fatal("the premise: the run was carried on by a write the store refused")
+		}
+		// Every half a minute at most, by the message's wait and by the seat's router.
+		if got := store.tries.Load(); got > 4*others+20 {
+			t.Errorf("the write was tried %d times in %d minutes", got, others)
+		}
+		store.down.Store(false)
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if !r.carried(t, "run-1") || c.AwaitsMeet("swe", m.ID) {
+			t.Errorf("once the write is taken the run is carried on %v, its message waiting still %v; want it, and not",
+				r.carried(t, "run-1"), c.AwaitsMeet("swe", m.ID))
+		}
+		if got := len(ran()); got != others {
+			t.Errorf("%d turns ran, want the %d others' alone: the message is the run's", got, others)
+		}
+	})
 }
 
 // A RUN CARRIED ON BY A NODE GONE BEFORE ITS JOB OPENED GOES ON WITH ITS SEAT'S NEXT HOLDER,

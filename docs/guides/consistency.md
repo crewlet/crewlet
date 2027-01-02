@@ -182,7 +182,7 @@ surface that writes to a state log (`/worklet`, `/doclet/pages`, `/chatlet`,
 `/artifacts` with its datastore's `/artifacts/{id}/data`, `/artifact-folders`,
 `/brand`, `/operator/act`, `/iam`, `/auth` and `/assistant`) answers every
 reason `503`, with a `Retry-After` only for the six that clear on their own;
-the other fourteen carry none, because the same write is refused the same
+the other fifteen carry none, because the same write is refused the same
 however often it is sent here.
 
 | Reason | What happened | What to do |
@@ -207,6 +207,7 @@ however often it is sent here.
 | `log_truncated` | The log lost records a peer's rows hold: a broker restored from an older copy, beside a peer whose rows are newer. The `log_truncated` [alarm](../reference/alarms.md) names that peer after a minute. Or the log of the agents' email lost a record that a node had read, and email isn't stopped for it yet. | Settle which history the fleet keeps; see [Retention](retention.md#re-anchoring-a-recreated-or-restored-log). Writes refuse until then, because one made now is one the restored reanchor of that peer would apply nowhere. For the email log the engine [stops email by itself](../concepts/email.md#stopping-it-at-once). |
 | `wrong_stream` | The log under this domain's name is not the one this node's rows were derived from; the read refusal of the same name lists every finding. | The remedy that refusal names: an operator's re-anchor, or this node's own adoption where a peer re-anchored past it. |
 | `superseded` | This operation's record landed, and a later record on the same object has since undone or replaced it (an eviction retried under its id after a readmission took the node back), so a retry is not a new write of it. | If you still want the effect, start a new operation under a fresh id. |
+| `name_record` | Only an eviction or a readmission meets it. This node can't read a record that says who is evicted, or stands at a record it can't get past while the evicted node's database may be what this log needs. Nothing was written. | [Name the record](retention.md#evicting-from-a-node-that-stands-at-a-record) the answer lists and run the same gesture again. |
 
 A record already durable on the log that a gate then dropped is refused under
 the gate that dropped it (`evicted`, `deleted`, `abandoned`, `overtaken` or `row_lost`),
@@ -215,7 +216,7 @@ drops.
 
 Nine write reasons have a read twin spelled the same, agreeing with it about
 waiting: `behind`, `deferred`, `below_floor`, `floor_unknown`, `evicted`,
-`log_full`, `broker_refused`, `store_unreadable` and `wrong_stream`. The other eleven only a write
+`log_full`, `broker_refused`, `store_unreadable` and `wrong_stream`. The other twelve only a write
 meets:
 
 - `eviction_unknown`: a write's fence reads this node's own eviction rows

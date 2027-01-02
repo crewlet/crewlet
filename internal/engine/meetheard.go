@@ -112,14 +112,14 @@ func (s *runSteers) unreadMeets(run sandbox.PendingRun) []uuid.UUID {
 // the run would start again for nothing, its answer in the meet unheard; nor twice for mail
 // no job of it takes ([carriedMail]). It answers the parked run that the mail waits behind,
 // if there is one: one carried on already too, by the router or a node that had the seat,
-// or the mail would start a turn beside it. An error is a record that did not answer: the mail is
-// undecided, and is to be read again, since nobody reads what waits aside. ONE READER OF A SEAT AT A
-// TIME, under its [seatRoute]'s lock.
+// or the mail would start a turn beside it. An error is a run's record that did not answer
+// ([uncarriedError]): the mail is undecided, and is to be read again, since nobody reads what
+// waits aside. ONE READER OF A SEAT AT A TIME, under its [seatRoute]'s lock.
 func (e *Engine) mailCarriesOn(ctx context.Context, handle string, listed []sandbox.PendingRun,
 	conversation string, evs []*events.Event, work map[string]runWork) (sandbox.PendingRun, bool, error) {
 
 	e.carriedMail.prune(handle, listed)
-	if !slices.ContainsFunc(listed, waitsInMeet) {
+	if !slices.ContainsFunc(listed, e.keepsMeetMail) {
 		return sandbox.PendingRun{}, false, nil
 	}
 	// OVER THE WHOLE LISTING, so mail about another run's work is not read as a lead's
@@ -141,12 +141,15 @@ func (e *Engine) mailCarriesOn(ctx context.Context, handle string, listed []sand
 			return
 		}
 		went, err := e.wentOn(ctx, run)
-		if unread = errors.Join(unread, err); went {
+		if err != nil {
+			unread = errors.Join(unread, &uncarriedError{meet: run.MeetWait.Meet, err: err})
+		}
+		if went {
 			behind = run
 		}
 	}
 	for _, run := range listed {
-		if !waitsInMeet(run) {
+		if !e.keepsMeetMail(run) {
 			continue
 		}
 		mine := conversation != "" && run.ConversationKey == conversation
@@ -187,7 +190,7 @@ func (e *Engine) mailCarriesOn(ctx context.Context, handle string, listed []sand
 		outcome, err := e.hearInMeet(ctx, handle, run,
 			sandbox.Hearing{Launch: run.LaunchID, Meet: run.MeetWait.Meet})
 		if err != nil {
-			unread = errors.Join(unread, err)
+			unread = errors.Join(unread, &uncarriedError{meet: run.MeetWait.Meet, err: err})
 			log.WarnContext(ctx, "seat_meet_mail_unheard", "seat", handle, "turn_id", run.TurnID,
 				"meet_id", run.MeetWait.Meet.String(), "error", err.Error(),
 				"detail", "the run parked in a meet was not carried on by the mail that came for it")
@@ -206,6 +209,17 @@ func (e *Engine) mailCarriesOn(ctx context.Context, handle string, listed []sand
 	return behind, behind.TurnID != "", unread
 }
 
+// uncarriedError is mail left undecided by the record of the run it is for, parked in meet, which
+// did not answer. THAT RUN'S ALONE: the seat's runs were read, so its other mail is none of theirs.
+type uncarriedError struct {
+	meet uuid.UUID
+	err  error
+}
+
+func (u *uncarriedError) Error() string { return u.err.Error() }
+
+func (u *uncarriedError) Unwrap() error { return u.err }
+
 // wentOn reports whether run, listed as it waited in a meet, has gone on since, as its record
 // says now: carried on, its next job open, or parked again after that one. What mail it is for
 // waits for it then as for any run, and is handed back as its job opens or ends.
@@ -215,9 +229,23 @@ func (e *Engine) wentOn(ctx context.Context, run sandbox.PendingRun) (bool, erro
 		return false, fmt.Errorf("engine: reading whether run %s went on: %w", run.TurnID, err)
 	}
 	return found && (slices.Contains(sandbox.Holding, now.Status) ||
-		waitsInMeet(now) && (now.MeetWait.Over() || now.LaunchID != run.LaunchID)), nil
+		e.keepsMeetMail(now) && (now.MeetWait.Over() || now.LaunchID != run.LaunchID)), nil
 }
 
 // waitsInMeet reports whether run waits in a meet, parked there or its job ended and being
-// collected to park, carried on already or not.
-func waitsInMeet(run sandbox.PendingRun) bool { return run.MeetWait != nil && run.EndedToWait() }
+// collected to park, carried on already or not. One whose end is decided waits for nothing there.
+func waitsInMeet(run sandbox.PendingRun) bool {
+	return run.MeetWait != nil && run.Ending == nil && run.EndedToWait()
+}
+
+// keepsMeetMail reports whether mail for run waits for it as it waits in a meet: until the end of
+// one carried on already waits for nothing but its session ([sandbox.Coordinator.OnlySaves]), too,
+// though it reads nothing more. What waits for it is handed back then, or as the run leaves, and
+// mail that came after would go first.
+func (e *Engine) keepsMeetMail(run sandbox.PendingRun) bool {
+	if run.Ending == nil || !run.MeetWait.Over() || !run.EndedToWait() {
+		return waitsInMeet(run)
+	}
+	rt := e.sandbox.Load()
+	return rt == nil || !rt.coordinator.OnlySaves(run.TurnID)
+}

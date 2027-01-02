@@ -213,10 +213,12 @@ seat's tools back over
   host alone. A satellite no other node can reach runs its `direct` seats with
   nothing to set, provided `api.host` takes every interface or a loopback
   address.
-- A box in any other cell dials the fleet's bridge address (the ingress
-  nodes), and the ingress node relays the call to the satellite over the
-  broker connection it already dialled. Give the satellite the same
-  `CREWLET_MCP_BRIDGE_URL` as every other node wherever such a box runs.
+- A box in any other cell dials the fleet's own address (the ingress nodes):
+  the `api.external_url` in the satellite's file, or its
+  `api.public.external_url` where the fleet has a public listener. The ingress
+  node relays the call to the satellite over the broker connection it already
+  dialled. The satellite asks there first, and has a container of its own try it
+  ([Local sandboxes](../concepts/code-sandbox.md#local-sandboxes)).
 - With `api.port: 0` the satellite binds nothing, for a host that must accept
   no connection of any kind. The price is no probe, and its `direct` boxes
   needing that address too; its seats' executors still reach their tools.
@@ -643,15 +645,15 @@ seat pinned here brings three facts the engine cannot check for you:
   read the box back (see
   [Code Sandbox](../concepts/code-sandbox.md#durability-completion-and-observability)).
 - `CREWLET_SANDBOX_OTEL_RECEIVER_URL` must name an address the *sandbox* can
-  reach, which means an ingress node. It is explicit config, never derived
-  from whichever node launched the run, so a satellite never advertises itself
-  by accident. `CREWLET_MCP_BRIDGE_URL`, which every executor box not on the
-  satellite's loopback dials, is the same: an ingress node's address, the same
-  value on every node, and the ingress node relays the call to the satellite
-  over the broker. The one address a satellite derives is its own loopback
-  listener, handed only to its own `direct` boxes (for the bridge, and for
-  telemetry where the satellite forwards to `OTEL_EXPORTER_OTLP_ENDPOINT`) and
-  served to its own host alone, so it advertises nothing to the network.
+  reach, which means an ingress node. It is explicit config, never derived from
+  whichever node launched the run, so a satellite never advertises itself by
+  accident. An executor box that isn't on the satellite's loopback dials the
+  fleet's address for its tools too, and the ingress node there relays the call
+  to the satellite over the broker. The one address a satellite derives is its
+  own loopback listener, handed only to its own `direct` boxes (for the bridge,
+  and for telemetry where the satellite forwards to
+  `OTEL_EXPORTER_OTLP_ENDPOINT`) and served to its own host alone, so it
+  advertises nothing to the network.
 
 Pinning an agent seat to a node that cannot run its executor's cell gives a
 seat that claims cleanly and fails every run. The engine

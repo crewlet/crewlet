@@ -731,6 +731,8 @@ func (w *rigWaiter) Reached() statelog.Position { return w.Committed() }
 
 // StreamIdentity and Truncated are the stream identity the publisher asks
 // before every append: the rig's log is the one its rows came from, always.
+func (*rigWaiter) StandsAt() (statelog.BadRecord, bool) { return statelog.BadRecord{}, false }
+
 func (w *rigWaiter) StreamIdentity() error {
 	if w.begun != nil {
 		w.begun()
