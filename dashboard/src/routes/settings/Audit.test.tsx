@@ -833,6 +833,35 @@ test("a node told to restart is a row about that node", async () => {
   expect(within(row).getByText("Nodes")).toBeTruthy();
 });
 
+// THE COMPANY'S DATA SENT ONTO THREE SERVERS, AND CALLED OFF, is about that data, not an order with a
+// word of the engine's for its kind.
+//
+// Mutation: say the action as it is, for either.
+test.each(["grow", "stay_alone"])("a node told to %s is a row about the company's data", async (action) => {
+  serving({
+    events: {
+      events: [
+        runtimeEvent({
+          id: "ev-grow",
+          type: "node_ordered",
+          actor: "ada",
+          failed: false,
+          summary: "ada did something about the data",
+          tags: { node: "node-a", action, ordered_node: "node-a" },
+        }),
+      ],
+      next: null,
+      exhausted: true,
+    },
+  });
+  mount();
+  const kind = await screen.findByText("company’s data");
+  const row = kind.closest(".crewlet-data-grid__row") as HTMLElement;
+  expect(within(row).getByRole("link", { name: "node-a" }).getAttribute("href")).toBe(
+    "#/settings/nodes/node-a",
+  );
+});
+
 // WHAT WAS DONE ABOUT A SERVER THAT JOINS IS A ROW ABOUT THE NODE THAT IT BECAME, once it is one, and
 // never about the one that took the request, which is the row's own node.
 //

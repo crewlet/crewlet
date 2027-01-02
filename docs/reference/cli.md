@@ -42,6 +42,8 @@ subcommand below is served by it.
 | `crewlet fleet remove <node> [config] [-confirm <node>] [-now] [-without-roles] [-without-copies] [-wait]` | Take a node out of the fleet for good, through any running node: others are given its copies, it goes down, and nothing counts it any more. Without `-confirm` it only says what that comes to. Token takes `admin` |
 | `crewlet fleet readmit <node> [config] [-wait]` | Have a removed node back, so that it may start again. Token takes `admin` |
 | `crewlet fleet removals [config] [-json]` | Every node that somebody removed, how far that is, and what it waits for. Token takes `admin` |
+| `crewlet fleet grow <node> <node> [config] [-port PORT] [-address NODE=ADDRESS] [-confirm <node>] [-now] [-wait] [-json]` | Have two more nodes keep the company's data beside the one that does, so that the company works on while any one is down. Without `-confirm` it only says what that takes and what is in the way. Token takes `admin` |
+| `crewlet fleet growth [config] [-stop] [-json]` | How far that is, and `-stop` to call it off. Token takes `admin` |
 | `crewlet fleet settings <node> [config] [-all] [-json]` | What a node runs with, what gives each value (its file, its command line, its environment or a default), and what would keep Crewlet from changing its file, through any running node or at its own address while its engine is down. Token takes `admin` |
 | `crewlet fleet set <node> <setting>=<value> … [config] [-check] [-now] [-force] [-wait]` | Change settings in a node's file and have the node restart with it, through any running node, or at its own address while its engine is down. It goes back to the file it had where it isn't at work with the new one within 10 minutes. Token takes `admin` |
 | `crewlet fleet set <node> -keep [config]` | Have a node keep a change that it is at work with and would go back from: one of who gets in, or where, to the only node that takes requests. Token takes `admin` |
@@ -2146,6 +2148,41 @@ crewlet: nothing was done yet: run this again with -confirm node-c
 | `-wait` | Go on until it is removed (`remove`) or counts again (`readmit`), printing how far it is whenever that changes |
 
 The fleet goes on with a removal whether or not anybody waits. Asked once more for a node that is on its way out, the command says how far it is, and has it hurry, or go without what you name, where you confirm that. With `-wait` it fails where the removal has waited for the same thing for half an hour, where somebody takes it back, and where the node you ask is the one that goes: `-api` names another. `removals` lists every node that was removed until it is had back.
+
+## `crewlet fleet grow`
+
+```
+crewlet fleet grow <node> <node> [-port PORT] [-address NODE=ADDRESS]… [-json] [-confirm <node>] [-now] [-wait] [<config.yaml>] [-api URL]
+crewlet fleet growth [-stop] [-json] [<config.yaml>] [-api URL]
+```
+
+[Have three nodes keep the company's data](../guides/fleet.md#growing-from-one-node-to-three) in place of one. It asks the node that keeps it now, over the routes in the [API reference](api-endpoints.md#growing-from-one-node-to-three). The token in `CREWLET_API_TOKEN` takes `admin`.
+
+**Without `-confirm` nothing is done.** The command says what it comes to, and fails where something is in the way:
+
+```
+$ crewlet fleet grow node-b node-c
+NODE    REACHED AT
+node-a  10.0.0.1:6222
+node-b  10.0.0.2:6222
+node-c  10.0.0.3:6222
+
+Nothing is in the way.
+Warning: The company stands still for about 4 minutes while its data, about 2.1 GiB, moves.
+Warning: The dashboard and every webhook still arrive at node-a alone: while that server is away, the company works on and nobody reaches it there.
+Nothing was done yet: to begin, run this again with -confirm node-a.
+```
+
+| Flag | |
+|---|---|
+| `-confirm <node>` | The node that keeps the data now: begin |
+| `-port PORT` | The TCP port at which the three reach each other, `6222` unless given |
+| `-address NODE=ADDRESS` | Where the others reach a node, for one behind a router or under a name. Repeat it for more |
+| `-now` | Don't wait for the agents' work on the three. It is ended, and run again afterwards |
+| `-wait` | Go on until all three keep the data, printing how far it is whenever that changes. It fails where nothing came of it |
+| `-json` | Print the answer as JSON |
+
+`crewlet fleet growth` says how far the last one came. With `-stop` it calls off the one that is under way, until the first node goes down for the data to move.
 
 ## `crewlet fleet settings`
 

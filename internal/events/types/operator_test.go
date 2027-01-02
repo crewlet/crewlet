@@ -109,6 +109,18 @@ func TestARuntimeAuditRecordIsItsAuthors(t *testing.T) {
 		actor:   "jane-founder",
 		summary: "jane-founder had node-b back in the fleet: refused (node_not_removed)",
 	}, {
+		name: "the company's data sent onto two more nodes",
+		payload: NewNodeOrdered(NodeOrdered{ActorName: "jane-founder", ActorKind: "human",
+			OperatorID: "session:0f3c", Ordered: "node-a", Action: NodeGrow, With: []string{"node-b", "node-c"}, Now: true, Outcome: AuditApplied}),
+		actor:   "jane-founder",
+		summary: "jane-founder had node-b and node-c keep the company's data beside node-a without waiting for its work",
+	}, {
+		name: "and that called off when it wasn't under way",
+		payload: NewNodeOrdered(NodeOrdered{ActorName: "jane-founder", ActorKind: "human",
+			OperatorID: "session:0f3c", Ordered: "node-a", Action: NodeStaysAlone, Outcome: AuditRefused, Refusal: "fleet_growth_unknown"}),
+		actor:   "jane-founder",
+		summary: "jane-founder had node-a go on keeping the company's data alone: refused (fleet_growth_unknown)",
+	}, {
 		name: "a code for a server to join with",
 		payload: NewNodeJoinActed(NodeJoinActed{ActorName: "jane-founder", ActorKind: "human", OperatorID: "session:0f3c",
 			Action: NodeJoinMake, Join: "000g40r4", Outcome: AuditApplied}),

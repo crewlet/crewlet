@@ -70,6 +70,7 @@ function fleet(nodes: FleetNode[], gone: AwayNode[] = []): FleetAnswer {
     away: gone,
     removals: [],
     joins: [],
+    growth: null,
     this_node: "core-2",
     target_epoch: 3,
   } as FleetAnswer;

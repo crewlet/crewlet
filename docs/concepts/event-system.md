@@ -652,8 +652,10 @@ fleet_key_acted            # another key for the whole fleet to encrypt under th
                            # which key, the outcome and the refusal
 node_ordered               # a node told to restart, to drain, to stop, to start or to
                            # change its settings, removed from the fleet or had back,
-                           # refused orders included: which node
-                           # (ordered_node), the action, the settings by path, its
+                           # or whose company is to keep its data on two more (grow),
+                           # or stays as it is (stay_alone), refused orders included:
+                           # which node (ordered_node), the action, the two others
+                           # (with), the settings by path, its
                            # mode, now and force, what a removal was to go without,
                            # the outcome and the refusal
 node_join_acted            # a server that joins the fleet: a code made for it (make),

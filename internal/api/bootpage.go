@@ -83,6 +83,11 @@ func (b *Boot) page(r *http.Request, orders bool) bootView {
 	starting := bootView{Node: b.node, Refresh: httpjson.RetrySeconds(BootRetryAfter),
 		Title: "Crewlet is starting", Says: []string{"This page opens by itself once it has."}}
 	down := b.down()
+	if how := b.moving.Load(); down == nil && how != nil {
+		starting.Title = "The company’s data is moving"
+		starting.Says = []string{"It goes onto three servers, and the company stands still until it has: " + *how + ".",
+			"This page opens by itself once that is over."}
+	}
 	if down == nil {
 		return starting
 	}

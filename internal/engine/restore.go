@@ -89,6 +89,12 @@ type RestoreOptions struct {
 	// Progress receives a line per finished step; nil reports nothing.
 	Progress backup.Progress
 
+	// ending, when set, is asked before the cluster is told that the restore is over, and has it end as one that failed where it can't be
+	// written down that this server is about to: from then on the company is on the cluster.
+	ending func() error
+	// meetWithin, when set, bounds the wait for the cluster's other servers.
+	meetWithin time.Duration
+
 	// manifestRead, when set, runs between the manifest's first read and the
 	// verification: the seam a case rewrites the manifest through.
 	manifestRead func()
@@ -267,7 +273,7 @@ func Restore(ctx context.Context, b *config.Bootstrap, opts RestoreOptions) (Res
 			return report, notEmpty(report, nil)
 		}
 		if !opts.DryRun {
-			cluster, others, meets, err = meetForRestore(ctx, b, began.Restore, opts.Progress)
+			cluster, others, meets, err = meetForRestore(ctx, b, began.Restore, opts.meetWithin, opts.Progress)
 			if errors.Is(err, errRestoreOver) {
 				report.Already, err = true, endRestoreHere(ctx, b, meets, opts, began)
 			}
@@ -415,6 +421,11 @@ func Restore(ctx context.Context, b *config.Bootstrap, opts RestoreOptions) (Res
 		}
 		stopWatch()
 		report.Unlisted = shortcopy.Unlisted(in)
+		if opts.ending != nil {
+			if err = opts.ending(); err != nil {
+				return report, leftHalfway(uncut, cluster, broker, opts.Progress, err)
+			}
+		}
 		if err = cluster.record(uncut, b, broker, in); err != nil {
 			return report, leftHalfway(uncut, cluster, broker, opts.Progress, err)
 		}

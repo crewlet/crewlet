@@ -338,6 +338,7 @@ var goPackages = []string{
 	"queue",
 	"queuetest",
 	"raftpeer",
+	"reach",
 	"readaudit",
 	"reads",
 	"recordseal",

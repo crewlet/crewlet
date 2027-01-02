@@ -79,6 +79,7 @@ const fleet = (
   away: [],
   removals: [],
   joins: [],
+  growth: null,
   this_node: nodes[0]?.id ?? "",
   target_epoch: active?.epoch ?? 0,
   activation: active,

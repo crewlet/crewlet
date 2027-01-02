@@ -75,10 +75,11 @@ func fleetNodePath(op engine.NodeOp) string { return "/fleet/" + string(op) + "/
 
 // ordersANode reports whether path is one of the orders', of a node's settings, a change of
 // which restarts it as an order does, or of a removal, which many a drain is for and which
-// starts nothing here: the drain gate serves them. The whole fleet's settings any other node
+// starts nothing here, or of a growth, whose one server drains on its way and has nobody else
+// call that off: the drain gate serves them. The whole fleet's settings any other node
 // changes as well.
 func ordersANode(path string) bool {
-	return strings.HasPrefix(path, settingsPath+"/") || strings.HasPrefix(path, removePath) || strings.HasPrefix(path, readmitPath) ||
+	return strings.HasPrefix(path, settingsPath+"/") || strings.HasPrefix(path, removePath) || strings.HasPrefix(path, readmitPath) || path == growthPath ||
 		slices.ContainsFunc(engine.NodeOps, func(op engine.NodeOp) bool {
 			return strings.HasPrefix(path, fleetNodePath(op))
 		})
@@ -171,7 +172,7 @@ func (a *App) auditNodeOrder(r *http.Request, by iam.Actor, record types.NodeOrd
 	switch {
 	case err == nil:
 		record.Outcome = types.AuditApplied
-	case errors.Is(err, engine.ErrNodeUnanswered), errors.Is(err, engine.ErrRemovalUnanswered):
+	case errors.Is(err, engine.ErrNodeUnanswered), errors.Is(err, engine.ErrRemovalUnanswered), errors.Is(err, engine.ErrFleetGrowthUnanswered):
 		record.Outcome = types.AuditUnknown
 	case refusal.Code != "" && refusal.Status != http.StatusInternalServerError: // Which is a failure, however it is worded.
 		record.Outcome, record.Refusal = types.AuditRefused, string(refusal.Code)

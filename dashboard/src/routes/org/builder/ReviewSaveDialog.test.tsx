@@ -592,6 +592,7 @@ describe("a save whose answer never arrives", () => {
             away: [],
             removals: [],
             joins: [],
+            growth: null,
             this_node: "a",
             target_epoch: activation.epoch,
             activation,

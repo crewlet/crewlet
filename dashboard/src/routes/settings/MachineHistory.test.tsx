@@ -222,7 +222,7 @@ describe("a node's history", () => {
   test("is all there is of a node that is gone, opened on its last hour", async () => {
     /** What the page is given of a node that no list and no alarm names. */
     const nothing = {
-      answer: { nodes: [], away: [], removals: [], joins: [] } as unknown as FleetAnswer,
+      answer: { nodes: [], away: [], removals: [], joins: [], growth: null } as unknown as FleetAnswer,
       notes: null,
       actions: null,
       now,

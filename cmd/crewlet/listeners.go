@@ -26,6 +26,13 @@ type nodeListeners struct {
 	boot      *api.Boot
 }
 
+// moves has the boot surface say how far the company's data is on its way ([api.Boot.Moves]). Nil-safe, for a node that binds no listener.
+func (l *nodeListeners) moves(how string) {
+	if l != nil {
+		l.boot.Moves(how)
+	}
+}
+
 // bindListeners binds the node's listeners on the addresses boot names and
 // serves them the boot surface, or binds nothing when api.port is 0, which is
 // the hard off switch for every one of them.

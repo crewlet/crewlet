@@ -1212,6 +1212,9 @@ type Engine struct {
 	nodeRemovals *nodeRemovalsDuty
 	removedNodes atomic.Pointer[map[string]bool]
 
+	// growth is this node's part in the company's growth onto three servers ([Engine.startFleetGrowth]).
+	growth *growDuty
+
 	// boxMeter is the box meter's loop ([Engine.startBoxMeter]), nil until
 	// a node that runs the sandbox arms it.
 	boxMeter atomic.Pointer[boxMeter]
@@ -2587,6 +2590,8 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	e.startFleetSettings(ctx)
 	// And whoever is to go from the fleet for good, whose holder has the state logs count it no more.
 	e.startNodeRemovals(ctx)
+	// And this server's part in the company's growth onto three, if there is one.
+	e.startFleetGrowth(ctx)
 	// And the renewal of the fleet's own keys, whose holder writes to the identity log and the access log.
 	e.startKeysRenewal(ctx)
 	// A fleet singleton too: two nodes reconciling one third-party app at once
@@ -3343,6 +3348,7 @@ func (e *Engine) teardown(ctx context.Context) {
 	e.stopMachineHistory()
 	e.stopFleetSettings()
 	e.stopNodeRemovals()
+	e.stopFleetGrowth()
 	e.stopKeysRenewal()
 	// Gitlet's git surface with them, not with the publishers further down (the
 	// committer and the estate subject, which it still stops before): its git

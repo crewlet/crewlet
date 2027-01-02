@@ -66,6 +66,7 @@ const fleet = (nodes: FleetAnswer["nodes"], target: number, revision = "r-saved"
   away: [],
   removals: [],
   joins: [],
+  growth: null,
   this_node: nodes[0]?.id ?? "",
   target_epoch: target,
   activation: target === 0 ? null : { epoch: target, revision_id: revision, at: "", summary: "" },

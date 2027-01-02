@@ -11,6 +11,9 @@ func init() { events.Register[NodeOrdered]() }
 const (
 	NodeRemove  = "remove"
 	NodeReadmit = "readmit"
+	// NodeGrow has the company's data kept on two more nodes beside the one that is named, and NodeStaysAlone calls that off.
+	NodeGrow       = "grow"
+	NodeStaysAlone = "stay_alone"
 )
 
 // NodeOrdered is one node told to restart, to drain, to stop or to start by a person, or to
@@ -30,8 +33,10 @@ type NodeOrdered struct {
 	// the request.
 	Ordered string `json:"ordered_node"`
 	// Action is what it was told: `restart`, `drain`, `stop`, `start`, `change`, or to `keep` the change that it tries;
-	// or what became of it: [NodeRemove] or [NodeReadmit].
+	// or what became of it: [NodeRemove], [NodeReadmit], [NodeGrow] or [NodeStaysAlone].
 	Action string `json:"action"`
+	// With are the nodes that a `grow` names.
+	With []string `json:"with,omitempty"`
 	// Settings is the path of each setting that a `change` names, or that one which is kept moved, and never a value.
 	Settings []string `json:"settings,omitempty"`
 	// Now is a node told not to wait for the work it ran, and Force one sent although
@@ -69,6 +74,14 @@ func (e NodeOrdered) SummaryFor(actor string) string {
 		said = "had " + e.Ordered + " removed from the fleet"
 	case NodeReadmit:
 		said = "had " + e.Ordered + " back in the fleet"
+	case NodeGrow:
+		with := make([]words.Said, len(e.With))
+		for i, node := range e.With {
+			with[i] = words.Said(node)
+		}
+		said = "had " + words.And(with) + " keep the company's data beside " + e.Ordered
+	case NodeStaysAlone:
+		said = "had " + e.Ordered + " go on keeping the company's data alone"
 	}
 	if len(e.Settings) > 0 {
 		paths := make([]words.Said, len(e.Settings))

@@ -224,9 +224,9 @@ or goes on as before.
 |---|---|
 | `store.path`, `store.replicated_path`, `stream.store_dir` | [Moving a node's files](#moving-a-nodes-files) |
 | `node.id` | [Giving a node another id](#giving-a-node-another-id) |
-| `node.roles`, where it gives the node `data` or takes it; `store.scratch` | [Nodes that hold no data](fleet.md#nodes-that-hold-no-data) |
+| `node.roles`, where it gives the node `data` or takes it; `store.scratch` | [Growing from one node to three](fleet.md#growing-from-one-node-to-three), else [Nodes that hold no data](fleet.md#nodes-that-hold-no-data) |
 | `stream.type`, `stream.url` | [An external NATS server](deployment.md#an-external-nats-server), and [From one node to several](fleet.md#from-one-node-to-several) for a company on the embedded one |
-| `stream.cluster` | [Every node embeds a member of one cluster](deployment.md#every-node-embeds-a-member-of-one-cluster). A node that ran alone [refuses to start with it](fleet.md#from-one-node-to-several) |
+| `stream.cluster` | [Every node embeds a member of one cluster](deployment.md#every-node-embeds-a-member-of-one-cluster). A node that runs alone [grows onto three](fleet.md#growing-from-one-node-to-three), and [refuses to start with it](fleet.md#from-one-node-to-several) otherwise |
 | `stream.leaf` | [The broker: members and leaves](fleet.md#the-broker-members-and-leaves) |
 | `coordination.lease_ttl_seconds`, except on a node whose broker is its own | [The lease TTL](../concepts/coordination.md#the-lease-ttl-bounds-seats-and-presence-only) |
 | `secrets.keys`, `secrets.active_key_id` | [Changing the key in the file](../concepts/secret-store.md#changing-the-key-in-the-file) |

@@ -942,6 +942,15 @@ const (
 	// CodeJoinFailed is a request about a join that failed otherwise. 500.
 	CodeJoinFailed Code = "join_failed"
 
+	// THE COMPANY'S DATA KEPT ON THREE SERVERS IN PLACE OF ONE (POST and DELETE /fleet/growth). Each refusal carries `detail` and `hint`.
+
+	// CodeFleetGrowthRefused is a growth that something speaks against. 409, each in `whys`.
+	CodeFleetGrowthRefused Code = "fleet_growth_refused"
+	// CodeFleetGrowthUnderWay is a growth onto other servers than the one that is under way. 409.
+	CodeFleetGrowthUnderWay Code = "fleet_growth_under_way"
+	// CodeFleetGrowthUnknown is a growth to call off where none is under way. 404.
+	CodeFleetGrowthUnknown Code = "fleet_growth_unknown"
+
 	// A NODE TOLD TO RESTART, TO DRAIN, TO STOP OR TO START (/fleet/restart, /fleet/drain,
 	// /fleet/stop, /fleet/start). Each refusal carries `detail` and `hint`; the four
 	// `crewlet fleet` commands read them.
@@ -1716,7 +1725,10 @@ var codes = map[Code]string{
 		"them with a code.",
 	CodeJoinNoSettings: "No settings can be written here that another server would start " +
 		"with, so no code was made. The detail says why.",
-	CodeJoinTooMany: "As many servers are joining as may at once, so no code was made.",
+	CodeJoinTooMany:         "As many servers are joining as may at once, so no code was made.",
+	CodeFleetGrowthRefused:  "The company's data can't be kept on these servers yet.",
+	CodeFleetGrowthUnderWay: "The company's data is moving onto other servers already.",
+	CodeFleetGrowthUnknown:  "The company's data isn't moving onto more servers.",
 	CodeJoinFailed: "The request failed, and this node's log says why. Read the fleet's " +
 		"joins before asking again.",
 

@@ -323,6 +323,7 @@ var (
 		{keys: coord.DocumentFilter(coord.NodesAwayClass), class: nodesAwayValue},
 		{keys: coord.DocumentFilter(coord.FleetSettingsClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.FleetSettingsStateClass), class: smallValue},
+		{keys: coord.DocumentFilter(coord.FleetGrowthClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.FleetKeyClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.ObjectBackendsClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.ObjectBackendsStandClass), class: smallValue},

@@ -256,6 +256,31 @@ func TestAProcedureIsPointedTo(t *testing.T) {
 	}
 }
 
+// THE ENGINE CARRIES A PROCEDURE OUT BY THE SAME CHANGE that is refused to anybody else, and the file is held to every other rule of a
+// change: it starts with what comes of it.
+//
+// Mutations: refuse a procedure's settings here too; take what the node couldn't start with; take a credential as itself.
+func TestTheEngineChangesWhatAProcedureIsFor(t *testing.T) {
+	t.Parallel()
+	const moves = `{"store": {"path": "/srv/new/node.db"}, "stream": {"store_dir": "/srv/new/streams"}}`
+	node := parsedNode(t, nodeText)
+	if _, err := node.Change(jsonObject(t, moves), nodeEnv(t)); err == nil {
+		t.Fatal("somebody's change of where the data is was taken")
+	}
+	change, err := node.Becomes(jsonObject(t, moves), nodeEnv(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := change.Is; got.Store.Path != "/srv/new/node.db" || got.Stream.StoreDir != "/srv/new/streams" {
+		t.Errorf("the file becomes one with its data at %q and %q", got.Store.Path, got.Stream.StoreDir)
+	}
+	for _, patch := range []string{`{"store": {"path": "/srv/new/node.db"}, "api": {"port": -1}}`, `{"secrets": {"keys": [{"id": "k2", "material": "hunter2"}]}}`} {
+		if _, err := node.Becomes(jsonObject(t, patch), nodeEnv(t)); err == nil {
+			t.Errorf("%s was taken", patch)
+		}
+	}
+}
+
 // A CHANGE THE NODE COULDN'T START ON IS REFUSED, said by the setting it is about and not by a line of a text nobody
 // was shown.
 func TestAChangeIsHeldToTheRulesOfTheFile(t *testing.T) {
