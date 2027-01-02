@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net/http"
 	"net/url"
 	"slices"
 	"sort"
@@ -936,18 +935,7 @@ func retentionGate(environ config.Source, args []string, stdout, stderr io.Write
 		// the node's JUDGEMENT of the gesture, a 503 included
 		// ([nodeRefusal.asJudgement]), and what an action means can turn on
 		// which refusal it came with ([gateAdviceContext.refusal]).
-		var refused *nodeRefusal
-		if errors.As(err, &refused) {
-			refused = refused.asJudgement()
-			advice := gateAdvice(refused.Actions, gateAdviceContext{
-				again: again, forced: forced, readmit: !evict, node: node,
-				refusal: refused.Code})
-			if len(advice) > 0 {
-				return fmt.Errorf("%w\n  %s", refused, strings.Join(advice, "\n  "))
-			}
-			return refused
-		}
-		return err
+		return gateRefused(err, gateAdviceContext{again: again, forced: forced, readmit: !evict, node: node})
 	}
 	fmt.Fprintf(stdout, "%s %s (operation %s)\n", verb, node, answer.OpID)
 	if answer.GivesUp != "" {
@@ -1075,8 +1063,23 @@ func retentionGate(environ config.Source, args []string, stdout, stderr io.Write
 	return nil
 }
 
-// evictionCheck says what evicting node comes to, as a node of the fleet answers it, and that nothing was done. WHERE NO NODE CAN SAY IT the
-// eviction can be confirmed all the same: it's for a fleet that isn't whole. One that is refused now is as it would be then.
+// gateRefused is err as a gate verb ends with it: where the node refused, with what to do about that as the flags this command has.
+func gateRefused(err error, c gateAdviceContext) error {
+	refused, is := errors.AsType[*nodeRefusal](err)
+	if !is {
+		return err
+	}
+	refused = refused.asJudgement()
+	c.refusal = refused.Code
+	if advice := gateAdvice(refused.Actions, c); len(advice) > 0 {
+		return fmt.Errorf("%w\n  %s", refused, strings.Join(advice, "\n  "))
+	}
+	return refused
+}
+
+// evictionCheck says what evicting node comes to, as a node of the fleet answers it, and that nothing was done. WHERE NO ANSWER COMES the
+// eviction can be confirmed all the same: it's for a fleet that isn't whole. WHATEVER THE CHECK IS REFUSED WITH THE EVICTION IS TOO, a 503
+// included, so -confirm alone is no way on there.
 func evictionCheck(client *nodeClient, node string, force bool, stdout io.Writer) error {
 	query := url.Values{authz.DryRunQuery: {"true"}}
 	if force {
@@ -1084,11 +1087,8 @@ func evictionCheck(client *nodeClient, node string, force bool, stdout io.Writer
 	}
 	var says evictionCheckAnswer
 	err := client.post(context.Background(), "/worklet/retention/evict/"+url.PathEscape(node)+"?"+query.Encode(), &says)
-	if refused, is := errors.AsType[*nodeRefusal](err); is && refused.Status < http.StatusInternalServerError {
-		if advice := gateAdvice(refused.Actions, gateAdviceContext{forced: force, node: node, refusal: refused.Code}); len(advice) > 0 {
-			return fmt.Errorf("%w\n  %s", refused, strings.Join(advice, "\n  "))
-		}
-		return refused
+	if _, unanswered := errors.AsType[noAnswer](err); err != nil && !unanswered {
+		return gateRefused(err, gateAdviceContext{check: true, forced: force, node: node})
 	}
 	fmt.Fprintf(stdout, "evict %s\n", node)
 	nothing := err == nil && says.AllRead
@@ -1201,6 +1201,9 @@ type gateAdviceContext struct {
 	// again is said once below for every log it finishes rather than on
 	// each.
 	perLog bool
+
+	// check is a refusal of what an eviction comes to, which has no operation to finish.
+	check bool
 }
 
 // gateAdvice renders the node's remedy actions as what to type.
@@ -1219,7 +1222,11 @@ func gateAdvice(actions []string, c gateAdviceContext) []string {
 	for _, a := range actions {
 		switch statelog.GateAction(a) {
 		case statelog.GateRetrySameOp:
-			if !c.perLog {
+			switch {
+			case c.perLog:
+			case c.check:
+				out = append(out, "run it again in a moment")
+			default:
 				out = append(out, "run it again with "+c.again)
 			}
 		case statelog.GateNewGesture:
@@ -1230,6 +1237,9 @@ func gateAdvice(actions []string, c gateAdviceContext) []string {
 			case c.readmit:
 				out = append(out, "or, to keep what only "+c.node+"'s rows hold, readmit it with -force and "+
 					"re-anchor there: `crewlet retention reanchor` on "+c.node+" says what that gives up")
+			case c.check:
+				out = append(out, "or, if you know "+c.node+" is gone, evict it with -confirm "+c.node+" -force. With "+
+					"-force alone this says what that gives up")
 			default:
 				out = append(out, "or, if you know "+c.node+" is gone, evict it with "+
 					"-force")

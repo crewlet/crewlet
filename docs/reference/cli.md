@@ -2683,8 +2683,8 @@ log that couldn't be read in time, and then nothing is said of the others. Where
 node you ask can re-anchor a log only once the other is evicted, a line of its own
 names what that re-anchor gives up of what the log holds: the eviction itself doesn't
 take that, and another node may answer differently. A node that may not be evicted is refused here
-as it is with `-confirm`, and `-force` goes past that. Where no node can say any of it, you
-can confirm the eviction all the same. What is so can change until you do: the
+as it is with `-confirm`, and `-force` goes past that. Where no answer comes, you can
+confirm the eviction all the same, with `-force` where nobody can tell whether the node still runs. What is so can change until you do: the
 answer of the eviction itself counts.
 
 `-confirm` repeats the node id. The trim counts nodes per log, so the eviction is a record on every log that

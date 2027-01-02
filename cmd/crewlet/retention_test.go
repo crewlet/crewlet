@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -737,11 +738,11 @@ func TestAGateGestureRequiresTheNodeIdTwice(t *testing.T) {
 }
 
 // WHAT AN EVICTION COMES TO IS SAID BEFORE IT'S CONFIRMED, each log's loss on a line of its own, what a later re-anchor costs on another, and
-// that no log is known to lose anything ONLY WHERE ALL WAS READ. Nothing is confirmed by it, and where no node can say it, or not all of it, the
-// way to confirm is given all the same. An eviction that is refused now is refused here.
+// that no log is known to lose anything ONLY WHERE ALL WAS READ. Nothing is confirmed by it, and where no answer comes, or not of every log, the
+// way to confirm is given all the same. What the eviction would be refused with refuses this: confirming it alone is no way on then.
 //
 // Mutations: send the confirmation with it, or ask for the eviction; say "no log" although one was unread or named something; end well; drop the
-// way on where nothing answers; leave out -force; put both prices on one line.
+// way on where nothing answers; give it where nobody can tell whether the node runs; leave out -force; put both prices on one line.
 func TestAnEvictionSaysWhatItComesToBeforeItIsConfirmed(t *testing.T) {
 	t.Parallel()
 	at := statelog.HeldRecord{StreamCreatedAt: time.Date(2026, 9, 1, 8, 0, 0, 0, time.UTC), Seq: 4630, StoredAt: time.Date(2026, 9, 20, 12, 0, 0, 0, time.UTC)}
@@ -750,14 +751,24 @@ func TestAnEvictionSaysWhatItComesToBeforeItIsConfirmed(t *testing.T) {
 	later := engine.DomainGate{Domain: "pages", Stream: "CREWLET_PAGES_LOG", Then: &statelog.ReanchorThen{Stream: "CREWLET_PAGES_LOG", Asks: "node-1",
 		Evicts: []string{"node-4"}, Void: statelog.VoidedBy{Uncounted: true}}}
 	const none, confirm = "No log is known to lose anything by it.", "run this again with -confirm node-4"
+	const forced = "evict it with -confirm node-4 -force"
+	refuses := func(status int, body string) func(http.ResponseWriter) {
+		return func(w http.ResponseWriter) {
+			w.Header().Set(httpjson.EngineHeader, httpjson.EngineHeaderValue)
+			w.WriteHeader(status)
+			_, _ = io.WriteString(w, body)
+		}
+	}
 	for name, tc := range map[string]struct {
 		comes  *engine.EvictionCheck // nil is one that no log loses anything by
 		hangUp bool
 		err    error
+		reply  func(http.ResponseWriter)
 		args   []string
 		says   []string // on stdout, in this order
 		not    string
 		fails  string
+		ways   []string // that its end names beside that. The way to confirm is there only where fails is that.
 	}{
 		"nothing is lost": {says: []string{none, rowsGivenUp}, fails: confirm},
 		"one log loses something, and a re-anchor costs more": {
@@ -772,18 +783,28 @@ func TestAnEvictionSaysWhatItComesToBeforeItIsConfirmed(t *testing.T) {
 		"not all was read": {comes: &engine.EvictionCheck{}, says: []string{rowsGivenUp}, not: none, fails: confirm},
 		"no answer":        {hangUp: true, says: []string{"What that gives up couldn't be read: ", rowsGivenUp}, not: none, fails: confirm},
 		"nobody can say where it is": {err: &engine.GateUnjudged{Node: "node-4", Err: errors.New("no answer")},
-			says: []string{"What that gives up couldn't be read: ", rowsGivenUp}, not: none, fails: confirm},
+			not: rowsGivenUp, fails: "eviction_unjudged", ways: []string{"run it again in a moment", forced}},
 		"it still runs": {err: statelog.PermitEviction("node-4", statelog.NodeSeen{Live: true}, false),
-			not: rowsGivenUp, fails: "evict it with -force"},
-		"forced": {args: []string{"-force"}, says: []string{none}, fails: confirm + " -force"},
+			not: rowsGivenUp, fails: "LIVE column", ways: []string{forced}},
+		"the node is going down": {reply: refuses(http.StatusServiceUnavailable, `{"error":"draining"}`), not: rowsGivenUp, fails: "draining"},
+		"it may not ask":         {reply: refuses(http.StatusUnauthorized, `{"error":"unauthorized"}`), not: rowsGivenUp, fails: apiTokenEnv},
+		"forced":                 {args: []string{"-force"}, says: []string{none}, fails: confirm + " -force"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			node := newFakeRetentionNode(t)
-			node.checked, node.hangUp, node.gateErr = tc.comes, tc.hangUp, tc.err
+			node.checked, node.hangUp, node.gateErr, node.gateReply = tc.comes, tc.hangUp, tc.err, tc.reply
 			stdout, _, err := cli(t, append([]string{"retention", "evict", "node-4", bootstrapForURL(t, node.server.URL)}, tc.args...)...)
 			if err == nil || !strings.Contains(err.Error(), tc.fails) {
-				t.Errorf("unconfirmed it ends with %v, want %q", err, tc.fails)
+				t.Fatalf("unconfirmed it ends with %v, want %q", err, tc.fails)
+			}
+			for _, way := range tc.ways {
+				if !strings.Contains(err.Error(), way) {
+					t.Errorf("it ends with %v, want %q", err, way)
+				}
+			}
+			if strings.Contains(err.Error(), confirm) != strings.HasPrefix(tc.fails, confirm) {
+				t.Errorf("it ends with %v, which is no way on where the eviction is refused too", err)
 			}
 			rest := stdout
 			for _, part := range tc.says {
