@@ -493,3 +493,64 @@ func TestAMailboxesNewCopyHasCloserLooks(t *testing.T) {
 		}
 	}
 }
+
+// A NEW COPY THAT IS IN DOUBT STAYS NEW THOUGH IT SEEMS FILLED. Its member crashed before a look found it filled, came back with the end
+// that it had, and lacks two letters further back. Two are read between the count of it and this member's own, so nothing seems missing.
+// WERE THAT THE END OF IT, the doubt alone would hold up a stop, for two minutes, and then nothing where no closer look could tell.
+//
+// NOT WHERE THIS MEMBER'S OWN HELD NONE when it asked: its stop takes no letter away then, also where it is empty since it lost them.
+// Whoever holds them still has the note. One that came since and isn't there yet keeps it too.
+//
+// Mutations: end it in doubt whatever this member's own held, or never; go by what that one holds once the answer is there; or end it
+// before it goes as far.
+func TestANewCopyInDoubtHasComeOnlyBesideAnEmptyOne(t *testing.T) {
+	t.Parallel()
+	c := pair{"S", idOf("c")}
+	in := func(member string, msgs, last uint64) streamCopy {
+		return with(atWork(mail(member, msgs)), func(c *streamCopy) { c.last, c.first = last, last-msgs+1 })
+	}
+	for name, look := range map[string]func(r *record, asked, mine, theirs streamCopy, at time.Time){
+		"a regular look": func(r *record, asked, mine, theirs streamCopy, at time.Time) {
+			r.before = copies(asked, false)
+			r.hears(c.member, "2", copies(theirs, false), at)
+			r.look(copies(mine, false), copies(theirs, false), at)
+		},
+		"a stop's question": func(r *record, asked, mine, theirs streamCopy, at time.Time) {
+			r.before = copies(asked, false)
+			r.asksNow([]string{everyServer}, r.before, at)
+			r.hears(c.member, "2", copies(theirs, false), at)
+			r.lookAtOthers(&comparison{found: map[pair]difference{}, whole: map[pair]bool{}}, copies(mine, false), at, at)
+		},
+	} {
+		for what, tc := range map[string]struct {
+			asked, mine, theirs, third streamCopy // What the one that asks held then and holds now, and the two others.
+			come                       bool
+		}{
+			"lacks two that were read since":       {asked: in("a", 990, 1000), mine: in("a", 988, 1000), theirs: in("c", 988, 1000), third: in("b", 990, 1000)},
+			"goes as far beside an empty one":      {asked: in("a", 0, 1000), mine: in("a", 0, 1000), theirs: in("c", 0, 1000), third: in("b", 0, 1000), come: true},
+			"is half filled beside an empty one":   {asked: in("a", 0, 1000), mine: in("a", 0, 1000), theirs: in("c", 0, 500), third: in("b", 0, 1000)},
+			"is beside one that was emptied since": {asked: in("a", 2, 1000), mine: in("a", 0, 1000), theirs: in("c", 0, 1000), third: in("b", 2, 1000)},
+			"is beside one that lost them as well": {asked: in("a", 0, 1000), mine: in("a", 0, 1000), theirs: in("c", 0, 1000), third: in("b", 2, 1000), come: true},
+			"is beside the one that holds them":    {asked: in("b", 2, 1000), mine: in("b", 2, 1000), theirs: in("c", 0, 1000), third: in("a", 0, 1000)},
+			"is beside one that lost its end":      {asked: in("a", 0, 990), mine: in("a", 0, 1000), theirs: in("c", 0, 990), third: in("b", 2, 1000)},
+			"lacks one that came since":            {asked: in("a", 0, 1000), mine: in("a", 1, 1001), theirs: in("c", 0, 1000), third: in("b", 0, 1000)},
+		} {
+			r := afterAStop("a")
+			if tc.asked.member != r.self {
+				r = afterAStop("b")
+			}
+			r.before = copies(tc.asked, false)
+			r.hears(tc.third.member, "1", copies(tc.third, false), noon)
+			r.look(copies(tc.asked, false), copies(tc.third, false), noon)
+			r.runs[c.member], r.arrived[c] = run{crashed: true, began: noon}, true
+			asked := copies(tc.asked, false)
+			r.notesUnfilled(asked, noon) // As a question does that is put now.
+			if look(r, asked["S"], tc.mine, tc.theirs, noon.Add(relookEvery)); r.arrived[c] == tc.come {
+				t.Errorf("%s, one that %s: it is new still: %t", name, what, r.arrived[c])
+			}
+			if !r.inDoubt(versus{c, r.self}, tc.theirs) {
+				t.Errorf("%s, one that %s: it is in doubt no more, though it met none", name, what)
+			}
+		}
+	}
+}

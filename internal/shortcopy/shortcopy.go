@@ -1352,9 +1352,7 @@ func (r *record) weigh(theirs, before map[string]streamCopy, now time.Time) {
 		default:
 			r.weighs(p, c, streamCopy{}, streamCopy{}, now)
 		}
-		if !r.inDoubt(versus{p, r.self}, c) {
-			r.hasCome(p, c, before[stream], beside(c, mine, before[stream]))
-		}
+		r.hasCome(p, c, before[stream], beside(c, mine, before[stream]))
 		r.vouched(stream)
 	}
 }

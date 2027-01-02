@@ -371,7 +371,13 @@ func (r *record) undecidedNew(p pair) bool {
 // closer ones; of another stream with gaps none may, while messages come. HOW MANY EACH HOLDS DOESN'T TELL: a mailbox's half filled copy
 // still has letters that were read since. NOT WHERE THIS MEMBER'S WAS UNFILLED ITSELF, as where it came with c: two that are filled from
 // one state are alike all along, however full this one is by now.
+//
+// NOR WHERE c IS IN DOUBT, which may lack letters further back that no count shows: that it met this member's own twice ends both. Only where
+// that one held none when it asked can c lack nothing that a stop takes away.
 func (r *record) hasCome(p pair, c, before streamCopy, v verdict) {
+	if before.msgs > 0 && r.inDoubt(versus{p, r.self}, c) {
+		return
+	}
 	filled := v.compared && !v.unsure && v.missing == 0 && (v.whole() || !r.mailbox(p))
 	if filled && before.group == c.group && c.last >= before.last && !before.unfilled {
 		delete(r.arrived, p)
