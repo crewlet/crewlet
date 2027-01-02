@@ -4,7 +4,8 @@
  */
 
 import type { JOIN_STEPS, JoinMachine, NodeJoin } from "~/contract/fleet.ts";
-import { fmtAt, fmtBytes, plural, relTime } from "~/lib/format.ts";
+import { ago } from "~/lib/ago.ts";
+import { fmtAt, fmtBytes, plural } from "~/lib/format.ts";
 
 type Step = (typeof JOIN_STEPS)[number];
 
@@ -57,7 +58,7 @@ export function joinSentence(join: NodeJoin, now: number): string {
     case "open":
       return `No server has asked with its line yet, which works until ${fmtAt(join.until, now)}.`;
     case "asked":
-      return `It asked to join ${relTime(join.asked_at, now)}, from ${join.from}. Its own screen shows ${join.characters}.`;
+      return `It asked to join ${ago(join.asked_at, now)}, from ${join.from}. Its own screen shows ${join.characters}.`;
     case "approved":
       return "It was let in, and gets its settings as soon as it asks again.";
     case "given":

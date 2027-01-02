@@ -134,8 +134,27 @@ func (j *NodeJoins) All(ctx context.Context) ([]NodeJoinView, error) {
 	for i, is := range live {
 		out[i] = viewOfJoin(is)
 	}
-	if waits := func(is coord.NodeJoin) bool { return is.Step == nodejoin.Asked }; slices.ContainsFunc(live, waits) {
+	if slices.ContainsFunc(live, waitsToJoin) {
 		j.proposes(ctx, live, out)
+	}
+	return out, nil
+}
+
+// waitsToJoin is whether a machine asked and waits for somebody to let it in.
+func waitsToJoin(is coord.NodeJoin) bool { return is.Step == nodejoin.Asked }
+
+// Waiting is every server that waits for somebody to let it in. EVERY ADMINISTRATOR'S BROWSER ASKS THIS EACH MINUTE, so it reads the joins
+// alone: the id that [NodeJoins.All] proposes takes a read of the whole fleet.
+func (j *NodeJoins) Waiting(ctx context.Context) ([]NodeJoinView, error) {
+	live, err := j.live(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []NodeJoinView
+	for _, is := range live {
+		if waitsToJoin(is) {
+			out = append(out, viewOfJoin(is))
+		}
 	}
 	return out, nil
 }

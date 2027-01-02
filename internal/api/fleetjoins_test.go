@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -40,6 +41,8 @@ func waiting(step nodejoin.Step, node string) engine.NodeJoinView {
 }
 
 func (f *fakeNodeJoins) All(context.Context) ([]engine.NodeJoinView, error) { return f.joins, nil }
+
+func (*fakeNodeJoins) Waiting(context.Context) ([]engine.NodeJoinView, error) { return nil, nil }
 
 func (f *fakeNodeJoins) Start(_ context.Context, by iam.Actor) (engine.NodeJoinStarted, error) {
 	if f.asked = append(f.asked, "a code by "+by.Name); f.refuse != nil {
@@ -152,10 +155,12 @@ func TestWhoJoinsIsDecidedAsItWasAsked(t *testing.T) {
 	}
 }
 
-// EVERY REFUSAL SENDS A PERSON SOMEWHERE OF ITS OWN, and is on record as one. What the store gave no answer to is on record as unknown, since a
-// server may have been let in all the same. AN ID THAT IS NONE IS ON NO RECORD: it may be anything that somebody pasted, a whole code among them.
+// EVERY REFUSAL SENDS A PERSON SOMEWHERE OF ITS OWN, in the code's words or in its own where it has more to say, and is on record as one. What
+// the store gave no answer to is on record as unknown, since a server may have been let in all the same. AN ID THAT IS NONE IS ON NO RECORD: it
+// may be anything that somebody pasted, a whole code among them.
 //
-// Mutations, each red: answer two of them alike; record the unanswered one as refused; send a 503 without its wait; keep what was pasted.
+// Mutations, each red: answer two of them alike; leave out why no settings can be made; say what to do nowhere; record the unanswered one as
+// refused; keep what was pasted.
 func TestEveryRefusalOfAJoinIsAnsweredAndRecordedAsItIs(t *testing.T) {
 	t.Parallel()
 	seam, audit, b := &fakeNodeJoins{}, &operateAudit{}, closedPosture()
@@ -166,26 +171,32 @@ func TestEveryRefusalOfAJoinIsAnsweredAndRecordedAsItIs(t *testing.T) {
 		status  int
 		code    string
 		outcome types.AuditOutcome
+		detail  string // what it says of this one, in place of its code's own sentence
 	}{
-		{engine.ErrNoJoin, http.StatusNotFound, "join_unknown", types.AuditRefused},
-		{engine.ErrJoinUsed, http.StatusConflict, "join_code_used", types.AuditRefused},
-		{engine.ErrJoinNotWaiting, http.StatusConflict, "join_not_waiting", types.AuditRefused},
-		{engine.ErrJoinNodeID, http.StatusBadRequest, "invalid_node_id", types.AuditRefused},
-		{engine.ErrJoinNodeTaken, http.StatusConflict, "join_node_taken", types.AuditRefused},
-		{engine.ErrJoinKeysInVault, http.StatusConflict, "join_keys_in_vault", types.AuditRefused},
-		{fmt.Errorf("%w: stream.url names this machine alone", engine.ErrJoinNoSettings), http.StatusConflict, "join_no_settings", types.AuditRefused},
-		{engine.ErrJoinTooMany, http.StatusConflict, "join_too_many", types.AuditRefused},
-		{fmt.Errorf("%w: %w", engine.ErrJoinUnanswered, errors.New("no leader")), http.StatusServiceUnavailable, "unavailable", types.AuditUnknown},
-		{errors.New("something else"), http.StatusInternalServerError, "join_failed", types.AuditFailed},
+		{engine.ErrNoJoin, http.StatusNotFound, "join_unknown", types.AuditRefused, ""},
+		{engine.ErrJoinUsed, http.StatusConflict, "join_code_used", types.AuditRefused, ""},
+		{engine.ErrJoinNotWaiting, http.StatusConflict, "join_not_waiting", types.AuditRefused, ""},
+		{engine.ErrJoinNodeID, http.StatusBadRequest, "invalid_node_id", types.AuditRefused, ""},
+		{engine.ErrJoinNodeTaken, http.StatusConflict, "join_node_taken", types.AuditRefused, ""},
+		{engine.ErrJoinKeysInVault, http.StatusConflict, "join_keys_in_vault", types.AuditRefused, ""},
+		{&engine.NoJoinSettings{Why: errors.New("stream.url names this machine alone")}, http.StatusConflict, "join_no_settings", types.AuditRefused,
+			"No settings can be made for another server here: stream.url names this machine alone."},
+		{engine.ErrJoinTooMany, http.StatusConflict, "join_too_many", types.AuditRefused, ""},
+		{fmt.Errorf("%w: %w", engine.ErrJoinUnanswered, errors.New("no leader")), http.StatusServiceUnavailable, "unavailable", types.AuditUnknown,
+			"The store gave no answer to it, so it may have been kept all the same."},
+		{errors.New("something else"), http.StatusInternalServerError, "join_failed", types.AuditFailed, "Something else."},
 	} {
 		for _, route := range [][3]string{{http.MethodPost, "/fleet/joins", ""}, {http.MethodDelete, "/fleet/joins/" + joinCode.ID(), ""},
 			{http.MethodPost, "/fleet/joins/" + joinCode.ID() + "/approve", `{"node":"box-1"}`}} {
 			seam.refuse, audit.records = tc.err, nil
 			status, body := askJoins(t, a, route[0], route[1], route[2])
-			if status != tc.status || body["error"] != tc.code || body["detail"] == "" || body["hint"] == "" {
-				t.Errorf("%s %s with %v answered %d %v, want %d %s", route[0], route[1], tc.err, status, body, tc.status, tc.code)
+			message, _ := body["message"].(string)
+			detail, _ := body["detail"].(string)
+			if hint, _ := body["hint"].(string); status != tc.status || body["error"] != tc.code || detail != tc.detail || message == "" ||
+				hint == "" {
+				t.Errorf("%s %s with %v answered %d %v, want %d %s and %q", route[0], route[1], tc.err, status, body, tc.status, tc.code, tc.detail)
 			}
-			says := fmt.Sprint(body["message"], body["detail"])
+			says := cmp.Or(detail, message)
 			if other, twice := said[says]; twice && other != tc.code {
 				t.Errorf("%s and %s say the same: %s", other, tc.code, says)
 			}
