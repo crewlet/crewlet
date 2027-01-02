@@ -20,6 +20,12 @@ var gitPasswords = []string{"pass", "dbpass", "smtppass"}
 var writtenAnswer = regexp.MustCompile(
 	`(?s)\b(?:password|credential)=["']?[A-Za-z0-9%_.~+-](?:[^$` + "`" + `]|\$[^A-Za-z_{(])*$`)
 
+// gitValue is the n of git's GIT_CONFIG_VALUE_<n>, and whether name is one.
+func gitValue(name string) (string, bool) {
+	n, counted := strings.CutPrefix(name, "GIT_CONFIG_VALUE_")
+	return n, counted && n != "" && strings.Trim(n, "0123456789") == ""
+}
+
 // GitValueSecrets is what of env's name is a secret where name is git's
 // GIT_CONFIG_VALUE_<n>, a setting's value handed through the environment: nil for a
 // value that holds none, and for every other variable.
@@ -28,9 +34,9 @@ var writtenAnswer = regexp.MustCompile(
 // name says nothing and a token has no shape to be known by. Where env names no
 // setting for it, by every form a setting could hold one in.
 func GitValueSecrets(env map[string]string, name string) []string {
-	n, counted := strings.CutPrefix(name, "GIT_CONFIG_VALUE_")
+	n, isValue := gitValue(name)
 	value := strings.TrimSpace(env[name])
-	if !counted || n == "" || strings.Trim(n, "0123456789") != "" || value == "" {
+	if !isValue || value == "" {
 		return nil
 	}
 	key := strings.ToLower(strings.TrimSpace(env["GIT_CONFIG_KEY_"+n]))

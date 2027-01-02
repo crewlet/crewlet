@@ -1764,12 +1764,13 @@ func CarriesCredential(env map[string]string, name string) bool {
 		NamesGitSetting(name) && (len(redact.URLSecrets(env[name])) > 0 || redact.Contains(env[name]))
 }
 
-// saidToCarry is why [CarriesCredential] says so of name, as a refusal puts it.
+// saidToCarry is why a refusal says so of name, one that [CarriesCredential] or that is
+// the profile's own token_env or api_key_env, whose name may tell nothing.
 func saidToCarry(name string) string {
-	switch {
-	case NamesGitSetting(name):
+	if NamesGitSetting(name) {
 		return "which names a git setting with a login in it"
-	case !IsCredentialName(name):
+	}
+	if _, isValue := gitValue(name); isValue {
 		return "which gives a git setting a credential"
 	}
 	return "which is a credential variable"

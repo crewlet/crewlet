@@ -749,7 +749,7 @@ func TestWhatABoxWasHandedIsKnown(t *testing.T) {
 		"ANTHROPIC_BASE_URL": "https://bot:password-3@gateway.example.com", "SOME_SERVICE_TOKEN": "token-four",
 		"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_REGION": "eu-central-1", "TINY_KEY": "short",
 		"GIT_CONFIG_KEY_0": "core.abbrev", "GIT_CONFIG_KEY_1": "url.https://bot:made%up-six@git.example.com/.insteadOf",
-		"GIT_CONFIG_KEY_2": "http.extraHeader", "GIT_CONFIG_VALUE_2": "Authorization: Bearer made-up-seven",
+		"GIT_CONFIG_KEY_2": "http.extraHeader", "GIT_CONFIG_VALUE_2": "PRIVATE-TOKEN:made-up-seven",
 	})...)
 	h.add(`{"claudeAiOauth":{"accessToken":"sk-ant-oat01-five"}}`)
 	said := "gateway-key-1 header-key-2 password-3 token-four sk-ant-oat01-five " +

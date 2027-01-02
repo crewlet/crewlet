@@ -45,6 +45,8 @@ func TestAGitSettingsValueIsJudgedByItsKey(t *testing.T) {
 		{"", "private-token: " + secret, secret},
 		{"", "https://user:" + secret + "@git.example.com/", secret},
 		{"", `!echo password=` + secret, ""},
+		{"", `!f() { printf 'password=%s\n' ` + secret + `; }; f`, ""},
+		{"", "!echo credential='" + secret + "'", ""},
 	} {
 		env := gitValueEnv(c.setting, c.value)
 		if c.setting == "" {
@@ -115,8 +117,8 @@ func TestAnOrdinaryGitSettingIsNoCredential(t *testing.T) {
 			t.Errorf("a profile may not set %q to %q: %v", c[0], c[1], p.ValidateCredentials("own"))
 		}
 	}
-	env := map[string]string{"GIT_CONFIG_KEY_0": "http.extraHeader", "GIT_CONFIG_VALUE_": "X: made-up-secret",
-		"GIT_CONFIG_VALUE_A": "X: made-up-secret", "MY_GIT_CONFIG_VALUE_0": "X: made-up-secret"}
+	env := map[string]string{"GIT_CONFIG_KEY_0": "http.extraHeader", "GIT_CONFIG_VALUE_": "Cookie: made-up-secret",
+		"GIT_CONFIG_VALUE_A": "Cookie: made-up-secret", "MY_GIT_CONFIG_VALUE_0": "Cookie: made-up-secret"}
 	for name := range env {
 		if got := GitValueSecrets(env, name); got != nil {
 			t.Errorf("%s, no value of git's, is taken to hold %q", name, got)
@@ -127,7 +129,8 @@ func TestAnOrdinaryGitSettingIsNoCredential(t *testing.T) {
 // A CREDENTIAL GIVEN TO A GIT SETTING IS REFUSED wherever a profile sets variables, which
 // are stored and shown unredacted, each place judging the value beside its own key.
 //
-// Mutation: judge one of the places by the variable's name alone → red.
+// Mutation: judge one of the places by the variable's name alone, or say of a variable that
+// is none of git's that it gives a git setting one → red.
 func TestACredentialGivenToAGitSettingIsRefused(t *testing.T) {
 	t.Parallel()
 	env := gitValueEnv("http.extraHeader", "Authorization: Bearer made-up-secret")
@@ -146,6 +149,12 @@ func TestACredentialGivenToAGitSettingIsRefused(t *testing.T) {
 			!strings.Contains(err.Error(), "GIT_CONFIG_VALUE_0") || strings.Contains(err.Error(), "made-up-secret") {
 			t.Errorf("%s: err = %v, want it refused by the variable's name", place, err)
 		}
+	}
+	// The profile's own token_env is refused whatever its name, as no setting of git's.
+	p := Profile{TokenEnv: "VENDOR_LOGIN", IsolationEnv: map[string]string{"VENDOR_LOGIN": "x"}}
+	if err := p.ValidateCredentials("own"); err == nil ||
+		!strings.Contains(err.Error(), `isolation_env names "VENDOR_LOGIN", which is a credential variable`) {
+		t.Errorf("a token_env in isolation_env: err = %v, want it named a credential variable", err)
 	}
 	var bad []string
 	(&Profile{}).validateFence("model_read.fence", env, func(format string, _ ...any) { bad = append(bad, format) })
