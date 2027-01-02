@@ -44,6 +44,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/module"
@@ -85,10 +86,14 @@ type Files struct {
 	Licence    []byte
 }
 
-// LicenceName is the first line of the licence, which names it.
+// LicenceName is the first line of the licence, which names it, with one space wherever the
+// file has a tab, or another character that is no part of a line.
 func (f Files) LicenceName() string {
-	named, _, _ := strings.Cut(strings.TrimSpace(string(f.Licence)), "\n")
-	return strings.TrimSpace(named)
+	named := strings.TrimSpace(string(f.Licence))
+	if end := strings.IndexAny(named, "\r\n"); end >= 0 {
+		named = named[:end]
+	}
+	return strings.Join(strings.FieldsFunc(named, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
 }
 
 // part is one file a package may hold.
