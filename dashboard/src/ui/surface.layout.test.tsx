@@ -54,14 +54,18 @@ async function mount(width: number) {
           </Part>
           <CardGrid as="ul">
             <li>
-              <SubjectCard name={ONE_WORD} quiet={LONG} href="#/card">
+              <SubjectCard name={LONG} code="PLATFORM" quiet={LONG} href="#/card">
                 <p>
                   <button type="button">Open</button>
                 </p>
               </SubjectCard>
             </li>
             <li>
-              <SubjectCard name="Short" href="#/short" />
+              <SubjectCard name="Short" code="SHORT" quiet="Words" href="#/short">
+                <p>
+                  <button type="button">Open</button>
+                </p>
+              </SubjectCard>
             </li>
           </CardGrid>
         </Column>
@@ -106,6 +110,24 @@ test("a page read down is centred at one width, and no wider on a wide window", 
   const outer = host.getBoundingClientRect();
   expect(column.left - outer.left).toBeCloseTo(outer.right - column.right, 0);
 });
+
+// Mutation: let the name or the quiet words wrap, or shrink the key.
+test.each([1168, 390])(
+  "a card cuts its name and words to a line, never its key, at %ipx",
+  async (width) => {
+    await mount(width);
+    const [long, short] = boxes(".surface-card");
+    const high = (card: HTMLElement) =>
+      card.querySelector(".surface-words")!.getBoundingClientRect().height;
+    expect(high(long!)).toBe(high(short!));
+    const key = long!.querySelector(".key-mark")!;
+    expect(key.scrollWidth).toBeLessThanOrEqual(key.clientWidth);
+    expect(key.getBoundingClientRect().right).toBeLessThanOrEqual(
+      long!.getBoundingClientRect().right,
+    );
+    expect(long!.textContent).toContain(LONG + " PLATFORM" + LONG);
+  },
+);
 
 test("a card is as tall as its row", async () => {
   await mount(1168);

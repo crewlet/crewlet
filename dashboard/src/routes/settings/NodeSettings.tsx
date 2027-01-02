@@ -82,7 +82,7 @@ import { refusalText } from "~/lib/refusal.ts";
 import { useRest } from "~/lib/useRest.ts";
 import { andList } from "~/lib/words.ts";
 import { pathSegment, rest, type FleetAnswer } from "~/protocol/index.ts";
-import { SetRow } from "~/ui/surface.tsx";
+import { HeldAll, SetRow } from "~/ui/surface.tsx";
 import { AwayNote, OrderRefusal, refusedBy, type Refused } from "./NodeOrders.tsx";
 import { NodeSettingEditor } from "./NodeSettingEditor.tsx";
 import { nodeSettingsDraft } from "./nodeSettingsDraft.ts";
@@ -292,27 +292,29 @@ function Settings({
         />
       </PageToolbar>
 
-      {drawn.map((card) => (
-        <Card key={card.key} padding="none">
-          <Card.Header count={card.paths.length}>
-            <Card.Title id={`node-settings-${card.key}`}>{card.title}</Card.Title>
-          </Card.Header>
-          <SettingsTable aria-labelledby={`node-settings-${card.key}`}>
-            {card.paths.map((path) => (
-              <SettingRow
-                key={path}
-                path={path}
-                setting={settings.get(path)}
-                inForce={inForce.get(path)}
-                file={fileGives(says.settings, path)}
-                staged={staged}
-                closed={closed}
-                onStage={setStaged}
-              />
-            ))}
-          </SettingsTable>
-        </Card>
-      ))}
+      <HeldAll why={closed || undefined}>
+        {drawn.map((card) => (
+          <Card key={card.key} padding="none">
+            <Card.Header count={card.paths.length}>
+              <Card.Title id={`node-settings-${card.key}`}>{card.title}</Card.Title>
+            </Card.Header>
+            <SettingsTable aria-labelledby={`node-settings-${card.key}`}>
+              {card.paths.map((path) => (
+                <SettingRow
+                  key={path}
+                  path={path}
+                  setting={settings.get(path)}
+                  inForce={inForce.get(path)}
+                  file={fileGives(says.settings, path)}
+                  staged={staged}
+                  closed={closed}
+                  onStage={setStaged}
+                />
+              ))}
+            </SettingsTable>
+          </Card>
+        ))}
+      </HeldAll>
       {drawn.length === 0 && (
         <EmptyState
           size="compact"

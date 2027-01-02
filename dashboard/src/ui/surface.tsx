@@ -44,11 +44,14 @@ export function Column({ children }: { children: ReactNode }) {
 export function Part({
   title,
   end,
+  held,
   children,
 }: {
   title: ReactNode;
   /** One link or button at the heading's end. */
   end?: ReactNode;
+  /** Why this reader can change nothing in it: said once here, and every control in it is held. */
+  held?: string | undefined;
   children: ReactNode;
 }) {
   const id = useId();
@@ -62,7 +65,10 @@ export function Part({
         </Heading>
         {end}
       </div>
-      <HeadingLevelProvider level={nextHeadingLevel(level)}>{children}</HeadingLevelProvider>
+      {held && <p className="surface-held">{held}</p>}
+      <HeadingLevelProvider level={nextHeadingLevel(level)}>
+        <HeldAll why={held}>{children}</HeldAll>
+      </HeadingLevelProvider>
     </section>
   );
 }
@@ -147,10 +153,14 @@ export function Row({
   );
 }
 
-/** Something a reader chooses: a card of its own, in the kit's `CardGrid`. */
+/**
+ * Something a reader chooses: a card of its own, in the kit's `CardGrid`. Its name and its second
+ * line are one line each, cut where they are longer, so the cards of a grid are equally high.
+ */
 export function SubjectCard({
   face,
   name,
+  code,
   mark = false,
   quiet,
   waits,
@@ -159,6 +169,8 @@ export function SubjectCard({
 }: {
   face?: ReactNode;
   name: ReactNode;
+  /** Its short key, which stays whole where the name is cut. */
+  code?: string;
   /** The amber diamond after the name: something in it waits for the reader. */
   mark?: boolean;
   href?: string | undefined;
@@ -170,7 +182,7 @@ export function SubjectCard({
       <div className="surface-card-head">
         {face && <Face>{face}</Face>}
         <div className="surface-words">
-          <NameLine name={name} href={href} mark={mark} waits={waits} />
+          <NameLine name={name} code={code} href={href} mark={mark} waits={waits} />
           <SecondLine quiet={quiet} waits={waits} />
         </div>
       </div>
@@ -179,18 +191,25 @@ export function SubjectCard({
   );
 }
 
-/** Why the setting a control stands in can't be changed by this reader, undefined where it can. */
+/** Why what a control stands in can't be changed by this reader, undefined where it can. */
 const Held = createContext<string | undefined>(undefined);
 
-/** The reason of the `SetRow` this control stands in, for the control to draw itself held with. */
+/** The reason of the `SetRow` or `Part` a control stands in, for it to draw itself held with. */
 export function useHeld(): string | undefined {
   return useContext(Held);
+}
+
+/** Holds every control inside for one reason, which the page says itself, in a notice. */
+export function HeldAll({ why, children }: { why: string | undefined; children: ReactNode }) {
+  const around = useHeld();
+  return <Held.Provider value={why || around}>{children}</Held.Provider>;
 }
 
 /**
  * One setting: what it is called, what it is set to, whose value that is and the control that
  * changes it. A reader who may not change it keeps the control, held, and reads the reason under
- * the name: a control hands itself the reason with `useHeld`. The rest is the kit's row.
+ * the name: a control hands itself the reason with `useHeld`. A reason that holds everything
+ * around the row is said there and not again in it. The rest is the kit's row.
  */
 export function SetRow({
   face,
@@ -204,7 +223,7 @@ export function SetRow({
 }: {
   face?: ReactNode;
   label: ReactNode;
-  /** One line on what it does. The reason of `held` takes its place. */
+  /** One line on what it does. A reason of the row's own takes its place. */
   quiet?: ReactNode;
   value?: ReactNode;
   /** Whose value it is, as a link to where that is set. */
@@ -213,9 +232,11 @@ export function SetRow({
   /** Why this reader can't change it. */
   held?: string | undefined;
 } & Omit<SettingsTableRowProps, "label" | "children" | "source" | "actions" | "resetHeld">) {
-  const line = held || quiet;
+  const around = useHeld();
+  const line = held && held !== around ? held : quiet;
+  const why = held || around;
   return (
-    <Held.Provider value={held || undefined}>
+    <Held.Provider value={why}>
       <SettingsTable.Row
         {...rest}
         label={
@@ -233,7 +254,7 @@ export function SetRow({
         }
         source={from}
         actions={control}
-        resetHeld={held || undefined}
+        resetHeld={why}
       >
         {value}
       </SettingsTable.Row>
@@ -254,22 +275,35 @@ function Face({ waits = false, children }: { waits?: boolean; children: ReactNod
 /** A subject's name, as a link that covers its whole row or card, and its mark. */
 function NameLine({
   name,
+  code,
   href,
   mark,
   waits,
 }: {
   name: ReactNode;
+  code?: string | undefined;
   href: string | undefined;
   mark: boolean;
   waits: ReactNode;
 }) {
+  const words = (
+    <>
+      <span className="surface-cut">{name}</span>
+      {code && (
+        <>
+          {" "}
+          <span className="key-mark">{code}</span>
+        </>
+      )}
+    </>
+  );
   return (
     <span className="surface-name">
       {href === undefined ? (
-        name
+        words
       ) : (
         <a className="surface-link" data-list-link="" href={href}>
-          {name}
+          {words}
         </a>
       )}
       {mark && (

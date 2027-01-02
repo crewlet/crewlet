@@ -9,7 +9,7 @@ import { PencilGlyph } from "@crewlethq/icons/glyphs";
 import { useState } from "react";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 
-import { Column, Part, Row, RowList, SetRow, SubjectCard, useHeld } from "./surface.tsx";
+import { Column, HeldAll, Part, Row, RowList, SetRow, SubjectCard, useHeld } from "./surface.tsx";
 import { Router } from "~/app/router.tsx";
 
 beforeAll(() => {
@@ -187,6 +187,53 @@ describe("a setting's row", () => {
         .some((el) => el.className === "surface-quiet"),
     ).toBe(true);
     expect(screen.getByText("8 hours")).toBeTruthy();
+  });
+
+  const WHOLE = "Only Dana Reyes can change this.";
+  const rows = (
+    <SettingsTable aria-label="Settings">
+      <SetRow label="Sign-in lasts" quiet="Since the last use" control={<Pencil />} />
+      <SetRow label="Turns" quiet="At once" held={WHOLE} control={<Pencil />} />
+      <SetRow
+        label="Log level"
+        quiet="Of this node"
+        held="The file says it."
+        control={<Pencil />}
+      />
+    </SettingsTable>
+  );
+  const disabled = () =>
+    screen.getAllByRole("button").map((b) => b.getAttribute("aria-disabled") === "true");
+
+  // Mutations: draw the part's reason in its rows, let a row's own give way to it, or leave a
+  // control in a held part open.
+  test("in a part that is held keeps its own line, and the part says the reason once", () => {
+    render(
+      <Part title="Limits" held={WHOLE}>
+        {rows}
+      </Part>,
+    );
+    const said = (words: string) =>
+      screen.queryAllByText(words).filter((el) => /surface-(quiet|held)/.test(el.className));
+    expect(said(WHOLE)).toHaveLength(1);
+    expect(said("Since the last use")).toHaveLength(1);
+    expect(said("At once")).toHaveLength(1);
+    expect(said("The file says it.")).toHaveLength(1);
+    expect(said("Of this node")).toHaveLength(0);
+    expect(disabled()).toEqual([true, true, true]);
+  });
+
+  // Mutation: let an inner reason of none open what stands around it.
+  test("is held by a page that says the reason itself, also in a part that isn't", () => {
+    render(
+      <HeldAll why={WHOLE}>
+        <Part title="Limits">{rows}</Part>
+      </HeldAll>,
+    );
+    expect(disabled()).toEqual([true, true, true]);
+    cleanup();
+    render(<Part title="Limits">{rows}</Part>);
+    expect(disabled()).toEqual([false, true, true]);
   });
 });
 

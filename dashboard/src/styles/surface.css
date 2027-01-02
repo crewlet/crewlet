@@ -31,6 +31,12 @@
   color: var(--color-text-primary);
 }
 
+.surface-held {
+  margin: 0;
+  font-size: var(--font-size-compact);
+  color: var(--color-text-tertiary);
+}
+
 .surface-rows {
   margin: 0;
   padding: var(--spacing-2);
@@ -173,6 +179,19 @@
 }
 .surface-card .surface-name {
   font-size: var(--font-size-md);
+}
+/* ONE LINE EACH, so that the cards of a grid are equally high: only the key is never cut. */
+.surface-card .surface-link {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-width: 0;
+}
+.surface-card :is(.surface-cut, .surface-quiet, .surface-waits) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .surface-set {
