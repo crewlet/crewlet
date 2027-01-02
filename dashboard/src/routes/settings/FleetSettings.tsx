@@ -34,6 +34,7 @@ import { FLEET_SETTING_AT } from "~/lib/fleetSettingsLink.ts";
 import { settingKind } from "~/lib/nodeSettingChange.ts";
 import { settingCards, settingLabel } from "~/lib/nodeSettings.ts";
 import { reveal } from "~/lib/scroller.ts";
+import { SetRow } from "~/ui/surface.tsx";
 import { FilesRow } from "./FilesRow.tsx";
 import { FleetSettingReview } from "./FleetSettingReview.tsx";
 import { FleetSettingAlarms } from "./NodeAlarms.tsx";
@@ -191,12 +192,14 @@ function Row({
   }
 
   return (
-    <SettingsTable.Row
+    <SetRow
       label={label}
       settingKey={path}
-      source={set === undefined ? "Not set" : "Set for all nodes"}
+      value={<Standing stands={stands} />}
+      from={set === undefined ? "Not set" : "Set for all nodes"}
       changed={set !== undefined}
-      actions={
+      held={held}
+      control={
         <Popover
           label={label}
           align="end"
@@ -208,7 +211,6 @@ function Row({
               ref={pencil}
               id={pencilID(path)}
               label={label}
-              held={held}
               aria-expanded={isOpen}
               onClick={toggle}
             />
@@ -231,8 +233,6 @@ function Row({
           )}
         </Popover>
       }
-    >
-      <Standing stands={stands} />
-    </SettingsTable.Row>
+    />
   );
 }

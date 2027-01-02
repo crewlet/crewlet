@@ -93,6 +93,7 @@ import type {
   BackupRunRow,
   BackupsAnswer,
 } from "~/contract/backups.ts";
+import { SetRow } from "~/ui/surface.tsx";
 import { RetentionPanels, RetentionStatus } from "./Retention.tsx";
 import { useRetentionReport } from "./retentionReport.ts";
 import { DomainScreen } from "./Domain.tsx";
@@ -283,16 +284,14 @@ export function BackupRecord({
           <Card.Title id="backup-policy">Backup policy</Card.Title>
         </Card.Header>
         <SettingsTable aria-labelledby="backup-policy">
-          <SettingsTable.Row label="Backups that count" source="Node configuration file">
-            {POLICY_LABELS[answer.policy] ?? answer.policy}
-          </SettingsTable.Row>
+          <SetRow
+            label="Backups that count"
+            from="Node configuration file"
+            value={POLICY_LABELS[answer.policy] ?? answer.policy}
+          />
           {/* ONLY WHERE SOMEBODY IS NAMED: nodes that back themselves up need
               no one to, and the alarm asks for a name where one is owed. */}
-          {owner && (
-            <SettingsTable.Row label="Backup owner" source="Node configuration file">
-              {owner}
-            </SettingsTable.Row>
-          )}
+          {owner && <SetRow label="Backup owner" from="Node configuration file" value={owner} />}
         </SettingsTable>
       </Card>
 

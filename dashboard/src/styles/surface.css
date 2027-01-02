@@ -1,0 +1,204 @@
+/* The parts a page is built from (`ui/surface.tsx`). A subject stands on the card's tone without
+   a line around it. What it says is told apart by ink and place, never by another box. */
+
+.surface-column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-8);
+  width: 100%;
+  max-width: var(--page-column);
+  margin-inline: auto;
+  min-width: 0;
+}
+
+.surface-part {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+  min-width: 0;
+}
+.surface-part-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-1) var(--spacing-3);
+}
+.surface-part-title {
+  margin: 0;
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-primary);
+}
+
+.surface-rows {
+  margin: 0;
+  padding: var(--spacing-2);
+  list-style: none;
+  border-radius: var(--radius-2xl);
+  background: var(--color-surface-subtle);
+}
+/* A PANEL IS THE CARD'S TONE ALREADY, so a list in one draws no surface of its own. */
+.crewlet-peek-rail__body .surface-rows {
+  margin-inline: calc(-1 * var(--spacing-2));
+  padding: 0;
+  background: none;
+}
+
+.surface-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+  min-height: var(--size-control-lg);
+  padding: var(--spacing-2);
+  border-radius: var(--radius-xl);
+}
+
+.surface-words {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.surface-rows-beside .surface-words {
+  flex-flow: row wrap;
+  align-items: baseline;
+  column-gap: var(--spacing-3);
+}
+.surface-rows-beside .surface-waits {
+  flex-basis: 100%;
+}
+.surface-name {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-primary);
+}
+.surface-quiet,
+.surface-waits {
+  font-size: var(--font-size-compact);
+  font-weight: var(--font-weight-regular);
+  color: var(--color-text-tertiary);
+}
+.surface-waits {
+  color: var(--color-feedback-warning-ink);
+}
+.surface-when {
+  flex: none;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+}
+
+/* THE NAME'S LINK IS THE WHOLE SUBJECT: what it covers is a box over the row or the card, which
+   also carries the hover and the ring. What can be pressed on its own stands above it. */
+.surface-link,
+.surface-link:hover {
+  color: inherit;
+}
+.surface-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+.surface-link:hover::after {
+  background: var(--color-surface-hover);
+}
+.surface-link:focus-visible {
+  outline: 2px solid transparent;
+}
+.surface-link:focus-visible::after {
+  outline: 2px solid var(--color-focus);
+  outline-offset: var(--size-focus-ring-inset-offset);
+}
+.surface-end,
+.surface-card :is(a, button):not(.surface-link) {
+  position: relative;
+  z-index: 1;
+}
+.surface-end {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--spacing-2);
+  max-width: 50%;
+  font-size: var(--font-size-compact);
+  color: var(--color-text-tertiary);
+}
+
+.surface-face {
+  position: relative;
+  display: grid;
+  flex: none;
+  color: var(--color-text-tertiary);
+}
+/* Amber: it waits for the reader, or a limit is near. */
+.surface-diamond {
+  flex: none;
+  width: var(--spacing-2);
+  height: var(--spacing-2);
+  border-radius: 1px;
+  background: var(--color-feedback-warning);
+  rotate: 45deg;
+}
+.surface-face > .surface-diamond {
+  position: absolute;
+  right: calc(-1 * var(--spacing-1));
+  bottom: calc(-1 * var(--spacing-1));
+  box-sizing: content-box;
+  border: 2px solid var(--color-surface-subtle);
+}
+
+.surface-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-4);
+  box-sizing: border-box;
+  height: 100%;
+  min-width: 0;
+  padding: var(--spacing-5);
+  border-radius: var(--radius-2xl);
+  background: var(--color-surface-subtle);
+}
+.surface-card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+  min-width: 0;
+}
+.surface-card .surface-name {
+  font-size: var(--font-size-md);
+}
+
+.surface-set {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+  min-width: 0;
+}
+
+/* NARROW, the kit gives the controls' column the width of the source under it, so a long source
+   leaves the reason a few words to a line. It gets a third of the row at most, and wraps. */
+@container crewlet-settings-table (width < 32rem) {
+  .crewlet-settings-table .crewlet-settings-table__row:has(.surface-set) {
+    grid-template-columns: minmax(0, 1fr) fit-content(33%);
+  }
+}
+
+/* A PHONE: what stands at a row's end goes under its words once it has no room beside them. */
+@container page (width < 32rem) {
+  .surface-row {
+    flex-wrap: wrap;
+  }
+  .surface-row > .surface-words {
+    flex-basis: 60%;
+  }
+  .surface-card {
+    padding: var(--spacing-4);
+  }
+}

@@ -137,7 +137,8 @@
   --sticky-top: var(--toolbar-band, var(--toolbar-h));
 }
 
-/* NO MAX WIDTH. The kit's content column caps at `--size-content-max`, which
+/* NO MAX WIDTH, for a page that needs the window or is not read down (`Column`, ui/surface.tsx,
+   is that one's width). The kit's content column caps at `--size-content-max`, which
    is right for prose and wrong for this product: the screens are tables,
    boards and charts, and a cap throws away exactly the width a wide window
    bought — a grid of forty rows reading at 1600px on a 2560px screen with

@@ -82,6 +82,7 @@ import { refusalText } from "~/lib/refusal.ts";
 import { useRest } from "~/lib/useRest.ts";
 import { andList } from "~/lib/words.ts";
 import { pathSegment, rest, type FleetAnswer } from "~/protocol/index.ts";
+import { SetRow } from "~/ui/surface.tsx";
 import { AwayNote, OrderRefusal, refusedBy, type Refused } from "./NodeOrders.tsx";
 import { NodeSettingEditor } from "./NodeSettingEditor.tsx";
 import { nodeSettingsDraft } from "./nodeSettingsDraft.ts";
@@ -569,6 +570,7 @@ function SettingRow({
   }
 
   let actions: ReactNode = null;
+  let why: string | undefined;
   if (setting?.class === FLEET) {
     const to = fleetSettingsLink(path);
     actions = (
@@ -594,7 +596,7 @@ function SettingRow({
       />
     );
   } else if (setting) {
-    const why = closed || heldBy(inForce, kind);
+    why = closed || heldBy(inForce, kind);
     actions = (
       <>
         {changes && (
@@ -613,13 +615,7 @@ function SettingRow({
           open={editing}
           onOpenChange={(next) => (next ? setEditing(true) : close())}
           trigger={(isOpen, toggle) => (
-            <SettingPencil
-              ref={pencil}
-              label={label}
-              held={why}
-              aria-expanded={isOpen}
-              onClick={toggle}
-            />
+            <SettingPencil ref={pencil} label={label} aria-expanded={isOpen} onClick={toggle} />
           )}
         >
           {editing && kind && (
@@ -641,22 +637,24 @@ function SettingRow({
   }
   const now = <InForce path={path} inForce={inForce} file={file} />;
   return (
-    <SettingsTable.Row
+    <SetRow
       label={label}
       settingKey={path}
-      source={changes ? "Not made yet" : sourceWords(inForce)}
+      value={
+        changes ? (
+          <span className="setting-value">
+            <span>{held === null ? "Default" : settingWords(path, held)}</span>
+            <span className="t-caption">was {now}</span>
+          </span>
+        ) : (
+          now
+        )
+      }
+      from={changes ? "Not made yet" : sourceWords(inForce)}
       changed={changes}
-      actions={actions}
-    >
-      {changes ? (
-        <span className="setting-value">
-          <span>{held === null ? "Default" : settingWords(path, held)}</span>
-          <span className="t-caption">was {now}</span>
-        </span>
-      ) : (
-        now
-      )}
-    </SettingsTable.Row>
+      held={why}
+      control={actions}
+    />
   );
 }
 

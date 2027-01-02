@@ -38,6 +38,11 @@
      follows the header at every setting. */
   --row-inline: var(--spacing-4);
 
+  /* THE WIDTH OF A PAGE THAT IS READ DOWN (`Column`, ui/surface.tsx): three cards of a subject
+     side by side, or a row whose name and end are still one glance apart. A page that is compared
+     across (a table, a board, a chart) takes the window instead. */
+  --page-column: 1168px;
+
   /* THE STEP BETWEEN A TAB BAR AND ITS PANEL, wherever a detail draws one:
      an integration's page, a seat's profile, a turn, the org builder's node
      editor, a room's details. One step, so a tab bar reads as the head of what
