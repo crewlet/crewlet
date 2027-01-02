@@ -226,6 +226,13 @@ func (r *NodeRemovals) sees(ctx context.Context, id string) (*nodeSight, error) 
 		return nil, fmt.Errorf("%w: %w", ErrRemovalUnjudged, err)
 	}
 	fleet.declines = r.e.declinesRemovals(ctx)
+	if s, none := r.e.stateLogOf(); none == nil {
+		for _, running := range s.running() {
+			if bad, stands := running.runner.StandsAt(); stands {
+				fleet.standAt = append(fleet.standAt, bad.At.String())
+			}
+		}
+	}
 	n := fleet.of(id, nil)
 	if n.lastOn, err = r.e.lastOn(ctx, id, r.e.Company().Seats()); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrRemovalUnjudged, err)
@@ -556,6 +563,11 @@ func (n *nodeSight) foreseen(goes map[string]bool, seats []placement.Seat, now t
 			out.Warnings = append(out.Warnings, "Whether it had read anything that the logs don't hold can't be told, since its row in the "+
 				"position register can't be read: whatever that is is lost with it.")
 		}
+	}
+	if len(n.standAt) > 0 && n.keepsData() {
+		out.Warnings = append(out.Warnings, fmt.Sprintf("This node can't get past %s, and only a data node that can sees to the removal. Where "+
+			"none can, evict %s by hand once it is down: `crewlet retention evict %s -confirm %s`. The removal ends once a data node that "+
+			"isn't stuck there sees to it.", words.And(n.standAt), n.id, n.id, n.id))
 	}
 	if n.keepsData() {
 		out.Warnings = append(out.Warnings, "Its own records are kept there alone, and can't be shown any more once it is gone: what its "+

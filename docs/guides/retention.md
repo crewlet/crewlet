@@ -914,6 +914,8 @@ crewlet retention evict node-4 -confirm node-4 -op-id <id> -past CREWLET_CHAT_LO
 
 The eviction record keeps what was named, for whoever reads the log later. Keep the evicted node's database. A name is a place on the log, so after a restore, which can put another record there, start a new gesture and don't reuse an old command.
 
+[Removing a node](fleet.md#removing-a-node) never names a record. At such a log it says which one waits and gives the whole eviction command. A node that stands at a record sees to no removal, so the removal ends once a data node that isn't stuck there takes it on.
+
 A readmission is judged before it is written, by every record that opened a generation. Where one of those can't be read it stays `readmission_unjudged`, whatever you name.
 
 **No command gets a log past such a record yet.** Until then keep what there is:

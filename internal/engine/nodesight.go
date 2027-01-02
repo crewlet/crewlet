@@ -53,6 +53,8 @@ type fleetSight struct {
 	more map[string]readMore
 	// declines is why the node that looks leaves the removals to another ([Engine.declinesRemovals]), where whoever looks asked.
 	declines declineReason
+	// standAt is the records that this node stands at for good ([statelog.Runner.StandsAt]), where whoever looks asked.
+	standAt []string
 }
 
 // fleetSight reads it, but for the streams, the data and whom the logs count: a node without the company's data goes by this too, and has
@@ -93,7 +95,8 @@ func (e *Engine) fleetSight(ctx context.Context) (*fleetSight, error) {
 	return out, nil
 }
 
-// countedByLogs has fleet hold whom the state logs count, and whom they evicted, as this node's own copies of them say.
+// countedByLogs has fleet hold whom the state logs count, and whom they evicted, as this node's own copies of them say, or a log itself
+// where the copy falls short of it ([statelog.RowsFallShort]).
 func (e *Engine) countedByLogs(ctx context.Context, fleet *fleetSight) (err error) {
 	logs := e.readEvictions(ctx)
 	if fleet.counted, _, err = logs.waitingFor(fleet.rows); err != nil {

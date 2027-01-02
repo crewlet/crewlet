@@ -495,9 +495,18 @@ func (d *nodeRemovalsDuty) gate(ctx context.Context, is coord.NodeRemoval, evict
 	if err != nil {
 		return removalSays(err), is.OpID, false
 	}
+	var past []statelog.Position
+	for _, on := range result.Domains {
+		if refused, is := errors.AsType[*statelog.Unavailable](on.Err); is {
+			past = append(past, refused.Name...)
+		}
+	}
 	for _, on := range result.Domains {
 		switch remedy := on.Remedy(); {
-		case remedy.IsZero():
+		case remedy.IsZero(), on.done() && on.StandsAt != nil: // that log holds the record, which counts from there on
+		case remedy.Offers(statelog.GateNameRecord):
+			why = cmp.Or(why, fmt.Sprintf("the %s log asks for a record to be looked at first. To go past it, run %s on a data node: the "+
+				"removal ends once a data node that isn't stuck there sees to it. %s", on.Domain, pastByHand(is, evict, past), remedy.Detail))
 		case remedy.Offers(statelog.GateNewGesture):
 			return "", newRemovalOp(d.now()), true
 		default:
@@ -505,6 +514,28 @@ func (d *nodeRemovalsDuty) gate(ctx context.Context, is coord.NodeRemoval, evict
 		}
 	}
 	return why, is.OpID, true
+}
+
+// mostByHand is how long a command in what a removal waits for may be, so that the words around it are on the record too.
+const mostByHand = coord.MaxRemovalWaitsBytes * 2 / 3
+
+// pastByHand is the command that writes what the removal is asked about, with each of past named. A PERSON NAMES THEM, never the removal:
+// whoever went past one record didn't go past the next. Under its own operation, so that no log that is done is written again. Where the
+// names don't fit it is the same without them, which lists them.
+func pastByHand(is coord.NodeRemoval, evict bool, past []statelog.Position) string {
+	verb := "readmit"
+	if evict {
+		verb = "evict"
+	}
+	command := fmt.Sprintf("crewlet retention %s %s -confirm %s -op-id %s", verb, is.Node, is.Node, is.OpID)
+	named := command
+	for _, at := range past {
+		named += " -past " + at.String()
+	}
+	if len(named) > mostByHand {
+		named = command
+	}
+	return "`" + named + "`"
 }
 
 // newRemovalOp is the operation that a removal's evictions, or the readmissions after it, are.

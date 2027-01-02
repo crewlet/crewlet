@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -376,6 +377,93 @@ func TestTheOnlyNodeThatHasWhatTheLogLostIsNotEvictedUnasked(t *testing.T) {
 	req.Past = refused.Name
 	if d := evict(); d.Outcome != statelog.OutcomePending || d.StandsAt == nil || comes() {
 		t.Errorf("with the record named it ended as %q at %+v, %v, want it pending there, with no snapshot to come", d.Outcome, d.StandsAt, d.Err)
+	}
+}
+
+// A REMOVAL WRITES ITS EVICTION ONCE ON A LOG THAT ITS NODE IS STUCK ON, also once the broker no longer knows the operation, and is over
+// once that is on the log: the log says so, this node's rows never do. What it waits for until then is the whole command. HERE THE STUCK
+// NODE SEES TO IT, which it otherwise leaves to another, so that each look meets the record.
+//
+// Mutations: count whom the log has evicted by the rows; write over the operation's own record; say what it waits for without the record.
+func TestARemovalWritesItsEvictionOnceWhereItsNodeIsStuck(t *testing.T) {
+	t.Parallel()
+	const goes = "node-x"
+	e, _, q := bootRejoinNode(t)
+	e.stopNodeRemovals()
+	s := e.core.Load().log
+	quietHeartbeat(s)
+	running, at, _ := loseRecords(t, e, q, 2)
+	if err := s.fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: goes, At: time.Now().UTC(),
+		Domains: map[string]coord.DomainPosition{running.domain.Name(): {Seq: at.Seq, Generation: at.Generation,
+			StreamCreatedAt: running.runner.KeyedTo()}}}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		s.publishPositions(t.Context())
+	}
+	forgets := shortDuplicateWindow(t, q, running)
+	records := e.backends.Fleet
+	asksFor(t, records, func(is *coord.NodeRemoval) { is.Step = coord.RemovalLeaves }, goes)
+	d := e.nodeRemovalsHere()
+	d.declines, d.claim = nil, func(context.Context) (bool, error) { return true, nil }
+	looks := func() coord.NodeRemoval {
+		t.Helper()
+		if _, err := d.look(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		return removalOf(t, records, goes)
+	}
+	is, lost := looks(), at
+	lost.Seq++
+	command := "`crewlet retention evict node-x -confirm node-x -op-id " + is.OpID + " -past " + lost.String() + "`"
+	if is.Step != coord.RemovalLeaves || !strings.Contains(is.Waits, command) {
+		t.Fatalf("at the record the removal stands as %q and waits for %q, want it to give %s", is.Step, is.Waits, command)
+	}
+	res, err := e.NodeGate().Evict(t.Context(), GateRequest{Node: goes, OpID: is.OpID, By: gateOperator, Past: []statelog.Position{lost}})
+	if err != nil || !res.Complete() {
+		t.Fatalf("the command ended as %+v, %v, want the eviction on every log", res.Domains, err)
+	}
+	for range 3 {
+		last := forgets()
+		if _, err := d.hands.gate(t.Context(), is, true); err != nil {
+			t.Fatal(err)
+		}
+		if _, end, err := running.log.Bounds(t.Context()); err != nil || end != last {
+			t.Fatalf("sent again for the same operation the log ends at %d (%v), want nothing after %d", end, err, last)
+		}
+	}
+	if is = looks(); is.Step != coord.RemovalOut || is.Waits != "" {
+		t.Errorf("with the eviction on the log the removal stands as %q and waits for %q, want it over", is.Step, is.Waits)
+	}
+}
+
+// shortDuplicateWindow has the broker forget an operation on running's log at once. What it returns waits until every one sent by then is
+// forgotten, and says where the log ends: by one of its own, which the broker takes a second time.
+func shortDuplicateWindow(t *testing.T, q *jetstream.Queue, running *runningLog) (forgets func() (end uint64)) {
+	t.Helper()
+	stream, err := q.JetStream().Stream(t.Context(), running.spec.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := stream.CachedInfo().Config
+	cfg.Duplicates = 100 * time.Millisecond
+	if _, err := q.JetStream().UpdateStream(t.Context(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	return func() (end uint64) {
+		t.Helper()
+		id := statelog.NewOpID(time.Now(), "probe")
+		sends := func() bool {
+			ack, err := q.JetStream().Publish(t.Context(), running.spec.SubjectPrefix+".probe", []byte("probe"), natsjs.WithMsgID(id))
+			if err != nil {
+				t.Fatal(err)
+			}
+			end = max(end, ack.Sequence)
+			return !ack.Duplicate
+		}
+		sends()
+		waitUntil(t, 20*time.Second, "the broker to forget an operation", sends)
+		return end
 	}
 }
 
