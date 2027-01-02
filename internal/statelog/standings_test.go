@@ -36,6 +36,9 @@ type gateLine struct {
 
 	// plain is a record that is neither.
 	plain bool
+
+	// broken is one about node that nobody can read.
+	broken bool
 }
 
 func evictsNode(writer, node string) gateLine {
@@ -57,6 +60,10 @@ func gateLogLate(late time.Duration, lines ...gateLine) *reanchorLog {
 	for i, l := range lines {
 		if l.plain {
 			log.put(probePrefix+".row."+l.writer, fmt.Sprintf("op-%d", i), []byte(fmt.Sprintf(`{"gen":%d,"writer":%q}`, l.gen, l.writer)))
+			continue
+		}
+		if l.broken {
+			log.put(probePrefix+".eviction."+l.node, fmt.Sprintf("op-%d", i), []byte("{"))
 			continue
 		}
 		if l.opens {
@@ -654,6 +661,57 @@ func TestTheRowsAnswerForAGateTheySettled(t *testing.T) {
 			log.forget(tc.trim...)
 			if got := said(t, standingsOn(t, listingProbe{}, log, db), "node-a"); got != tc.want {
 				t.Errorf("node-a's standing is %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+// A READMISSION HIDES NO EVICTION from rows that have read neither: once they have, they remember both. So only an eviction that
+// they will hold is named, and one that never applied isn't.
+//
+// Mutations: take the log's last word alone; take the newest eviction whatever became of it; answer where the rows do.
+func TestAReadmissionHidesNoEvictionThatTheRowsHaveYetToRead(t *testing.T) {
+	t.Parallel()
+	unread := func(t *testing.T) store.ReplicatedHandle { return rowsAt(t, 0, reanchorCreated, 0) }
+	out, back := evictsNode("node-b", "node-a"), readmitsNode("node-b", "node-a")
+	for name, tc := range map[string]struct {
+		lines []gateLine
+		trim  []uint64
+		rows  func(t *testing.T) store.ReplicatedHandle
+		want  time.Duration // after the log was created, 0 for none
+	}{
+		"evicted":                            {lines: []gateLine{out}, rows: unread, want: time.Second},
+		"evicted and taken back":             {lines: []gateLine{out, back}, rows: unread, want: time.Second},
+		"evicted twice and taken back":       {lines: []gateLine{out, out, back}, rows: unread, want: 2 * time.Second},
+		"evicted, taken back, and once more": {lines: []gateLine{out, back, out}, rows: unread, want: 3 * time.Second},
+		"taken back without an eviction":     {lines: []gateLine{back}, rows: unread},
+		"taken back, and the rows read both": {lines: []gateLine{out, back}, rows: func(t *testing.T) store.ReplicatedHandle { return rowsAt(t, 2, reanchorCreated, 2) }},
+		"taken back, by a log without rows":  {lines: []gateLine{out, back}, want: time.Second},
+		"by a node that was out, taken back": {lines: []gateLine{evictsNode("node-b", "node-c"), evictsNode("node-c", "node-a"), back}, rows: unread},
+		"before one by a node that was out":  {lines: []gateLine{out, evictsNode("node-b", "node-c"), evictsNode("node-c", "node-a"), back}, rows: unread, want: time.Second},
+		"on a log without its beginning":     {lines: []gateLine{{writer: "node-b", plain: true}, out, back}, trim: []uint64{1}, rows: unread},
+		"one of its writer can't be read":    {lines: []gateLine{{node: "node-b", broken: true}, out, readmitsNode("node-c", "node-b"), back}, rows: unread},
+		"one of another can't be read":       {lines: []gateLine{out, {node: "node-c", broken: true}, back}, rows: unread},
+		"and it was never taken back":        {lines: []gateLine{out, {node: "node-c", broken: true}}, rows: unread, want: time.Second},
+		"another node's":                     {lines: []gateLine{evictsNode("node-b", "node-c"), readmitsNode("node-b", "node-c"), back}, rows: unread},
+		"void by the reanchor that came next": {lines: []gateLine{{writer: "node-c", gen: 4, node: "node-a", evicts: true},
+			{writer: "node-b", gen: 5, opens: true, from: []uint32{3}, through: []uint32{3}}, {writer: "node-b", gen: 5, node: "node-a"}}, rows: unread},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var db store.ReplicatedReader
+			if tc.rows != nil {
+				db = tc.rows(t).Reader()
+			}
+			log := gateLog(tc.lines...)
+			log.forget(tc.trim...)
+			at, err := standingsOn(t, listingProbe{}, log, db).LastEvictedAt(t.Context(), "node-a")
+			var want time.Time
+			if tc.want > 0 {
+				want = reanchorCreated.Add(tc.want)
+			}
+			if err != nil || !at.Equal(want) {
+				t.Errorf("node-a was last evicted at %v (%v), want %v", at, err, want)
 			}
 		})
 	}

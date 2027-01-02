@@ -72,7 +72,7 @@ func (n *fleetNode) evictedAt() time.Time {
 	w, ctx := n.w, n.w.t.Context()
 	standings, err := statelog.NewStandings(ctx, chatlet.Domain{}, chatlet.Domain{}.Stream(), w.standing(), n.estate.Reader())
 	w.must(err)
-	at, err := standings.EvictedAt(ctx, n.id)
+	at, err := standings.LastEvictedAt(ctx, n.id)
 	w.must(err)
 	rows, err := chatlet.Domain{}.Evictions(ctx, n.estate.Reader())
 	w.must(err)

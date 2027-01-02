@@ -261,6 +261,92 @@ func TestARunnerTakesNoVerdictToAnotherFile(t *testing.T) {
 	}
 }
 
+// WHAT WAS FOUND OF THE LAST FILE'S ROWS ENDS WITH THEM, ALSO WHERE THE NEW FILE HOLDS NOTHING OF THE LOG, as a peer's snapshot does of
+// one that it had yet to read. Kept, it stops a log that those rows only have to read from its beginning, until the node is started
+// again: the place has moved by the time the runner is re-keyed, so nothing later takes it back. TWO STAY: rows without a checkpoint are
+// at generation 0, so the log went on past them as well, and what the node had read was lost whatever rows it holds.
+//
+// Mutations: keep a divergence where the file names no checkpoint; drop any finding whatever the file holds; drop the question as well.
+func TestAFindingEndsWithItsRowsWhateverTheNewFileHolds(t *testing.T) {
+	t.Parallel()
+	born, rebuilt := time.Date(2026, 9, 10, 12, 0, 0, 0, time.UTC), time.Date(2026, 9, 10, 13, 0, 0, 0, time.UTC)
+	const nothing, elsewhere, same = "a file that holds nothing of the log", "a file that stands elsewhere", "the same file"
+	lost := func(h *applyHarness) error {
+		_, _, err := h.runner.ObserveRead(h.runner.Stance(), &statelog.LostRead{By: statelog.WitnessNode,
+			Read: statelog.HeldRecord{Seq: 9, StoredAt: born}, LogEnds: 3})
+		return err
+	}
+	diverges := func(h *applyHarness) error {
+		h.fetch.rewrite(3, otherHistory)
+		_, err := h.runner.VerifyCheckpoint(t.Context())
+		return err
+	}
+	for name, tc := range map[string]struct {
+		finds func(h *applyHarness) error
+		is    error
+		left  map[string]error // what stands over each file, nil for nothing
+	}{
+		"the log was made again": {is: statelog.ErrStreamRecreated, left: map[string]error{same: statelog.ErrStreamRecreated},
+			finds: func(h *applyHarness) error { h.runner.ObserveStream(rebuilt); return nil }},
+		"the log went on past its generation": {is: statelog.ErrGenerationPassed,
+			left:  map[string]error{same: statelog.ErrGenerationPassed, nothing: statelog.ErrGenerationPassed},
+			finds: func(h *applyHarness) error { h.runner.ObserveFleetGeneration(2); return nil }},
+		"the log ends before it": {is: statelog.ErrAheadOfLog, left: map[string]error{same: statelog.ErrAheadOfLog},
+			finds: func(h *applyHarness) error { h.runner.ObserveEnd(h.runner.Stance(), 2); return nil }},
+		"the log holds another record": {is: statelog.ErrLogDiverged, finds: diverges, left: map[string]error{same: statelog.ErrLogDiverged}},
+		"what it had read is lost": {is: statelog.ErrReadBefore, finds: lost,
+			left: map[string]error{same: statelog.ErrReadBefore, nothing: statelog.ErrReadBefore, elsewhere: statelog.ErrReadBefore}},
+		"another record, and what it had read is lost": {is: statelog.ErrLogDiverged,
+			finds: func(h *applyHarness) error { return errors.Join(diverges(h), lost(h)) },
+			left:  map[string]error{same: statelog.ErrLogDiverged, nothing: statelog.ErrReadBefore, elsewhere: statelog.ErrReadBefore}},
+	} {
+		for _, file := range []string{nothing, elsewhere, same} {
+			t.Run(name+", "+file, func(t *testing.T) {
+				t.Parallel()
+				h := newApplyHarness(t, probeDomain{})
+				h.rebuild(probeDomain{}, born)
+				h.offerThrough(1, 3)
+				if err := h.run(3); err != nil {
+					t.Fatal(err)
+				}
+				if err := tc.finds(h); err != nil || !errors.Is(h.runner.StreamIdentity(), tc.is) {
+					t.Fatalf("it finds %v (%v), want %v", h.runner.StreamIdentity(), err, tc.is)
+				}
+				live, db := born, h.estate.Reader()
+				if errors.Is(tc.is, statelog.ErrStreamRecreated) {
+					live = rebuilt
+				}
+				switch file {
+				case nothing:
+					db = newApplyHarness(t, probeDomain{}).estate.Reader()
+				case elsewhere:
+					other := appliedThrough(t, 2)
+					if err := other.estate.Tx(t.Context(), func(tx *sql.Tx) error {
+						_, err := tx.ExecContext(t.Context(), `UPDATE statelog_cursor SET generation = 2, stream_created_at = ?`, store.EncodeTime(live))
+						return err
+					}); err != nil {
+						t.Fatal(err)
+					}
+					db = other.estate.Reader()
+				}
+				if err := statelog.TakePlaces(t.Context(), db, []*statelog.Runner{h.runner}); err != nil {
+					t.Fatal(err)
+				}
+				at, keyed, _, err := statelog.CursorFor(t.Context(), db, probeStream)
+				if err == nil {
+					err = h.runner.Rejoined(at, keyed, live)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got, want := h.runner.StreamIdentity(), tc.left[file]; !errors.Is(got, want) {
+					t.Errorf("over that file it is at %s and finds %v, want %v", h.runner.Committed(), got, want)
+				}
+			})
+		}
+	}
+}
+
 // losesItsPlace has h's runner take its place from h's own file, whose row of it can't be read,
 // and answers what puts the row back.
 func losesItsPlace(t *testing.T, h *applyHarness) (mend func()) {
