@@ -4808,22 +4808,22 @@ func integrationsOwn[V any](agent *harness.Provider, vars map[string]V) map[stri
 
 // launchSecrets is every value a launch's run environment hands its box out of
 // a credential position, for the scrub of its session
-// ([sandbox.Given.Secrets]): what its references resolved to and its
-// setup files that are one reference whole (runEnv's secrets), and the value of
-// every variable of env — the run environment the box is handed, the entry's
-// beneath the seat's — that carries a credential by its name
-// ([harnessprofile.CarriesCredential], a git setting's by what it holds) or that
+// ([sandbox.Given.Secrets]): what its references resolved to, the seat's (runEnv's
+// secrets, with the setup files that are one reference whole) and the entry's
+// ([harness.Provider.EnvReferences]), and the value of every variable of env, the
+// box's, that carries a credential ([harnessprofile.CarriesCredential]) or that
 // signs the entry's harness in, written or referenced alike.
 //
 // BY WHERE IT CAME FROM AND WHAT IT IS NAMED, never the whole environment: the
 // seat's handle and email, a base URL, a protocol's name are no secrets, and
 // scrubbed by value each was lost from every kept transcript that named it.
 func launchSecrets(agent *harness.Provider, run runEnv, env map[string]string) []string {
-	secrets := slices.Clone(run.secrets)
+	secrets := slices.Concat(run.secrets, agent.EnvReferences(env))
 	profile := agent.Profile()
 	for _, key := range slices.Sorted(maps.Keys(env)) {
-		if signInName(&profile, key) || harnessprofile.CarriesCredential(key, env[key]) {
+		if signInName(&profile, key) || harnessprofile.CarriesCredential(env, key) {
 			secrets = append(secrets, env[key])
+			secrets = append(secrets, harnessprofile.GitValueSecrets(env, key)...)
 		}
 	}
 	return secrets

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -328,6 +329,33 @@ func TestWhatABoxSignsInWithIsNotRepeated(t *testing.T) {
 				t.Errorf("nothing says that something was taken out:\n%s", &said)
 			}
 		})
+	}
+}
+
+// WHAT THE ENTRY'S ENV TAKES FROM A REFERENCE IS NOT REPEATED EITHER, whatever its
+// variable is named, a part of a value as that part; and a value too short to be a
+// secret stays, as what the entry's env writes out does.
+//
+// Mutation: leave the references out of what the box was handed, or take every length.
+func TestAClosedBoxWithholdsWhatItsEntryReferences(t *testing.T) {
+	t.Parallel()
+	p := fakeClaude(t, fakeScript{}, func(c *Config) {
+		maps.Copy(c.Env, map[string]string{"DEPLOY_PLACE": "made-up-place", "GREETING": "hello made-up-name!",
+			"AWS_REGION": "eu-central-1", "DEBUG": "true", "WRITTEN": "written-out"})
+		c.EnvReferences = map[string][]string{"DEPLOY_PLACE": {"made-up-place"}, "GREETING": {"made-up-name"},
+			"AWS_REGION": {"eu-central-1"}, "DEBUG": {"true"}}
+	})
+	b := inBox(t, p, &boxFiles{}, func(ctx context.Context, job boxrun.Job) (*boxrun.Outcome, error) {
+		res, err := harnessIn(ctx, job, fakeScript{Responses: []fakeResponse{
+			{Text: "made-up-place, hello made-up-name!, eu-central-1, true, written-out"}}})
+		return &boxrun.Outcome{Result: res}, err
+	})
+	comp, err := b.Complete(t.Context(), phase(newTestHost(t)))
+	if err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	if want := "[withheld], hello [withheld]!, [withheld], true, written-out"; comp.Content != want {
+		t.Errorf("it answered %q, want %q", comp.Content, want)
 	}
 }
 
@@ -710,8 +738,8 @@ func TestWordsWaitWhileTheyMayBeACredential(t *testing.T) {
 
 // WHAT SIGNS A BOX IN IS KNOWN IN EACH FORM IT IS HANDED IN: a variable's value, the
 // credential of a header it holds, an address's password, a document's strings, a git
-// setting's name with a login in it; and a word too short to be one is left alone, as is
-// any other setting's name.
+// setting's name with a login in it, and its value; and a word too short to be one is
+// left alone, as is any other setting's name.
 func TestWhatABoxWasHandedIsKnown(t *testing.T) {
 	t.Parallel()
 	profile, _ := harnessprofile.Builtin("claude-code")
@@ -721,11 +749,12 @@ func TestWhatABoxWasHandedIsKnown(t *testing.T) {
 		"ANTHROPIC_BASE_URL": "https://bot:password-3@gateway.example.com", "SOME_SERVICE_TOKEN": "token-four",
 		"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_REGION": "eu-central-1", "TINY_KEY": "short",
 		"GIT_CONFIG_KEY_0": "core.abbrev", "GIT_CONFIG_KEY_1": "url.https://bot:made%up-six@git.example.com/.insteadOf",
+		"GIT_CONFIG_KEY_2": "http.extraHeader", "GIT_CONFIG_VALUE_2": "PRIVATE-TOKEN:made-up-seven",
 	})...)
 	h.add(`{"claudeAiOauth":{"accessToken":"sk-ant-oat01-five"}}`)
 	said := "gateway-key-1 header-key-2 password-3 token-four sk-ant-oat01-five " +
-		"url.https://bot:made%up-six@git.example.com/.insteadOf eu-central-1 1 short core.abbrev"
-	want := strings.Repeat(withheld+" ", 6) + "eu-central-1 1 short core.abbrev"
+		"url.https://bot:made%up-six@git.example.com/.insteadOf made-up-seven eu-central-1 1 short core.abbrev"
+	want := strings.Repeat(withheld+" ", 7) + "eu-central-1 1 short core.abbrev"
 	if got := h.withheld(said); got != want {
 		t.Errorf("it reads %q, want %q", got, want)
 	}
