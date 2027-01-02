@@ -156,6 +156,56 @@ func TestACopyThatCameIsNamedUntilItIsWhole(t *testing.T) {
 	}
 }
 
+// A STREAM THAT NEVER HELD A MESSAGE GETS FURTHER COPIES LIKE ANY OTHER: two empty ones are alike, so nobody's stop waits until something is
+// written there, which may be never.
+//
+// Mutations: call an empty copy unfilled whoever answered; or hold no two empty ones against each other.
+func TestANewCopyOfAStreamThatNeverHeldAMessageIsWhole(t *testing.T) {
+	t.Parallel()
+	const grows = 15 * time.Second
+	for name, is := range map[string]func(member string) streamCopy{
+		"a log's": func(member string) streamCopy { return held(member, 0, 0, 0) },
+		"a mailbox's": func(member string) streamCopy {
+			return with(mail(member, 0), func(c *streamCopy) { c.first, c.last = 0, 0 })
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				began := time.Now()
+				at := func(member string, after time.Duration) streamCopy {
+					c := is(member)
+					if c.copies = 3; after < grows {
+						c.members, c.copies = ids("a"), 1
+					}
+					return c
+				}
+				w := answering(t, func(after time.Duration) streamCopy { return at("a", after) }, func(after time.Duration) map[string]report {
+					out := map[string]report{"b": {copies: map[string]streamCopy{}}, "c": {copies: map[string]streamCopy{}}}
+					if after >= grows {
+						out["b"], out["c"] = report{copies: copies(at("b", after), true)}, report{copies: copies(at("c", after), false)}
+					}
+					return out
+				})
+				for time.Since(began) < 5*time.Minute {
+					asked := time.Since(began)
+					got, err := w.OthersLack(t.Context())
+					if err != nil {
+						t.Fatal(err)
+					}
+					if asked > grows+lookEvery && len(got.Filling)+len(got.Lacking) > 0 {
+						t.Fatalf("asked %s after the two came: %+v; want them named no more", asked-grows, got)
+					}
+					time.Sleep(3 * time.Second)
+				}
+				if counted := w.record.counts["S"]; len(counted) != 3 {
+					t.Errorf("the group is %v at the end, want all three in it", counted)
+				}
+			})
+		})
+	}
+}
+
 // AN ORDINARY START TAKES NO COPY FOR NEW, also where its log opens only after a look or two, or every restart would hold up the next one.
 // What comes while the server runs is: all copies of a stream that this member got itself, and one that came between the last look and a
 // stop's question.
