@@ -388,13 +388,14 @@ func (r *record) onlyGlimpsed(p pair) bool {
 
 // forgetsGlimpsed gives up what an asking found longer than hurriesFor before now and no look could decide since. THE COPY COUNTS AS NOT
 // COMPARED THEN, and holds up no stop: nobody may wait without an end for a server that doesn't say where its log stands. That it was
-// given up is kept for as long again, or the next asking would begin anew.
+// given up is kept for as long again, or the next asking would begin anew. AN ASKING THAT SAW NOTHING MISSING IN BETWEEN DOES THAT, so what
+// counts as well is how long the stop has waited for that copy ([record.outwaited]).
 func (r *record) forgetsGlimpsed(now time.Time) {
 	for p, is := range r.glimpsed {
 		switch {
 		case now.Sub(is.at) >= 2*hurriesFor:
 			delete(r.glimpsed, p)
-		case !is.over && now.Sub(is.at) >= hurriesFor:
+		case !is.over && (now.Sub(is.at) >= hurriesFor || r.outwaited(p, now)):
 			r.weighed(p, copyUnseen, lack{})
 			r.glimpsed[p] = glimpse{is.at, true}
 		}

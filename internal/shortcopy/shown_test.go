@@ -345,3 +345,86 @@ func TestALossThatTheCountsHideLetsNobodyGo(t *testing.T) {
 		})
 	}
 }
+
+// THE LIMIT THAT STAYS: where letters come and go without a pause, more is dropped between any two counts than b lost, so no asking tells b's
+// copy from a whole one, or c's, which is whole. Whoever stops isn't let go beside them, and is told after ten minutes that they couldn't be
+// compared.
+//
+// Mutation: let what shows nothing pass without that.
+func TestMailWithoutAPauseEndsAsNotCompared(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const mailbox, way = steadyMail(250), 2 * time.Millisecond
+		lost, began := map[string]uint64{"b": 1, "c": 0}, time.Now()
+		says := func(after time.Duration) map[string]report {
+			out := map[string]report{}
+			for member, n := range lost {
+				out[member] = report{copies: copies(mailbox.at(member, after, n), false)}
+			}
+			return out
+		}
+		w := answering(t, func(after time.Duration) streamCopy { return mailbox.at("a", after, 0) }, says)
+		for ; time.Since(began) < hurriesFor+3*time.Minute; time.Sleep(5 * time.Second) {
+			at := time.Since(began)
+			w.mu.Lock()
+			w.record.stopWaits(time.Now())
+			for member, said := range says(at + way) { // What a closer look asks for.
+				w.record.showsAll(pair{"S", idOf(member)}, said.copies["S"], mailbox.at("a", at, 0), mailbox.at("a", at+2*way, 0), time.Now())
+			}
+			w.mu.Unlock()
+			got, err := w.OthersLack(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			waits, late := slices.Concat(got.Lacking["S"], got.Unshown["S"]), at >= hurriesFor+asksWithin
+			slices.Sort(waits)
+			if all := []string{"b", "c"}; !late && at < hurriesFor-asksWithin && !slices.Equal(slices.Compact(waits), all) || late && (len(waits) > 0 || !slices.Equal(got.Uncompared["S"], all)) {
+				t.Fatalf("after %s: %+v; want the stop to wait for b and c, and both as not compared after ten minutes", at, got)
+			}
+		}
+	})
+}
+
+// WHAT AN ASKING FOUND AT THE END OF THE TEN MINUTES HOLDS NO STOP UP FOR TEN MORE, where no look can decide it.
+//
+// Mutations: give a doubt up by its own age alone; or as soon as one is found while a stop waits.
+func TestALateDoubtEndsWithTheWaitOfTheStop(t *testing.T) {
+	t.Parallel()
+	of, mine := versus{pair{"S", idOf("c")}, idOf("a")}, mail("a", 990)
+	r := recordOf("a")
+	r.own = copies(mine, false)
+	r.hears(of.member, "c1", copies(mail("c", 990), false), noon)
+	late := hurriesFor - time.Second
+	for after := time.Duration(0); after <= late; after += time.Second {
+		r.wantsShown(of, mine, noon.Add(after))
+	}
+	r.glimpses(of.pair, lack{Missing: 1, Beside: r.self}, noon.Add(late))
+	if r.forgetsGlimpsed(noon.Add(late)); !r.onlyGlimpsed(of.pair) {
+		t.Error("the doubt ended before the stop had waited for ten minutes")
+	}
+	if r.forgetsGlimpsed(noon.Add(hurriesFor)); r.onlyGlimpsed(of.pair) {
+		t.Error("the doubt goes on past the ten minutes that the stop waits")
+	}
+}
+
+// A COPY THAT ONE ASKING FOUND SHORT HOLDS A STOP UP FOR TEN MINUTES IN ALL, as one that shows nothing does.
+//
+// Mutation: wait for what it shows only once the doubt is given up.
+func TestADoubtAndTheWaitRunTogether(t *testing.T) {
+	t.Parallel()
+	p, mine := pair{"S", idOf("c")}, mail("a", 990)
+	r := recordOf("a")
+	r.own, r.groups["S"] = copies(mine, false), mine.members
+	r.hears(p.member, "c1", copies(mail("c", 990), false), noon)
+	r.glimpses(p, lack{Missing: 1, Beside: r.self}, noon)
+	for at := time.Duration(0); at <= hurriesFor+time.Minute; at += 5 * time.Second {
+		now := noon.Add(at)
+		staysHeard(r, p.member, now)
+		r.stopWaits(now)
+		r.forgetsGlimpsed(now)
+		_, over := r.unshown(copies(mine, false), ids("c"), now)
+		if late := at >= hurriesFor; slices.Contains(over, p) != late || r.onlyGlimpsed(p) == late {
+			t.Fatalf("after %s: given up: %t, in doubt: %t", at, slices.Contains(over, p), r.onlyGlimpsed(p))
+		}
+	}
+}

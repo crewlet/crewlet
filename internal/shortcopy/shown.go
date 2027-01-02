@@ -92,7 +92,8 @@ func (r *record) wantsShown(of versus, mine streamCopy, now time.Time) (holds, o
 // gone isn't, for which there is the majority.
 //
 // NOT ONE BESIDE WHICH THIS MEMBER'S OWN COPY WAS FOUND SHORT: it holds more than this one, and the advice may be to restart this member. Nor one
-// that is refused for what it is already: found short, or no longer written.
+// that is refused for what it is already: found short, or no longer written. But one that an asking alone found short goes on being waited for
+// beside that ([record.glimpses]), or ten more minutes would follow those after which that is given up.
 func (r *record) unshown(own map[string]streamCopy, there []peerID, now time.Time) (waits, over []pair) {
 	for stream, mine := range own {
 		if !mine.dropsOnAcks || mine.writes == writingStopped {
@@ -100,8 +101,9 @@ func (r *record) unshown(own map[string]streamCopy, there []peerID, now time.Tim
 		}
 		for _, member := range mine.members {
 			p, said := pair{stream, member}, r.said[member]
+			_, glimpsed := r.glimpsed[p]
 			if member == r.self || !slices.Contains(there, member) || said.off || said.copies[stream].writes == writingStopped ||
-				r.told(p) == copyLacking || r.differs[p].stands() {
+				r.told(p) == copyLacking && !glimpsed || r.differs[p].stands() {
 				continue
 			}
 			switch holds, late := r.wantsShown(versus{p, r.self}, mine, now); {
@@ -113,6 +115,12 @@ func (r *record) unshown(own map[string]streamCopy, there []peerID, now time.Tim
 		}
 	}
 	return waits, over
+}
+
+// outwaited is whether whoever stops has asked for hurriesFor by now what the copy p names lacks, and it never showed that it lacks nothing.
+func (r *record) outwaited(p pair, now time.Time) bool {
+	of := versus{p, r.self}
+	return r.waitsFor(of, now) && now.Sub(r.shown[of].waits) >= hurriesFor
 }
 
 // waitsFor is whether somebody waits at now for what of shows.
