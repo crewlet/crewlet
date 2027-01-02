@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sync/errgroup"
 	"gopkg.in/yaml.v3"
 
 	"github.com/crewlet/crewlet/internal/module"
@@ -68,40 +69,109 @@ func (u *Unfetched) Error() string {
 
 func (u *Unfetched) Unwrap() error { return u.Why }
 
-// patience is how long a build waits before it asks a registry again that did not
-// answer, or had no such package. ONE PATIENCE FOR THE WHOLE BUILD: a registry that
-// is away is away for every version, and waiting anew for each would take a long list
-// an hour to say so. A minute outlasts a restart; an outage is for whoever runs it again.
+// Packages is where a build reads packages ([registry.Client]).
+type Packages interface {
+	Fetch(ctx context.Context, r registry.Reference, digest string) ([]byte, error)
+	Find(ctx context.Context, r registry.Reference, digest string) error
+}
+
+// Options is how a list is made. The zero value reads every version and passes over
+// none, as a check does.
+type Options struct {
+	// Last is the list published before, whose signature held ([Open]). What it says of a
+	// version at the same address and digest is taken over, and the package is not read again.
+	Last *Index
+
+	// LeaveOut goes without a version whose registry has no such package any more, so that
+	// no author's clean-up keeps the list from everybody else. Without it that is a fault.
+	LeaveOut bool
+
+	// Log hears, a line each, of every version that is read and every one left out.
+	Log func(line string)
+}
+
+// patience is how long a build waits before it asks a registry again. A minute outlasts a
+// restart; an outage is for whoever runs it again.
 func patience() []time.Duration {
 	return []time.Duration{5 * time.Second, 15 * time.Second, 40 * time.Second}
 }
 
+const (
+	// findAtOnce and findWithin bound the questions whether packages are still there.
+	findAtOnce = 8
+	findWithin = 5 * time.Minute
+)
+
 // builder is one build of a list.
 type builder struct {
-	from     Registry
+	from     Packages
 	programs Programs
-	waits    []time.Duration // those left
+	log      func(string)
+
+	// waits are those left for a registry that does not answer. ONE PATIENCE FOR THE WHOLE
+	// BUILD: one that is away is away for every version, and waiting anew for each would take
+	// a long list an hour to say so.
+	waits []time.Duration
 }
 
-// Build makes the list of the modules a store's folder names. It fetches every
-// package it lists, reads it with the reader an install uses, and has programs
-// compile what it brings. Every fault is reported, so one run says them all: a
-// [Refusal], an [Unfetched], or one of the folder's own.
-func Build(ctx context.Context, folder fs.FS, from Registry, programs Programs, now time.Time) (*Index, error) {
-	files, err := fs.Glob(folder, "*.yaml")
-	if err != nil {
+// draft is one file of the folder on its way to an [Entry].
+type draft struct {
+	Entry
+
+	file string
+	at   registry.Reference
+	rows []*row
+}
+
+// row is one listed version, as the folder says it.
+type row struct {
+	Version
+
+	of *draft
+
+	// known is whether Format and Asks are the package's, and page the words of a package
+	// this build read, or of the last list's newest.
+	known bool
+	page  *Entry
+
+	gone, err error
+}
+
+// Build makes the list of the modules a store's folder names. It reads every package that
+// o has no other word on with the reader an install uses, and has programs compile what it
+// brings. Every fault is reported, so one run says them all: a [Refusal], an [Unfetched],
+// or one of the folder's own.
+func Build(ctx context.Context, folder fs.FS, from Packages, programs Programs, now time.Time, o Options) (*Index, error) {
+	b := &builder{from: from, programs: programs, log: o.Log, waits: patience()}
+	if b.log == nil {
+		b.log = func(string) {}
+	}
+	drafts, faults := draftsOf(folder)
+	var unread, known []*row
+	for _, d := range drafts {
+		d.takeOver(o.Last)
+		for _, r := range d.rows {
+			if r.known {
+				known = append(known, r)
+			} else {
+				unread = append(unread, r)
+			}
+		}
+	}
+	unread = append(unread, b.find(ctx, known)...)
+	b.readAll(ctx, unread)
+	// What an end cut off is neither read nor gone.
+	if err := context.Cause(ctx); err != nil {
 		return nil, err
 	}
-	b := &builder{from: from, programs: programs, waits: patience()}
 	index := &Index{Format: Format, IssuedAt: now.UTC().Truncate(time.Second), Modules: []Entry{}}
-	var faults []error
-	for _, file := range files {
-		e, err := b.entry(ctx, folder, file)
+	for _, d := range drafts {
+		e, err := b.entry(ctx, d, o.LeaveOut)
 		if err != nil {
 			faults = append(faults, err)
-			continue
+		} else if len(e.Versions) > 0 {
+			index.Modules = append(index.Modules, e)
 		}
-		index.Modules = append(index.Modules, e)
 	}
 	if err := errors.Join(faults...); err != nil {
 		return nil, err
@@ -109,27 +179,130 @@ func Build(ctx context.Context, folder fs.FS, from Registry, programs Programs, 
 	return index, index.check()
 }
 
-func (b *builder) entry(ctx context.Context, folder fs.FS, file string) (Entry, error) {
-	l, at, err := read(folder, file)
+// draftsOf is every file of the folder, in order, each with its versions, the newest first.
+func draftsOf(folder fs.FS) (drafts []*draft, faults []error) {
+	files, err := fs.Glob(folder, "*.yaml")
 	if err != nil {
-		return Entry{}, fmt.Errorf("%s: %w", file, err)
+		return nil, []error{err}
 	}
-	e := Entry{Name: strings.TrimSuffix(path.Base(file), ".yaml"), Publisher: l.Publisher}
-	var faults []error
-	for _, version := range slices.SortedFunc(maps.Keys(l.Versions), newerFirst) {
-		v := l.Versions[version]
-		files, d, err := b.version(ctx, at, e.Name, version, v.Digest)
+	for _, file := range files {
+		l, at, err := read(folder, file)
 		if err != nil {
 			faults = append(faults, fmt.Errorf("%s: %w", file, err))
 			continue
 		}
-		// AS THE NEWEST HAS THEM.
-		if len(e.Versions) == 0 {
-			e.Title, e.Summary, e.Category, e.Logo = d.Title, d.Summary, d.Category, string(files.Logo)
-			e.Readme, e.Licence = string(files.Readme), files.LicenceName()
+		d := &draft{file: file, at: at, Entry: Entry{Name: strings.TrimSuffix(path.Base(file), ".yaml"), Publisher: l.Publisher}}
+		for _, version := range slices.SortedFunc(maps.Keys(l.Versions), newerFirst) {
+			v := l.Versions[version]
+			d.rows = append(d.rows, &row{of: d, Version: Version{Version: version, Source: l.Source, Digest: v.Digest, Published: v.Published}})
 		}
-		e.Versions = append(e.Versions, Version{Version: version, Source: l.Source, Digest: v.Digest,
-			Published: v.Published, Format: module.Format, Asks: asks.Of(d)})
+		drafts = append(drafts, d)
+	}
+	return drafts, faults
+}
+
+// takeOver fills in what last says of d's versions. What a page shows of a module is its
+// newest version's, so the newest is read where last showed another's.
+func (d *draft) takeOver(last *Index) {
+	if last == nil || last.Format != Format {
+		return
+	}
+	i := slices.IndexFunc(last.Modules, func(e Entry) bool { return e.Name == d.Name })
+	if i < 0 {
+		return
+	}
+	had := last.Modules[i]
+	for _, r := range d.rows {
+		j := slices.IndexFunc(had.Versions, func(v Version) bool {
+			return v.Version == r.Version.Version && v.Source == r.Source && v.Digest == r.Digest
+		})
+		if j < 0 {
+			continue
+		}
+		r.known, r.Format, r.Asks = true, had.Versions[j].Format, had.Versions[j].Asks
+		if j == 0 {
+			r.page = &had
+		}
+	}
+	if newest := d.rows[0]; newest.page == nil {
+		newest.known = false
+	}
+}
+
+// find asks whether the packages of rows are still there, and answers those that are not,
+// for [builder.readAll] to have the last word on. NO ANSWER IS NO WORD ON A PACKAGE: what
+// the last list says of it stands.
+func (b *builder) find(ctx context.Context, rows []*row) []*row {
+	ctx, cancel := context.WithTimeout(ctx, findWithin)
+	defer cancel()
+	var asking errgroup.Group
+	asking.SetLimit(findAtOnce)
+	for _, r := range rows {
+		asking.Go(func() error {
+			r.known = !errors.Is(b.from.Find(ctx, r.of.at, r.Digest), registry.ErrNotFound)
+			return nil
+		})
+	}
+	_ = asking.Wait()
+	return slices.DeleteFunc(rows, func(r *row) bool { return r.known })
+}
+
+// readAll reads each row's package. NOT FOUND IS ASKED AGAIN, for all of them together: a
+// registry can say it for a moment of a package it has, and one that is gone for good must
+// not use up the time another needs.
+func (b *builder) readAll(ctx context.Context, rows []*row) {
+	waits := patience()
+	for {
+		for _, r := range rows {
+			b.read(ctx, r)
+		}
+		rows = slices.DeleteFunc(rows, func(r *row) bool { return r.gone == nil })
+		if len(rows) == 0 || len(waits) == 0 || !pause(ctx, waits[0]) {
+			return
+		}
+		waits = waits[1:]
+	}
+}
+
+// pause waits, and is false where ctx ended first.
+func pause(ctx context.Context, wait time.Duration) bool {
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// entry is d as the list has it, with no version where all of them are left out.
+func (b *builder) entry(ctx context.Context, d *draft, leaveOut bool) (Entry, error) {
+	e := d.Entry
+	var faults []error
+	for _, r := range d.rows {
+		// THE PAGE IS THE NEWEST'S: where those before this one are gone, its own words
+		// are on no list yet.
+		if len(e.Versions) == 0 && r.gone == nil && r.err == nil && r.page == nil {
+			b.read(ctx, r)
+		}
+		switch {
+		case r.err != nil:
+			faults = append(faults, fmt.Errorf("%s: %w", d.file, r.err))
+			continue
+		case r.gone != nil && leaveOut:
+			b.log(fmt.Sprintf("left out %s %s: %v", d.Name, r.Version.Version, r.gone))
+			continue
+		case r.gone != nil:
+			faults = append(faults, fmt.Errorf("%s: version %s: %w: correct the digest (crewlet module push prints it), "+
+				"or make the package public", d.file, r.Version.Version, r.gone))
+			continue
+		}
+		if len(e.Versions) == 0 {
+			e.Title, e.Summary, e.Category, e.Logo = r.page.Title, r.page.Summary, r.page.Category, r.page.Logo
+			e.Readme, e.Licence = r.page.Readme, r.page.Licence
+		}
+		e.Versions = append(e.Versions, r.Version)
 	}
 	return e, errors.Join(faults...)
 }
@@ -157,62 +330,74 @@ func read(folder fs.FS, file string) (listed, registry.Reference, error) {
 	return l, at, err
 }
 
-// version is one listed version, held to all that a node holds it to before it
+// read fetches one version's package and holds it to all that a node holds it to before it
 // runs it.
-func (b *builder) version(ctx context.Context, at registry.Reference, name, version, digest string) (pack.Files, *module.Definition, error) {
-	if !digestShape().MatchString(digest) {
-		return pack.Files{}, nil, fmt.Errorf("version %s: %q is no digest; crewlet module push prints it", version, digest)
+func (b *builder) read(ctx context.Context, r *row) {
+	name, version := r.of.Name, r.Version.Version
+	r.gone, r.err = nil, nil
+	if !digestShape().MatchString(r.Digest) {
+		r.err = fmt.Errorf("version %s: %q is no digest; crewlet module push prints it", version, r.Digest)
+		return
 	}
-	archive, err := b.fetch(ctx, at, digest)
+	archive, err := b.fetch(ctx, r.of.at, r.Digest)
 	switch {
 	case errors.Is(err, registry.ErrNotFound):
-		var answered string
+		r.gone = fmt.Errorf("%w with the digest %s", registry.ErrNotFound, r.Digest)
 		if no := (*registry.NotFound)(nil); errors.As(err, &no) {
-			answered = " (it answered " + no.Answer + ")"
+			r.gone = fmt.Errorf("%w (it answered %s)", r.gone, no.Answer)
 		}
-		return pack.Files{}, nil, fmt.Errorf("version %s: %w with the digest %s%s: correct the digest (crewlet module push prints it), "+
-			"or make the package public", version, err, digest, answered)
+		return
 	case errors.Is(err, registry.ErrOtherBytes):
-		return pack.Files{}, nil, fmt.Errorf("version %s: %w", version, err)
+		r.err = fmt.Errorf("version %s: %w", version, err)
+		return
 	case err != nil:
-		return pack.Files{}, nil, &Unfetched{Module: name, Version: version, Why: err}
+		r.err = &Unfetched{Module: name, Version: version, Why: err}
+		return
 	}
+	d, files, err := b.open(ctx, name, version, archive)
+	if err != nil {
+		r.err = err
+		return
+	}
+	b.log(fmt.Sprintf("read %s %s", name, version))
+	r.known, r.Format, r.Asks = true, module.Format, asks.Of(d)
+	r.page = &Entry{Title: d.Title, Summary: d.Summary, Category: d.Category, Logo: string(files.Logo),
+		Readme: string(files.Readme), Licence: files.LicenceName()}
+}
+
+func (b *builder) open(ctx context.Context, name, version string, archive []byte) (*module.Definition, pack.Files, error) {
 	d, files, err := pack.Open(archive)
 	switch {
 	case err != nil:
-		return pack.Files{}, nil, &Refusal{Module: name, Version: version, Why: err}
+		return nil, pack.Files{}, &Refusal{Module: name, Version: version, Why: err}
 	case d.Name != name || d.Version != version:
-		return pack.Files{}, nil, fmt.Errorf("version %s: the package says it is %s %s", version, d.Name, d.Version)
+		return nil, pack.Files{}, fmt.Errorf("version %s: the package says it is %s %s", version, d.Name, d.Version)
 	case d.Program == nil:
-		return files, d, nil
+		return d, files, nil
 	}
 	err = b.programs.Prepare(ctx, host.Program{Module: name, SHA256: d.Program.SHA256, Protocol: d.Program.Protocol,
 		Open: func(context.Context) (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(files.Program)), nil }})
 	var never *host.RunError
 	switch {
 	case errors.As(err, &never) && !host.Unready(err):
-		return pack.Files{}, nil, &Refusal{Module: name, Version: version, Why: err}
+		return nil, pack.Files{}, &Refusal{Module: name, Version: version, Why: err}
 	case err != nil:
-		return pack.Files{}, nil, fmt.Errorf("version %s: this machine could not compile its program: %w", version, err)
+		return nil, pack.Files{}, fmt.Errorf("version %s: this machine could not compile its program: %w", version, err)
 	}
-	return files, d, nil
+	return d, files, nil
 }
 
-// fetch asks again while a registry doesn't hand the package over and patience is
-// left. NOT FOUND IS ASKED AGAIN TOO: a registry can say it for a moment of a package
-// it has. One with other bytes has answered, and would answer the same again.
+// fetch asks again while a registry doesn't answer and patience is left. One that has no
+// such package, or other bytes, has answered.
 func (b *builder) fetch(ctx context.Context, at registry.Reference, digest string) ([]byte, error) {
 	for {
 		archive, err := b.from.Fetch(ctx, at, digest)
-		if err == nil || errors.Is(err, registry.ErrOtherBytes) || len(b.waits) == 0 {
+		if err == nil || errors.Is(err, registry.ErrNotFound) || errors.Is(err, registry.ErrOtherBytes) || len(b.waits) == 0 {
 			return archive, err
 		}
-		wait := time.NewTimer(b.waits[0])
+		wait := b.waits[0]
 		b.waits = b.waits[1:]
-		select {
-		case <-wait.C:
-		case <-ctx.Done():
-			wait.Stop()
+		if !pause(ctx, wait) {
 			return nil, context.Cause(ctx)
 		}
 	}

@@ -15,6 +15,12 @@
 // engine's CI (`make listed-modules`), where a [Refusal] is a change that would
 // stop a module companies have, seen before it is merged.
 //
+// # Who opens packages has no key
+//
+// Most packages are strangers'. So a store makes its list in two halves: [Build], which
+// reads packages and can take over what the last list says of them, and [Unsigned] with
+// [Seal], which open none and hold the list to the store's own folder.
+//
 // # The signature is over the list, and the list names every digest
 //
 // Whoever serves the file, or a copy of it, can keep it back and can hand out

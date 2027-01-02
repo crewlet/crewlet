@@ -340,6 +340,39 @@ func TestAPackageTheRegistryKeepsToItselfIsNotFound(t *testing.T) {
 	}
 }
 
+// WHETHER A PACKAGE IS THERE is asked without fetching it, signed in as a fetch is.
+func TestAPackageIsFoundWithoutBeingFetched(t *testing.T) {
+	digest, gone, away := pack.Digest([]byte("x")), pack.Digest([]byte("y")), pack.Digest([]byte("z"))
+	signedIn := func(then http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method != http.MethodHead:
+				t.Errorf("it is asked for with %s", r.Method)
+			case r.Header.Get("Authorization") != "Bearer t":
+				w.Header().Set("WWW-Authenticate", `Bearer realm="https://auth.example.com/token"`)
+				w.WriteHeader(http.StatusUnauthorized)
+			default:
+				then(w, r)
+			}
+		}
+	}
+	c := client(t, &shelf{answers: map[string]http.HandlerFunc{
+		"/token":       body(`{"token":"t"}`),
+		blobs + digest: signedIn(func(w http.ResponseWriter, _ *http.Request) { w.Header().Set("Content-Length", "4096") }),
+		blobs + gone:   signedIn(http.NotFound),
+		blobs + away:   signedIn(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) }),
+	}})
+	if err := c.Find(t.Context(), stripe, digest); err != nil {
+		t.Errorf("a package that is there: %v", err)
+	}
+	if err := c.Find(t.Context(), stripe, gone); !errors.Is(err, registry.ErrNotFound) {
+		t.Errorf("one that is gone: %v", err)
+	}
+	if err := c.Find(t.Context(), stripe, away); err == nil || errors.Is(err, registry.ErrNotFound) {
+		t.Errorf("a registry that is away: %v", err)
+	}
+}
+
 func TestASignInThatGivesNoTokenSaysSo(t *testing.T) {
 	digest := pack.Digest([]byte("x"))
 	for name, c := range map[string]struct{ realm, answer, says string }{

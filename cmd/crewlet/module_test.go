@@ -3,7 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"io"
 	"net/http"
@@ -21,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/module/pack"
 	"github.com/crewlet/crewlet/internal/module/registry"
+	"github.com/crewlet/crewlet/internal/module/storeindex"
 )
 
 // moduleNode is a node that offers one module and records what it is asked.
@@ -289,6 +293,102 @@ func TestAStoreIsPublishedOnlyWithItsKey(t *testing.T) {
 	}
 	if err := store(); err == nil || !strings.Contains(err.Error(), "tracker.yaml") {
 		t.Errorf("an entry without an address: %v", err)
+	}
+}
+
+// storeShelf is a registry with packages by their digests, and the list last published to it.
+type storeShelf struct {
+	files map[string][]byte
+	list  []byte
+	login registry.Login
+	asked int
+}
+
+func (s *storeShelf) Fetch(_ context.Context, _ registry.Reference, digest string) ([]byte, error) {
+	s.asked++
+	if file, ok := s.files[digest]; ok {
+		return file, nil
+	}
+	return nil, registry.ErrNotFound
+}
+
+func (s *storeShelf) Find(context.Context, registry.Reference, string) error { return nil }
+
+func (s *storeShelf) Resolve(context.Context, registry.Reference) (string, error) {
+	return "", registry.ErrNotFound
+}
+
+func (s *storeShelf) Replace(_ context.Context, _ registry.Reference, list []byte, login registry.Login) error {
+	s.list, s.login = list, login
+	return nil
+}
+
+func (s *storeShelf) Published(context.Context, registry.Reference, registry.Login) (string, error) {
+	return pack.Digest(s.list), nil
+}
+
+// A LIST IS MADE WHERE NO KEY IS, AND SIGNED WHERE NO PACKAGE IS OPENED.
+func TestAListIsMadeAndSignedApart(t *testing.T) {
+	t.Parallel()
+	const at = "registry.example.com/acme/store"
+	archive, _, err := packed(trackerFolder(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, file := t.TempDir(), filepath.Join(t.TempDir(), "list.json")
+	entry := "publisher: Acme\nsource: registry.example.com/acme/tracker\nversions: {1.4.0: {published: 2026-12-14, digest: \"" + pack.Digest(archive) + "\"}}\n"
+	if err := os.WriteFile(filepath.Join(dir, "tracker.yaml"), []byte(entry), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	public, private, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := x509.MarshalPKCS8PrivateKey(private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &storeShelf{files: map[string][]byte{pack.Digest(archive): archive}}
+	var list, said bytes.Buffer
+	if err := runStore(config.MapSource{}, []string{dir, "-unsigned", "-since", at, "-all-of", "Acme"}, &list, &said, s); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"every version is read, since none can be taken over: ", "read tracker 1.4.0\n", "tracker: Acme Tracker, 1 versions"} {
+		if !strings.Contains(said.String(), want) {
+			t.Errorf("it does not say %q:\n%s", want, said.String())
+		}
+	}
+	if err := os.WriteFile(file, list.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.asked = 0
+	environ := config.MapSource{registryUserEnv: acme.User, registryTokenEnv: acme.Token,
+		storeKeyEnv: string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}))}
+	if err := runStore(environ, []string{dir, at, "-list", file, "-all-of", "Acme"}, io.Discard, io.Discard, s); err != nil {
+		t.Fatal(err)
+	}
+	index, err := storeindex.Open(s.list, []ed25519.PublicKey{public})
+	if err != nil || len(index.Modules) != 1 || index.Modules[0].Versions[0].Digest != pack.Digest(archive) || s.login != acme {
+		t.Errorf("published %+v as %q: %v", index, s.login.User, err)
+	}
+	if s.asked != 0 {
+		t.Errorf("signing fetched %d packages", s.asked)
+	}
+}
+
+func TestAStoresFlagsThatDoNotGoTogetherAreRefused(t *testing.T) {
+	t.Parallel()
+	for args, says := range map[string]string{
+		"":                                 "name the folder",
+		"dir example.com/a/b -unsigned":    "-unsigned writes the list and publishes nothing",
+		"dir -since example.com/a/b":       "-since goes with -unsigned",
+		"dir -list list.json":              "-list goes with the address",
+		"dir example.com/a/b -all-of Acme": "-all-of goes with",
+		"dir example.com/a/b -list x y":    `"y" is one too many`,
+	} {
+		if err := runStore(config.MapSource{}, strings.Fields(args), io.Discard, io.Discard, &storeShelf{}); err == nil || !strings.Contains(err.Error(), says) {
+			t.Errorf("store %s says %v", args, err)
+		}
 	}
 }
 

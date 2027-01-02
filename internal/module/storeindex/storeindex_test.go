@@ -60,6 +60,14 @@ func (s *shelf) Fetch(_ context.Context, _ registry.Reference, digest string) ([
 	return nil, registry.ErrNotFound
 }
 
+// Find counts as no fetch: what it asks is whether one would do.
+func (s *shelf) Find(_ context.Context, _ registry.Reference, digest string) error {
+	if _, ok := s.files[digest]; ok || s.away != nil {
+		return s.away
+	}
+	return registry.ErrNotFound
+}
+
 func (s *shelf) put(tag string, file []byte) string {
 	digest := pack.Digest(file)
 	s.tags[tag], s.files[digest] = digest, file
@@ -109,7 +117,7 @@ func built(t *testing.T, s *shelf, at time.Time, versions ...string) *storeindex
 	for _, v := range versions {
 		entry += "  " + v + ": {published: 2026-12-14, digest: \"" + s.published(t, v) + "\"}\n"
 	}
-	index, err := storeindex.Build(t.Context(), fstest.MapFS{"tracker.yaml": {Data: []byte(entry)}}, s, programs{}, at)
+	index, err := storeindex.Build(t.Context(), fstest.MapFS{"tracker.yaml": {Data: []byte(entry)}}, s, programs{}, at, storeindex.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +179,7 @@ func TestAStoreThatListsWhatIsNotThereIsNotBuilt(t *testing.T) {
 		"field licence not found in typ": "publisher: Acme\nlicence: MIT\nsource: " + source + "\nversions: {1.4.0: {published: 2026-12-14, digest: \"" + digest + "\"}}\n",
 	} {
 		synctest.Test(t, func(t *testing.T) {
-			_, err := storeindex.Build(t.Context(), fstest.MapFS{"tracker.yaml": {Data: []byte(file)}}, s, programs{}, monday)
+			_, err := storeindex.Build(t.Context(), fstest.MapFS{"tracker.yaml": {Data: []byte(file)}}, s, programs{}, monday, storeindex.Options{})
 			if err == nil || !strings.Contains(err.Error(), says) || !strings.Contains(err.Error(), "tracker") {
 				t.Errorf("%q says %v", says, err)
 			}
