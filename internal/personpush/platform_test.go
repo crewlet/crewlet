@@ -62,6 +62,10 @@ var platformCases = map[string]struct {
 		Person: "Set the clock.", Subject: advisor.Subject{Kind: advisor.SubjectIntegration, Name: "acme"}},
 		"clock_skew/acme", "Acme refuses what Crewlet signs", "Set the clock.",
 		"#/inbox/condition/notice-clock_skew-acme"},
+	"a server that asks to join": {notice.Notice{Class: notice.ClassNodeJoinWaiting, Title: "A server asks to join: build-box",
+		Person: "Let it in.", Subject: advisor.Subject{Kind: advisor.SubjectNode, Name: "7k3m9qxv"}},
+		"node_join_waiting/7k3m9qxv", "A server asks to join: build-box", "Let it in.",
+		"#/inbox/condition/notice-node_join_waiting-7k3m9qxv"},
 }
 
 // AN ADMINISTRATOR IS TOLD A PLATFORM NOTICE IN THE WORDS IT HAS, a finding's
