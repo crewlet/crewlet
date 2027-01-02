@@ -117,10 +117,11 @@ func TestAMemberFindsItsOwnCopyShortByCloserLooks(t *testing.T) {
 	}
 }
 
-// A SERVER THAT RUNS ON LOSES LETTERS TOO, and its member finds its own copy short while mail comes, though every other regular look hides
-// that: no start has the copy looked at, so what two askings show by the log does. A whole one isn't found short in ten minutes of it.
+// A SERVER THAT RUNS ON LOSES LETTERS TOO, and its member finds its own copy short while mail comes, though ONE REGULAR LOOK SHOWS THAT AND
+// EVERY LATER ONE HIDES IT: no start has the copy looked at, so what two askings show by the log does. By the regular looks alone it was never
+// found, and its member went on calling it whole. A whole one isn't found short in ten minutes of it.
 //
-// Mutation: take no closer look at it for that, or by one asking alone.
+// Mutations: have it in no doubt for that; or take no closer look at it.
 func TestAMemberFindsWhatItLostWhileItRan(t *testing.T) {
 	t.Parallel()
 	for _, lost := range []uint64{0, 1, 3} {
@@ -139,7 +140,7 @@ func TestAMemberFindsWhatItLostWhileItRan(t *testing.T) {
 			switch {
 			case after%lookEvery == 0:
 				hidden := lost
-				if after%(2*lookEvery) == 0 {
+				if after > 0 {
 					hidden = 0
 				}
 				r.before, r.own = at("a", after, hidden), plain(at("a", after, hidden))
@@ -154,6 +155,21 @@ func TestAMemberFindsWhatItLostWhileItRan(t *testing.T) {
 		}
 		if found != (lost > 0) || found && after > 5*time.Minute {
 			t.Errorf("%d letters lost: found %t after %v, want it within five minutes, and none where none is lost", lost, found, after)
+		}
+	}
+}
+
+// ONE ASKING HAS NO COPY LOOKED AT: each stop asks, and what a single one shows decides nothing. Two that show a loss do, until none does.
+//
+// Mutation: go by one.
+func TestOneAskingHasNoCopyLookedAt(t *testing.T) {
+	t.Parallel()
+	r, own, now := recordOf("a"), versus{pair{"S", idOf("a")}, idOf("c")}, time.Now()
+	r.look(copies(mail("a", 499), false), copies(mail("c", 500), false), now)
+	for i, by := range []span{{least: 1, most: 1, at: 10, tells: true}, {least: 1, most: 1, at: 11, tells: true}, {at: 12, tells: true}} {
+		r.loses(own, by, now)
+		if looks := r.seemsShort(own); looks != (i == 1) {
+			t.Errorf("after asking %d, which shows %d missing, its copy is looked at closer: %t", i+1, by.least, looks)
 		}
 	}
 }

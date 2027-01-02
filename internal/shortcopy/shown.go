@@ -30,7 +30,8 @@ type shown struct {
 // A SHORT COPY IS MADE ANEW only once the two that stay have shown it beside each other ([record.spare]).
 //
 // What may take letters from c ends it: its server's start, another leader or term, a refill and a loss that was found.
-// One asking by which c lacks some of this member's is a doubt, as one by the counts is ([record.glimpses]).
+// One asking by which c lacks some of this member's is a doubt, as one by the counts is ([record.glimpses]), while a stop waits. Else nobody
+// has to know before the next look finds it.
 func (r *record) shows(of versus, c, before, after, mine streamCopy, now time.Time) {
 	by := c.lacks(before, after)
 	_, short := r.fullest(of.stream)

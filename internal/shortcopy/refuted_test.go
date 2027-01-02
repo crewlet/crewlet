@@ -16,8 +16,7 @@ import (
 //     Else each of two short members waited for the other, and this one was never made anew.
 //
 // Mutations: let a find beside a third go by this one alone; or one beside the copy that this member had before; leave out the order, or the
-// second meeting; or go by a third that was found short itself, or that is away, or
-// beside which this member's own copy isn't short.
+// second meeting; or go by a third that was found short itself, that is away, or beside which this member's own isn't short.
 func TestAFindEndsWithWhatRefutesIt(t *testing.T) {
 	t.Parallel()
 	type asking struct {

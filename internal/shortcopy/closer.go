@@ -354,12 +354,16 @@ func (r *record) open(stream string, member peerID, now time.Time) (theirs, mine
 	}
 	p, own := pair{stream, member}, versus{pair{stream, r.self}, member}
 	theirs = looks(versus{p, r.witness(stream, member, now)}, r.settling(member, now) && r.told(p) != copyWhole || r.waitsFor(versus{p, r.witness(stream, member, now)}, now) || r.mailbox(p) && (r.told(p) == copyLacking || r.undecidedNew(p)) || r.mayBeCut(p) && (r.met[stream] || r.mustMeet[stream]) && !r.awaitsWord(stream) && !r.proofs[p][r.self].twice())
-	return theirs, looks(own, (r.settling(r.self, now) || r.mendsBeside(own) || r.hasToMeet(stream)) && !r.proofs[own.pair][own.against].stands() || r.seemsShort(own))
+	return theirs, looks(own, (r.settling(r.self, now) || r.mendsBeside(own) || r.hasToMeet(stream)) && !r.proofs[own.pair][own.against].stands())
 }
 
 // seemsShort is whether of is this member's own copy of a mailbox, and two askings showed by the log that it lacks something of the other one
-// ([record.loses]). A SERVER THAT RUNS ON LOSES LETTERS TOO, and then no start has the copy looked at. The regular looks go by the counts, one in
-// five of which hides the loss while mail comes, and each of those had the minute begin anew: half of such copies weren't found in half an hour.
+// ([record.loses]). THEN THE COPY IS IN DOUBT ([record.doubted]) AND LOOKED AT ([record.itself]), until a look finds it short or whole. It takes
+// both: without the first no look begins, and without the second none judges it. A SERVER THAT RUNS ON LOSES LETTERS TOO, and no start has such
+// a copy looked at. The regular looks go by the counts, which can hide the loss at each of them while mail comes.
+//
+// WHERE NO ASKING CAN TELL NOTHING FINDS IT: where more is dropped between any two counts than the copy lacks. That takes mail without a
+// pause. The others' stops wait for this copy then, and say after ten minutes that it couldn't be compared ([record.unshown]).
 func (r *record) seemsShort(of versus) bool {
 	return of.member == r.self && of.against != r.self && r.fewer[of].again && r.mailbox(of.pair)
 }

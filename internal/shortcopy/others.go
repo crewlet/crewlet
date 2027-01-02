@@ -364,11 +364,12 @@ type glimpse struct {
 	over bool
 }
 
-// glimpses notes that somebody's asking at now found the copy p names to lack what lacks says: two answers a second apart, by their counts. THOSE
-// RAISE A DOUBT, AND THE LOG DECIDES IT. It refuses a stop at once, and holds until a closer look could tell ([record.looksCloser]): a loss by the
-// log makes a find of it, and one asking by which nothing is missing ends it. Under sixty letters a second one count in five is fewer at a whole
-// copy, so a find made of them alone refused stops for minutes. ONE ASKING IS ENOUGH only for a copy in no other doubt, and what that one met
-// stays: after a start, a refill or beside a new leader the two meetings are due as ever ([record.onlyGlimpsed]).
+// glimpses notes that somebody's asking at now found the copy p names to lack what lacks says: two answers a second apart, by their counts, or a
+// single one by the log while a stop waits ([record.shows]). THAT RAISES A DOUBT, AND THE LOG DECIDES IT. It refuses a stop at once, and holds until
+// a closer look could tell ([record.looksCloser]): a loss by the log makes a find of it, and one asking by which nothing is missing ends it. Under
+// sixty letters a second one count in five is fewer at a whole copy, so a find made of them alone refused stops for minutes. ONE ASKING IS ENOUGH
+// only for a copy in no other doubt, and what that one met stays: after a start, a refill or beside a new leader the two meetings are due as ever
+// ([record.onlyGlimpsed]).
 //
 // THE LIMIT THAT STAYS: a copy that lost a letter without a start, and holds another that no other copy does, has as
 // many as it should. One with a different first letter is told from that ([streamCopy.lacks]).

@@ -1378,6 +1378,10 @@ func (r *record) weigh(theirs, before map[string]streamCopy, now time.Time) {
 
 // weighs notes how full c, the copy p names, is held against the fullest one, before being an
 // earlier look at that one.
+//
+// A MAILBOX'S COPY IN DOUBT IS FOUND SHORT BY THE LOG ALONE, once two askings showed it ([record.looksCloser]). Should a whole one be found so all
+// the same, that ends once the two met twice ([record.refuted]). Until then it holds this member's stop up, but no copy is given away for it: a
+// member makes only its own anew, by what it found of that one.
 func (r *record) weighs(p pair, c, fullest, before streamCopy, now time.Time) {
 	v, was := beside(c, fullest, before), r.told(p)
 	_, looked := r.full[p.stream][p.member]
