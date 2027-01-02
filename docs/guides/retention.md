@@ -906,7 +906,7 @@ It refuses with `name_record`, writing nothing, where a person has to look first
 - **The record builds on a row this node doesn't hold.** Nothing on this node tells whether nobody ever had that row, or its own database lost it, so the evicted node's database may be the last that holds it. Where another data node is past that record, run the gesture there instead.
 - **You evict the node you run it on.** Nothing it writes counts after that, so nobody can take that back from there.
 
-To go on all the same, run the gesture again with the same `-op-id` and name each record the line lists, as it is written there. Each answer lists the ones you named before too:
+To go on all the same, run the gesture again with the same `-op-id` and name each record the line lists, as it is written there. Every record about who is evicted that can't be read has to be named, whichever node it is about. Each answer lists the ones you named before too:
 
 ```
 crewlet retention evict node-4 -confirm node-4 -op-id <id> -past CREWLET_CHAT_LOG@0:918

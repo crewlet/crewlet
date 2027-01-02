@@ -1819,21 +1819,17 @@ func (r *retention) tombstones(ctx context.Context, running *runningLog,
 
 // evictionsInForce is [statelog.Standings.InForce] of running's log over rows, FOR NO LONGER THAN [lookTerm]:
 // whoever asks goes on with them unread, and a log that has no leader answers nothing. A node that a gate nobody here can
-// read hides is none of them, so it counts on, and the log says so at every look.
+// read hides is none of them, so it counts on: unread is those gates.
 func evictionsInForce(ctx context.Context, db *store.DB, running *runningLog,
-	rows []statelog.EvictionRow) ([]statelog.EvictionRow, error) {
+	rows []statelog.EvictionRow) (in []statelog.EvictionRow, unread statelog.UnreadGates, err error) {
 
 	ctx, cancel := context.WithTimeout(ctx, lookTerm)
 	defer cancel()
 	standings, err := statelog.NewStandings(ctx, running.domain, running.spec, running.standing(), db.Replicated().Reader())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	in, unread, err := standings.InForce(ctx, rows)
-	if len(unread) > 0 {
-		log.WarnContext(ctx, "retention_evictions_unreadable", "domain", running.domain.Name(), "err", unread)
-	}
-	return in, err
+	return standings.InForce(ctx, rows)
 }
 
 // logTombstones is every eviction this node has applied on domain's log, each
@@ -1867,9 +1863,10 @@ func logTombstones(ctx context.Context, db *store.DB, domain statelog.Domain, ru
 		return nil, false
 	}
 	rows, err := lister.Evictions(ctx, db.Replicated().Reader())
+	var unread statelog.UnreadGates
 	if err == nil && running != nil && statelog.RowsFallShort(running.runner) {
 		if err = unheard; err == nil {
-			rows, err = evictionsInForce(ctx, db, running, rows)
+			rows, unread, err = evictionsInForce(ctx, db, running, rows)
 		}
 	}
 	switch {
@@ -1881,9 +1878,13 @@ func logTombstones(ctx context.Context, db *store.DB, domain statelog.Domain, ru
 		// it at WARN would put a line in every clean shutdown. It is
 		// still not a read.
 		return nil, false
+	case running != nil:
+		running.evictionsSaid.says(ctx, domain.Name(), unread, err)
 	case err != nil:
 		log.WarnContext(ctx, "retention_evictions_unreadable",
 			"domain", domain.Name(), "err", err)
+	}
+	if err != nil {
 		return nil, false
 	}
 	out := make([]statelog.Tombstone, 0, len(rows))

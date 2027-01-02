@@ -270,7 +270,10 @@ func TestTheGapIsMeasuredAgainAsASnapshotIsAskedForAndInstalled(t *testing.T) {
 //
 // THE TRIM LEAVES THE EVICTED NODE OUT FROM THEN ON, though this node's rows never come to the eviction, and still waits for this node.
 //
-// Mutations, each red: tell the runner nothing of the gap, don't pass on what was named, or have the trim go by the rows.
+// A GATE ABOUT ANOTHER NODE THAT NOBODY CAN READ changes nothing for it, and is what the log then says keeps that one counted.
+//
+// Mutations, each red: tell the runner nothing of the gap, don't pass on what was named, have the trim go by the rows, or don't say
+// what it couldn't read.
 func TestANodeWhoseLogLostRecordsEvictsOnEveryLog(t *testing.T) {
 	t.Parallel()
 	e, _, q := bootRejoinNode(t)
@@ -313,11 +316,27 @@ func TestANodeWhoseLogLostRecordsEvictsOnEveryLog(t *testing.T) {
 		d.StandsAt.Through != last-1 {
 		t.Errorf("%s: %q at %+v, want it pending above the records %d through %d", d.Domain, d.Outcome, d.StandsAt, lost.Seq, last-1)
 	}
-	tombs, read := logTombstones(t.Context(), e.backends.Store, running.domain, running, at.Generation, nil)
-	clock := coord.LogAt(time.Now().Add(2 * statelog.EvictionFenceWindow))
-	counted := statelog.CountedSet(clock, []statelog.NodePosition{{NodeID: s.nodeID, Seq: at.Seq}, {NodeID: "node-x", Seq: 1}}, nil, tombs)
-	if !read || len(counted) != 1 || counted[0].NodeID != s.nodeID || counted[0].Seq != at.Seq {
-		t.Errorf("the trim of %s counts %+v (the evictions read: %v), want this node alone, at %d", running.domain.Name(), counted, read, at.Seq)
+	counts := func() {
+		t.Helper()
+		tombs, read := logTombstones(t.Context(), e.backends.Store, running.domain, running, at.Generation, nil)
+		clock := coord.LogAt(time.Now().Add(2 * statelog.EvictionFenceWindow))
+		counted := statelog.CountedSet(clock, []statelog.NodePosition{{NodeID: s.nodeID, Seq: at.Seq}, {NodeID: "node-x", Seq: 1}}, nil, tombs)
+		if !read || len(counted) != 1 || counted[0].NodeID != s.nodeID || counted[0].Seq != at.Seq {
+			t.Errorf("the trim of %s counts %+v (the evictions read: %v), want this node alone, at %d", running.domain.Name(), counted, read, at.Seq)
+		}
+	}
+	counts()
+	unread, _, err := running.log.Append(t.Context(), running.spec.SubjectPrefix+"."+worklet.EvictionSubject("node-w").String(), "", nil,
+		[]byte("nobody signed this"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts()
+	running.evictionsSaid.mu.Lock()
+	said := slices.Clone(running.evictionsSaid.unread)
+	running.evictionsSaid.mu.Unlock()
+	if !slices.Equal(said, []uint64{unread}) {
+		t.Errorf("the log says that %v can't be read, want the one about node-w, at %d", said, unread)
 	}
 	req.Past = []statelog.Position{{Stream: "CREWLET_NO_SUCH_LOG", Seq: 1}}
 	if _, err := gate.Evict(t.Context(), req); !errors.Is(err, ErrInvalidGate) {
@@ -604,6 +623,41 @@ func loseApplied(t *testing.T, e *Engine, q *jetstream.Queue, domain string) (*r
 		t.Fatalf("purge the record: %v", err)
 	}
 	return running, lost
+}
+
+// AN EVICTION THAT ONLY THESE ROWS HOLD STILL LEAVES ITS NODE OUT OF THE TRIM where this node asks what it had read: the log is asked
+// who is evicted then, and it lost the record that says so of this one.
+//
+// Mutation: take none of what the rows hold beside the log's word.
+func TestAnEvictionTheLogLostStandsWhileItsNodeAsks(t *testing.T) {
+	t.Parallel()
+	e, _, q := bootRejoinNode(t)
+	s := e.core.Load().log
+	quietHeartbeat(s)
+	running, lost := loseApplied(t, e, q, doclet.Domain{}.Name())
+	holdHeartbeat(t, s)
+	out := func(when string) {
+		t.Helper()
+		tombs, read := logTombstones(t.Context(), e.backends.Store, running.domain, running, running.runner.Committed().Generation, nil)
+		var nodes []string
+		for _, tomb := range tombs {
+			nodes = append(nodes, tomb.NodeID)
+		}
+		slices.Sort(nodes)
+		if want := []string{"node-after", "node-before", "node-lost"}; !read || !slices.Equal(nodes, want) {
+			t.Errorf("%s the trim leaves %v out (the evictions read: %v), want %v", when, nodes, read, want)
+		}
+	}
+	out("before it asks")
+	at := running.runner.Stance()
+	if _, _, err := running.runner.ObserveRead(at, &statelog.LostRead{By: statelog.WitnessNode, Read: statelog.HeldRecord{
+		Generation: at.At.Generation, Seq: lost + 1000, StoredAt: time.Now().UTC()}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := running.runner.StreamIdentity(); !errors.Is(err, statelog.ErrReadBefore) || !statelog.RowsFallShort(running.runner) {
+		t.Fatalf("the premise: the node asks what it had read, and has %v", err)
+	}
+	out("while it asks")
 }
 
 // A COPY COVERS WHAT ONLY THESE ROWS MAY HOLD, on every log and whatever the node adopts
