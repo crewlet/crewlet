@@ -365,9 +365,7 @@ func TestAnAdoptionIsHeldToWhatTheNodeHadRead(t *testing.T) {
 	name, stream := running.domain.Name(), running.spec.Name
 	had := coord.StoodIn{StreamCreatedAt: keyed, Generation: at.Generation, Seq: last + 1000,
 		StoredAt: keyed.Add(time.Millisecond)} // stored before the donor's newest, as another history's can be
-	s.publishing.Lock() // a beat that waits for the coordination store
-	beatEnds := sync.OnceFunc(s.publishing.Unlock)
-	defer beatEnds()
+	standsStill(t, s) // as in a beat that waits for the coordination store
 	s.stood[name] = had
 	s.setOwnRead(stream, statelog.KnownRead{By: statelog.WitnessNode, Stood: had})
 	done := make(chan error, 1)
@@ -393,15 +391,12 @@ func TestAnAdoptionIsHeldToWhatTheNodeHadRead(t *testing.T) {
 	if !running.unjudged.Load() || running.runner.LostRead() != nil {
 		t.Fatalf("with no beat since the adoption the node asks %+v, want nothing judged yet", running.runner.LostRead())
 	}
-	beatEnds()
-	s.publishPositions(ctx)
+	beatsUntilJudged(t, s, func() { s.publish(ctx) })
 	if lost := running.runner.LostRead(); lost == nil || lost.Read.Seq != had.Seq || running.unjudged.Load() {
 		t.Fatalf("a beat after the adoption asks about %+v, want the record at %d", lost, had.Seq)
 	}
 
 	// THE LOOP READS ITS CHECKPOINT AGAIN while a beat judges, as each start of it does.
-	s.publishing.Lock()
-	defer s.publishing.Unlock()
 	running.runner.GivesUpRead()
 	running.unjudged.Store(true)
 	starts := func() {
@@ -413,7 +408,7 @@ func TestAnAdoptionIsHeldToWhatTheNodeHadRead(t *testing.T) {
 	if !running.unjudged.Load() || running.runner.LostRead() != nil {
 		t.Fatalf("a judgement that the applier's start overtook counts: the node asks %+v", running.runner.LostRead())
 	}
-	s.judgesReadAgain(ctx, running, running.runner.Stance())
+	beatsUntilJudged(t, s, func() { s.publish(ctx) })
 	if lost := running.runner.LostRead(); lost == nil || lost.Read.Seq != had.Seq || running.unjudged.Load() {
 		t.Fatalf("the beat after that asks about %+v, want the record at %d", lost, had.Seq)
 	}
@@ -523,12 +518,12 @@ func TestAnOpenQuestionIsJudgedAsSoonAsTheRowsAreReplaced(t *testing.T) {
 			} else if err := running.runner.StreamIdentity(); err != nil || running.runner.LostRead() != nil {
 				t.Errorf("on rows that hold it, it asks %+v and refuses with %v", running.runner.LostRead(), err)
 			} else {
-				for _, on := range s.running() { // the beat of this test judges that one log alone
-					s.judgesReadAgain(ctx, on, on.runner.Stance())
-				}
+				stop() // the beat of this test, which judges that one log alone
+				<-ended
+				beatsUntilJudged(t, s, func() { s.publish(t.Context()) })
 				snap := donatesTo(t, s, t.TempDir())
 				waitUntil(t, 20*time.Second, "a snapshot of the rows once they are judged", func() bool {
-					_, err := snap.Take(ctx)
+					_, err := snap.Take(t.Context())
 					return err == nil
 				})
 			}
@@ -596,9 +591,9 @@ func TestASwapWithinAJudgementLeavesItsRowsToBeJudged(t *testing.T) {
 
 // A SWAP THAT COMES WHILE A BEAT JUDGES ROWS HAS ITS TURN NEXT: it waits for the judgement under way alone. The beat's others
 // share the lock with that one, but not past a swap that waits, or one after another they could hold it up for good. They
-// leave their rows, and the beat after the swap finds the new ones.
+// leave their rows, and the beat after the swap finds the new ones, or the one that it asks for where a loop starts as it judges.
 //
-// Mutation: judge adopted rows without the lock.
+// Mutations: judge adopted rows without the lock; ask for no other beat where the rows moved.
 func TestASwapGoesBeforeABeatsNextJudgement(t *testing.T) {
 	t.Parallel()
 	n := openRejoinNode(t)
@@ -615,9 +610,7 @@ func TestASwapGoesBeforeABeatsNextJudgement(t *testing.T) {
 	standUpDonor(t, e, q, rows, statelog.Position{Stream: at.Stream, Generation: at.Generation, Seq: last}, keyed)
 	other := s.running()[slices.IndexFunc(s.running(), func(r *runningLog) bool { return r != running && r.domain.ClaimsIdentity() })]
 
-	s.publishing.Lock() // as the beat that judges does
-	beatEnds := sync.OnceFunc(s.publishing.Unlock)
-	defer beatEnds()
+	standsStill(t, s) // The beats below are the only ones.
 	had := coord.StoodIn{StreamCreatedAt: keyed, Generation: at.Generation, Seq: last + 1000, StoredAt: keyed.Add(time.Millisecond)}
 	s.setStoodIn(running.domain.Name(), had)
 	s.setOwnRead(running.spec.Name, statelog.KnownRead{By: statelog.WitnessNode, Stood: had})
@@ -652,9 +645,23 @@ func TestASwapGoesBeforeABeatsNextJudgement(t *testing.T) {
 			t.Errorf("the rows that the swap put in place count as judged on %s", on.domain.Name())
 		}
 	}
-	s.publish(ctx)
+	beats := 0
+	beatsUntilJudged(t, s, func() {
+		if beats++; beats > 1 {
+			s.publish(ctx)
+			return
+		}
+		s.publish(onRead(ctx, func() { // one of these reads comes between the beat's look at the log and its judgement
+			if err := running.runner.Rejoined(running.runner.Committed(), keyed, keyed); err != nil {
+				t.Error(err)
+			}
+		}))
+	})
+	if beats < 2 {
+		t.Error("no start of a loop overtook the beat after the swap, so this shows nothing of one")
+	}
 	if lost := running.runner.LostRead(); lost == nil || lost.Read.Seq != had.Seq || running.unjudged.Load() || other.unjudged.Load() {
-		t.Errorf("the beat after the swap asks about %+v and leaves rows to judge: %v and %v, want the record at %d and none left", lost,
+		t.Errorf("the beats after the swap ask about %+v and leave rows to judge: %v and %v, want the record at %d and none left", lost,
 			running.unjudged.Load(), other.unjudged.Load(), had.Seq)
 	}
 }
@@ -807,7 +814,46 @@ func standsStill(t *testing.T, s *stateLog) {
 	t.Helper()
 	holdHeartbeat(t, s)
 	s.nudgeHeartbeat()
-	waitUntil(t, 20*time.Second, "the heartbeat to stand", func() bool { return len(s.heartbeatNudge) == 0 })
+	waitUntil(t, 20*time.Second, "the heartbeat to stand", func() bool {
+		if len(s.heartbeatNudge) == 0 {
+			return true // taken under this hold, so the beat it asks for waits for the lock
+		}
+		// ONE THAT STOOD ALREADY, in a beat asked for before the hold, takes this one once that beat is over.
+		s.publishing.Unlock()
+		s.publishing.Lock()
+		s.nudgeHeartbeat()
+		return false
+	})
+}
+
+// beatsUntilJudged has beat run, and again for as long as one asks for another, until every log's rows are held to what the
+// node had read. ONE IS NOT ENOUGH after a swap or a start: a loop that reads its checkpoint between a beat's look at the log
+// and its judgement leaves the rows to the next ([stateLog.judgesReadAgain]). Rows that are left with no beat asked for would
+// wait for a tick, and fail the case at once. The node's own heartbeat [standsStill], or it would take what is asked for.
+func beatsUntilJudged(t *testing.T, s *stateLog, beat func()) {
+	t.Helper()
+	left := func() (names []string) {
+		for _, running := range s.running() {
+			if running.unjudged.Load() {
+				names = append(names, running.domain.Name())
+			}
+		}
+		return names
+	}
+	for range len(s.running()) + 2 { // each log's loop starts once, a case has one start more, and the last beat meets none
+		select {
+		case <-s.heartbeatNudge: // asked for before this beat, which answers it
+		default:
+		}
+		beat()
+		if len(left()) == 0 {
+			return
+		}
+		if len(s.heartbeatNudge) == 0 {
+			t.Fatalf("a beat leaves the rows of %v to be judged and asks for no other", left())
+		}
+	}
+	t.Fatalf("the rows of %v are left to be judged after %d beats, each of which asked for another", left(), len(s.running())+2)
 }
 
 // readBetween is a register where a read under [onRead] has something else happen first.

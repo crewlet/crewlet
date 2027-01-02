@@ -41,7 +41,7 @@ func TestNoLogCostsAnotherItsTurnInABeat(t *testing.T) {
 	s := e.core.Load().log
 	holdHeartbeat(t, s) // The beats below are the only ones.
 	quietHeartbeat(s)   // And ask for no join of what they find.
-	s.haltAppliers()    // Nor does a record that comes meanwhile move a checkpoint.
+	s.haltAppliers()    // Nor does a record or a loop's start that comes meanwhile move a checkpoint.
 	var logs []*runningLog
 	for _, running := range s.running() {
 		if running.domain.ClaimsIdentity() {
@@ -200,8 +200,8 @@ func TestEveryLogCanStartToAskInOneBeat(t *testing.T) {
 	t.Parallel()
 	e, _, _ := engineWithRecords(t)
 	s := e.core.Load().log
-	holdHeartbeat(t, s) // The beat below is the only one.
 	quietHeartbeat(s)
+	standsStill(t, s) // The beats below are the only ones.
 	had := map[*runningLog]coord.StoodIn{}
 	for _, running := range s.running() {
 		if !running.domain.ClaimsIdentity() {
@@ -214,7 +214,7 @@ func TestEveryLogCanStartToAskInOneBeat(t *testing.T) {
 		had[running] = read
 	}
 	s.replacesRows()
-	s.publish(t.Context())
+	beatsUntilJudged(t, s, func() { s.publish(t.Context()) })
 
 	row, _, err := s.fleet.PositionsOf(t.Context(), s.nodeID)
 	if err != nil {
@@ -254,7 +254,7 @@ func TestNoLogsQuestionHangsOnWhichIsJudgedFirst(t *testing.T) {
 	older, begun := s.Domain(worklet.Domain{}.Name()), s.Domain(iamdomain.Domain{}.Name())
 	appendEviction(t, older, "op-evict", s.nodeID)
 	waitApplied(t, older)
-	s.haltAppliers()
+	s.haltAppliers() // so no loop's start overtakes a judgement, and one beat judges both
 
 	holdsNothing := func(running *runningLog) {
 		t.Helper()
