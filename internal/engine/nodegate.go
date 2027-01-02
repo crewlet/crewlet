@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -113,6 +114,9 @@ type GateRequest struct {
 	// of a deleted log ([statelog.ReadmissionRefusal.Forceable]), so that it
 	// can re-anchor them: evicted before the others went on, it can't.
 	Force bool
+
+	// Past is each record the operator named to have the gate decided without it ([statelog.Request.Past]).
+	Past []statelog.Position
 }
 
 // valid refuses a request that could not be retried as the same operation.
@@ -146,6 +150,21 @@ func (r GateRequest) valid() error {
 	case iam.RecordOwner(r.By) == "":
 		return invalid(nil, "the gate on %s names no operator, and every "+
 			"log's record carries who ran it", r.Node)
+	}
+	return nil
+}
+
+// valid is [GateRequest.valid], and that each record req names is of a log the gesture writes: one of another would be passed
+// over in silence, and the same refusal answered again.
+func (g *NodeGate) valid(req GateRequest) error {
+	if err := req.valid(); err != nil {
+		return err
+	}
+	for _, at := range req.Past {
+		if !slices.ContainsFunc(g.logs, func(l gateLog) bool { return l.stream == at.Stream }) {
+			return invalidGate(nil, "%s names no log an eviction or a readmission is written "+
+				"to; name each record as the answer listed it", at)
+		}
 	}
 	return nil
 }
@@ -389,6 +408,9 @@ type DomainGate struct {
 	// ([statelog.Result.AfterReanchor]), which this node applies once it is re-anchored.
 	AfterReanchor bool
 
+	// StandsAt is the record this node stands at for good where a `pending` Outcome lies above it ([statelog.Result.StandsAt]).
+	StandsAt *statelog.BadRecord
+
 	// GivesUp is what the evicted node had read of this log that the log doesn't hold, which its
 	// eviction gives up. Nil where the register says nothing of the kind, and on a readmission.
 	GivesUp *statelog.HeldRecord
@@ -428,7 +450,7 @@ func (d DomainGate) Retry() bool { return d.Remedy().Offers(statelog.GateRetrySa
 
 // Remedy is what the operator does about a log the gesture did not finish, or
 // the zero remedy for one it did, but for a detail where its record waits on a
-// reanchor here. Surfaces switch on the actions, and the detail names no
+// reanchor here, or this node stands below it for good. Surfaces switch on the actions, and the detail names no
 // surface's controls: the command line renders [statelog.GateNewGesture] as
 // "without -op-id", the dashboard as starting afresh.
 func (d DomainGate) Remedy() statelog.GateRemedy {
@@ -439,6 +461,9 @@ func (d DomainGate) Remedy() statelog.GateRemedy {
 			"The record is on it, and a re-anchor here goes by it: by an eviction as long as the evicted "+
 			"node stays as it was and writes nothing more there. This node applies the record once you "+
 			"re-anchor that log here", d.Stream)}
+	}
+	if d.done() && d.StandsAt != nil {
+		return statelog.GateRemedy{Detail: d.StandsAt.PendingAt(d.Position)} // no action, as above: no run of this changes it
 	}
 	if d.done() {
 		return statelog.GateRemedy{}
@@ -530,6 +555,8 @@ func (d DomainGate) Remedy() statelog.GateRemedy {
 		case statelog.ReasonSkew:
 			return only(statelog.GateRestore, "a store and a stream were restored "+
 				"out of step, which no retry clears: restore them from one backup")
+		case statelog.ReasonNameRecord:
+			return only(statelog.GateNameRecord, refusal.Detail)
 		case statelog.ReasonBehind:
 			return retry("this node is catching up with the log, which clears on " +
 				"its own: then the same gesture under the same operation id finishes it")
@@ -833,7 +860,7 @@ func gateLogFor(s *stateLog, running *runningLog,
 // coordination fault is when an absent node most needs evicting.
 // A forced eviction past either is logged, as the one gesture no evidence cleared.
 func (g *NodeGate) Evict(ctx context.Context, req GateRequest) (GateResult, error) {
-	if err := req.valid(); err != nil {
+	if err := g.valid(req); err != nil {
 		return GateResult{}, err
 	}
 	judge, cancel := context.WithTimeout(ctx, g.budgets.orDefault().judge)
@@ -978,7 +1005,7 @@ func (g *NodeGate) givesUp(ctx context.Context, node string) (map[string]statelo
 // past a generation that the node's rows are behind is logged, as an eviction
 // is that no evidence cleared.
 func (g *NodeGate) Readmit(ctx context.Context, req GateRequest) (GateResult, error) {
-	if err := req.valid(); err != nil {
+	if err := g.valid(req); err != nil {
 		return GateResult{}, err
 	}
 	judge, cancel := context.WithTimeout(ctx, g.budgets.orDefault().judge)
@@ -1030,14 +1057,14 @@ func (g *NodeGate) write(judge context.Context, req GateRequest, readmit bool) G
 		*d = DomainGate{Domain: l.domain, Stream: l.stream, Duplicates: l.duplicates,
 			OpID: domainOpID(req.OpID, readmit, l.domain, req.Node)}
 		wg.Go(func() {
-			res, err := l.write(ctx, req.By, d.OpID, req.Node, readmit)
+			res, err := l.write(ctx, req.By, d.OpID, req.Node, readmit, req.Past)
 			if err != nil {
 				d.Err = err
 				return
 			}
 			d.Outcome, d.Position = res.Outcome, res.Position
 			d.Unvouched = res.Outcome == statelog.OutcomeUnknown && res.Unvouched
-			d.AfterReanchor = res.AfterReanchor
+			d.AfterReanchor, d.StandsAt = res.AfterReanchor, res.StandsAt
 		})
 	}
 	wg.Wait()

@@ -237,9 +237,10 @@ func isBelow(value []token) bool {
 // color is a color by its parts from 0 to 1, a how much of what is behind it it covers.
 type color struct {
 	r, g, b, a float64
-	ink        bool  // whether it is that of the letters, whichever they have
-	any        bool  // whether it is one that this package can't work out
-	name       uint8 // which of [slideColors] an office file calls it, or 0. A string would make each color of a page larger
+	ink        bool   // whether it is that of the letters, whichever they have
+	any        bool   // whether it is one that this package can't work out
+	name       uint8  // which of [slideColors] an office file calls it, or 0. A string would make each color of a page larger
+	shade      uint32 // and which of the shades of that, by its place in [officeFile], or 0 for the color itself
 }
 
 var white, black = color{r: 1, g: 1, b: 1, a: 1}, color{a: 1}
@@ -258,35 +259,47 @@ func (c *color) on(behind *color) *color {
 	return new(c.over(*cmp.Or(behind, &pattern)))
 }
 
-// contrast is how much two colors differ, from 1 for one and the same to 21 for black and
-// white, by the rule of WCAG 2 for the text of a page, which asks how light they are. Two that are
-// as light as each other are told apart where one is redder, as red words in a blue box are, and
-// so that is asked by the same rule. Where they differ in their blue alone, as yellow does from
-// white, people see that there is a letter but hardly which. A color that is not known differs
-// from every other.
-func contrast(a, b color) float64 {
-	if a.any || b.any {
-		return 21
-	}
-	linear := func(v float64) float64 {
-		if v <= 0.04045 {
-			return v / 12.92
-		}
-		return math.Pow((v+0.055)/1.055, 2.4)
-	}
+// contrast is how much two colors differ, from 1 for one and the same. light goes by how light they
+// are, up to 21 for black and white (WCAG 2, for the text of a page), and red by their red against
+// their green, by which everybody reads red words in a blue box that is as light as they are. Where
+// two differ in their blue alone, as yellow does from white, people see that there is a letter but
+// hardly which.
+func contrast(a, b color) (light, red float64) {
 	// What the eye gets of a color, all in all and as red against green: by its cells for long
-	// waves and for middle ones, in the numbers of Hunt, Pointer and Estevez.
+	// waves and for middle ones, in the numbers of Hunt, Pointer and Estevez. To each comes some
+	// light of the room, and twice as much where red is asked: nobody tells a dark red from black.
 	seen := func(c color) (light, red float64) {
-		r, g, b := linear(c.r), linear(c.g), linear(c.b)
-		return 0.2126*r + 0.7152*g + 0.0722*b + 0.05, (0.3140*r + 0.6395*g + 0.0465*b + 0.05) / (0.1554*r + 0.7579*g + 0.0867*b + 0.05)
+		r, g, b := lightOf(c.r), lightOf(c.g), lightOf(c.b)
+		return 0.2126*r + 0.7152*g + 0.0722*b + 0.05, (0.3140*r + 0.6395*g + 0.0465*b + 0.1) / (0.1554*r + 0.7579*g + 0.0867*b + 0.1)
 	}
 	lightA, redA := seen(a)
 	lightB, redB := seen(b)
-	return max(lightA/lightB, lightB/lightA, redA/redB, redB/redA)
+	return max(lightA/lightB, lightB/lightA), max(redA/redB, redB/redA)
 }
 
-// isSeenOn is whether letters in the color c can be told from what is behind them.
-func (c color) isSeenOn(behind color) bool { return contrast(c.over(behind), behind) >= noContrast }
+// isSeenOn is whether letters in the color c can be told from what is behind them. A color that is
+// not known differs from every other.
+func (c color) isSeenOn(behind color) bool {
+	c = c.over(behind)
+	light, red := contrast(c, behind)
+	return c.any || behind.any || light >= noContrast || red >= noRedness
+}
+
+// lightOf is how much light a part of a color gives, from what its digits say, which they do by a
+// curve (sRGB, IEC 61966-2-1). digitOf is the reverse.
+func lightOf(digit float64) float64 {
+	if digit <= 0.04045 {
+		return digit / 12.92
+	}
+	return math.Pow((digit+0.055)/1.055, 2.4)
+}
+
+func digitOf(light float64) float64 {
+	if light <= 0.0031308 {
+		return light * 12.92
+	}
+	return 1.055*math.Pow(light, 1/2.4) - 0.055
+}
 
 // newColors are the functions that give a color in another way than by red, green and blue
 // or by its hue.
@@ -330,8 +343,10 @@ func colorOf(value []token, bare bool) (color, bool) {
 	return color{}, false
 }
 
-// isAmong is whether a word is one of words, which have a blank around each.
-func isAmong(word, words string) bool { return word != "" && strings.Contains(words, " "+word+" ") }
+// isAmong is whether a word is one of words, which have a blank around each. One with a blank in it is none.
+func isAmong(word, words string) bool {
+	return word != "" && !strings.Contains(word, " ") && strings.Contains(words, " "+word+" ")
+}
 
 // colorIn reads what stands in the brackets of a function that is a color: rgb or hsl, in
 // the notation with commas, in which all parts are of one kind, or in the one without (CSS
@@ -481,12 +496,34 @@ func isWide(word string) bool { return isAmong(word, " inherit initial revert re
 // fromHSL is the red, green and blue of a color given by hue, saturation and lightness
 // (CSS Color, section 7.1).
 func fromHSL(hue, saturation, light float64) (rgb [3]float64) {
-	hue = math.Mod(math.Mod(hue, 360)+360, 360)
+	hue = onCircle(hue)
 	for i, n := range []float64{0, 8, 4} {
 		k := math.Mod(n+hue/30, 12)
 		rgb[i] = light - saturation*min(light, 1-light)*max(-1, min(k-3, 9-k, 1))
 	}
 	return rgb
+}
+
+// onCircle is an angle in degrees as one from 0 to 360.
+func onCircle(angle float64) float64 { return math.Mod(math.Mod(angle, 360)+360, 360) }
+
+// toHSL is the reverse of fromHSL. A gray has no hue, and 0 stands for that.
+func toHSL(r, g, b float64) (hsl [3]float64) {
+	most, least := max(r, g, b), min(r, g, b)
+	light, wide := (most+least)/2, most-least
+	if wide == 0 {
+		return [3]float64{0, 0, light}
+	}
+	hue := 0.0
+	switch most {
+	case r:
+		hue = (g - b) / wide
+	case g:
+		hue = (b-r)/wide + 2
+	case b:
+		hue = (r-g)/wide + 4
+	}
+	return [3]float64{onCircle(hue * 60), min(1, wide/(1-math.Abs(2*light-1))), light}
 }
 
 // hexColor reads three, four, six or eight hexadecimal digits.
@@ -554,14 +591,20 @@ func oldColor(value string) (color, bool) {
 
 // namedColors are the colors that have a name in CSS, those of a window among them, as
 // Chromium computes them.
-var namedColors = sync.OnceValue(func() map[string]string {
-	words := strings.Fields(colorNames)
-	names := make(map[string]string, len(words)/2)
-	for i := 0; i < len(words); i += 2 {
-		names[words[i]] = words[i+1]
-	}
-	return names
-})
+var namedColors = colorTable(colorNames)
+
+// colorTable reads a list of names, with the digits of its color behind each, when it is first
+// asked for.
+func colorTable(list string) func() map[string]string {
+	return sync.OnceValue(func() map[string]string {
+		words := strings.Fields(list)
+		names := make(map[string]string, len(words)/2)
+		for i := 0; i < len(words); i += 2 {
+			names[words[i]] = words[i+1]
+		}
+		return names
+	})
+}
 
 const colorNames = "accentcolor 0075ff accentcolortext ffffff activeborder 000000 activecaption ffffff activetext ff0000 " +
 	"aliceblue f0f8ff antiquewhite faebd7 appworkspace ffffff aqua 00ffff aquamarine 7fffd4 azure f0ffff " +

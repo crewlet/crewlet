@@ -496,9 +496,10 @@ func (d *damagedLog) read(seq uint64, at time.Time) {
 }
 
 // WHAT GOES WITH A CHECKPOINT IS PART OF THE PLACE, AND NOT OF HOW FAR THE ROWS GO: without it they need a snapshot, and are
-// weighed by the checkpoint as sound rows are. Nobody is told that nothing says how far they go.
+// weighed by the checkpoint as sound rows are. Nobody is told that nothing says how far they go. A DONOR IS ASKED FOR A RECORD THEY
+// NAME all the same: a checkpoint can stand on a read's barrier, which no rows name.
 //
-// Mutations: leave it out of what a place is; or weigh such rows as ones without a checkpoint.
+// Mutations: leave it out of what a place is; or weigh such rows as ones without a checkpoint; ask a donor for that one.
 func TestRowsWithoutWhatGoesWithTheirCheckpointAreWeighedByIt(t *testing.T) {
 	t.Parallel()
 	for what, do := range besideTheRow() {
@@ -529,6 +530,13 @@ func TestRowsWithoutWhatGoesWithTheirCheckpointAreWeighedByIt(t *testing.T) {
 			// Rows past the log's end say exactly what it lost.
 			execsOnRows(t, back, `UPDATE statelog_cursor SET seq = seq + 7 WHERE stream = '`+pages.spec.Name+`'`)
 			needs(statelog.LostRows{Stream: pages.spec.Name, From: end + 1, To: end + 7})
+			d := &damagedLog{back: back, s: s, pages: pages, created: pages.runner.StreamCreatedAt()}
+			d.takesNewest(t)
+			d.passes(t)
+			need, err := s.replayable(t.Context(), s.openLogs())
+			if asked := need.want.Holding[pages.domain.Name()]; err != nil || asked.Seq != d.newest.Seq || !asked.StoredAt.Equal(d.newest.StoredAt) {
+				t.Errorf("donors are asked for %+v (%v), want the newest record the rows name, %+v", asked, err, d.newest)
+			}
 		})
 	}
 }
@@ -795,7 +803,8 @@ func whatWaits(t *testing.T, e *Engine) string {
 // that they, or anything beside them, name. Where the log lost that one, or nothing tells how far they go, somebody decides.
 //
 // Mutations: go by the rows' names alone; take names that can't be read, or that are gone, for none; ask nobody where the
-// log lost the record; ask a donor for nothing over a peer's reanchor; keep an evicted node's rows.
+// log lost the record; ask a donor for nothing over a peer's reanchor; keep an evicted node's rows; give
+// them up by an eviction that it may have read on after.
 func TestWhatAJoinMakesOfRowsOfNoKnownPlace(t *testing.T) {
 	t.Parallel()
 	name, stream := doclet.Domain{}.Name(), doclet.Domain{}.Stream().Name
@@ -807,10 +816,11 @@ func TestWhatAJoinMakesOfRowsOfNoKnownPlace(t *testing.T) {
 		lost    bool                // a snapshot has to cover the middle record
 		passed  bool
 		holding bool // donors are asked for the newest record
+		since   bool // which its eviction isn't shown to cover
 		needs   bool // a snapshot has to reach what a trim left
 		short   bool // one that ends before the middle record is refused
 	}
-	untold := []statelog.LostRows{{Stream: stream, Untold: true}}
+	untold, since := []statelog.LostRows{{Stream: stream, Untold: true}}, []statelog.LostRows{{Stream: stream, Untold: true, SinceEvicted: true}}
 	for what, c := range map[string]struct {
 		does func(t *testing.T, d *damagedLog) (kept []statelog.LostRows)
 		want want
@@ -862,6 +872,23 @@ func TestWhatAJoinMakesOfRowsOfNoKnownPlace(t *testing.T) {
 		"nobody can tell, and the node is evicted": {func(t *testing.T, d *damagedLog) []statelog.LostRows {
 			d.evictsItself(t)
 			execsOnRows(t, d.back, names+of)
+			d.read(d.newest.Seq-1, d.newest.StoredAt.Add(-statelog.UnplacedRoom-time.Millisecond))
+			return nil
+		}, want{}},
+		"nobody can tell, and it was evicted soon after its last word": {func(t *testing.T, d *damagedLog) []statelog.LostRows {
+			d.evictsItself(t)
+			execsOnRows(t, d.back, names+of)
+			// A millisecond within it: the rows' instant of the eviction is cut to microseconds, and the log's isn't.
+			d.read(d.newest.Seq-1, d.newest.StoredAt.Add(time.Millisecond-statelog.UnplacedRoom))
+			return nil
+		}, want{kept: since, short: true}},
+		"nobody can tell, nothing names a record, and it's evicted": {func(t *testing.T, d *damagedLog) []statelog.LostRows {
+			d.evictsItself(t)
+			execsOnRows(t, d.back, forgets+of)
+			d.read(0, time.Time{})
+			d.s.knowing.Lock()
+			d.s.stoodUnread, d.s.readKept = errors.New("damaged"), false
+			d.s.knowing.Unlock()
 			return nil
 		}, want{}},
 		"a peer re-anchored past it": {func(t *testing.T, d *damagedLog) []statelog.LostRows {
@@ -873,6 +900,15 @@ func TestWhatAJoinMakesOfRowsOfNoKnownPlace(t *testing.T) {
 			d.passes(t)
 			return nil
 		}, want{passed: true}},
+		"a peer re-anchored past it, and it read on since its eviction": {func(t *testing.T, d *damagedLog) []statelog.LostRows {
+			d.evictsItself(t)
+			w := evictedWriters[name]
+			appendRecord(t, d.pages, w.evictionSubject("node-since"), w.eviction(t, "node-since"))
+			waitApplied(t, d.pages)
+			d.takesNewest(t)
+			d.passes(t)
+			return nil
+		}, want{passed: true, holding: true, since: true}},
 		"another log lost what only these rows hold": {func(t *testing.T, d *damagedLog) []statelog.LostRows {
 			tracker := d.s.Domain(worklet.Domain{}.Name())
 			appendRecord(t, tracker, evictedWriters[tracker.domain.Name()].evictionSubject("gone"), evictedWriters[tracker.domain.Name()].eviction(t, "gone"))
@@ -933,6 +969,9 @@ func TestWhatAJoinMakesOfRowsOfNoKnownPlace(t *testing.T) {
 			}
 			if got := need.want.Holding[name]; got.Seq != asked.Seq || !got.StoredAt.Equal(asked.StoredAt) {
 				t.Errorf("donors are asked for %+v, want %+v", got, asked)
+			}
+			if got := slices.Contains(need.sinceEvicted, name); got != c.want.since {
+				t.Errorf("it says to be evicted once more over what donors are asked for: %v, want %v", got, c.want.since)
 			}
 			if c.want.needs && need.want.Need[name] != d.newest.Seq {
 				t.Errorf("a snapshot has to reach %d, want %d, which the trim took", need.want.Need[name], d.newest.Seq)

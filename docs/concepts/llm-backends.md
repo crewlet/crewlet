@@ -368,7 +368,8 @@ providers:
                                      #   kind of caller; executor runs are not counted: a node
                                      #   starts one where it has room
 
-      env:                           # extra child environment, ${VAR}-resolved
+      env:                           # extra child environment, ${VAR}-resolved: give a
+                                     #   secret as a ${VAR}, never written out
         OPENROUTER_API_KEY: "${OPENROUTER_API_KEY}"
 
       auth:
@@ -990,7 +991,7 @@ whose brief says which session it continues and how earlier turns ended
 ([Conversation Sessions](conversation-sessions.md)). A seat's executor
 whose harness keeps a memory of its own in the box carries that memory too:
 restored into every box its turns run in and merged back at each job's end. A
-memory the harness's vendor keeps off the box, as GitHub keeps Copilot's, is
+memory the harness's vendor keeps off the box, as GitHub keeps Copilot Memory, is
 never carried, and the seat is told where it lives and who reads it
 ([Where a seat's harness files are kept](code-sandbox.md#where-a-seats-harness-files-are-kept)).
 
@@ -1381,12 +1382,11 @@ ended it. Where the box dials depends on its cell and the node:
   so a seat pool with no address of its own runs its seats too.
 - Every other box (a **`container`** box, which cannot reach the
   host's loopback, or a `direct` box on a node that binds no such listener) dials
-  **`CREWLET_MCP_BRIDGE_URL`**, set to a URL that box can reach.
-- A launch whose box has no address to dial is **refused**, since a harness with
+  the **fleet's own address**, or what **`CREWLET_MCP_BRIDGE_URL`** names where it
+  doesn't get to that ([Local sandboxes](code-sandbox.md#local-sandboxes)).
+- A launch whose box would reach no tools is **refused**, since a harness with
   none of the seat's tools cannot answer, touch a ticket or submit its work. The
-  error names what to set: `api.port` on an `ingress` node that binds no listener
-  for the route (`api.port: 0`), the variable for a cell it is missing for. Each
-  such cell is also said once when a company is applied
+  error says why and what to set. Each such cell is also said once a company
   (`executor_bridge_unreachable`).
 - With `api.public.port` set the bridge is served on that public listener and
   nowhere else, so a direct box dials it there and the variable names it.
@@ -1394,11 +1394,9 @@ ended it. Where the box dials depends on its cell and the node:
   where its runtime delivers the box's calls on the host's loopback, as Docker
   Desktop and Podman's machine on macOS and Windows do: the box is handed the
   runtime's name for the engine host in its place. Docker Engine and Podman on
-  Linux deliver them from the boxes' own network instead, so there the variable
-  names the address that network reaches the host at, where `api.public` serves
-  the box routes and `api.host` stays on loopback ([Local
-  sandboxes](code-sandbox.md#local-sandboxes) gives the address for each
-  runtime).
+  Linux deliver them from the boxes' own network instead ([Local
+  sandboxes](code-sandbox.md#local-sandboxes) has the address to serve them at,
+  for each runtime).
 - Whatever name a call arrives under (a proxy's or tunnel's included), the bridge
   admits it on the token in its path.
 
@@ -2801,9 +2799,13 @@ every character that is not a letter or digit, compared ignoring case) is `KEY`,
 `KEYS`, `APIKEY`, `ACCESSKEY`, `SECRETKEY`, `TOKEN`, `SECRET`, `PASSWORD`,
 `PASSWD`, `CREDENTIAL`, `CREDENTIALS`, `AUTH`, `OAUTH` or `PAT`. So
 `OPENROUTER_API_KEY` and `GH_TOKEN` are, and `HERMES_MAX_TOKENS` and
-`OPENAI_BASE_URL` are not (a count of model tokens is configuration). The same
+`OPENAI_BASE_URL` are not (a count of model tokens is configuration). Nor is
+`GIT_CONFIG_KEY_<n>`, where git reads the name of a setting. The same
 rule refuses a credential in a profile's `passthrough_env` or `env`
-([above](#configuration-reference)). `doctor` counts the name, not whether the
+([above](#configuration-reference)); a variable the profile sets is refused too
+where such a setting's name holds a login (`url.https://user:password@…`), or where
+a `GIT_CONFIG_VALUE_<n>` gives the setting its key names a credential (a header, a
+password, a login in an address). `doctor` counts the name, not whether the
 provider accepts the key; the smoke test proves that, and for a model served by an
 endpoint that takes no key, an answered smoke test clears the "no sign-in"
 problem.
@@ -3624,7 +3626,7 @@ checks something that fails at a seat's *first turn* and nowhere earlier:
 ```
 executor      : seats: swe, qa
               : runner: "claude-code" is registered
-              : tool bridge: this node's own listener, on loopback, where the node binds api.port (on every interface or on loopback); a node on api.port 0 dials CREWLET_MCP_BRIDGE_URL
+              : tool bridge: this node's own listener, on loopback, where the node binds api.port (on every interface or on loopback); a node on api.port 0 dials what api.external_url or CREWLET_MCP_BRIDGE_URL names
 ```
 
 The **seats** line is which agent seats' executor chains hold this entry, resolved as the launch
@@ -3632,13 +3634,14 @@ resolves them. The **runner** line is whether this build can drive that harness 
 are eleven runners, `claude-code`, `codex`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes`, `pi` and `antigravity-cli`, and a member naming any other harness is skipped at
 launch rather than faulted (it still serves that seat's text calls). The **tool bridge** line is
 where the run's box dials the seat's tools, which turns on the entry's cell: a `direct` box dials
-the node's own listener on loopback where the node binds `api.port`, whatever its roles, and
-`CREWLET_MCP_BRIDGE_URL` on a node that binds none; a `container` box dials
-`CREWLET_MCP_BRIDGE_URL` alone, and unset there every launch on the entry is refused, because a
-harness with none of the seat's tools cannot answer anybody, touch a ticket or submit its work. The
-doctor reads the value as the engine does, so one the engine refuses its boot on (not an absolute
-`http://` or `https://` URL with a host) is a problem reported as `tool bridge: refused` with the
-reason, never printed as a working bridge.
+the node's own listener on loopback where the node binds `api.port`, whatever its roles; every other
+box dials what `CREWLET_MCP_BRIDGE_URL` names, else the fleet's own address as the node's settings
+file has it. Where there is neither, every launch on the entry is refused, because a harness with none
+of the seat's tools cannot answer anybody, touch a ticket or submit its work. On a running node
+(**Test now** on a model in **Settings › Models**, or `POST /llm/providers/{key}/check`) the line says
+what the node found at that address. The doctor reads the variable as the engine does, so one the
+engine refuses its boot on (not an absolute `http://` or `https://` URL with a host) is a problem
+reported as `tool bridge: refused` with the reason, never printed as a working bridge.
 
 An entry no seat's executor launches on reports no executor section.
 

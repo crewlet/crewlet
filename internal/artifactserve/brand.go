@@ -91,14 +91,14 @@ func (h *Handler) brandFile(w http.ResponseWriter, r *http.Request, name string)
 // few MiB) and asked for by every page that links it.
 func (h *Handler) brandBody(r *http.Request, obj objstore.Object) ([]byte, error) {
 	key := "b:" + string(obj.Hash)
-	if body, ok := h.bodies.get(key); ok {
+	if body, ok := h.bodies.Get(key); ok {
 		return body, nil
 	}
 	body, err := h.readWhole(r.Context(), obj)
 	if err != nil {
 		return nil, err
 	}
-	h.bodies.put(key, body)
+	h.bodies.Put(key, body)
 	return body, nil
 }
 
@@ -106,7 +106,7 @@ func (h *Handler) brandBody(r *http.Request, obj objstore.Object) ([]byte, error
 // not smaller.
 func (h *Handler) brandGzip(obj objstore.Object, body []byte) []byte {
 	key := "bz:" + string(obj.Hash)
-	if gz, ok := h.bodies.get(key); ok {
+	if gz, ok := h.bodies.Get(key); ok {
 		if len(gz) == 0 {
 			return nil
 		}
@@ -116,7 +116,7 @@ func (h *Handler) brandGzip(obj objstore.Object, body []byte) []byte {
 	if gz == nil {
 		gz = []byte{}
 	}
-	h.bodies.put(key, gz)
+	h.bodies.Put(key, gz)
 	if len(gz) == 0 {
 		return nil
 	}

@@ -28,7 +28,8 @@ const (
 
 // openCodeRestores is each variable a run may move, by the one that holds its old
 // value.
-var openCodeRestores = map[string]string{"XDG_DATA_HOME": openCodeDataWas, "OPENCODE_DB": openCodeDBWas}
+var openCodeRestores = map[string]string{"XDG_DATA_HOME": openCodeDataWas, "OPENCODE_DB": openCodeDBWas,
+	"OPENCODE_FLAGS": openCodeFlagsWas}
 
 // openCodeOwnData is the shell a script with the run's environment starts with before
 // it runs OpenCode (one without: [openCodeRunData]). A DATABASE NOT KNOWN TO LIE IN

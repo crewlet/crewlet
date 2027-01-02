@@ -3,6 +3,7 @@ package statelog
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -33,6 +34,12 @@ type foldedGates struct {
 	// first is the log's first sequence, and whole whether it still held its beginning.
 	first uint64
 	whole bool
+
+	// unread are the gates it can't read and nobody named ([foldedGates.stepsOver]).
+	unread UnreadGates
+
+	// hides is those of them that still keep f from saying where a node stands, by node ([foldedGates.hidden]).
+	hides map[string]UnreadGates
 
 	reader gateReader
 	seeds  []standingRecord
@@ -96,6 +103,11 @@ func (f foldedGates) left(gen uint32, below uint64) gateView {
 	return f.replay(events, f.seeded)
 }
 
+// keepsOut is whether node is evicted still once a reanchor of rows at generation gen made every later one void.
+func (f foldedGates) keepsOut(node string, gen uint32) bool {
+	return f.left(gen, math.MaxUint64).standing[f.reader.subject(node)].evicts
+}
+
 // leftWord is where the node of subject stands to one a peer re-anchored past at generation gen:
 // what the log says, but for a later gate that holds whoever goes on ([foldedGates.left]) and
 // that the peers alone don't apply, having evicted its writer or left its generation. So
@@ -138,9 +150,26 @@ func sortCarried(evictions []CarriedEviction) {
 }
 
 // fold reads the log's gate and generation records in order and applies them as a node that
-// followed it from its beginning did ([foldedGates.replay]). seed is nil for a reader whose
-// rows are of no part of the log.
-func (g gateReader) fold(ctx context.Context, seed seedGates) (foldedGates, error) {
+// followed it from its beginning did ([foldedGates.replay]), for a reader whose rows are of no
+// part of the log. One it can't read fails it, unless it hides nobody any more.
+func (g gateReader) fold(ctx context.Context) (foldedGates, error) {
+	f, err := g.foldRead(ctx, nil)
+	if err != nil {
+		return foldedGates{}, err
+	}
+	var hide UnreadGates
+	for _, gates := range f.hides {
+		hide = append(hide, gates...)
+	}
+	if len(hide) > 0 {
+		return foldedGates{}, hide.inOrder()
+	}
+	return f, nil
+}
+
+// foldRead is [gateReader.fold] for a question about one node: of whom the gates it can't read hide, f.hides says so. seed is
+// what the reader's own rows hold of the log, nil where they are of no part of it.
+func (g gateReader) foldRead(ctx context.Context, seed seedGates) (foldedGates, error) {
 	f := foldedGates{last: map[string]uint64{}, whole: true, reader: g}
 	before, _, _, unread := g.log.Span(ctx)
 	if unread != nil {
@@ -154,6 +183,8 @@ func (g gateReader) fold(ctx context.Context, seed seedGates) (foldedGates, erro
 		err := g.each(ctx, kind, func(seq uint64) error {
 			event, subject, held, err := g.event(ctx, seq, i > 0)
 			switch {
+			case f.stepsOver(err, i > 0):
+				return nil
 			case err != nil:
 				return err
 			case !held:
@@ -185,7 +216,8 @@ func (g gateReader) fold(ctx context.Context, seed seedGates) (foldedGates, erro
 		}
 	}
 	f.gateView = f.replay(f.events, f.seeded)
-	return f, nil
+	f.hides, err = f.hidden()
+	return f, err
 }
 
 // each hands take where every record of kind stands on the log, in its order.
@@ -214,21 +246,24 @@ func (g gateReader) event(ctx context.Context, seq uint64, opens bool) (gateEven
 	}
 	subject, payload, stored, held, err := g.log.At(ctx, seq)
 	if err != nil {
-		return gateEvent{}, "", false, fmt.Errorf("statelog: read the generation record at sequence %d of %s: %w",
-			seq, g.stream, err)
+		err = fmt.Errorf("statelog: read the generation record at sequence %d of %s: %w", seq, g.stream, err)
+		if errors.As(err, new(*UnopenedRecord)) {
+			err = &unreadGate{seq: seq, subject: subject, stored: stored, err: err}
+		}
+		return gateEvent{}, "", false, err
 	}
 	if !held {
 		return gateEvent{}, "", false, nil
 	}
 	env, err := g.domain.Envelope(payload)
 	if err != nil {
-		return gateEvent{}, "", false, fmt.Errorf("statelog: decode the envelope of the generation record at "+
-			"sequence %d of %s: %w", seq, g.stream, err)
+		return gateEvent{}, "", false, &unreadGate{seq: seq, subject: subject, stored: stored,
+			err: fmt.Errorf("statelog: decode the envelope of the generation record at sequence %d of %s: %w", seq, g.stream, err)}
 	}
 	decided, err := g.probe.Generations().GenerationDecided(payload)
 	if err != nil {
-		return gateEvent{}, "", false, fmt.Errorf("statelog: decode the generation record at sequence %d of %s: %w",
-			seq, g.stream, err)
+		return gateEvent{}, "", false, &unreadGate{seq: seq, subject: subject, stored: stored,
+			err: fmt.Errorf("statelog: decode the generation record at sequence %d of %s: %w", seq, g.stream, err)}
 	}
 	return gateEvent{standingRecord: standingRecord{seq: seq, at: stored, gen: env.Gen, writer: env.Writer,
 		opID: env.OpID}, opens: true, decided: decided}, subject, true, nil

@@ -48,7 +48,7 @@ func (s *stateLog) observeGap(ctx context.Context, running *runningLog, stance s
 	stats jetstream.LogStats, rows []coord.NodePositions) (bool, error) {
 
 	at := stance.At
-	gap := logGap{}
+	gap, by := logGap{}, []string(nil)
 	if running.spec.Replay == statelog.ReplayStrict && at.Seq < stats.LastSeq &&
 		at.Seq+1 >= stats.FirstSeq && running.progress.stood(at.Seq) &&
 		sameStream(stance.KeyedTo, stats.CreatedAt) && !running.runner.Diverged() {
@@ -59,8 +59,11 @@ func (s *stateLog) observeGap(ctx context.Context, running *runningLog, stance s
 		}
 		if through > 0 {
 			gap = logGap{from: at.Seq + 1, through: through}
-			if gap.peer, err = s.appliedThrough(ctx, running, stance, gap.through, rows); err != nil {
+			if by, err = s.appliedThrough(ctx, running, stance, gap.through, rows); err != nil {
 				return running.gapNow().through > at.Seq, err
+			}
+			if len(by) > 0 {
+				gap.peer = by[0]
 			}
 		}
 	}
@@ -68,6 +71,7 @@ func (s *stateLog) observeGap(ctx context.Context, running *runningLog, stance s
 		running.gap = gap
 		sayGap(ctx, running, gap)
 	}
+	running.runner.ObserveGap(statelog.LogGap{From: gap.from, Through: gap.through, By: by})
 	if gap.peer == "" {
 		running.brought.Store(nil)
 		return false, nil
@@ -133,29 +137,24 @@ func weighOnGap(ctx context.Context, name string, l *jetstream.DomainLog, seq ui
 	return logWeighed{}
 }
 
-// lostInside is what the rows at checkpoint at, keyed to the stream created at keyed, hold
-// past above that l lost from between two records it holds; nil for none, and where an
-// eviction of this node gives its rows up. stats is a reading of l just made.
+// lostInside is what rows hold past above that l lost from between two records it holds; nil for none, and where an
+// eviction of this node gives them up. stats is a reading of l just made.
 func (s *stateLog) lostInside(ctx context.Context, domain statelog.Domain, l *jetstream.DomainLog,
-	at statelog.Position, keyed time.Time, stats jetstream.LogStats, above uint64) (*statelog.LostRows, error) {
+	rows placedRows, stats jetstream.LogStats, above uint64) (*statelog.LostRows, error) {
 
-	spec := domain.Stream()
-	if spec.Replay != statelog.ReplayStrict || at.Seq <= above || !sameStream(stats.CreatedAt, keyed) {
+	spec, at := domain.Stream(), rows.cp.At
+	if spec.Replay != statelog.ReplayStrict || at.Seq <= above || !sameStream(stats.CreatedAt, rows.cp.KeyedTo) {
 		return nil, nil
 	}
 	run, err := l.LostIn(ctx, stats, above+1, at.Seq)
 	if err != nil || run.Last == 0 {
 		return nil, err
 	}
-	verifier, err := s.verifierFor(domain)
-	if err != nil {
-		return nil, err
-	}
-	givenUp, err := s.evictedForGood(ctx, domain, spec, statelog.StandingOf(l, verifier))
-	if err != nil || givenUp {
-		return nil, err
-	}
-	return &statelog.LostRows{Stream: spec.Name, From: run.First, To: run.Last, Count: run.Count}, nil
+	// AT THE CHECKPOINT'S GENERATION, though they may have read it at an earlier one: it then passes for later than an eviction
+	// made in between, and the node asks once too often.
+	return s.unlessEvicted(ctx, domain, l, rows, func(statelog.ConsumedRecord) statelog.Position {
+		return statelog.Position{Generation: at.Generation, Seq: run.Last}
+	}, &statelog.LostRows{Stream: spec.Name, From: run.First, To: run.Last, Count: run.Count})
 }
 
 // weighOnRows refuses a copy that stops before a record this node's rows applied and the
@@ -185,7 +184,7 @@ func (s *stateLog) onlyInRows(ctx context.Context, domain statelog.Domain, l *je
 		return nil, err
 	}
 	if rows.untold != nil {
-		return s.untoldRows(ctx, domain, l)
+		return s.untoldRows(ctx, domain, l, rows)
 	}
 	at := rows.cp.At
 	if !rows.found || at.Generation != artefact.Generation || at.Seq <= artefact.Seq {
@@ -195,14 +194,14 @@ func (s *stateLog) onlyInRows(ctx context.Context, domain statelog.Domain, l *je
 	if err != nil {
 		return nil, err
 	}
-	return s.lostInside(ctx, domain, l, at, rows.cp.KeyedTo, stats, artefact.Seq)
+	return s.lostInside(ctx, domain, l, rows, stats, artefact.Seq)
 }
 
-// appliedThrough is a peer whose rows applied running's log through seq, "" for none: on
-// this node's stream and generation, since a sequence of another names another record, and
-// not evicted, since an evicted node donates nothing.
+// appliedThrough is the peers whose rows applied running's log through seq: on this node's
+// stream and generation, since a sequence of another names another record, and not evicted,
+// since an evicted node donates nothing.
 func (s *stateLog) appliedThrough(ctx context.Context, running *runningLog, stance statelog.Stance,
-	seq uint64, rows []coord.NodePositions) (string, error) {
+	seq uint64, rows []coord.NodePositions) ([]string, error) {
 
 	var peers []string
 	for _, row := range rows {
@@ -216,14 +215,9 @@ func (s *stateLog) appliedThrough(ctx context.Context, running *runningLog, stan
 	slices.Sort(peers)
 	evicted, err := s.evictedOn(ctx, running.domain, running.spec, running.standing(), peers)
 	if err != nil {
-		return "", fmt.Errorf("engine: read which nodes are evicted from %s: %w", running.domain.Name(), err)
+		return nil, fmt.Errorf("engine: read which nodes are evicted from %s: %w", running.domain.Name(), err)
 	}
-	for _, peer := range peers {
-		if !evicted[peer] {
-			return peer, nil
-		}
-	}
-	return "", nil
+	return slices.DeleteFunc(peers, func(peer string) bool { return evicted[peer] }), nil
 }
 
 // sayGap says a gap as it is found, or as a peer that applied it appears or goes. One that
@@ -234,7 +228,7 @@ func sayGap(ctx context.Context, running *runningLog, gap logGap) {
 	}
 	const leader = ". The log's leader answers for it: a follower of the broker's may still hold them"
 	detail := "no node's row says it applied these records, so no snapshot brings them, and this " +
-		"node's rows for this log stand here; a peer that comes back having applied them ends it"
+		"node's rows for this log stand here; a peer that comes back having applied them ends it. " + statelog.KeepAtBadRecord
 	if gap.peer != "" {
 		detail = "the peer applied these records before the log lost them, so this node adopts a " +
 			"snapshot that holds them; a peer whose newest one is older takes another"

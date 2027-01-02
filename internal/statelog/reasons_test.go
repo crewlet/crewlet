@@ -136,6 +136,7 @@ func TestAGateActionSaysWhetherTheGesturesOwnIDFinishesIt(t *testing.T) {
 		statelog.GateOtherNode:   true,
 		statelog.GateReanchor:    true,
 		statelog.GateMoreRoom:    true,
+		statelog.GateNameRecord:  true,
 		statelog.GateNewGesture:  false,
 		statelog.GateForce:       false,
 		statelog.GateRestore:     false,

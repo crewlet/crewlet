@@ -157,7 +157,7 @@ type writeSeams struct {
 // and the identity estate judges admin authority at the record, not only the
 // route, because a harness, a test or a duty can publish one too.
 type gateWrite func(ctx context.Context, by iam.Principal, opID, node string,
-	readmit bool) (statelog.Result, error)
+	readmit bool, past []statelog.Position) (statelog.Result, error)
 
 // register is every domain this build runs, in a FIXED order: the order every
 // operator surface reports in, streams are provisioned in and an offer's terms
@@ -214,7 +214,7 @@ func register() []registration {
 					return nil, err
 				}
 				return func(ctx context.Context, by iam.Principal, opID, node string,
-					readmit bool) (statelog.Result, error) {
+					readmit bool, past []statelog.Position) (statelog.Result, error) {
 
 					a := iam.ActorFor(by)
 					as := w.As(a.Name, worklet.AuthorKind(a.Kind),
@@ -223,7 +223,7 @@ func register() []registration {
 					if readmit {
 						gate = as.ReadmitNode
 					}
-					res, err := gate(ctx, opID, node)
+					res, err := gate(ctx, opID, node, past...)
 					return res.Result, err
 				}, nil
 			},
@@ -279,7 +279,7 @@ func register() []registration {
 					return nil, err
 				}
 				return func(ctx context.Context, by iam.Principal, opID, node string,
-					readmit bool) (statelog.Result, error) {
+					readmit bool, past []statelog.Position) (statelog.Result, error) {
 
 					// The same author, kind and credential the tracker's
 					// record carries, so both logs name the same person.
@@ -288,9 +288,9 @@ func register() []registration {
 						return statelog.Result{}, err
 					}
 					if readmit {
-						return kb.ReadmitNode(ctx, actor, opID, node)
+						return kb.ReadmitNode(ctx, actor, opID, node, past...)
 					}
-					return kb.EvictNode(ctx, actor, opID, node)
+					return kb.EvictNode(ctx, actor, opID, node, past...)
 				}, nil
 			},
 			// Reads the skills container live off the epoch:
@@ -358,15 +358,15 @@ func register() []registration {
 					return nil, err
 				}
 				return func(ctx context.Context, by iam.Principal, opID, node string,
-					readmit bool) (statelog.Result, error) {
+					readmit bool, past []statelog.Position) (statelog.Result, error) {
 
 					// The domain checks the principal's grants for admin at
 					// the record.
 					as := w.As(by)
 					if readmit {
-						return as.ReadmitNode(ctx, opID, node)
+						return as.ReadmitNode(ctx, opID, node, past...)
 					}
-					return as.EvictNode(ctx, opID, node)
+					return as.EvictNode(ctx, opID, node, past...)
 				}, nil
 			},
 			OpsRetention: statelog.OpsRetention,
@@ -476,7 +476,7 @@ func codeRegistrations() []registration {
 					return nil, err
 				}
 				return func(ctx context.Context, by iam.Principal, opID, node string,
-					readmit bool) (statelog.Result, error) {
+					readmit bool, past []statelog.Position) (statelog.Result, error) {
 
 					// The operator as every gate record names them
 					// ([iam.ActorFor]). An operator's code record always
@@ -489,9 +489,9 @@ func codeRegistrations() []registration {
 					}
 					actor := gitlet.Actor{ID: a.Name, Kind: gitlet.ActorOperator, OperatorID: operator}
 					if readmit {
-						return host.ReadmitNode(ctx, actor, opID, node)
+						return host.ReadmitNode(ctx, actor, opID, node, past...)
 					}
-					return host.EvictNode(ctx, actor, opID, node)
+					return host.EvictNode(ctx, actor, opID, node, past...)
 				}, nil
 			},
 			// A seat's wakes (review asked, change reviewed, finding

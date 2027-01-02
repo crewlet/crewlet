@@ -108,6 +108,7 @@ func TestAFleetLivesWhatOnceStrandedANode(t *testing.T) {
 		"a gate of a node evicted later, read again in the next generation":    3000015,
 		"a room of a node evicted later, read again in the next generation":    3000246,
 		"a node goes past the peer that had evicted it and readmitted it":      3000315,
+		"an empty node goes past an evicted one on a trimmed log":              7209,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

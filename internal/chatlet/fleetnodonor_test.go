@@ -2,6 +2,7 @@ package chatlet_test
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -134,5 +135,42 @@ func TestANodeNobodyGivesASnapshotIsSentToTheReanchor(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// AN EVICTED NODE LEFT ALONE GOES ON WITH ITS ROWS where the log lost its beginning, and that eviction with it: its own answer names the
+// force flag. An operator who starts an empty node there instead, and forces that, has gone past those rows, which seed 7209 lives
+// ([fleetNode.isSetAside]).
+//
+// Mutation: refuse the flag to a node whose own rows hold an eviction of it.
+func TestAnEvictedNodeLeftAloneOnATrimmedLogGoesOn(t *testing.T) {
+	t.Parallel()
+	w, a, b, c := fleetOf(t)
+	a.opensRoom(1)
+	for _, n := range w.nodes {
+		n.sync()
+	}
+	b.takes("a", false)
+	for _, n := range w.nodes {
+		n.sync()
+	}
+	w.deleted()
+	w.goesAway(b)
+	c.takes("a", false)
+	c.takes("z", false)
+	w.trimmedTo(2)
+	w.goesAway(c)
+	w.onlyRuns("a")
+	a.build()
+	if !a.rows()["a"] {
+		w.fails("a's rows hold no eviction of it")
+	}
+	a.says(a.asksUnflagged(), "If none is left, stop every other node and re-run with the force flag")
+	if said, _, done := a.goesOnAnyhow(); !done {
+		w.fails("a doesn't go on: %s", said)
+	}
+	a.opensRoom(9)
+	if a.sync(); !a.up() || !slices.Contains(a.rooms(), "room-1") || !slices.Contains(a.rooms(), "room-9") {
+		w.fails("a stands %+v with %v, want it to follow the log with the room it had, and to write there", a.stands(), a.rooms())
 	}
 }

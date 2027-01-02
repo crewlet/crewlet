@@ -2309,7 +2309,7 @@ func limitedBeforeWork(ctx context.Context, in resumeInput, spent bool) *runner.
 	run := in.Run
 	if !spent || in.Asked != nil || in.Lost != nil || in.Rotated != nil || in.Refused != nil ||
 		run.Launch.FollowUp == sandbox.FollowUpLimitedBeforeWork ||
-		len(in.Bridged.Calls) > 0 || in.OutputTokens > 0 {
+		len(in.Bridged.Calls) > 0 || in.Ended.Wrote {
 		return nil
 	}
 	log.InfoContext(ctx, "run_relaunched_after_limit", "turn_id", run.TurnID, "seat", run.AgentHandle,
@@ -3280,7 +3280,7 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// AND WHILE A RUN HOLDS A SEAT, the seat's held inbox is read and a
 		// wake from the run's requester about its work handed to it. See
 		// wakerouter.go.
-		Busy: e.seatRunsMoved,
+		Busy: e.seatRunsMoved, MailBack: e.nudgeRouter,
 		// A run that stops with a turn still suspended into it takes the
 		// working indicator down with it, whichever way it stopped: the
 		// agent is waiting on a person, or is never coming back at all,
@@ -3629,6 +3629,11 @@ func (h seatHold) Readmit(ctx context.Context, handle, key, turn string, except 
 		return 0, err
 	}
 	n, err := h.engine.backends.Queue.Readmit(ctx, subject, group, key, except...)
+	if sandbox.IsMeetKey(key) {
+		// ONCE THEY ARE BACK, and before the coordinator calls their wait over: until then the
+		// router holds back what follows them ([Engine.routeMeets]).
+		h.engine.seatRoute(handle).memo.meetsBack.Store(true)
+	}
 	detail := "the run they waited on left the seat; they run at the head of its inbox"
 	if key == sandbox.AnyRunKey {
 		detail = "a run of the seat stopped working; what the seat put off is weighed again, ahead of its other mail"
@@ -4808,22 +4813,22 @@ func integrationsOwn[V any](agent *harness.Provider, vars map[string]V) map[stri
 
 // launchSecrets is every value a launch's run environment hands its box out of
 // a credential position, for the scrub of its session
-// ([sandbox.Given.Secrets]): what its references resolved to and its
-// setup files that are one reference whole (runEnv's secrets), and the value of
-// every variable of env — the run environment the box is handed, the entry's
-// beneath the seat's — whose name says it carries a credential
-// ([harnessprofile.IsCredentialName], the one predicate the backend asks of a
-// name) or that signs the entry's harness in, written or referenced alike.
+// ([sandbox.Given.Secrets]): what its references resolved to, the seat's (runEnv's
+// secrets, with the setup files that are one reference whole) and the entry's
+// ([harness.Provider.EnvReferences]), and the value of every variable of env, the
+// box's, that carries a credential ([harnessprofile.CarriesCredential]) or that
+// signs the entry's harness in, written or referenced alike.
 //
 // BY WHERE IT CAME FROM AND WHAT IT IS NAMED, never the whole environment: the
 // seat's handle and email, a base URL, a protocol's name are no secrets, and
 // scrubbed by value each was lost from every kept transcript that named it.
 func launchSecrets(agent *harness.Provider, run runEnv, env map[string]string) []string {
-	secrets := slices.Clone(run.secrets)
+	secrets := slices.Concat(run.secrets, agent.EnvReferences(env))
 	profile := agent.Profile()
 	for _, key := range slices.Sorted(maps.Keys(env)) {
-		if signInName(&profile, key) {
+		if signInName(&profile, key) || harnessprofile.CarriesCredential(env, key) {
 			secrets = append(secrets, env[key])
+			secrets = append(secrets, harnessprofile.GitValueSecrets(env, key)...)
 		}
 	}
 	return secrets
@@ -4913,7 +4918,7 @@ func sessionRefused(ctx context.Context, in resumeInput) *runner.Refused {
 	case in.Ended.Unstarted && len(in.Bridged.Calls) == 0:
 		// A ROUND THAT ACTED is not carried on for this, or it acts twice.
 		refused.Cause = executorkeep.LossResumeUnstarted
-	case in.Ended.ContextExhausted && len(in.Bridged.Calls) == 0 && in.OutputTokens == 0 &&
+	case in.Ended.ContextExhausted && len(in.Bridged.Calls) == 0 && !in.Ended.Wrote &&
 		in.SpendGap != types.SpendUnknown:
 		// ONLY WHERE THE RUN IS KNOWN TO HAVE DONE NOTHING: one that worked and
 		// then filled its context is collected, its work the round's, and so is

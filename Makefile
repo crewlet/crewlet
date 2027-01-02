@@ -978,14 +978,16 @@ playwright-tree-test: ## run the Playwright tree's recipe's own suite (ci: build
 # It needs the network. The list is Crewlet Hub's: its checkout is kept in build/
 # and brought to its main each time, and its own script, which needs node and one
 # npm package its lock pins, writes the folder the engine reads and fails where
-# nothing is listed. A version that can't be fetched anymore comes off the list on
-# the Hub, not here. STORE names a folder to check instead, such as one that
-# lists a module of yours.
+# nothing is listed. A version whose author deleted its package is passed over, as the
+# Hub's own list passes over it, and one of Crewlet's that is missing fails. STORE names
+# a folder to check instead, such as one that lists a module of yours.
 HUB_REPO ?= https://github.com/crewlet/hublet
 STORE    ?=
 listed-modules: $(if $(STORE),,require-npm) ## fail if this engine refuses a module version Crewlet's store lists (ci: listed modules)
 	@set -e; store="$(STORE)"; \
-	if [ -z "$$store" ]; then \
+	if [ -n "$$store" ]; then \
+	  $(GO) run ./cmd/crewlet module store "$$store"; \
+	else \
 	  export GIT_TERMINAL_PROMPT=0; tries=1; \
 	  until { [ -d build/hub/.git ] || git clone -q --depth 1 --sparse "$(HUB_REPO)" build/hub; } && \
 	    git -C build/hub fetch -q --depth 1 "$(HUB_REPO)" main && \
@@ -998,8 +1000,8 @@ listed-modules: $(if $(STORE),,require-npm) ## fail if this engine refuses a mod
 	  (cd build/hub && npm ci --ignore-scripts --no-audit --no-fund --loglevel=error >/dev/null) || { echo "NOT CHECKED: no module version was held to this engine, because npm could not install what the Hub's script needs. Its own error is above." >&2; exit 1; }; \
 	  store=build/listed; rm -rf "$$store"; \
 	  node build/hub/scripts/store.mjs "$$store"; \
-	fi; \
-	$(GO) run ./cmd/crewlet module store "$$store"
+	  $(GO) run ./cmd/crewlet module store "$$store" -unsigned -all-of Crewlet >/dev/null; \
+	fi
 
 vet: ## run go vet (ci: build + vet)
 	$(GO) vet ./...

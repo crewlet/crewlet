@@ -57,6 +57,7 @@ func TestHowAPageReadsAsText(t *testing.T) {
 		{
 			"what is not shown at all", `<title>a</title>1<style>p{}b</style>2<script>c</script>3<!-- d --><noscript>e</noscript><![CDATA[f]]>g`, "123eg",
 		},
+		{"a script in a script, behind a sign that is no tag's", `a<script><!-- b < c <script></script>d</script>e`, "ae"},
 		{
 			"other pages in it", `a<iframe src=x></iframe>b<embed src=x>c<object data=" data:text/html,x"></object>d<object data=x>e</object><embed hidden><frame>`,
 			"a \u27e6a page in a frame, which was not read\u27e7 b \u27e6a page in a frame, which was not read\u27e7 c \u27e6a page in a frame, which was not read\u27e7 de",

@@ -231,6 +231,11 @@ var ErrGenerationPassed = errors.New("statelog: the log moved past this node's g
 // checkpoint would put a second history on top of them.
 var ErrLogDiverged = errors.New("statelog: the log's record at this node's checkpoint is not the one it consumed")
 
+// ErrUncompared is that nobody held the rows against the log, since something else that it takes couldn't be read: this node's
+// database, for a divergence found before, or the trim's row, for the record it removed there. THE LOG'S LEADER SAID NOTHING
+// of the rows then, unlike where it answers that it can't read the record.
+var ErrUncompared = errors.New("statelog: the rows weren't compared with the log, since something else that it takes couldn't be read")
+
 // divergedLog is what established that a log diverged from an applier's rows:
 // the checkpoint, the broker instant of the record the checkpoint names, and
 // the instant of the record that shows it: the log's own at the same sequence, or a
@@ -435,7 +440,7 @@ type passedGeneration struct {
 	coming time.Time
 
 	// kept is what [StopUndecided] waits over, as an operator reads it
-	// ([Runner.SnapshotKeptOut]), and besides which logs could not be asked. Said
+	// ([Runner.SnapshotKeptOut]), and besides what follows it ([BesidesSaid]). Said
 	// already, so two verdicts stay comparable.
 	kept, besides string
 

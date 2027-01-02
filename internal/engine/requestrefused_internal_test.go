@@ -147,6 +147,8 @@ func TestARunNoneStartedInIsRelaunchedFreshOnce(t *testing.T) {
 func TestARunWhoseContinuedSessionNoLongerFitsIsRelaunchedFreshOnce(t *testing.T) {
 	t.Parallel()
 	outgrown := sandbox.RunEnding{Error: "Prompt is too long", ContextExhausted: true, At: time.Now()}
+	wrote := outgrown
+	wrote.Wrote = true
 	run := func(followUp sandbox.FollowUpReason) sandbox.PendingRun {
 		return sandbox.PendingRun{TurnID: "t0", AgentHandle: "swe", SessionID: "sess-1", SandboxID: "box-1",
 			Launch: sandbox.LaunchRecord{ProviderKey: "plan", FollowUp: followUp}}
@@ -160,7 +162,8 @@ func TestARunWhoseContinuedSessionNoLongerFitsIsRelaunchedFreshOnce(t *testing.T
 			SpendGap: types.SpendCut}, true},
 		"after a call": {resumeInput{Run: run(""), Ended: outgrown,
 			Bridged: sandbox.BridgeLog{Calls: []sandbox.BridgeCall{{}}}}, false},
-		"after it wrote":           {resumeInput{Run: run(""), Ended: outgrown, OutputTokens: 12}, false},
+		"after it wrote":           {resumeInput{Run: run(""), Ended: wrote}, false},
+		"after another beside it":  {resumeInput{Run: run(""), Ended: outgrown, OutputTokens: 12}, true},
 		"its spend read by nobody": {resumeInput{Run: run(""), Ended: outgrown, SpendGap: types.SpendUnknown}, false},
 		"again after a relaunch": {resumeInput{Run: run(sandbox.FollowUpSessionRefused), Ended: outgrown},
 			false},

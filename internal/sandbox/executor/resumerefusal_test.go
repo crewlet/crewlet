@@ -3,6 +3,7 @@ package executor_test
 import (
 	"cmp"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -424,6 +425,63 @@ func TestARunWhoseTurnBeganDidNotFailToStart(t *testing.T) {
 		if res := collectContinued(t, executor.NewCodex(), executor.Codex{}.Output, "yes", "", "", exit); res.NotStarted != want {
 			t.Errorf("exit %s: known not to have started %v (%q), want %v", exit, res.NotStarted, res.Error, want)
 		}
+	}
+}
+
+// WHAT WORKED BESIDE A RUN DID NOT START IT: a session OpenCode refused is retired, whatever
+// one that a plugin of the box's opened asked a model meanwhile, answered or cut as the run
+// ended, and counted toward its cap. One request of the run's own is a start, and may be
+// missing among as many sessions as are kept.
+//
+// Mutations, each red: go by the requests counted, or by the spend's gap, whatever the run's
+// plugin says; take its line of the run's own session for one beside it, or a full set of
+// lines for all there were.
+func TestWhatWorkedBesideAnOpenCodeRunDidNotStartIt(t *testing.T) {
+	t.Parallel()
+	const counted = `{"started":true,"requests":2,"undecided":0}`
+	line := func(id, more string) string { return spentLine(id, 0.25, 100, 20, 3, 0, 0, more) }
+	beside := line("ses_plugin", besideIt)
+	var full strings.Builder
+	for i := range executor.OpenCodeTreeSessions {
+		full.WriteString(line(fmt.Sprintf("ses_plugin%d", i), besideIt))
+	}
+	for name, tc := range map[string]struct {
+		lines, count string
+		input        int
+		started      bool
+	}{
+		"nothing beside it":              {},
+		"one beside it, answered":        {lines: beside, input: 100},
+		"one beside it, cut":             {lines: line("ses_plugin", besideIt+`,"unsaid":true`), input: 100},
+		"a text beside it, cut":          {lines: line("ses_plugin", besideIt+`,"side":true`), input: 100},
+		"one beside it, counted":         {lines: beside, count: counted, input: 100},
+		"counted, and nobody said of it": {count: counted, started: true},
+		"its own, cut":                   {lines: beside + line(refusedID, `,"unsaid":true`), input: 200, started: true},
+		"its own, counted":               {lines: beside + line(refusedID, ""), count: counted, input: 200, started: true},
+		"as many beside it as are kept":  {lines: full.String(), input: 100 * executor.OpenCodeTreeSessions, started: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner := executor.NewOpenCode()
+			b := box(t, runner)
+			p := paths(b)
+			b.Put(executor.OpenCode{}.Output(p).Stdout, tc.lines)
+			b.Put(p.Err(), "crewlet: OpenCode holds no message of the session this run continues: "+refusedID+"\n")
+			b.Put(p.ExitCode(), "1")
+			b.Put(p.SessionAsked(), "asked\n")
+			b.Put(p.SessionRecord(), "id "+refusedID+"\ncontinued yes\nwhy \nrelease opencode v2.3.2\n")
+			if tc.count != "" {
+				b.Put(p.OpenCodeCount(), tc.count)
+			}
+			res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{}, queue.NewAnswerBudget(nil))
+			if err != nil {
+				t.Fatalf("Collect: %v", err)
+			}
+			if res.NotStarted == tc.started || res.ResumeRefused == tc.started || res.InputTokens != tc.input {
+				t.Errorf("not started %v, its resume refused %v, charged %d (gap %q, %q); want started %v, charged %d",
+					res.NotStarted, res.ResumeRefused, res.InputTokens, res.SpendGap, res.SpendGapWhy, tc.started, tc.input)
+			}
+		})
 	}
 }
 

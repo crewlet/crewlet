@@ -670,7 +670,10 @@ func (f *failedRebuildJS) ResetConsumerToSequence(context.Context, string, strin
 // which is what tells it from the one the earlier run left.
 var rebuiltAt = time.Date(2026, 9, 23, 12, 0, 0, 0, time.UTC)
 
-func (f *failedRebuildJS) Consumer(context.Context, string, string) (jetstream.Consumer, error) {
+func (f *failedRebuildJS) Consumer(ctx context.Context, _, _ string) (jetstream.Consumer, error) {
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	f.lookups++
 	if f.lookups > 1 && f.readBackErr != nil {
 		return nil, f.readBackErr
@@ -728,8 +731,7 @@ type failedRebuild struct {
 }
 
 // A FAILED REBUILD LEAVES A NODE ON ITS OLD CONSUMER ONLY WHEN THAT COSTS TIME
-// RATHER THAN RECORDS, whichever way the delete failed: refused, or answered
-// that the metadata group has no leader until its budget ended:
+// RATHER THAN RECORDS, where the broker refused it:
 //
 //   - BEHIND and IN FLIGHT keep whichever consumer a lookup finds (a create
 //     can place it and still report failure), and the node comes up.
@@ -738,7 +740,8 @@ type failedRebuild struct {
 //   - A broker holding none after the failure, or unable to say, fails it.
 //
 // A kept handle is checked for WHICH consumer it names: the wrong one fails
-// every fetch for the life of the process while the boot reports success.
+// every fetch. While nobody leads the metadata group it names none
+// ([leaderlessRebuildCase]).
 func TestAFailedRebuildKeepsOnlyAConsumerThatCostsTime(t *testing.T) {
 	t.Parallel()
 	// The broker's refusal of a delete it could not make (the last arm of
@@ -746,7 +749,7 @@ func TestAFailedRebuildKeepsOnlyAConsumerThatCostsTime(t *testing.T) {
 	refused := &jetstream.APIError{Code: 500,
 		ErrorCode: jetstream.ErrorCode(server.JSStreamGeneralErrorF), Description: "consumer delete failed"}
 	// The answer a leaderless metadata group sends, which is asked again
-	// until the delete's budget ends ([jsprovision.Timing.Ask]).
+	// for [resumeBound].
 	notAvailable := &jetstream.APIError{Code: 503, ErrorCode: 10008,
 		Description: "JetStream system temporarily unavailable"}
 	// The create's own answer, so taken at once: a create that failed on the
@@ -804,11 +807,11 @@ func TestAFailedRebuildKeepsOnlyAConsumerThatCostsTime(t *testing.T) {
 		name string
 		err  error
 		// once is whether the delete is asked exactly once, else again
-		// until its budget ends.
+		// for as long as an open waits for a leader.
 		once bool
 	}{
 		{name: "refused", err: refused, once: true},
-		{name: "leaderless past its budget", err: notAvailable},
+		{name: "leaderless past the open's wait", err: notAvailable},
 	} {
 		for _, tc := range cases(failed.err) {
 			if !failed.once && tc.js.deleteErr == nil {
@@ -816,10 +819,14 @@ func TestAFailedRebuildKeepsOnlyAConsumerThatCostsTime(t *testing.T) {
 			}
 			t.Run(failed.name+"/"+tc.name, func(t *testing.T) {
 				t.Parallel()
-				// In the bubble an election that outlasts the delete's
-				// budget passes at once.
+				// In the bubble an election that outlasts the open's wait
+				// passes at once.
 				inBubble(t, func(t *testing.T) {
-					failedRebuildCase(t, tc, failed.once)
+					if failed.once {
+						failedRebuildCase(t, tc)
+					} else {
+						leaderlessRebuildCase(t, tc.js)
+					}
 				})
 			})
 		}
@@ -829,22 +836,17 @@ func TestAFailedRebuildKeepsOnlyAConsumerThatCostsTime(t *testing.T) {
 // failedRebuildCase opens a domain consumer on js, whose rebuild fails, and
 // holds the open to what [TestAFailedRebuildKeepsOnlyAConsumerThatCostsTime]
 // says of it.
-func failedRebuildCase(t *testing.T, tc failedRebuild, once bool) {
+func failedRebuildCase(t *testing.T, tc failedRebuild) {
 	js, cause, lookups, holds, logged := tc.js, tc.cause, tc.lookups, tc.holds, tc.logged
 	var out bytes.Buffer
 	q := &Queue{js: js, cfg: Config{ClusterName: "crewlet-test"},
 		log: slog.New(slog.NewTextHandler(&out, nil))}
 
 	cons, err := q.DomainConsumer(t.Context(), "CREWLET_PAGES_LOG", "node-0", 4)
-	switch {
-	case once && js.deletes != 1:
-		t.Fatalf("the rebuild's delete was asked %d time(s), want once — "+
-			"this case stages a consumer that disagrees with the "+
-			"checkpoint and nothing else", js.deletes)
-	case !once && js.deletes < 2:
-		t.Fatalf("the rebuild's delete was asked %d time(s) while its "+
-			"group had no leader, want it asked again",
-			js.deletes)
+	if want := js.deleteRefusals + 1; js.deletes != want {
+		t.Fatalf("the rebuild's delete was asked %d time(s), want %d: once, "+
+			"and again after each answer that its group has no leader",
+			js.deletes, want)
 	}
 	if js.lookups != lookups {
 		t.Errorf("the open looked the consumer up %d time(s), want %d — "+
@@ -897,6 +899,38 @@ func failedRebuildCase(t *testing.T, tc failedRebuild, once bool) {
 	}
 }
 
+// leaderlessRebuildCase opens a domain consumer on js, which disagrees with the checkpoint
+// and can't be deleted, as nobody leads the metadata group. The open keeps none, which is
+// what no fetch goes through, and the loop's start makes it anew at the checkpoint once
+// somebody does, whichever way it disagreed.
+//
+//fixedwait:bubble
+func leaderlessRebuildCase(t *testing.T, js *failedRebuildJS) {
+	q := &Queue{js: js, cfg: Config{ClusterName: "crewlet-test"}, log: slog.New(slog.DiscardHandler)}
+	began := time.Now()
+	cons, err := q.DomainConsumer(t.Context(), "CREWLET_PAGES_LOG", "node-0", 4)
+	// A delete outlives the open that gives it up by as much again ([outliving]).
+	if took := time.Since(began); took > 2*resumeBound {
+		t.Errorf("the open waited %s for a leader, want %s at most", took, 2*resumeBound)
+	}
+	if err != nil {
+		t.Fatalf("a node doesn't start while nobody leads the group that would rebuild its reader: %v", err)
+	}
+	if js.deletes < 2 {
+		t.Errorf("the delete was asked %d time(s) while its group had no leader, want it asked again", js.deletes)
+	}
+	if cons.Placed() {
+		t.Fatal("the open kept a consumer that disagrees with the checkpoint and that nobody could rebuild")
+	}
+	js.deleteErr, js.readBackErr = nil, nil
+	if err := cons.ResumeAt(t.Context(), 4); err != nil {
+		t.Fatalf("the applier's start did not place the reader once somebody led: %v", err)
+	}
+	if js.moves != 0 || js.held == nil || !js.held.Created.Equal(rebuiltAt) {
+		t.Errorf("the reader was moved %d time(s) and the broker holds %+v, want one made anew", js.moves, js.held)
+	}
+}
+
 // A REBUILD WHOSE DELETE MEETS AN ELECTION COMPLETES ONCE IT ENDS: a member
 // answering that the metadata group has no leader says nothing of the
 // consumer, so the delete is asked again ([jsprovision.Timing.Ask]) and the
@@ -915,7 +949,7 @@ func TestARebuildWhoseDeleteMeetsAnElectionCompletes(t *testing.T) {
 		failedRebuildCase(t, failedRebuild{
 			js:      &failedRebuildJS{held: behind, deleteErr: notAvailable, deleteRefusals: 1},
 			lookups: 1, holds: rebuiltAt, logged: "jetstream_domain_consumer_rebuilt",
-		}, false)
+		})
 	})
 }
 

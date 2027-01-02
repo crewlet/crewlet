@@ -142,6 +142,7 @@ pages:
 Where your company's agents work in containers or in a cluster's pods, each answer has a box of its own, with a shell and files, which is gone when the answer is done. Ask Crewlet uses it to search a long answer, to count or to compare, and each command it runs there is a step that begins **In its box**.
 
 - **The box is closed to the network.** It reaches its model and Ask Crewlet's own tools through the engine, and nothing else. Reading and proposing go through those tools as ever, with your access and your approval, and the box holds neither.
+- **An answer to a question shows `[withheld]`** where it would repeat its model's sign-in, or a value that the entry's `env` in `providers.llm` takes from a `${VAR}`.
 - **An answer too long for the model to read** is put there whole as a file, up to 1 MB, and searched there. Without a box, one of more than 64 KB can't be read at all, and Ask Crewlet asks for less of it.
 - **Its files are there for your next question in the conversation**: up to 8 MB, for an hour, in the memory of the server that answered and nowhere else. They are gone if another server answers, if the answer that left them read a web page, if you lose access to an app they were read through, or once you delete the conversation. Where another server takes the deletion they stay in memory until their hour is over, and no answer reads them.
 - **Without a box it answers with its other tools**, and says so where a shell would have helped. An administrator can [give it one](../guides/assistant.md#its-box).

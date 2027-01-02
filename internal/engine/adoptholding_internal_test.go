@@ -335,6 +335,38 @@ func TestAnOrdinaryRestoreNeedsNobody(t *testing.T) {
 	}
 }
 
+// NOR DOES IT ONCE B WAS EVICTED WHILE IT WAS DOWN, and the restore took the eviction off the log with B's last records. A's reanchor
+// brings that along, which says nothing of what B held. So B asks for its newest record, A shows it, and B adopts at its first boot.
+//
+// Mutation: keep a node's rows for such an eviction without asking a donor.
+func TestARestoreThatLostAnEvictionNeedsNobody(t *testing.T) {
+	t.Parallel()
+	d := stageRestoredBroker(t)
+	becomes(t, &d.b, &d.a) // as far as A, past the copy
+	left := d.left()
+	e, back := bootNode(t, &left, d.cfg)
+	waitUntil(t, 20*time.Second, "A to admit seats", hydrated(t, e))
+	if res, err := e.core.Load().gate.Evict(t.Context(), GateRequest{Node: d.b.Node.ID, Force: true,
+		OpID: statelog.NewOpID(time.Now(), "while-down"), By: gateOperator}); err != nil || !res.Complete() {
+		t.Fatalf("A's eviction of B = %+v, %v, want every log to hold it", res, err)
+	}
+	stopNode(e, back)
+
+	_, offered := reanchorsAndOffers(t, &d.a, d.cfg)
+	eb, _ := adoptsAtBoot(t, &d.b, d.cfg, offered)
+	running := eb.core.Load().log.Domain(worklet.Domain{}.Name())
+	if at := running.runner.Committed(); at.Generation != 1 {
+		t.Fatalf("B stands at %s, want A's generation 1", at)
+	}
+	if out, err := eb.core.Load().log.evictedOn(t.Context(), running.domain, running.spec, running.standing(), []string{d.b.Node.ID}); err != nil ||
+		!out[d.b.Node.ID] {
+		t.Fatalf("the premise: B is evicted: %v (%v), want it still to be", out, err)
+	}
+	if got := taskState(t, eb, "t-1"); got != d.before {
+		t.Errorf("B holds the task as %+v, want A's %+v", got, d.before)
+	}
+}
+
 // THE NAMES ARE SWEPT BY WHAT A TRIM WAS LICENSED TO REMOVE. A blocked tick licenses
 // nothing and still publishes a floor, where the log starts, and the node it's blocked for
 // can be the very one that asks for its newest record.

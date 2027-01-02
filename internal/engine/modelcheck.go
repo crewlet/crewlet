@@ -8,7 +8,6 @@ import (
 	"os"
 	"slices"
 
-	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -73,14 +72,22 @@ func (e *Engine) CheckModel(ctx context.Context, key string, draft *config.LLMPr
 		}
 		agent = built
 	}
+	cell, at := company.EntryCell(key), e.bridge.Reaches(false)
 	opts := harness.DiagnoseOptions{
 		Smoke:             smoke,
 		ExecutorSeats:     company.ExecutorSeatsOn(key),
 		ExecutorHarnesses: executor.Names(),
-		Cell:              string(company.EntryCell(key)),
+		Cell:              string(cell),
 		RunsAsRoot:        processEUID() == 0 && (company.Providers.Sandbox == nil || !company.Providers.Sandbox.Fake),
-		BridgeURL:         os.Getenv(mcpbridge.BaseURLVar),
+		BridgeURL:         at,
+		BridgeOwn:         at != "" && at == e.bridge.Fleet(),
 		Values:            values,
+	}
+	// AS A LAUNCH ON IT WOULD FARE HERE NOW, where the entry has a cell at all.
+	if cell != "" {
+		if fix, why := e.toolsOutOfReach(cell); why != nil {
+			opts.BridgeGap = fmt.Sprintf("%v. %s", why, fix)
+		}
 	}
 	if values != nil {
 		opts.Home = home

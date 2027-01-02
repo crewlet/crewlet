@@ -378,6 +378,95 @@ func TestAnEvictedNodeIsToldFirstWhoReadmitsIt(t *testing.T) {
 	}
 }
 
+// WHATEVER ELSE AN EVICTED NODE IS TOLD, it hears that its rows keep it from a snapshot while nobody gave up all they hold, and what ends
+// that. Once, where the answer says so itself.
+//
+// Mutations: say it only where the answer names no readmission; say it of rows that were given up; say it beside an answer that does.
+func TestAnEvictedNodeIsToldWhatItKeepsBeforeEveryAnswer(t *testing.T) {
+	t.Parallel()
+	live := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	tail := HeldRecord{StreamCreatedAt: live, Seq: 9, StoredAt: live.Add(time.Minute)}
+	const keeps, readmit = "adopts no snapshot by itself", "`crewlet retention readmit node-a -confirm node-a"
+	for name, tc := range map[string]struct {
+		gone    RowsGivenUp
+		holders []LostHolder
+		peers   []string
+		shown   string
+		want    bool
+	}{
+		"it read on, on a log that was restored":         {gone: RowsGivenUp{Since: true}, shown: "The log was restored", want: true},
+		"it read on, and the answer names a readmission": {gone: RowsGivenUp{Since: true}, peers: []string{"node-b"}, shown: readmit, want: true},
+		"it read on, and the answer says so itself":      {gone: RowsGivenUp{Since: true}, peers: []string{"node-b"}, shown: "To give that up, evict it once more"},
+		"it read on, and the other one holds that": {gone: RowsGivenUp{Since: true}, peers: []string{"node-b"}, shown: readmit,
+			holders: []LostHolder{{RegisterRow: RegisterRow{Node: "node-b"}, Proven: true}}},
+		"its eviction gave all of it up": {gone: RowsGivenUp{Evicted: true}, shown: "The log was restored"},
+	} {
+		in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: live, KeyedTo: live, Position: 9, FirstSeq: 1,
+			LastSeq: 5, RegisterReadable: true, OwnEvicted: true, ReanchoredPeers: tc.peers, TailGivenUp: tc.gone,
+			OwnTail: &LostRecord{Held: tail, Holders: tc.holders}, Readmits: map[string]error{"node-a": nil},
+			Peers: []PeerStanding{{GivenUp: GivenUp{Node: "node-b", Generation: 1, Seq: 5, StoredAt: live.Add(time.Hour)}, Live: true}}}
+		if said := in.OutFirst(tc.shown); strings.Contains(said, keeps) != tc.want || tc.want && !strings.Contains(said, tail.String()) {
+			t.Errorf("where %s it says %q before the answer, want it to say what it keeps: %v", name, said, tc.want)
+		}
+	}
+}
+
+// A TAIL THAT ONLY A TRIM TOOK KEEPS NO NODE FROM A SNAPSHOT, since whoever serves the log went through it: an evicted node isn't told to be
+// evicted once more there, nor any that its rows keep it out. Where the log went on in a later generation its nodes are asked for it.
+//
+// Mutations: go by the tail alone; leave out a later generation; leave out what the log holds in its place.
+func TestATailThatATrimTookKeepsNobodyOut(t *testing.T) {
+	t.Parallel()
+	live := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for name, tc := range map[string]struct {
+		first uint64
+		is    func(*ReanchorInputs)
+		keeps bool
+	}{
+		"the log lost it":                                 {1, func(in *ReanchorInputs) { in.LastSeq = 5 }, true},
+		"a trim took it":                                  {20, func(*ReanchorInputs) {}, false},
+		"a trim took what stood in its place":             {20, func(in *ReanchorInputs) { in.Diverged = true }, true},
+		"a trim took it, in a generation before this one": {20, func(in *ReanchorInputs) { in.Followed = &Followed{Opener: Opener{Generation: 1, Seq: 22}, More: true} }, true},
+	} {
+		in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: live, KeyedTo: live, Position: 9, FirstSeq: tc.first,
+			LastSeq: 30, RegisterReadable: true, OwnEvicted: true, TailGivenUp: RowsGivenUp{Since: true}, Readmits: map[string]error{"node-a": nil},
+			OwnTail: &LostRecord{Held: HeldRecord{StreamCreatedAt: live, Seq: 9, StoredAt: live.Add(time.Minute)}}}
+		tc.is(&in)
+		if said := in.OutFirst("its rows go on"); said == "" || strings.Contains(said, "adopts no snapshot by itself") != tc.keeps {
+			t.Errorf("where %s an evicted node is told %q first, want its readmission, and that its rows keep it out: %v", name, said, tc.keeps)
+		}
+		if said := in.takesOver(); strings.Contains(said, "by itself only where") != tc.keeps {
+			t.Errorf("where %s it's told %q of another's snapshot, want it to say that its rows keep it out: %v", name, said, tc.keeps)
+		}
+	}
+}
+
+// AN ANSWER THAT HAS THIS NODE TAKE A SNAPSHOT, and doesn't go into what its own rows hold, says that they can keep it out, and where that
+// shows.
+//
+// Mutation, one for each answer: leave it out.
+func TestAnAnswerThatSendsToASnapshotSaysThatItCanBeKeptOut(t *testing.T) {
+	t.Parallel()
+	live := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	skips := SkippedRecords{Newest: &TailRecord{StoredAt: live}, Records: 1, Writers: []string{"node-b"}}
+	opened := skips
+	opened.Unstood = 2
+	for name, asks := range map[string]func(ReanchorInputs) error{
+		"the peer re-anchors this log too": func(in ReanchorInputs) error {
+			in.Elsewhere = []ReanchoredElsewhere{{Stream: "PAGES", Peer: "node-b", Needs: true}}
+			return in.splittingElsewhere()
+		},
+		"another one wrote in between": func(in ReanchorInputs) error { in.Skipped = skips; return in.skipping() },
+		"and who opened it is unknown": func(in ReanchorInputs) error { in.Skipped = opened; return in.skipping() },
+	} {
+		err := asks(ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: live, KeyedTo: live, Position: 9,
+			FirstSeq: 1, LastSeq: 30, RegisterReadable: true})
+		if err == nil || !strings.Contains(err.Error(), "its snapshot") || strings.Count(err.Error(), unlessKept) != 1 {
+			t.Errorf("where %s: %v, want it to say once that this node's rows can keep the snapshot out", name, err)
+		}
+	}
+}
+
 // NO GATE OF AN EVICTED NODE LANDS, though it runs, follows the log and has a snapshot to give. So nobody is told to evict another there.
 // Nor on one that can't say where its rows are, which writes none.
 //
@@ -452,6 +541,60 @@ func TestANodeWithRowsOfADeletedLogIsToldThatItKeepsThem(t *testing.T) {
 		if kept := strings.Contains(said, keeps) && strings.Contains(said, tail.String()); kept != (tc.says == keeps) ||
 			strings.Contains(said, adopts) == kept {
 			t.Errorf("where %s: %s, want it to say %q", name, said, tc.says)
+		}
+	}
+}
+
+// EVERY ANSWER THAT NAMES A PEER'S SNAPSHOT TO THIS NODE asks first whether its rows keep it out, whichever branch gives it, and says to
+// one that is evicted what ends that. Evicted means given up only for what it held by then.
+//
+// Mutations, one for each answer: name the snapshot there without asking; leave out what goes with it once that was given up.
+func TestEveryAnswerThatNamesASnapshotSaysWhatKeepsThisNodeOut(t *testing.T) {
+	t.Parallel()
+	live := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	passed := func(in ReanchorInputs, which ReanchorCase) error { return in.splittingPassed(which) }
+	refused := func(in ReanchorInputs, _ ReanchorCase) error { _, _, err := in.Case(); return err }
+	beginning := func(in ReanchorInputs, _ ReanchorCase) error { return in.lostBeginning(false) }
+	for name, tc := range map[string]struct {
+		which ReanchorCase
+		with  func(*ReanchorInputs)
+		asks  func(ReanchorInputs, ReanchorCase) error
+	}{
+		"evicted on a log that was built again": {ReanchorRecreated, func(in *ReanchorInputs) {
+			in.KeyedTo, in.Out = live.Add(-time.Hour), "node-b evicted it"
+			in.OwnTail.Held.StreamCreatedAt = in.KeyedTo
+		}, passed},
+		"on a log that a restore left behind it": {ReanchorRestored, func(in *ReanchorInputs) { in.LastSeq = 4 }, passed},
+		"on a log that it could follow":          {"", func(*ReanchorInputs) {}, refused},
+		"over an older copy of its database":     {"", func(in *ReanchorInputs) { in.OwnOpened = 1 }, refused},
+		"below the trim's floor":                 {"", func(in *ReanchorInputs) { in.Trim = TrimmedAt{Known: true, Floor: 9} }, refused},
+		"on a log without its beginning":         {"", func(in *ReanchorInputs) { in.FirstSeq = 3 }, beginning},
+	} {
+		for said, gone := range map[string]RowsGivenUp{"nobody gave them up": {}, "it read on since its eviction": {Since: true},
+			"its eviction gave them up": {Evicted: true}} {
+			in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: live, KeyedTo: live, Position: 6,
+				FirstSeq: 1, LastSeq: 9, RegisterReadable: true, ReanchoredPeers: []string{"node-b"}, TailGivenUp: gone,
+				OwnTail: &LostRecord{Held: HeldRecord{StreamCreatedAt: live, Seq: 6, StoredAt: live.Add(time.Minute)}},
+				Peers:   []PeerStanding{{GivenUp: GivenUp{Node: "node-b", Generation: 1, Seq: 9, StoredAt: live.Add(time.Hour)}, Live: true}}}
+			tc.with(&in)
+			err := tc.asks(in, tc.which)
+			if err == nil {
+				t.Errorf("%s, where %s, it refuses nothing", name, said)
+				continue
+			}
+			kept := strings.Contains(err.Error(), "by itself: that would give it up") || strings.Contains(err.Error(), "by itself only where")
+			if kept == gone.Made() || strings.Contains(err.Error(), "evict it once more") != gone.Since ||
+				strings.Contains(err.Error(), "as was decided") != gone.Made() || !strings.Contains(err.Error(), in.OwnTail.String()) {
+				t.Errorf("%s, where %s: %v", name, said, err)
+			}
+			// AND NEVER BOTH WAYS IN ONE ANSWER, with what stands before it for a node that its own rows hold evicted.
+			in.OwnEvicted, in.Readmits = gone.Made() || gone.Since, map[string]error{"node-a": nil}
+			whole := in.told(err).Error()
+			if refuses := strings.Contains(whole, "adopts no snapshot by itself") || strings.Contains(whole, "by itself: that would give it up") ||
+				strings.Contains(whole, "by itself only where"); refuses && strings.Contains(whole, "as was decided") || refuses == gone.Made() ||
+				strings.Count(whole, "evict it once more") > 1 {
+				t.Errorf("%s, where %s, the whole answer: %v", name, said, whole)
+			}
 		}
 	}
 }

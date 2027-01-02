@@ -79,6 +79,11 @@ op tombstone
 op trimmed
 op turn
 op watch
+statelog.BadKind forged
+statelog.BadKind missing
+statelog.BadKind row_missing
+statelog.BadKind unknown_key
+statelog.BadKind unreadable
 statelog.CarriedEviction.at
 statelog.CarriedEviction.by
 statelog.CarriedEviction.lost
@@ -89,6 +94,9 @@ statelog.DecidedGates.back
 statelog.DecidedGates.evicted
 statelog.DecidedGates.since
 statelog.DecidedGates.through
+statelog.GatePast.at
+statelog.GatePast.kind
+statelog.GatePast.named
 statelog.GivenUp.generation
 statelog.GivenUp.node
 statelog.GivenUp.seq
@@ -234,6 +242,7 @@ worklet.Delta.to
 worklet.Eviction.evicted_at
 worklet.Eviction.evicted_by
 worklet.Eviction.node_id
+worklet.Eviction.past
 worklet.Eviction.readmitted
 worklet.Eviction.stands
 worklet.Eviction.version

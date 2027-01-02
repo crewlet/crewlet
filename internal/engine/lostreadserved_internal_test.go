@@ -145,13 +145,14 @@ func (n *lostRead) manifestsSay(t *testing.T, domain statelog.Domain, change fun
 	}
 }
 
-// readEarlier is [lostRead.keptEarlier], and the same in the register that runs, where the restore left it no row.
+// readEarlier is [lostRead.keptEarlier], and the same in the register that runs, where the restore left it no row. WHERE THE NODE STANDS
+// is the record its rows hold, by that one's own instant: an eviction names the place.
 func (n *lostRead) readEarlier(t *testing.T, runs *Engine, domain statelog.Domain, by time.Duration) {
 	t.Helper()
 	ctx, own := t.Context(), n.keptEarlier(t, domain, by)
 	if err := runs.backends.Fleet.PutPositions(ctx, coord.NodePositions{NodeID: n.node.Node.ID, At: own.Stood.StoredAt,
 		Domains: map[string]coord.DomainPosition{domain.Name(): {StreamCreatedAt: own.Stood.StreamCreatedAt,
-			Generation: own.Stood.Generation, Seq: own.Stood.Seq, CheckpointStoredAt: own.Stood.StoredAt,
+			Generation: own.Stood.Generation, Seq: own.Stood.Seq, CheckpointStoredAt: own.Stood.StoredAt.Add(by),
 			Stood: own.Stood}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -2178,6 +2179,41 @@ func TestAnEvictionTheRowsHaveNotReadAsksNothing(t *testing.T) {
 	}
 	if now := tracker.runner.Committed().Seq; now >= evicted {
 		t.Fatalf("its rows reach %d and hold the eviction at %d, which isn't this case", now, evicted)
+	}
+}
+
+// ROWS WHOSE CHECKPOINT NAMES NO RECORD, as a reanchor leaves them where the log held none there, are judged as any: a question over them
+// would otherwise stand for good, also once the log is whole again.
+//
+// Mutation: judge no rows whose checkpoint names none.
+func TestAQuestionOverACheckpointThatNamesNoRecordIsJudged(t *testing.T) {
+	t.Parallel()
+	n := beforeACopy(t)
+	e, _ := bootNode(t, &n.node, n.cfg)
+	s := e.core.Load().log
+	tracker := s.Domain(worklet.Domain{}.Name())
+	waitApplied(t, tracker)
+	s.publishPositions(t.Context()) // after which it knows what it had read
+	s.haltAppliers()
+	at, keyed := tracker.runner.Committed(), tracker.runner.KeyedTo()
+	elsewhere := at
+	elsewhere.Seq++
+	for _, to := range []statelog.Position{elsewhere, at} {
+		if err := tracker.runner.Rejoined(to, keyed, keyed); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.publishing.Lock()
+	stance := tracker.runner.Stance()
+	_, _, err := tracker.runner.ObserveRead(stance, &statelog.LostRead{By: statelog.WitnessNode,
+		Read: statelog.HeldRecord{Generation: at.Generation, Seq: at.Seq + 9, StoredAt: time.Now()}})
+	s.publishing.Unlock()
+	if err != nil || stance.At.Seq == 0 || !stance.StoredAt.IsZero() {
+		t.Fatalf("it stands at %+v (%v), want a checkpoint that names no record", stance, err)
+	}
+	s.publishPositions(t.Context())
+	if lost := tracker.runner.LostRead(); lost != nil {
+		t.Errorf("with rows and a log that hold all it had read, it still asks about %+v", lost)
 	}
 }
 

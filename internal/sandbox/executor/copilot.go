@@ -873,7 +873,7 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 		// WHAT THE EXTENSION IMPORTS, for every run: an import that names no
 		// file has Copilot load no extension at all.
 		for name, source := range map[string][]byte{"copilot_hold.mjs": copilotHoldScript, holdClientFile: holdClient,
-			copilotServersFile: copilotServersScript} {
+			copilotServersFile: copilotServersScript, copilotHooksFile: copilotHooksScript} {
 			if err := box.WriteFile(ctx, paths.CopilotExtension()+"/"+name, source); err != nil {
 				return "", fmt.Errorf("executor: writing what the Copilot run's extension imports: %w", err)
 			}
@@ -883,6 +883,7 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 		settings := copilotExtensionSettings{Cap: req.Limits.MaxTurns, Bridges: bridges,
 			State: paths.CopilotNotesState(), Run: uuid.NewString(), Attempt: paths.CopilotAttempt(),
 			Ending: paths.CopilotEnding(), GraceMs: sandbox.JobStopGrace.Milliseconds(),
+			HookMs: copilotHookWait.Milliseconds(), SettleMs: copilotHookSettle.Milliseconds(),
 			Record: paths.SessionRecord(), Unheld: paths.CopilotUnheld(), Hold: copilotHoldOf(req.Hold, paths),
 			Name: path.Base(paths.CopilotExtension())}
 		if extended {
@@ -985,11 +986,10 @@ func (Copilot) exportsTelemetry() bool { return true }
 
 // artifactFiles is the files a Copilot run leaves in its box of its own: a
 // fresh session's extension and the notes extension's state beside the work
-// directory. Everything in its home (the login, the
-// sessions, a person's own settings, instructions, extensions, hooks, MCP
-// servers, plugins, skills and agents) is kept, and loads as it would for
-// them: the run's settings are put back to the home's own
-// ([Copilot.homeRestore]).
+// directory. NOTHING OF ITS HOME IS AMONG THEM: the login and the sessions
+// stay, the run's settings are put back to the home's own
+// ([Copilot.homeRestore]), and what its folder keeps for the seat is the
+// memory clear's ([copilotScopes]).
 func (Copilot) artifactFiles(p Paths) []string {
 	return append(launchedArtifacts(p), p.CopilotExtensionLeased(), p.CopilotExtensionFresh(), p.CopilotNotesState(), p.CopilotNotesState()+".tmp", p.CopilotTrustAdded()+".next",
 		p.CopilotNoteHelper(), p.CopilotCheckoutLaunch(), p.CopilotAttempt(), p.CopilotStoreCheck(), p.CopilotExtensionOff(), p.CopilotArmed(),

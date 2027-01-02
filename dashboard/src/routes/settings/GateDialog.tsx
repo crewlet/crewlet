@@ -548,7 +548,7 @@ export function GateDialog({
               What the logs answered before the Finish that went unanswered:
             </span>
           )}
-          <GateOutcome result={gesture.answer} evict={evict} />
+          <GateOutcome result={gesture.answer} evict={evict} force={gesture.force} />
         </>
       )}
     </Modal>
@@ -601,9 +601,18 @@ function checkSays(found: RetentionEvictionCheck): string[] {
 
 /**
  * GateOutcome renders one gesture's answer: a summary driven by `complete` and
- * by what the unfinished logs say to do, then one row per log.
+ * by what the unfinished logs say to do, then one row per log. A command it prints carries `force`
+ * where the gesture was forced: without it the node judges again, and refuses.
  */
-export function GateOutcome({ result, evict }: { result: RetentionGateResult; evict: boolean }) {
+export function GateOutcome({
+  result,
+  evict,
+  force = false,
+}: {
+  result: RetentionGateResult;
+  evict: boolean;
+  force?: boolean;
+}) {
   const done = evict ? "evicted" : "readmitted";
   const unfinished = result.domains.filter((d) => !holds(d));
   const pending = result.domains.filter((d) => d.outcome === "pending");
@@ -691,7 +700,11 @@ export function GateOutcome({ result, evict }: { result: RetentionGateResult; ev
             {!holds(d) &&
               (d.actions ?? []).map((a) => (
                 <span key={a} className="t-caption">
-                  {actionWords(a, { stream: d.stream, opId: result.op_id })}
+                  {actionWords(a, {
+                    stream: d.stream,
+                    opId: result.op_id,
+                    past: `crewlet retention ${result.evicted ? "evict" : "readmit"} ${result.node} -confirm ${result.node} -op-id ${result.op_id}${force ? " -force" : ""}${(d.past ?? []).map((at) => ` -past ${at}`).join("")}`,
+                  })}
                 </span>
               ))}
           </li>
@@ -758,9 +771,10 @@ function actionWords(
   {
     stream,
     opId,
+    past = "",
     refused = false,
     code = "",
-  }: { stream: string; opId?: string; refused?: boolean; code?: string },
+  }: { stream: string; opId?: string; past?: string; refused?: boolean; code?: string },
 ): string {
   switch (action) {
     case "retry_same_op":
@@ -783,6 +797,8 @@ function actionWords(
       return `Run \`crewlet retention reanchor -stream ${stream}\`, then finish this.`;
     case "more_room":
       return `Give ${stream} more room with \`crewlet fleet set\`, then finish this.`;
+    case "name_record":
+      return `To go past it, run \`${past}\`.`;
     case "restore":
       return "Restore the store and the stream from one backup.";
     case "wait":

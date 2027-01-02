@@ -4467,8 +4467,21 @@ func (c *Coordinator) awaitEndCaptures(ctx context.Context, run PendingRun) (Pen
 	if until := seen.until(run, c.now()); !until.IsZero() {
 		within = time.Until(until)
 	}
+	marked := false
 	for {
-		waited, found, err := c.awaitCapture(ctx, run, within, captureInFlight)
+		waited, found, err := c.awaitCapture(ctx, run, within, func(run PendingRun, now time.Time) bool {
+			if !captureInFlight(run, now) {
+				return false
+			}
+			if !marked {
+				marked = true
+				c.onlySavesNow(ctx, run)
+			}
+			// AT EVERY LOOK, not as the wait begins: the seat may come to count the run, or
+			// be taken back and owe its ending afresh, while this attempt waits for hours.
+			c.waitBegins(ctx, run)
+			return true
+		})
 		if err != nil || !found {
 			return waited, found, err
 		}

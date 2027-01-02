@@ -295,7 +295,13 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 	if c.rig.ownFiles != nil {
 		c.fact(t, "own-folder", func(f *fact) { f.bringsWhatItWrote(t) })
 	}
-	if c.rig.promptHooks != "" {
+	if c.rig.tidies != "" {
+		c.fact(t, "tidy-up", func(f *fact) { f.tidiesUpAfterItsRun(t) })
+	}
+	if c.rig.hangs != nil {
+		c.fact(t, "hung-hook", func(f *fact) { f.endsWhatHoldsItsHook(t) })
+	}
+	if c.rig.refusing != nil {
 		c.fact(t, "kept-by-a-hook", func(f *fact) { f.namesWhatAHookKept(t) })
 	}
 	if c.rig.installs != nil {
@@ -994,7 +1000,7 @@ func (c *check) runUnsaid(t *testing.T, box sandbox.Sandbox, req sandbox.RunRequ
 	handle, err := c.runner.Start(ctx, box, req)
 	out.memory = handle.MemoryLaunch
 	if err == nil {
-		if err = c.over(ctx, box, handle); err == nil {
+		if err = c.over(ctx, box, &handle, with.passing); err == nil {
 			// As the engine's row of the run hands it over ([sandbox.PendingRun.Handle]).
 			handle.TurnCap = req.Limits.MaxTurns
 			if with.hold != nil {
@@ -1026,11 +1032,25 @@ func (c *check) named(release string) {
 	c.release = cmp.Or(c.release, release)
 }
 
-// over waits for the run in box to be.
-func (c *check) over(ctx context.Context, box sandbox.Sandbox, handle sandbox.RunHandle) error {
+// over waits for the run in box to be. Once its harness works on past its turn, passing, where
+// there is one, is handed its answer, and the run is collected as one that did, both as the
+// engine has it ([sandbox.RunHandle.InPasses]).
+func (c *check) over(ctx context.Context, box sandbox.Sandbox, handle *sandbox.RunHandle, passing func(sandbox.Result)) error {
 	for {
-		if state, err := c.runner.Poll(ctx, box, handle); err != nil || state.Over() {
+		state, err := c.runner.Poll(ctx, box, *handle)
+		if err != nil || state.Over() {
 			return err
+		}
+		if state == sandbox.JobFinishing && passing != nil {
+			handle.InPasses = true
+			now := *handle
+			now.Finishing = true
+			answer, err := c.runner.Collect(ctx, box, now, queue.NewAnswerBudget(nil))
+			if err != nil {
+				return fmt.Errorf("reading its answer while its harness works on: %w", err)
+			}
+			passing(answer)
+			passing = nil
 		}
 		select {
 		case <-ctx.Done():

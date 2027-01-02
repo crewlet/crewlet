@@ -124,27 +124,20 @@ holds data with `-api URL` (stored values are read through it, a captured token
 is stored there), with one of Tier A's tokens in `CREWLET_API_TOKEN`. See
 [LLM Backends § Authentication](../concepts/llm-backends.md#authentication).
 
-**One `CREWLET_MCP_BRIDGE_URL` on every node.** Every agent seat's executor is
-its harness run in a box, and the box reaches the seat's tools over the
-[tool bridge](../concepts/code-sandbox.md#the-tool-bridge--a-seats-own-tools-from-inside-a-box):
-it dials the fleet's bridge address, whichever node a call lands on relays it
-over the broker to the node holding the seat. So give every node, `ingress`
-nodes included, the same `CREWLET_MCP_BRIDGE_URL`: an `ingress` node's address,
-or a load balancer in front of several, as a box reaches it. A node builds its
-bridge, and serves `/mcp/{token}`, only from that variable, or, for its own
-`direct` boxes, from its own listener where it runs seats **and** binds
-`api.port` (on a node without `ingress`, beside its probes and on its host's
-loopback alone). So an `ingress` node that runs no seats and has no variable
-serves no bridge route: every box call landing on it finds nothing, and nothing
-warns, since only a node that runs seats reports a cell its boxes cannot reach
-(`executor_bridge_unreachable`). The one fleet needing no variable has all
-seats' executors `direct` on nodes that bind `api.port`: each box dials its own
-node's loopback listener, which relays a call whose seat has moved. A
-`container` box always dials the variable; a loopback value reaches a
-`container` box under the runtime's name for the engine host where its runtime
-delivers that name on the host's loopback, and under Docker Engine or Podman on
-Linux the variable names the address the boxes' network reaches the host at
-([Local sandboxes](../concepts/code-sandbox.md#local-sandboxes)).
+**One address that every node's boxes reach.** Every agent seat's executor is its
+harness run in a box, which calls the seat's tools back over the [tool
+bridge](../concepts/code-sandbox.md#the-tool-bridge--a-seats-own-tools-from-inside-a-box):
+whichever node a call lands on relays it over the broker to the node holding the
+seat. A `direct` box dials its own node's listener on loopback wherever that node
+binds `api.port`. Every other box dials the fleet's own address,
+`api.public.external_url` where the ingress nodes have a public listener, else
+`api.external_url`. So give every node the same one, an `ingress` node's or that of a
+load balancer in front of several. Each node asks there first, and has one of its
+containers try it. Where its boxes don't get there it starts no run in them, says so
+(`executor_bridge_unreachable`, and on **Settings › Nodes**), and leaves those agents
+to the nodes that can run them. If boxes need another address on some node's network,
+name it in that node's `CREWLET_MCP_BRIDGE_URL` ([Local
+sandboxes](../concepts/code-sandbox.md#local-sandboxes)).
 
 **One keyring on every node.** Every node holds the same `secrets.keys`: it
 opens [the fleet's own keys](../concepts/secret-store.md#the-files-keys-and-the-fleets-own),
@@ -221,12 +214,40 @@ wherever that is the safe reading.
 
 **The broker is a fixed few members.** Three survive one member lost; five
 survive two, and five is recommended for a fleet whose company runs Worklet at
-scale. No stream keeps more than five copies (`stream.replicas` stops at five,
-JetStream's ceiling), so a sixth member holds no copy anybody asked for and
-only adds a voter every election and create waits on. `crewlet validate` warns
-about a peer list naming more than four other members, and so does every start
-of such a member, as `config_advisory`. **Beyond five, grow by adding leaves,
-not members.**
+scale. **The logs survive what their copies do, not what the members do**: with
+five members and `stream.replicas: 3`, two stopped members can be two of one log's
+three, and that log takes no write until one is back. To survive any two lost,
+keep five copies (`crewlet fleet set stream.replicas=5 -wait`), which costs five
+times each byte in disk. No stream keeps more than five copies (JetStream's
+ceiling), so a sixth member holds no copy anybody asked for and only adds a voter
+every election and create waits on. `crewlet validate` warns about a peer list
+naming more than four other members, and so does every start of such a member, as
+`config_advisory`. **Beyond five, grow by adding leaves, not members.**
+
+**A node can start while a stream has no leader, except for a few.** Beside a log
+without one it starts too, and serves nothing of that log until it has one again.
+Where it has to ask that log's leader something, the start ends (below the table).
+Of the other streams, these matter to a start once nobody leads them any more:
+
+| Without a leader | A node that starts |
+|---|---|
+| `CREWLET_NOTIFICATIONS`, `CREWLET_CUSTODY`, `crewlet_config`, `crewlet_duties`, `crewlet_epochs`, `crewlet_statelog_positions` | ends with an error, within about two minutes. Start it again once the stream has a leader |
+| `crewlet_sandbox_runs` | ends with an error after more than five minutes. `/health` answers `503` until then, so a shorter startup probe ends it sooner |
+| `crewlet_secrets` | waits, and goes on by itself. Meanwhile `/health` answers `200` and `/ready` `503`, and each try logs `secret_store_unreadable` with `no company is built until the secret store answers` |
+| `crewlet_leases` | starts, and takes no seats |
+
+**A log without a leader ends a start that has to ask it what only a leader
+answers.** The error names the log. That is so for any log where no member that
+keeps it runs, as where `stream.replicas` is 1 and that member is down. For every
+log but the usage one it is also so where:
+
+- the node needs a peer's snapshot for any of its logs, as after a trim passed it,
+  and has rows of the log without a leader: it first asks whether that log lost
+  any of them
+- a peer's row in `statelog_positions` can't be read, or stands at a later
+  generation of the log than any rows this node has
+- the trim's row for the log is [damaged](retention.md#an-unreadable-trim-floor)
+- this node's own checkpoint row for the log can't be read
 
 **A member of a fleet persists.** A member that names a cluster, lists peers or
 opens a leaf listener holds the fleet's streams for every node reaching it
@@ -418,7 +439,7 @@ node:
 |---|---|
 | `data` | Keeps the company's durable state on this node's disk: a full copy of the replicated estate (the tracker, the knowledge base, chat, the identity directory, the usage days, the artifacts, their datastores, Ask Crewlet's conversations, the seats' executor sessions and access history, Gitlet's repositories, the atlas, the Advisor's findings and the agents' emails) and the event log. The company's files are not under it: they are in the [object store](../concepts/object-store.md), which on the default `nats` backend is a stream the broker's members keep. The one role that is a promise about the **disk** rather than about work — see [Nodes that hold no data](#nodes-that-hold-no-data). It says nothing about the broker, which is the node's [broker kind](#the-broker-members-and-leaves) |
 | `gitlet` | Serves the company's git repositories, where the company sets [`code.backend: gitlet`](../concepts/gitlet.md): a disposable [cache](../concepts/gitlet.md#the-cache-on-a-gitlet-node) of them on this node's disk, sized by its Tier A [`gitlet` block](../concepts/configuration.md#gitlet), and git itself run for their clones, fetches and pushes. Needs `ingress`, whose listener its routes are served on — and so, in this release, `data` too. Does nothing for a company that hosts no code |
-| `ingress` | Serves the HTTP API: webhooks from every integration, the dashboard, the REST endpoints, and the tool bridge (`/mcp/{token}`) every seat's executor reaches its tools through from its box, which relays each call to the node holding the run's seat — served where the node is given `CREWLET_MCP_BRIDGE_URL`, or, for its own `direct` boxes alone, where it runs `seats` too (see [What a fleet needs](#what-a-fleet-needs)). A node without it serves the network only its [probes](../reference/api-endpoints.md#probes-on-a-node-without-ingress) on `api.port` |
+| `ingress` | Serves the HTTP API: webhooks from every integration, the dashboard, the REST endpoints, and the tool bridge (`/mcp/{token}`) every seat's executor reaches its tools through from its box, which relays each call to the node holding the run's seat (see [What a fleet needs](#what-a-fleet-needs)). A node without it serves the network only its [probes](../reference/api-endpoints.md#probes-on-a-node-without-ingress) on `api.port` |
 | `mail` | Makes the node a [mail server](deployment.md#a-mail-server): it takes the [agents' email](../concepts/email.md) from other mail servers, on a port of its own, and sends what agents write. Needs `data`, since it says that it has taken an email only once its own copy holds it. Does nothing for a company without email |
 | `seats` | Claims seat leases, spawns the agents, consumes their inboxes, runs turns. Answers its own seats' executor runs' tool calls — relayed to it over the broker by whichever `ingress` node a box's call reached, or, for a `direct` box, taken on its own listener on loopback, which a node without `ingress` serves on `api.port` to its own host alone — because a bridged session lives in the process holding the seat |
 | `workers` | The company-wide [singleton duties](../concepts/seat-ownership.md#singleton-duties): the scheduler tick, the maintenance sweep (retention, removed-seat mailbox retirement, and forgetting the chat read state and Home board of a human seat the company no longer has), the state-log trim, the object store's collector, the storage count, the fleet settings duty, the node removal duty, the files' move, the key renewal, the identity sweep, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the machine history, the delegated decisions sweep, the launch-node watch, the integration reconcile loop, the atlas collect duty, and the atlas wake duty on one lease |
@@ -580,11 +601,9 @@ node: {id: "${CREWLET_NODE_ID}"}          # all roles, on each
 # Ingress split out: two ingress nodes behind a load balancer, three
 # running the seats and the duties. Every node runs the engine, so the
 # ingress nodes hold the stream and a store of their own like the rest.
-# Every node, the ingress ones included, also gets the same
-# CREWLET_MCP_BRIDGE_URL (the load balancer's address, as a box reaches
-# it): a container box dials it, and the ingress nodes run no
-# seats, so they serve the bridge only with the variable set. A seats
-# node's own direct boxes dial its api.port on loopback instead.
+# api.external_url is the load balancer's address on every one, and a
+# container box dials it for its seat's tools and its git. A seats node's
+# own direct boxes dial its api.port on loopback instead.
 # The ingress nodes serve git too, where the company hosts code.
 node: {id: "${CREWLET_NODE_ID}", roles: [data, gitlet, ingress]}
 node: {id: "${CREWLET_NODE_ID}", roles: [data, seats, workers]}
@@ -720,11 +739,9 @@ get right, which the engine cannot check:
 - The run's box **dials the tool bridge**; the address depends on its cell. A
   `direct` box dials the launching node's own listener on loopback wherever
   that node binds `api.port` (on a node without `ingress`, served to that host
-  alone), and `CREWLET_MCP_BRIDGE_URL` on a node with `api.port: 0`. A
-  `container` box is not on the node's loopback, so it always dials
-  `CREWLET_MCP_BRIDGE_URL`, the fleet's address as that box reaches it,
-  whatever the node's roles. A launch with no address to dial is refused,
-  naming what to set (see
+  alone). Every other box, and a `direct` one on a node with `api.port: 0`, dials
+  [the fleet's address](#what-a-fleet-needs), whatever the node's roles. A launch
+  whose box would reach no tools is refused, naming what to set (see
   [Code Sandbox](../concepts/code-sandbox.md#the-tool-bridge--a-seats-own-tools-from-inside-a-box)).
 - A box is polled, collected and reclaimed on the host of the node that
   launched it, whoever holds the seat afterwards. A node that leaves for good
@@ -1175,7 +1192,9 @@ be re-anchored on them. A node sees to removals only while its own copy of every
 says who counts is in service and up to date, and leaves them to another otherwise. Where
 every node left does that, nobody has taken the removal on: it says so within a few
 minutes, names one of them and why, and goes on once one of them is back in order. The
-answer to your request says it at once, where the node you ask can tell. After half an hour without a step forward,
+answer to your request says it at once, where the node you ask can tell. Where the logs can't be read
+past a record, [evict the node by hand](retention.md#evicting-from-a-node-that-stands-at-a-record)
+meanwhile, so that they stop keeping each change for it. After half an hour without a step forward,
 [`node_removal_waits`](../reference/alarms.md#every-alarm) is raised. A node that hangs gives its
 copies away as long as its broker runs, and then has to be ended on its machine.
 

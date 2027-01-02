@@ -43,6 +43,9 @@
   - `internal/sandbox.TestPassesCutShortLeaveTheSessionWhole`
   - `internal/sandbox.TestPassesLostWithTheirBoxNameTheMemoryUntaken`
   - `internal/engine.TestEveryMessageAnEndingWaitsOnShortensThePasses`
+  - `internal/sandbox/executor.TestAnOpenCodeRunsServerIsHeldForItsTidyUp`
+  - `internal/sandbox/executor.TestOpenCodesTidyUpGetsNothingOfTheRuns`
+  - `internal/sandbox/executor.TestOpenCodesTidyUpIsNoStepOfARuns`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -54,6 +57,13 @@ bound. The node that launched the box records them on the run's row once
 (`RunPasses`), its bound counted on the store's clock, and announces the
 turn's answer at once; the claim reads only the answer (`BoxReadAnswer`),
 charges it, records that charge in a write of its own, and resumes the turn.
+
+**A pass may begin beside the turn and go on past it.** OpenCode tidies its memory up
+in a session of its own from its server's start, and that server ends with the run. So
+the run's script holds the server once the answer is out, for as long as the tidy-up
+works. Sharing it, the tidy-up is given the run's tools and its standing instructions
+too, the one to write the run's report among them (measured on 2.7.0): the run's plugin
+takes both out of its requests, or it would answer for the run.
 
 **The row's verdict is the authority; the announcement is a nudge.** The
 launching node's poll writes how the passes ended (done, cut at their bound or
@@ -114,7 +124,9 @@ takes its passes with it in the write that records the loss.
 
 **The cap holds the passes.** Their requests are the job's, so the turn cap's
 watch counts a job in its passes as it counts a working one, and cuts them past
-the cap; a marker the agent wrote takes the job out of nothing. A cut or a stop
+the cap; a marker the agent wrote takes the job out of nothing. What of them is an
+agent's step is the runner's count to say. OpenCode's leaves the tidy-up out, which
+would use up the steps of a turn that is not over. A cut or a stop
 written while the job runs has the launching node's next poll ask it to end, for
 its collection may wait on a turn that works for an hour. A colleague's
 `wait_for_run` is answered from the end the turn owes as it ends, never held for

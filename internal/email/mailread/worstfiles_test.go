@@ -206,6 +206,30 @@ func worstFiles(t testing.TB, length int) map[string]func() []byte {
 		"fields of a letter": func() []byte {
 			return word("<w:p>"+strings.Repeat(`<w:fldChar w:fldCharType="begin"/><w:instrText>x</w:instrText>`, 200_000)+"</w:p>", "")
 		},
+		"old drawings of a letter": func() []byte {
+			return word("<w:p><w:r><w:pict>"+many(100_000, `<v:shapetype id="#" path="m"/><v:rect type="#" fillcolor="red [9]"/>`)+"</w:pict></w:r></w:p>", "")
+		},
+		"old drawings with one long color": func() []byte {
+			return word("<w:p><w:r><w:pict>"+`<v:shapetype id="a" fillcolor="`+strings.Repeat("aB", 100_000)+`"/>`+strings.Repeat(`<v:rect type="#a"/>`, length/50)+"</w:pict></w:r></w:p>", "")
+		},
+		"fills of an old drawing with one": func() []byte {
+			return word("<w:p><w:r><w:pict>"+`<v:rect fillcolor="`+strings.Repeat("aB", 100_000)+`">`+strings.Repeat(`<v:fill/>`, length/40)+"</v:rect></w:pict></w:r></w:p>", "")
+		},
+		"attributes in an old drawing": func() []byte {
+			return word("<w:p><w:r><w:pict><v:rect>"+strings.Repeat("<v:fill "+strings.Repeat(`a="" `, 1_000)+"/>", length/7_000)+"</v:rect></w:pict></w:r></w:p>", "")
+		},
+		"colors that an old drawing runs through": func() []byte {
+			return word("<w:p><w:r><w:pict><v:rect>"+strings.Repeat(`<v:fill colors="`+strings.Repeat("0 a;", 1_000)+`"/>`, length/6_000)+"</v:rect></w:pict></w:r></w:p>", "")
+		},
+		"old drawings in old drawings": func() []byte {
+			return word("<w:p><w:r><w:pict>"+strings.Repeat(strings.Repeat("<v:rect>", 80)+strings.Repeat("<w:p/>", 2_000)+strings.Repeat("</v:rect>", 80), 200)+"</w:pict></w:r></w:p>", "")
+		},
+		"links of one long namespace": func() []byte {
+			return word(`<w:p xmlns:x="`+strings.Repeat("aB", 400_000)+`">`+strings.Repeat(`<w:hyperlink x:id="a"/>`, 500_000)+"</w:p>", "")
+		},
+		"lines of old WordArt": func() []byte {
+			return word("<w:p><w:r><w:pict>"+strings.Repeat(`<v:shape><v:textpath string="`+strings.Repeat("a&#10;", 1_000)+`"/></v:shape>`, length/10_000)+"</w:pict></w:r></w:p>", "")
+		},
 		"tables in tables of a letter": func() []byte {
 			return word(strings.Repeat(strings.Repeat("<w:tbl><w:tr><w:tc>", 80)+run+strings.Repeat("</w:tc></w:tr></w:tbl>", 80), 1_000), "")
 		},
@@ -314,7 +338,7 @@ func worstFiles(t testing.TB, length int) map[string]func() []byte {
 			return withFile("a.pptx", []byte(slidesOf(t, slide(strings.Repeat(`<p:sp/>`, 2_000_000)), nil)))
 		},
 		"points of a shape": func() []byte {
-			return withFile("a.pptx", []byte(slidesOf(t, slide(shape(`<a:custGeom>`+strings.Repeat(`<a:pt x="1" y="1"/>`, 500_000)+`</a:custGeom>`, "", "a")), nil)))
+			return withFile("a.pptx", []byte(slidesOf(t, slide(shape(`<a:custGeom><a:path w="900" h="900">`+strings.Repeat(`<a:pt x="1" y="1"/>`, 500_000)+`</a:path></a:custGeom>`, "", "a")), nil)))
 		},
 		"boxes over the cells of a table": func() []byte {
 			anchor := `<xdr:twoCellAnchor><xdr:to><xdr:col>99</xdr:col><xdr:row>999999</xdr:row></xdr:to>` + strings.ReplaceAll(shape(`<a:xfrm><a:off x="0" y="0"/><a:ext cx="9" cy="9"/></a:xfrm><a:prstGeom prst="rect"/><a:pattFill/>`, "", ""), "p:", "xdr:") + `</xdr:twoCellAnchor>`
@@ -332,6 +356,24 @@ func worstFiles(t testing.TB, length int) map[string]func() []byte {
 		"paragraphs that take their looks from others": func() []byte {
 			held := box(`<p:ph/>`, "", lists("a:lstStyle", 1, inks("tx1")))
 			return withFile("a.pptx", []byte(deck{layout: held, master: held + lists("p:bodyStyle", 1, inks("tx1")), shapes: box(`<p:ph/>`, "", strings.Repeat(`<a:p/>`, 2_000_000))}.file(t)))
+		},
+		"steps of a color that all shapes take": func() []byte { // each of them anew, and its paragraphs once
+			list := lists("p:bodyStyle", 1, shade(`schemeClr val="tx1"`, strings.Repeat(`<a:tint val="1"/><a:gray/>`, 10_000)))
+			return withFile("a.pptx", []byte(deck{layout: box(`<p:ph/>`, "", ""), master: usualNames + list, theme: usualTheme, shapes: strings.Repeat(box(`<p:ph/>`, "", `<a:p/>`), 1_000)}.file(t)))
+		},
+		"shades of a color that has a name": func() []byte {
+			one := `<a:p><a:r><a:rPr>` + shade(`schemeClr val="tx1"`, `<a:gray/>`) + `</a:rPr></a:r></a:p>`
+			return withFile("a.pptx", []byte(deck{master: usualNames, theme: usualTheme, shapes: box("", "", strings.Repeat(one, 400_000))}.file(t)))
+		},
+		"titles of a chart": func() []byte {
+			return withFile("a.docx", []byte(wordOf(t, "", map[string]string{
+				"word/charts/chart1.xml": `<c:chartSpace` + officeNames + `><c:chart>` + strings.Repeat(`<c:title/>`, 1_500_000) + `</c:chart></c:chartSpace>`,
+			})))
+		},
+		"charts that are one": func() []byte {
+			return withFile("a.docx", []byte(wordOf(t, "", map[string]string{
+				"word/_rels/document.xml.rels": strings.Replace(usedBy("a", "x", "x"), "<Relationship ", strings.Repeat(`<Relationship Type="chart" Target="a"/>`, 600_000)+"<Relationship ", 1), "word/a": "",
+			})))
 		},
 		"lists of looks": func() []byte {
 			return withFile("a.pptx", []byte(deck{shapes: strings.Repeat(box("", "", `<a:lstStyle><a:lvl1pPr><a:defRPr/></a:lvl1pPr></a:lstStyle>`), 200_000)}.file(t)))

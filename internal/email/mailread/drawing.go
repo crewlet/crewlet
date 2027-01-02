@@ -1,6 +1,7 @@
 package mailread
 
 import (
+	"bytes"
 	"cmp"
 	"io"
 	"math"
@@ -23,7 +24,8 @@ type drawnThing struct {
 	lights lights       // which its letters have too if nothing fills it
 	fill   *color       // what fills it, or nil where it doesn't say
 	style  int          // the number of the theme's fill that has this color, or 0 for a plain one
-	unsure bool         // whether its letters may be seen on that in its color, by a hole of its form or a shade of theirs
+	unsure bool         // whether its letters may be seen on that in its color, by a hole of its form or a shade of theirs,
+	beside bool         // and whether they are, since its form has none of that where they stand
 	tight  bool         // whether it has no room for them, so that they stand beside it too
 	ink    *color       // of its letters, by its style
 	levels []officeLook // of its letters, by the level of their paragraph
@@ -44,24 +46,58 @@ const (
 	lineRoom = 10 * 12_700
 )
 
-// hollowForms are the forms of shapes that have their letters in a hole or beside a bend, such
-// as the ring around a number, or between two parts, as an equals sign has them.
-const hollowForms = " arc bentArrow bentUpArrow blockArc chord circularArrow corner cornerTabs curvedDownArrow curvedLeftArrow curvedRightArrow " +
-	"curvedUpArrow diagStripe donut flowChartCollate frame halfFrame leftCircularArrow leftRightCircularArrow line lineInv mathEqual mathNotEqual " +
-	"noSmoking pie plaqueTabs squareTabs swooshArrow uturnArrow "
+// These are the forms of shapes whose letters don't stand on their fill, by where the format has both in each
+// (presetShapeDefinitions.xml). Nothing of a line is filled. Of some nothing is where the letters stand, as in a frame. In others
+// the letters have a hole or a bend beside them, such as the ring around a number, or two parts, as an equals sign has.
+const (
+	lineForms = " bentConnector2 bentConnector3 bentConnector4 bentConnector5 curvedConnector2 curvedConnector3 curvedConnector4 " +
+		"curvedConnector5 line lineInv straightConnector1 "
+	openForms   = " cornerTabs frame plaqueTabs squareTabs "
+	hollowForms = " arc bentArrow bentUpArrow blockArc chord circularArrow corner curvedDownArrow curvedLeftArrow curvedRightArrow " +
+		"curvedUpArrow diagStripe donut flowChartCollate halfFrame leftCircularArrow leftRightCircularArrow mathEqual mathNotEqual " +
+		"noSmoking pie swooshArrow uturnArrow "
+)
 
-// isHollow is whether the element of a form says one of these, or one that is drawn point by
-// point, of which nobody knows it.
-func isHollow(e *officeTag) bool {
-	return e.name == "a:custGeom" || isAmong(e.attr("prst"), hollowForms)
+// formArea is how much of what the letters in a shape stand on is its fill, by the form that the element e says, which was
+// begun last. A frame says how wide it is on each side, and leaves no room for them once that is a quarter of it.
+func (w *officeText) formArea(e *officeTag) filledArea {
+	form := e.attr("prst")
+	switch {
+	case isAmong(form, lineForms):
+		return noArea
+	case isAmong(form, hollowForms):
+		return someArea
+	case !isAmong(form, openForms):
+		return wholeArea
+	}
+	area := aside
+	w.x.each(func(*officeTag) {
+		w.x.each(func(e *officeTag) {
+			if wide, _ := strings.CutPrefix(e.attr("fmla"), "val "); numberOr(wide, 0) > 25_000 {
+				area = someArea
+			}
+		})
+	})
+	return area
+}
+
+// thickLine is what the line around a shape is drawn with, which the element e says that was begun last, or nil where
+// none is that letters can stand on.
+func (w *officeText) thickLine(e *officeTag) *color {
+	if e.number("w", 0) < wideLine {
+		return nil
+	}
+	line := &pattern // where its style says it
+	w.x.each(func(e *officeTag) { line = cmp.Or(w.fillOf(e), line) })
+	return line
 }
 
 // thing reads the one that begins with e. in is how the groups move it that it stands in.
 func (w *officeText) thing(e *officeTag, in matrix) *drawnThing {
 	w.r.spend(2 * workKept)
 	t := &drawnThing{tag: w.x.at, picture: e.name == "pic", place: everywhere, reach: everywhere}
-	isBox, asSlide := t.picture, e.has("useBgFill")
-	t.paints = t.picture || e.name == "graphicFrame"
+	isBox, asSlide, area := t.picture, e.has("useBgFill"), wholeArea
+	t.paints = e.name == "graphicFrame"
 	const side, edge = 91_440, 45_720 // which a shape leaves free around its letters where it doesn't say it
 	free := point{2 * side, 2 * edge}
 	w.x.each(func(e *officeTag) {
@@ -82,7 +118,8 @@ func (w *officeText) thing(e *officeTag, in matrix) *drawnThing {
 			w.x.each(func(e *officeTag) {
 				switch e.name {
 				case "a:bodyPr":
-					free = point{e.number("lIns", side) + e.number("rIns", side), e.number("tIns", edge) + e.number("bIns", edge)}
+					inset := func(at string, usual float64) float64 { return e.length(at, 12_700, usual) }
+					free = point{inset("lIns", side) + inset("rIns", side), inset("tIns", edge) + inset("bIns", edge)}
 					w.x.each(func(e *officeTag) {
 						if e.name == "a:sp3d" && w.isBody(e) {
 							t.unsure, t.lights[otherLight] = true, &pattern
@@ -124,18 +161,20 @@ func (w *officeText) thing(e *officeTag, in matrix) *drawnThing {
 					t.reach = turned(t.place, e)
 				case "a:prstGeom":
 					isBox = strings.HasSuffix(strings.ToLower(e.attr("prst")), "rect") // some have round corners
-					t.unsure = t.unsure || isHollow(e)
+					area = w.formArea(e)
 				case "a:custGeom":
-					isBox, t.unsure = false, true
-					w.x.leave(e) // it can have a million points
+					area = w.drawnArea(e, t.place)
+					isBox = area == wholeArea
 				case "a:ln":
-					isWide := e.number("w", 0) >= wideLine
-					w.x.each(func(e *officeTag) { isWide = isWide && e.name != "a:noFill" })
-					t.paints = t.paints || isWide
+					t.paints = w.thickLine(e).isPaint()
 				case "a:effectLst", "a:effectDag":
 					t.lights = w.effects()
 				default:
-					if fill := w.fillOf(e); fill != nil && !t.picture {
+					switch fill := w.fillOf(e); {
+					case fill == nil:
+					case t.picture && t.fill.isPaint(): // which lies over it
+						t.fill.a = max(t.fill.a, fill.a)
+					default:
 						t.fill, t.style = fill, 0
 					}
 				}
@@ -144,6 +183,14 @@ func (w *officeText) thing(e *officeTag, in matrix) *drawnThing {
 	})
 	if asSlide && t.fill == nil {
 		t.fill = &color{a: 1, any: true, name: slideGround}
+	}
+	switch area {
+	case noArea:
+		t.fill, t.style = &color{}, 0
+	case aside:
+		t.beside = true
+	case someArea:
+		t.unsure = true
 	}
 	t.paints = !t.hidden && (t.paints || t.fill.isPaint())
 	if t.place != everywhere {
@@ -186,7 +233,7 @@ func (w *officeText) levels() (all []officeLook) {
 				return
 			}
 			if all == nil {
-				w.r.spend(15 * workKept) // nine looks take as many bytes
+				w.r.spend(18 * workKept) // nine looks take as many bytes
 				all = make([]officeLook, wordLevels)
 			}
 			w.drawnLook(e, &all[level])
@@ -209,7 +256,7 @@ func (w *officeText) styled(e *officeTag) (fill *color, number int) {
 func (w *officeText) placed() (place rect, group matrix) {
 	at := map[string]point{}
 	w.x.each(func(e *officeTag) {
-		at[e.name] = point{e.number("x", e.number("cx", 0)), e.number("y", e.number("cy", 0))}
+		at[e.name] = point{e.length("x", 12_700, e.number("cx", 0)), e.length("y", 12_700, e.number("cy", 0))}
 	})
 	place, group = everywhere, unmoved
 	off, isPlaced := at["a:off"]
@@ -226,59 +273,116 @@ func (w *officeText) placed() (place rect, group matrix) {
 
 // fillOf is what the element e fills a shape with, or nil where it is none that does.
 func (w *officeText) fillOf(e *officeTag) *color {
-	c := pattern
 	switch e.name {
 	case "a:solidFill":
 		return w.filled()
 	case "a:noFill":
 		return &color{}
-	case "a:pattFill":
-	case "a:grpFill": // that of its group, which is not looked for
-		c.a = 0
-	case "a:gradFill":
-		w.x.each(func(*officeTag) { // the list of its colors
-			w.x.each(func(*officeTag) { c.a = min(c.a, w.filled().a) })
-		})
+	case "a:grpFill":
+		return cmp.Or(w.group, &color{})
+	case "a:pattFill", "a:gradFill":
+		return w.mixed()
 	case "a:blipFill", "blipFill":
-		c.a = 0
+		shown := &color{}
 		w.x.each(func(e *officeTag) {
 			if e.name != "a:blip" {
 				return
 			}
-			if w.o.isOpaque(w.uses.part(e.used())) {
-				c.a = 1
-			}
+			shown = w.pictureOf(e)
 			w.x.each(func(e *officeTag) {
-				if e.name == "a:alphaModFix" {
-					c.a *= e.share("amt", 100_000, 1)
+				if e.name != "a:alphaModFix" {
+					return
+				}
+				share := e.share("amt", 100_000, 1)
+				if shown.a *= share; share <= faint {
+					shown = &color{}
 				}
 			})
 		})
-	default:
-		return nil
+		return shown
 	}
-	return &c
+	return nil
 }
 
-// isOpaque is whether nobody sees through a picture. That is so of a JPEG, and of a PNG whose
-// dots have a color and nothing more, which its type says (section 11.2.2 of that format). The
-// seal or the signature that somebody lays over a text is none of these.
-func (o *officeFile) isOpaque(part string) bool {
+// fillIn is what the element begun last says that fills something, or nil where it says none.
+func (w *officeText) fillIn() (fill *color) {
+	w.x.each(func(e *officeTag) { fill = cmp.Or(w.fillOf(e), fill) })
+	return fill
+}
+
+// mixed is a fill of several colors in the element begun last: those that a gradient goes through, or the two of a pattern.
+// It is one color where nobody can tell them apart, or else one that nobody knows, and that covers what is behind it as far
+// as the clearest of them does.
+func (w *officeText) mixed() *color {
+	c, count, least := (*color)(nil), 0, 2 // a pattern that leaves one of them to the program is not known
+	isOne, all := true, pattern
+	take := func(next *color) {
+		c, count = cmp.Or(c, next), count+1
+		isOne, all.a = isOne && w.o.areOne(c, next), min(all.a, next.a)
+	}
+	w.x.each(func(e *officeTag) {
+		switch _, name, _ := strings.Cut(e.name, ":"); name {
+		case "fgClr", "bgClr":
+			take(w.filled())
+		case "gsLst":
+			least = 1
+			w.x.each(func(*officeTag) { take(w.filled()) })
+		}
+	})
+	switch {
+	case isOne && count >= least:
+		return c
+	case count == 0:
+		all.a = 0
+	}
+	return &all
+}
+
+// pictureOf is what the picture shows that the element e names: no color that anybody knows, which covers what is behind it
+// where nobody sees through that. It is a clear one where no picture is there. Of one that stands elsewhere, as a link has
+// it, nobody knows that.
+func (w *officeText) pictureOf(e *officeTag) *color {
+	for _, a := range e.attrs {
+		one := w.uses.byID[a.Value]
+		if one == nil || one.kind != "image" || prefixOf(a.Name.Space) != "r:" || !isAmong(a.Name.Local, " embed id link href ") {
+			continue
+		}
+		isThere, isOpaque := true, false
+		if !one.outside {
+			isThere, isOpaque = w.o.picture(one.target)
+		}
+		c := pattern
+		if !isOpaque {
+			c.a = 0
+		}
+		if isThere {
+			return &c
+		}
+	}
+	return &color{}
+}
+
+// picture is whether a part holds a picture, and whether nobody sees through that. The second is so of a
+// JPEG, and of a PNG whose dots have a color and nothing more, which its type says (section 11.2.2 of that
+// format). The seal or the signature that somebody lays over a text is none of these. What begins as a text
+// is no picture but in three forms. Any other counts as one, since many say nothing of themselves.
+func (o *officeFile) picture(part string) (isThere, isOpaque bool) {
 	if !o.r.spend(1_000 + len(part)) { // as for a part that is read
-		return false
+		return false, false
 	}
 	f := o.parts[part]
 	if f == nil {
-		return false
+		return false, false
 	}
 	in, err := f.Open()
 	if err != nil {
-		return false
+		return false, false
 	}
 	defer in.Close()
-	var head [26]byte
-	if _, err := io.ReadFull(in, head[:]); err != nil {
-		return false
-	}
-	return string(head[:2]) == "\xff\xd8" || string(head[:4]) == "\x89PNG" && (head[25] == 0 || head[25] == 2)
+	head := make([]byte, headForText)
+	n, _ := io.ReadFull(in, head)
+	head = head[:n]
+	isPlain := isText(head) && !bytes.Contains(head, []byte("<svg")) && !bytes.HasPrefix(head, []byte(pdfHead)) && !bytes.HasPrefix(head, []byte("%!PS"))
+	isOpaque = bytes.HasPrefix(head, []byte("\xff\xd8")) || n > 25 && bytes.HasPrefix(head, []byte("\x89PNG")) && (head[25] == 0 || head[25] == 2)
+	return !isPlain, isOpaque
 }

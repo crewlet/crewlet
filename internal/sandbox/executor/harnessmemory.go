@@ -17,28 +17,27 @@ import (
 // it, how the box turns it on, the format its files merge by, what in its
 // directories is never carried, what its loader reads, and whether each fact
 // was measured (a run or a fixture) or read (the vendor's binary, source or
-// documentation) at the release the runner pins. A row is one of:
+// documentation) at the release the runner pins. What the box keeps is one of:
 //   - memoryOn: on in the box, restored at launch and captured at the take's
 //     final points (harnesscarry.go);
 //   - memoryOff: a store the box keeps off, the row saying why;
-//   - memoryVendor: on, kept by its vendor under the box's sign-in, so nothing
-//     to carry; the prompt says where and who sees it ([MemoryElsewhere]);
 //   - memoryNone: no store a box could carry, or none measured at the release.
+//
+// Beside what an on row keeps it may name a memory its vendor keeps itself ([vendorMemory]).
 
 // memoryState is how a runner's own memory stands in a box.
 type memoryState string
 
 const (
-	memoryOn     memoryState = "on"
-	memoryOff    memoryState = "off"
-	memoryVendor memoryState = "vendor"
-	memoryNone   memoryState = "none"
+	memoryOn   memoryState = "on"
+	memoryOff  memoryState = "off"
+	memoryNone memoryState = "none"
 )
 
 // Valid reports whether s is one of the states.
 func (s memoryState) Valid() bool {
 	switch s {
-	case memoryOn, memoryOff, memoryVendor, memoryNone:
+	case memoryOn, memoryOff, memoryNone:
 		return true
 	}
 	return false
@@ -124,9 +123,8 @@ func (b memoryBackground) Valid() bool {
 type memoryStore struct {
 	State memoryState
 
-	// ByGitHubRepository is a harness offered the memory GitHub keeps for the
-	// repository a run starts in ([RemembersByGitHubRepository]).
-	ByGitHubRepository bool
+	// Vendor is the memory the harness's vendor keeps beside it, nil for none.
+	Vendor *vendorMemory
 
 	// Name is a memoryOn harness as its model knows itself: the seat's prompt
 	// names it among the harnesses that keep the seat's memory
@@ -299,8 +297,8 @@ type memoryStore struct {
 
 	// Unswitched is why an on row pins no switch, and how that was measured
 	// or read: the harness has none, or its own default is on and a box's
-	// setting wins as a person's own would. An on or vendor row names its Pins
-	// or this, never both; no other row says it, an off row being off by its pins.
+	// setting wins as a person's own would. An on row names its Pins or this,
+	// never both; no other row says it, an off row being off by its pins.
 	Unswitched string
 
 	// Background is whether the harness's memory makes calls of its own;
@@ -322,10 +320,8 @@ type memoryStore struct {
 
 	// Told is where and how the harness keeps what the seat saves, in words
 	// naming the harness: for a memoryOn harness that would not otherwise find
-	// it, or whose notes a launch lays by what they say ([MemoryNotes]), and
-	// for every memoryVendor one, where its vendor keeps it and who can see and
-	// delete it ([MemoryElsewhere]); the seat's
-	// prompt carries it. Every run of the chain reads it, whichever member a
+	// it, or whose notes a launch lays by what they say ([MemoryNotes]); the
+	// seat's prompt carries it. Every run of the chain reads it, whichever member a
 	// launch picks, so it says its facts of the harness, never of "you", and
 	// names no tool (ADR-0214). Constant: nothing a company configures or a
 	// person writes goes into it.
@@ -348,26 +344,45 @@ type memoryStore struct {
 	// tool, for a harness whose stream leaves out a subagent's calls.
 	WebSeen func(Paths) string
 
-	// OffWhen names, for a memoryVendor row, the variables any one of which,
-	// set in the run's env (its entry's, with the seat's own layers over it),
-	// leaves the run offered no memory tool, so the seat is told nothing of it
-	// ([OffersVendorMemory]); measured or read as Why says.
-	OffWhen []string
-
-	// OffModel, for a memoryVendor row alone, reports whether a run handed
-	// model (its entry's, as the harness is handed it, "" for none) under env
-	// runs a model that is offered no memory tool ([OffersVendorMemory]);
-	// measured as Why says. Nil where the model decides nothing.
-	OffModel func(model string, env map[string]string) bool
-
-	// Kept is, for a memoryVendor row alone, where its vendor keeps what a
-	// run saves and who reads and deletes it, said to a person reading the
-	// seat's harness memory, which never lists it ([VendorMemoryKept]).
-	// Constant, as Told is.
-	Kept string
-
 	// Why is what was measured or read, and where: the source of each fact.
 	Why string
+}
+
+// vendorMemory is a memory the harness's vendor keeps itself, under the sign-in a run is
+// given: nothing of it is in the box, so nothing of it travels, and the seat is told where it
+// is and who sees it ([MemoryElsewhere]).
+type vendorMemory struct {
+	// Pins are the switches the launch turns it on by.
+	Pins []memoryPin
+
+	// ByGitHubRepository is one kept for the GitHub repository a run starts in too
+	// ([RemembersByGitHubRepository]).
+	ByGitHubRepository bool
+
+	// OffWhen names the variables any one of which, set in the run's env (its
+	// entry's, with the seat's own layers over it), leaves the run offered no
+	// memory tool, so the seat is told nothing of it ([OffersVendorMemory]);
+	// measured or read as Why says.
+	OffWhen []string
+
+	// OffModel reports whether a run handed model (its entry's, as the harness
+	// is handed it, "" for none) under env runs a model that is offered no
+	// memory tool ([OffersVendorMemory]); measured as Why says. Nil where the
+	// model decides nothing.
+	OffModel func(model string, env map[string]string) bool
+
+	// Loader, Told, Tools and Why say of it what the row's own say of what the
+	// box keeps ([memoryStore]). Told is where the vendor keeps it and who can
+	// see and delete it.
+	Loader string
+	Told   string
+	Tools  []string
+	Why    string
+
+	// Kept is where the vendor keeps what a run saves and who reads and deletes
+	// it, said to a person reading the seat's harness memory, which never lists
+	// it ([VendorMemoryKept]). Constant, as Told is.
+	Kept string
 }
 
 // memoryOthers names, of the files a take or a clear lists under the row's
@@ -823,38 +838,62 @@ var harnessMemory = map[string]memoryStore{
 			"memories/, regenerated by a background pipeline from a SQLite database of rollouts and a .git " +
 			"baseline, so the files alone would be overwritten or orphaned (read, codex-rs memories/README.md at " +
 			"rust-v0.171.0); features.memories and the pipeline's phases read from the 0.171.0 binary"},
-	CopilotName: {State: memoryVendor,
-		Pins: []memoryPin{{Setting: "--enable-memory", Value: "", Layer: layerCLIFlag,
-			Above: "the flag the run's script adds to its command line (copilotScript), which outranks a saved " +
-				"\"memory\": false (measured, testdata/copilot/1.0.129/memory/measured.txt), so it is left off " +
-				"where the user's settings.json sets memory false (copilotMemoryOff), the one tier that sets it; " +
-				"above it only GitHub's own, the account's choice and its enterprise's, organization's and " +
-				"repository's policies (read, GitHub's manage-for-yourself page)"}},
+	CopilotName: {State: memoryOn, Name: "GitHub Copilot CLI", Root: func(p Paths) string { return p.Home },
+		Scopes:    copilotScopes,
+		SkillName: copilotSkillName, SkillsByPlace: true,
+		Faults: copilotFaults,
+		Unswitched: "1.0.129 keeps no memory in the box: what it offers its model to save is its vendor's (measured, " +
+			"testdata/copilot/1.0.129/memory/measured.txt), and only --no-custom-instructions would keep a file of its folders " +
+			"from a run, which none passes",
 		Background: backgroundNone,
-		OffWhen:    []string{"COPILOT_PROVIDER_BASE_URL"},
-		OffModel:   copilotProvidersFileModel,
-		Loader: "the preferences GitHub serves for the signed-in account at the session's start, in a " +
-			"message of their own under <memories> ahead of the brief, store_memory's and vote_memory's " +
-			"instructions in its system prompt; GitHub decides which and how many",
-		Told: copilotMemoryTold,
-
-		ByGitHubRepository: true,
-		Tools:              []string{"store_memory", "vote_memory"},
-		Kept: "GitHub Copilot CLI keeps its memory on GitHub, not here: the account its run signs in as " +
-			"reads and deletes it at github.com/settings/copilot/memory.",
-		Why: "--enable-memory offers store_memory and vote_memory, which call GitHub's Copilot API " +
-			"(api.githubcopilot.com/agents/swe/internal/memory/v0) with the run's GitHub token itself; the model " +
-			"picks each memory's scope, and \"repository\" is offered only in a session started inside a " +
-			"github.com checkout (its origin's, else its only remote's), as a run does whose first checkout is " +
-			"one or, push mirrored there, is read as one by Copilot's own process alone (copilotmirror.go), never " +
-			"above one, its shell in a clone or not; a later session's prompt carries what GitHub served; no model call of its " +
-			"own; `memory` is a user setting alone, refused at `config --repo` and `--local` and ignored there; " +
-			"an entry setting COPILOT_PROVIDER_BASE_URL is offered no memory tool, signed in to GitHub or not, " +
-			"nor is a run naming no model beside COPILOT_PROVIDERS_CONFIG; a model named, a providers file's " +
-			"`<provider>/<id>` included, is offered both and recalls what GitHub serves, though there " +
-			"store_memory fails without the Copilot token a GitHub-hosted model's run holds (measured, " +
-			"testdata/copilot/1.0.129/memory/measured.txt); who sees and deletes a memory and its expiry " +
-			"(read, docs.github.com/en/copilot/concepts/agents/copilot-memory)"},
+		Loader: "of its folder copilot-instructions.md and instructions/**/*.instructions.md, whole at the start but for one " +
+			"with an applyTo pattern, which comes with a file it matches; agents/**/*.md as the subagents it may start; each " +
+			"skill by its name, its body on demand; the hooks of hooks/**/*.json and each extensions/<name>, which run from its " +
+			"start; of `~/.agents/skills` the skills; and, started in the workspace, its AGENTS.md, CLAUDE.md and GEMINI.md, the " +
+			"instructions, agents and skills of its .github, the rules, agents, commands and skills of its .claude and the " +
+			"agents and skills of the home's .github (measured, 1.0.129)",
+		WebMarks: []string{`"toolName":"web_fetch"`, `"toolName":"web_search"`, `"toolName":"semantic_code_search"`,
+			`"toolName":"lexical_code_search"`},
+		Told: "What a GitHub Copilot CLI run writes in `~/.copilot` is in the seat's later runs too: " +
+			"`copilot-instructions.md`, loaded whole into every run, `skills/<name>/SKILL.md` (`~/.agents/skills` alike), " +
+			"`agents/*.agent.md`, `hooks/*.json`, whose hooks run from the next run on, and `extensions/<name>/extension.mjs`. " +
+			"So are, where `~/workspace` is no checkout, its `AGENTS.md` and the instructions, agents and skills of its " +
+			"`.github`, which a run started in a checkout does not load. Not a setting, an MCP server or a plugin it adds.",
+		Why: "the folder: every name Copilot's program keeps there for itself is left out (measured, each path it asked for " +
+			"below it in runs, commands and a screen, and read: testdata/copilot/1.0.129/folder), and a new home holding the rest " +
+			"gives the next run each. Its skills: a directory with a SKILL.md at any depth, by the header's name, one for two " +
+			"whose names differ in case alone. Its web tools: every agent's call is on the run's stream (measured, 1.0.129)",
+		Vendor: &vendorMemory{
+			Pins: []memoryPin{{Setting: "--enable-memory", Value: "", Layer: layerCLIFlag,
+				Above: "the flag the run's script adds to its command line (copilotScript), which outranks a saved " +
+					"\"memory\": false (measured, testdata/copilot/1.0.129/memory/measured.txt), so it is left off " +
+					"where the user's settings.json sets memory false (copilotMemoryOff), the one tier that sets it; " +
+					"above it only GitHub's own, the account's choice and its enterprise's, organization's and " +
+					"repository's policies (read, GitHub's manage-for-yourself page)"}},
+			ByGitHubRepository: true,
+			OffWhen:            []string{"COPILOT_PROVIDER_BASE_URL"},
+			OffModel:           copilotProvidersFileModel,
+			Loader: "the preferences GitHub serves for the signed-in account at the session's start, in a " +
+				"message of their own under <memories> ahead of the brief, store_memory's and vote_memory's " +
+				"instructions in its system prompt; GitHub decides which and how many",
+			Told:  copilotMemoryTold,
+			Tools: []string{"store_memory", "vote_memory"},
+			Kept: "What GitHub Copilot CLI saves with its memory tool is on GitHub, not here: the account its run signs " +
+				"in as reads and deletes it at github.com/settings/copilot/memory.",
+			Why: "--enable-memory offers store_memory and vote_memory, which call GitHub's Copilot API " +
+				"(api.githubcopilot.com/agents/swe/internal/memory/v0) with the run's GitHub token itself; the model " +
+				"picks each memory's scope, and \"repository\" is offered only in a session started inside a " +
+				"github.com checkout (its origin's, else its only remote's), as a run does whose first checkout is " +
+				"one or, push mirrored there, is read as one by Copilot's own process alone (copilotmirror.go), never " +
+				"above one, its shell in a clone or not; a later session's prompt carries what GitHub served; no model call of its " +
+				"own; `memory` is a user setting alone, refused at `config --repo` and `--local` and ignored there; " +
+				"an entry setting COPILOT_PROVIDER_BASE_URL is offered no memory tool, signed in to GitHub or not, " +
+				"nor is a run naming no model beside COPILOT_PROVIDERS_CONFIG; a model named, a providers file's " +
+				"`<provider>/<id>` included, is offered both and recalls what GitHub serves, though there " +
+				"store_memory fails without the Copilot token a GitHub-hosted model's run holds (measured, " +
+				"testdata/copilot/1.0.129/memory/measured.txt); who sees and deletes a memory and its expiry " +
+				"(read, docs.github.com/en/copilot/concepts/agents/copilot-memory)",
+		}},
 	GrokName: {State: memoryOn, Name: "Grok Build", Root: Paths.grokMemoryDir,
 		Scopes: []memoryScope{{Dir: "global", Kind: executorkeep.FileMemory},
 			{Dir: "workspaces", Kind: executorkeep.FileMemory, Key: byRealpath(grokWorkspaceKey)}},
@@ -1001,7 +1040,9 @@ var harnessMemory = map[string]memoryStore{
 		Faults: openCodeFaults,
 		Unswitched: "2.3.2 and 2.7.0 offer no memory tool (measured, testdata/opencode/2.3.2/plans/measured.txt), but behind " +
 			"2.7.0's flag `home_memory`, which nothing but a settings file of a person's or of the seat's sets",
-		Background: backgroundNone,
+		Background: backgroundCounted,
+		CountedBy: "the plugin crewlet.sessions' lines of what a session beside the run spent, that of 2.7.0's daily " +
+			"tidy-up of its memory among them (openCodeRunUsage, opencodepass.go); 2.3.2 makes no such call",
 		Loader: "AGENTS.md of the global folder, or ~/.claude/CLAUDE.md where there is none, and of the directory a run " +
 			"starts in and of the home above it, or CLAUDE.md where one has none, whole at the start; each skill by its " +
 			"name, its body on demand; agents/*.md as the subagents it may start, build.md over the agent a run is; " +
@@ -1240,16 +1281,16 @@ func MemoryElsewhere(runners []string) string {
 }
 
 // OffersVendorMemory reports whether a run of runner whose environment is env,
-// handed model, is offered the memory its vendor keeps: a memoryVendor row
-// none of whose OffWhen variables env sets and whose OffModel, if any, does
-// not refuse model. The chain's runners the
-// engine hands [MemoryElsewhere] are those it reports true for.
+// handed model, is offered the memory its vendor keeps: one it has, none of
+// whose OffWhen variables env sets and whose OffModel, if any, does not refuse
+// model. The chain's runners the engine hands [MemoryElsewhere] are those it
+// reports true for.
 func OffersVendorMemory(runner string, env map[string]string, model string) bool {
-	row, ok := harnessMemory[runner]
-	if !ok || row.State != memoryVendor || (row.OffModel != nil && row.OffModel(model, env)) {
+	v := harnessMemory[runner].Vendor
+	if v == nil || (v.OffModel != nil && v.OffModel(model, env)) {
 		return false
 	}
-	return !slices.ContainsFunc(row.OffWhen, func(name string) bool { _, set := env[name]; return set })
+	return !slices.ContainsFunc(v.OffWhen, func(name string) bool { _, set := env[name]; return set })
 }
 
 // VendorMemoryKept is each of runners' Kept, in order and once each: where
@@ -1259,8 +1300,8 @@ func OffersVendorMemory(runner string, env map[string]string, model string) bool
 func VendorMemoryKept(runners []string) []string {
 	var kept []string
 	for _, runner := range runners {
-		if said := harnessMemory[runner].Kept; said != "" && !slices.Contains(kept, said) {
-			kept = append(kept, said)
+		if v := harnessMemory[runner].Vendor; v != nil && !slices.Contains(kept, v.Kept) {
+			kept = append(kept, v.Kept)
 		}
 	}
 	return kept
@@ -1268,21 +1309,11 @@ func VendorMemoryKept(runners []string) []string {
 
 // memoryElsewhere is [MemoryElsewhere] over rows.
 func memoryElsewhere(rows map[string]memoryStore, runners []string) string {
-	return toldOf(rows, runners, memoryVendor)
-}
-
-// toldOf is the Told of each of runners whose row is of state, in order and
-// once each, one a line.
-func toldOf(rows map[string]memoryStore, runners []string, state memoryState) string {
 	var notes []string
-	seen := map[string]bool{}
-	for _, r := range runners {
-		row, ok := rows[r]
-		if !ok || seen[r] || row.State != state || row.Told == "" {
-			continue
+	for _, runner := range runners {
+		if v := rows[runner].Vendor; v != nil && !slices.Contains(notes, v.Told) {
+			notes = append(notes, v.Told)
 		}
-		seen[r] = true
-		notes = append(notes, row.Told)
 	}
 	return strings.Join(notes, "\n")
 }
@@ -1371,7 +1402,10 @@ func CarriesMemory(runner string) bool {
 // RemembersByGitHubRepository reports whether runner is offered the memory
 // GitHub keeps for the repository a run starts in, so its launch reads where
 // the run's repositories are mirrored there ([sandbox.RunRequest.GitHubMirrors]).
-func RemembersByGitHubRepository(runner string) bool { return harnessMemory[runner].ByGitHubRepository }
+func RemembersByGitHubRepository(runner string) bool {
+	v := harnessMemory[runner].Vendor
+	return v != nil && v.ByGitHubRepository
+}
 
 // formatOf is the format a file of row is merged by, the whole file where
 // the row names none: a path of Formats, or one its names match as

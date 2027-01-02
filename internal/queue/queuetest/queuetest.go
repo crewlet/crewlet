@@ -440,7 +440,7 @@ type Capabilities struct {
 	// A capability because both answers are legitimate (on JetStream, Open
 	// connects and Start is a no-op), but the CONSISTENCY is not optional:
 	// an_unstarted_queue_answers_the_same_way_for_every_verb sends all
-	// twenty-five verbs and refuses a backend that answers some one way and some
+	// of the verbs and refuses a backend that answers some one way and some
 	// the other. After Stop there is no choice: see
 	// a_stopped_queue_refuses_every_verb.
 	RequiresStart bool

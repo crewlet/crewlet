@@ -316,6 +316,11 @@ type Config struct {
 	// handler's outcome shut before the loop reads it, which no verb can time.
 	// Set by this package's own tests and nothing else, as clock is.
 	beforeGate func()
+
+	// afterGate, when set, is called after each reading of a consume loop's gate
+	// ([attachment.gate]), so a case can move a hold between one reading and the next, which no
+	// verb can time. Set by this package's own tests and nothing else, as clock is.
+	afterGate func(*attachment)
 }
 
 // TLS is the transport material for an external NATS server.

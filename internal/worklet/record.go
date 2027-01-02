@@ -696,6 +696,9 @@ type Eviction struct {
 	// An older build applies the record without it.
 	Stands *statelog.PeerStands `json:"stands,omitempty"`
 
+	// Past is what the gate was decided without, for whoever reads it: no applier goes by it ([statelog.GatePast]).
+	Past *statelog.GatePast `json:"past,omitempty"`
+
 	Extra map[string]json.RawMessage `json:"-"`
 }
 

@@ -187,11 +187,18 @@ func readBySnapshot(domain statelog.Domain, at statelog.DomainPosition) statelog
 func (s *stateLog) judgeRead(ctx context.Context, domain statelog.Domain, runner *statelog.Runner,
 	on *jetstream.DomainLog, known []statelog.KnownRead) error {
 
+	return s.judgeReadBy(ctx, domain, runner, runner.Stance(), on, known)
+}
+
+// judgeReadBy is [stateLog.judgeRead] by stance, where the runner stood as its rows were held to the log: nothing is taken from
+// rows that moved since ([statelog.ErrRowsMoved]).
+func (s *stateLog) judgeReadBy(ctx context.Context, domain statelog.Domain, runner *statelog.Runner, stance statelog.Stance,
+	on *jetstream.DomainLog, known []statelog.KnownRead) error {
+
 	if !domain.ClaimsIdentity() {
 		return nil
 	}
 	name, stream := domain.Name(), domain.Stream().Name
-	stance := runner.Stance()
 	stats, err := on.Stats(ctx)
 	if err != nil {
 		return fmt.Errorf("engine: read where %s ends to compare it with what this node had read: %w", stream, err)
@@ -323,11 +330,12 @@ func (s *stateLog) remembersAsking(ctx context.Context, domain, stream string, o
 }
 
 // gaveUpByEviction is whether somebody evicted this node from domain's log, on, after it had read what lost names: that
-// gives its rows up, and so what they had read ([stateLog.evictedForGood]). ALSO ONCE IT IS READMITTED, since it comes
+// gives its rows up, and so what they had read. ALSO ONCE IT IS READMITTED, since it comes
 // back with another node's rows.
 //
 // BY THE BROKER'S INSTANTS, which grow along one log ([statelog.LostRead.GivenUpBy]). So an eviction that is here and
 // later than a record that isn't was written after the log lost that. What the node read after an eviction nobody gave up.
+// NOT [statelog.Standings.EvictedForGood]: these rows never held that record, so their order says nothing of it.
 // stands is whether one is in force, given up by it or not: the node then has no other way than another eviction.
 func (s *stateLog) gaveUpByEviction(ctx context.Context, domain statelog.Domain, on *jetstream.DomainLog,
 	lost *statelog.LostRead) (gave, stands bool, err error) {
@@ -611,7 +619,10 @@ func (s *stateLog) decidedRead(ctx context.Context, stream string) error {
 // ([stateLog.asksForABeat]). UNTIL ONE HAS JUDGED THEM the node's row says no word of a question, and a question that was
 // open stands and refuses: ended with the old rows, it would let a write through that the new ones have to ask about as
 // well. Where none was open, the node reads and writes on the donor's rows as the donor does.
-func (s *stateLog) judgesReadAgain(ctx context.Context, running *runningLog) {
+//
+// BY stance, WHERE THE ROWS STOOD AS THE BEAT HELD THEM TO THE LOG: those that a swap put in place since can hold all that was
+// read and end past the log, or on another history of it. So they aren't judged in this beat, and another one is asked for.
+func (s *stateLog) judgesReadAgain(ctx context.Context, running *runningLog, stance statelog.Stance) {
 	adopted := running.unjudged.Load()
 	if _, read := s.stoodIn(running.domain.Name()); !read || !adopted && running.runner.LostRead() == nil {
 		return
@@ -623,16 +634,12 @@ func (s *stateLog) judgesReadAgain(ctx context.Context, running *runningLog) {
 			return
 		}
 		defer s.recovering.RUnlock()
-	} else if stance := running.runner.Stance(); stance.At.Seq > 0 && stance.StoredAt.IsZero() {
-		return // the loop hasn't read yet which record its rows end with, so nothing has held them to the log
 	}
-	known := s.knownReads(running.domain)
-	err := s.judgeRead(ctx, running.domain, running.runner, running.log, known)
-	if errors.Is(err, statelog.ErrRowsMoved) {
-		// ONCE MORE: a loop reads its checkpoint once as it starts, which is when a beat asked for by a swap comes.
-		err = s.judgeRead(ctx, running.domain, running.runner, running.log, known)
-	}
+	err := s.judgeReadBy(ctx, running.domain, running.runner, stance, running.log, s.knownReads(running.domain))
 	switch {
+	case errors.Is(err, statelog.ErrRowsMoved):
+		// AT ONCE, not at the next tick: a loop reads its checkpoint as it starts, which is when a beat asked for by a swap comes.
+		s.nudgeHeartbeat()
 	case err == nil && adopted:
 		// ONLY WHAT THIS HELD [stateLog.recovering] FOR: without it a swap can begin meanwhile, and its mark is for the new rows.
 		running.unjudged.Store(false)

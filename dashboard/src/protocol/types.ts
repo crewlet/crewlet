@@ -3218,6 +3218,8 @@ export interface RetentionGateDomain {
    */
   actions?: string[];
   hint?: string;
+  /** Beside the action `name_record`, each record to name to go past it. */
+  past?: string[];
 }
 
 /**

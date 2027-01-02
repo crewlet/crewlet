@@ -504,6 +504,16 @@ var neverCrosses = map[string]string{
 		"stop alone asks for (Runner.Halted) to raise this node's own alarm: its " +
 		"message is the error it wraps, and what it is crosses as that error's " +
 		"identities, statelog.ErrStopped among them",
+	"statelog.RowMissingError": "an applier's failure at a record whose row is " +
+		"missing, which the runner retrying it alone asks for (Runner.StandsAt): its " +
+		"message is the error it wraps, and what it is crosses as that error's " +
+		"identities",
+	"statelog.UnreadGates": "the gate records a node can't read, which its own " +
+		"publisher alone asks for and answers as the registered statelog.Unavailable, " +
+		"each of them in its Name; anywhere else what it is crosses as the " +
+		"identities of the errors it wraps",
+	"statelog.unreadGate": "one of statelog.UnreadGates on its way there, which " +
+		"the fold over the log's gates alone asks for, in the call that read it",
 	"caveat.saying": "caveat.Saying's wrapper, which holds nothing of its own " +
 		"to rebuild: its message is the error it wraps, and what it is crosses " +
 		"as that error's identities and as the caveat.Said beside it, which is " +

@@ -1818,15 +1818,16 @@ func (r *retention) tombstones(ctx context.Context, running *runningLog,
 }
 
 // evictionsInForce is [statelog.Standings.InForce] of running's log over rows, FOR NO LONGER THAN [lookTerm]:
-// whoever asks goes on with them unread, and a log that has no leader answers nothing.
+// whoever asks goes on with them unread, and a log that has no leader answers nothing. A node that a gate nobody here can
+// read hides is none of them, so it counts on: unread is those gates.
 func evictionsInForce(ctx context.Context, db *store.DB, running *runningLog,
-	rows []statelog.EvictionRow) ([]statelog.EvictionRow, error) {
+	rows []statelog.EvictionRow) (in []statelog.EvictionRow, unread statelog.UnreadGates, err error) {
 
 	ctx, cancel := context.WithTimeout(ctx, lookTerm)
 	defer cancel()
 	standings, err := statelog.NewStandings(ctx, running.domain, running.spec, running.standing(), db.Replicated().Reader())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	return standings.InForce(ctx, rows)
 }
@@ -1836,9 +1837,8 @@ func evictionsInForce(ctx context.Context, db *store.DB, running *runningLog,
 // loop's count reads through too ([Engine.counted]), so the two subtract one
 // set of tombstones.
 //
-// ON A LOG BUILT AGAIN under these rows, or re-anchored past them, the live log's
-// own gates are asked ([statelog.Standings.InForce]) off running, nil on a node
-// that runs none. Not of a log that its caller has just asked and didn't hear, unheard
+// WHERE THESE ROWS FALL SHORT OF THE LOG ([statelog.RowsFallShort]), its own gates are asked ([statelog.Standings.InForce])
+// off running, nil on a node that runs none. Not of a log that its caller has just asked and didn't hear, unheard
 // saying why: they are unread, and nobody waits for it again.
 func logTombstones(ctx context.Context, db *store.DB, domain statelog.Domain, running *runningLog,
 	generation uint32, unheard error) (tombs []statelog.Tombstone, read bool) {
@@ -1863,12 +1863,10 @@ func logTombstones(ctx context.Context, db *store.DB, domain statelog.Domain, ru
 		return nil, false
 	}
 	rows, err := lister.Evictions(ctx, db.Replicated().Reader())
-	if err == nil && running != nil {
-		if gone := running.runner.StreamIdentity(); errors.Is(gone, statelog.ErrStreamRecreated) ||
-			errors.Is(gone, statelog.ErrGenerationPassed) {
-			if err = unheard; err == nil {
-				rows, err = evictionsInForce(ctx, db, running, rows)
-			}
+	var unread statelog.UnreadGates
+	if err == nil && running != nil && statelog.RowsFallShort(running.runner) {
+		if err = unheard; err == nil {
+			rows, unread, err = evictionsInForce(ctx, db, running, rows)
 		}
 	}
 	switch {
@@ -1880,9 +1878,13 @@ func logTombstones(ctx context.Context, db *store.DB, domain statelog.Domain, ru
 		// it at WARN would put a line in every clean shutdown. It is
 		// still not a read.
 		return nil, false
+	case running != nil:
+		running.evictionsSaid.says(ctx, domain.Name(), unread, err)
 	case err != nil:
 		log.WarnContext(ctx, "retention_evictions_unreadable",
 			"domain", domain.Name(), "err", err)
+	}
+	if err != nil {
 		return nil, false
 	}
 	out := make([]statelog.Tombstone, 0, len(rows))

@@ -56,14 +56,14 @@ func TestAPartialGateIsReportedAndARetryFinishesIt(t *testing.T) {
 				}
 				write := logs[i].write
 				logs[i].write = func(ctx context.Context, by iam.Principal, opID, node string,
-					readmit bool) (statelog.Result, error) {
+					readmit bool, past []statelog.Position) (statelog.Result, error) {
 
 					if faulted {
-						return write(ctx, by, opID, node, readmit)
+						return write(ctx, by, opID, node, readmit, past)
 					}
 					faulted = true
 					if landed {
-						if _, err := write(ctx, by, opID, node, readmit); err != nil {
+						if _, err := write(ctx, by, opID, node, readmit, past); err != nil {
 							return statelog.Result{}, err
 						}
 					}
@@ -434,7 +434,7 @@ func TestAGestureIsFinishedWhenItsCallerGoesAway(t *testing.T) {
 	var wrote gateWrites
 	g, logs := fakeGate(&wrote, nil)
 	gone := make(chan struct{})
-	logs[0].write = func(context.Context, iam.Principal, string, string, bool) (statelog.Result, error) {
+	logs[0].write = func(context.Context, iam.Principal, string, string, bool, []statelog.Position) (statelog.Result, error) {
 		wrote.add("tracker")
 		cancel()
 		close(gone)
@@ -442,12 +442,12 @@ func TestAGestureIsFinishedWhenItsCallerGoesAway(t *testing.T) {
 	}
 	second := logs[1].write
 	logs[1].write = func(ctx context.Context, by iam.Principal, opID, node string,
-		readmit bool) (statelog.Result, error) {
+		readmit bool, past []statelog.Position) (statelog.Result, error) {
 		<-gone
 		if err := ctx.Err(); err != nil {
 			return statelog.Result{}, err
 		}
-		return second(ctx, by, opID, node, readmit)
+		return second(ctx, by, opID, node, readmit, past)
 	}
 	res, err := g.Evict(ctx, GateRequest{Node: "node-away", OpID: statelog.NewOpID(time.Now(), "dropped"), By: gateOperator})
 	if err != nil || !res.Complete() {
@@ -596,6 +596,12 @@ func TestAGateLogIsAdvisedARetryOnlyWhereOneCanFinishIt(t *testing.T) {
 			actions: []statelog.GateAction{statelog.GateOtherNode}, detail: "no longer holds its first records"},
 		"pending a reanchor": {gate: DomainGate{Stream: "CREWLET_PAGES_LOG", Outcome: statelog.OutcomePending,
 			AfterReanchor: true}, detail: "applies the record once you re-anchor that log here"},
+		"pending above a bad record": {gate: DomainGate{Stream: "CREWLET_PAGES_LOG", Outcome: statelog.OutcomePending,
+			Position: statelog.Position{Stream: "CREWLET_PAGES_LOG", Seq: 9}, StandsAt: &statelog.BadRecord{
+				Kind: statelog.BadForged, At: statelog.Position{Stream: "CREWLET_PAGES_LOG", Seq: 7}, Through: 7}},
+			detail: "the record at CREWLET_PAGES_LOG@0:7 is not signed by this fleet"},
+		"a record to name": {gate: DomainGate{Err: &statelog.Unavailable{Reason: statelog.ReasonNameRecord,
+			Detail: "this node can't read it"}}, actions: []statelog.GateAction{statelog.GateNameRecord}, detail: "this node can't read it"},
 		"log full": {gate: refused(statelog.ReasonLogFull),
 			actions: []statelog.GateAction{statelog.GateMoreRoom}, detail: "raise its ceiling"},
 		"superseded": {gate: refused(statelog.ReasonSuperseded),
@@ -723,7 +729,7 @@ func (w *gateWrites) sorted() []string {
 // one's write.
 func fakeGate(wrote *gateWrites, unread error) (*NodeGate, []gateLog) {
 	write := func(domain string) gateWrite {
-		return func(context.Context, iam.Principal, string, string, bool) (statelog.Result, error) {
+		return func(context.Context, iam.Principal, string, string, bool, []statelog.Position) (statelog.Result, error) {
 			wrote.add(domain)
 			return statelog.Result{Outcome: statelog.OutcomeApplied}, nil
 		}
@@ -906,7 +912,7 @@ func publishCaughtUp(t *testing.T, back *Backends, identity []*runningLog, node 
 func TestAnUnvouchedGateLogIsSentToAnotherNode(t *testing.T) {
 	t.Parallel()
 	answer := func(unvouched bool) gateWrite {
-		return func(context.Context, iam.Principal, string, string, bool) (statelog.Result, error) {
+		return func(context.Context, iam.Principal, string, string, bool, []statelog.Position) (statelog.Result, error) {
 			return statelog.Result{Outcome: statelog.OutcomeUnknown, Unvouched: unvouched}, nil
 		}
 	}

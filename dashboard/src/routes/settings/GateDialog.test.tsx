@@ -249,6 +249,29 @@ test("a full log is not offered a retry, shows its hint, and keeps the gesture",
   expect(finishable({ opId: result.op_id, force: false, answer: result })).toBe(true);
 });
 
+// A RECORD TO NAME IS A COMMAND, since the dialog has no control for it: whole, so that it can be
+// pasted, and under the gesture's own id. One that was forced is refused again without the flag.
+test.each([false, true])("a log that asks for a record shows the command, forced: %s", (force) => {
+  const result = answer("name_record");
+  render(<GateOutcome result={result} evict force={force} />);
+  const past = result.domains[1]!.past!;
+  expect(past).toHaveLength(2);
+  expect(screen.getByText(/^To go past it, run/).textContent).toContain(
+    `crewlet retention evict node-4 -confirm node-4 -op-id ${result.op_id}${force ? " -force" : ""} -past ${past[0]} -past ${past[1]}`,
+  );
+  expect(finishable({ opId: result.op_id, force: false, answer: result })).toBe(true);
+});
+
+// A LOG CAN SAY BOTH: what the eviction gives up there, and at which record this node waits with it.
+// Mutation: show one of the two alone.
+test("a log that gives something up and waits at a record says both", () => {
+  const result = answer("pending_at_bad_record_gives_up");
+  render(<GateOutcome result={result} evict />);
+  expect(screen.getByText(result.domains[1]!.gives_up!)).toBeTruthy();
+  expect(screen.getByText(result.domains[1]!.hint!)).toBeTruthy();
+  expect(screen.queryByText(/still applying here/)).toBeNull();
+});
+
 // A SUPERSEDED OPERATION CAN NEVER BE FINISHED, so nothing offers to.
 test("a superseded operation offers no finish and says it needs another remedy", () => {
   const result = answer("superseded");
@@ -452,6 +475,15 @@ test("an eviction says what becomes deletable and whose rows can be lost", () =>
   expect(screen.queryByRole("group", { name: "When you evict it" })).toBeNull();
 });
 
+/** What this dialog says of an eviction alone, beside a refusal that offers force. The engine's hint may name one in either. */
+const evictionsOwnWords = [
+  /The trim stops waiting for/,
+  "When you evict it",
+  "Finish an eviction started on another node",
+  "Force the eviction",
+  "Only if you know it’s gone. Its records stop applying everywhere.",
+];
+
 // AN UNJUDGED EVICTION — coordination unreachable, exactly when an absent node
 // most needs evicting — offers force too.
 test("an eviction nobody could judge offers force", async () => {
@@ -460,6 +492,7 @@ test("an eviction nobody could judge offers force", async () => {
   confirmAndPress("node-4", "Evict");
   await waitFor(() => expect(screen.getByText(/Couldn.t tell whether node-4/)).toBeTruthy());
   expect(screen.getByRole("checkbox", { name: "Force the eviction" })).toBeTruthy();
+  for (const words of evictionsOwnWords) expect(screen.getByText(words)).toBeTruthy();
 });
 
 // A REFUSED READMISSION SAYS WHAT TO DO, NOT ONLY WHY, offers no force where
@@ -488,7 +521,7 @@ test("a readmission refused over an earlier generation offers force", async () =
   confirmAndPress("node-4", "Readmit");
   const tick = await screen.findByRole("checkbox", { name: "Force the readmission" });
   expect(screen.getByText(/Re-anchor the log on node-4 afterwards/)).toBeTruthy();
-  expect(screen.queryByText(/eviction/i)).toBeNull();
+  for (const words of evictionsOwnWords) expect(screen.queryByText(words)).toBeNull();
   fireEvent.click(tick);
   fireEvent.change(screen.getByLabelText("Type node-4 again to force it"), {
     target: { value: "node-4" },

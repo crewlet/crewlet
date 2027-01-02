@@ -159,9 +159,31 @@ func signIn(t *testing.T, n *node, b *browser) {
 // minted.
 func signInAs(t *testing.T, n *node, b *browser, who person) {
 	t.Helper()
+	id, secret := invite(t, n, who)
+	// A 202 IS DURABLE AND NOT YET HERE: the link opens on this member only
+	// once it has applied the invitation, and a redemption before that is
+	// refused as a link nobody issued.
+	settle(t, "member "+n.id+" to apply the invitation", func() (bool, string) {
+		row, err := n.engine.InvitationByID(t.Context(), id)
+		return err == nil && row.ID == id, ""
+	})
+	if err := redeem(n, b, who, id, secret); err != nil {
+		t.Fatal(err)
+	}
+	// WITH THE PASSWORD THEY CHOSE, which replaces the redemption's cookie
+	// with one opened by the password route.
+	passwordSignIn(t, n, b, who)
+	if b.session() == "" {
+		t.Fatalf("the sign-in set no %s cookie on a deployment at %s: %v",
+			session.CookieName(deploymentURL), deploymentURL, b.cookies)
+	}
+}
 
-	// THE INVITATION, as `crewlet iam invite` issues it: the deployment's
-	// own token, since the company has nobody in it who could.
+// invite issues who's invitation, as `crewlet iam invite` does: under the
+// deployment's own token, since the company has nobody in it who could. It
+// answers the two halves of the link.
+func invite(t *testing.T, n *node, who person) (id, secret string) {
+	t.Helper()
 	status, issued := tierA(t, n, http.MethodPost, "/iam/invitations", map[string]any{
 		"email": who.address, "grants": who.grants,
 		"seat": who.seat, "reason": "the end-to-end suite",
@@ -176,26 +198,45 @@ func signInAs(t *testing.T, n *node, b *browser, who person) {
 		t.Fatalf("the invitation's link %q is not the dashboard's invitation "+
 			"screen on %s", link, deploymentURL)
 	}
-	// A 202 IS DURABLE AND NOT YET HERE: the link opens on this member only
-	// once it has applied the invitation, and a redemption before that is
-	// refused as a link nobody issued.
-	settle(t, "member "+n.id+" to apply the invitation", func() (bool, string) {
-		row, err := n.engine.InvitationByID(t.Context(), id)
-		return err == nil && row.ID == id, ""
-	})
+	return id, secret
+}
 
-	// THE REDEMPTION, as the dashboard's invitation screen posts it: the id
-	// in the path, the secret in the body, from the deployment's origin.
-	status, redeemed := b.send(n, http.MethodPost, auth.AuthInvitePrefix+id, map[string]any{
-		"secret": secret, "login": who.login, "name": who.name, "password": who.password,
+// redeem takes who's invitation up, as the dashboard's invitation screen posts
+// it: the id in the path, the secret in the body, from the deployment's origin.
+//
+// SAFE TO ASK AGAIN, though it carries no key: the engine publishes a
+// redemption under an operation derived from the invitation, so none enrols
+// somebody twice. One that landed and was answered "try again" has spent the
+// link, so the next answers 410: after a try, that is left to the sign-in
+// behind it, which only a redemption that landed lets through.
+func redeem(n *node, b *browser, who person, id, secret string) error {
+	b.t.Helper()
+	tries := 0
+	var status int
+	var redeemed map[string]any
+	insist(b.t.Context(), func() bool {
+		tries++
+		status, redeemed = b.send(n, http.MethodPost, auth.AuthInvitePrefix+id, map[string]any{
+			"secret": secret, "login": who.login, "name": who.name, "password": who.password,
+		})
+		return tryAgain(status, redeemed)
 	})
-	if status != http.StatusOK {
-		t.Fatalf("redeeming %s's invitation answered %d: %v", who.login, status, redeemed)
+	switch {
+	case status == http.StatusOK:
+		return nil
+	case status == http.StatusGone && tries > 1:
+		b.t.Logf("redeeming %s's invitation answered %d at try %d: an earlier one may have landed",
+			who.login, status, tries)
+		return nil
 	}
+	return fmt.Errorf("redeeming %s's invitation answered %d: %v", who.login, status, redeemed)
+}
 
-	// AND A SIGN-IN, with the password they chose, which replaces the
-	// redemption's cookie with one opened by the password route.
-	status, opened := b.send(n, http.MethodPost, auth.PathAuthLogin, map[string]any{
+// passwordSignIn signs who in with their password, each time a session of its
+// own.
+func passwordSignIn(t *testing.T, n *node, b *browser, who person) {
+	t.Helper()
+	status, opened := b.insisted(n, http.MethodPost, auth.PathAuthLogin, map[string]any{
 		"login": who.login, "password": who.password,
 	})
 	if status != http.StatusOK || opened["status"] != "signed_in" {
@@ -204,10 +245,6 @@ func signInAs(t *testing.T, n *node, b *browser, who person) {
 	if opened["login"] != who.login || opened["seat"] != who.seat {
 		t.Fatalf("the sign-in opened a session for %v at seat %v, want %s at %s",
 			opened["login"], opened["seat"], who.login, who.seat)
-	}
-	if b.session() == "" {
-		t.Fatalf("the sign-in set no %s cookie on a deployment at %s: %v",
-			session.CookieName(deploymentURL), deploymentURL, b.cookies)
 	}
 }
 
@@ -459,12 +496,7 @@ func toldNoMore(t *testing.T, n *node, b *browser) {
 // signInAgain opens one more session of Jane's in b, by her password.
 func signInAgain(t *testing.T, n *node, b *browser) {
 	t.Helper()
-	status, opened := b.send(n, http.MethodPost, auth.PathAuthLogin, map[string]any{
-		"login": janeLogin, "password": janePassword,
-	})
-	if status != http.StatusOK {
-		t.Fatalf("signing in again answered %d: %v", status, opened)
-	}
+	passwordSignIn(t, n, b, jane)
 }
 
 // signOut ends the one session b holds, on n.
@@ -739,6 +771,17 @@ func (b *browser) send(n *node, method, path string, body any) (int, map[string]
 	return b.sendKeyed(n, method, path, "", body)
 }
 
+// insisted is [browser.send] for a request the case needs served and that is
+// safe to make twice, made again while the node asks for that ([insist]).
+func (b *browser) insisted(n *node, method, path string, body any) (status int, answer map[string]any) {
+	b.t.Helper()
+	insist(b.t.Context(), func() bool {
+		status, answer = b.send(n, method, path, body)
+		return tryAgain(status, answer)
+	})
+	return status, answer
+}
+
 // sendKeyed is [browser.send] under an operation key, which is what makes a
 // retried write the same write.
 func (b *browser) sendKeyed(n *node, method, path, key string, body any) (int, map[string]any) {
@@ -831,7 +874,24 @@ func (b *browser) keep(set []*http.Cookie) {
 
 // tierA makes one request to one member as the deployment's own Tier A token —
 // a script, not a browser: no cookie and no Origin.
-func tierA(t *testing.T, n *node, method, path string, body any) (int, map[string]any) {
+//
+// A WRITE IS INSISTED ON ([insist]), under one key of its own. A read is made
+// once: the cases that read this way poll already.
+func tierA(t *testing.T, n *node, method, path string, body any) (status int, answer map[string]any) {
+	t.Helper()
+	if auth.IsRead(method) {
+		return tierAUnder(t, n, method, path, "", body)
+	}
+	key := newOpKey()
+	insist(t.Context(), func() bool {
+		status, answer = tierAUnder(t, n, method, path, key, body)
+		return tryAgain(status, answer)
+	})
+	return status, answer
+}
+
+// tierAUnder is one request of [tierA]'s, under key where it has one.
+func tierAUnder(t *testing.T, n *node, method, path, key string, body any) (int, map[string]any) {
 	t.Helper()
 	raw, err := json.Marshal(body)
 	if err != nil {
@@ -843,6 +903,9 @@ func tierA(t *testing.T, n *node, method, path string, body any) (int, map[strin
 		t.Fatalf("build %s %s: %v", method, path, err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if key != "" {
+		req.Header.Set(opkey.Header, key)
+	}
 	res, err := n.server.Client().Do(present(req))
 	if err != nil {
 		t.Fatalf("%s %s on member %s: %v", method, path, n.id, err)

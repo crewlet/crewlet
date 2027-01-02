@@ -867,26 +867,36 @@ func (c *Cluster) endProcesses(name string) {
 	}
 }
 
+// Script is the box's script that an exec's stdin opens with, read past: how many
+// lines it has, then the lines. What in holds after it is the script's own input.
+func Script(in *bufio.Reader) (string, error) {
+	lines, err := in.ReadString('\n')
+	if err != nil {
+		return "", fmt.Errorf("kubetest: an exec that names no script: %w", err)
+	}
+	count, err := strconv.Atoi(strings.TrimSuffix(lines, "\n"))
+	if err != nil {
+		return "", fmt.Errorf("kubetest: an exec that names no script: %w", err)
+	}
+	var script strings.Builder
+	for range count {
+		line, cut := in.ReadString('\n')
+		if cut != nil {
+			return "", fmt.Errorf("kubetest: an exec whose script is cut off: %w", cut)
+		}
+		script.WriteString(line)
+	}
+	return script.String(), nil
+}
+
 // spawn runs argv in pod under r, the box's script, which its stdin opens with
 // after how many lines it has, with the box's paths moved to the pod's directory.
 func (c *Cluster) spawn(ctx context.Context, pod string, r *reaperConn, argv []string, stdin io.Reader,
 	stdout, stderr io.Writer) (int, error) {
 	in := bufio.NewReader(stdin)
-	lines, err := in.ReadString('\n')
+	script, err := Script(in)
 	if err != nil {
-		return 0, fmt.Errorf("kubetest: an exec that names no script: %w", err)
-	}
-	count, err := strconv.Atoi(strings.TrimSuffix(lines, "\n"))
-	if err != nil {
-		return 0, fmt.Errorf("kubetest: an exec that names no script: %w", err)
-	}
-	var script string
-	for range count {
-		line, cut := in.ReadString('\n')
-		if cut != nil {
-			return 0, fmt.Errorf("kubetest: an exec whose script is cut off: %w", cut)
-		}
-		script += line
+		return 0, err
 	}
 	moves := c.moves(pod)
 	script, err = r.ends.inScript(strings.NewReplacer(moves...).Replace(script))

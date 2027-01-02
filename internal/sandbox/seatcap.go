@@ -437,8 +437,8 @@ func (c *Coordinator) heldMovedLocked(turn string, writes *runWrites) {
 
 // freedKey is one key a run leaving [Holding] freed, and the run, for the line;
 // resumed is one a run back from a wait, on its turn's next job, or come to wait
-// on its passes, hands back while it still holds it, so what waited aside behind it is screened
-// against it as it stands now.
+// on its passes, or for its turn's session with its end decided, hands back while it
+// still holds it, so what waited aside behind it is screened against it as it stands now.
 type freedKey struct {
 	key, turn string
 	resumed   bool

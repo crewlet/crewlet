@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"net/http"
 	"strings"
 	"testing"
 
@@ -21,41 +22,62 @@ func hostOnlyBridge(t *testing.T) *mcpbridge.Bridge {
 	})
 }
 
-// A DIRECT BOX DIALS THE NODE'S OWN LISTENER, AND A BOX ELSEWHERE IS REFUSED
-// NAMING THE VARIABLE IT NEEDS. A box on the host can always dial the host's
-// own socket, so the quickstart's company (one `direct` cell, no
-// CREWLET_MCP_BRIDGE_URL) launches on it. A box in any other cell cannot, so
-// its refusal names the variable and the cell, never api.port, which is set,
-// and is classed as configuration: the operator sets it, and no wait does.
+// A DIRECT BOX DIALS THE NODE'S OWN LISTENER, AND A BOX ELSEWHERE THE FLEET'S OWN
+// ADDRESS, ONCE IT HAS ANSWERED, OR IS REFUSED BY WHAT IT NEEDS. A box on the host
+// can always dial the host's own socket, so the quickstart's company (one `direct`
+// cell) launches on it. A box in any other cell cannot, so where no address of the
+// fleet's is known its refusal names the setting, the variable and the cell, never
+// api.port, which is set, and where one doesn't lead to the fleet, that address. It
+// is classed as configuration: an operator clears it, and no wait does.
 //
 // Mutation: open every session off the host and the direct row is refused;
 // open every session on it and the container row dials a loopback it cannot
-// reach; drop the cell refusal's class and the container row goes red.
+// reach; drop the cell refusal's class and the container row goes red; launch
+// before the fleet's own address has answered.
 func TestALaunchDialsTheBridgeWhereItsCellReachesIt(t *testing.T) {
 	t.Parallel()
+	const own = "http://127.0.0.1:8080"
+	there, _ := reachAnswers(t)
 	for name, tc := range map[string]struct {
-		runIn  config.Placement
-		refuse bool
+		runIn config.Placement
+		// asks is who answers at the fleet's own address, nil for a node whose file names none.
+		asks    *http.Client
+		dials   string
+		refused []string
 	}{
-		"a direct box":    {runIn: config.PlacementDirect},
-		"a container box": {runIn: config.PlacementContainer, refuse: true},
-		"the default's":   {},
+		"a direct box":  {runIn: config.PlacementDirect, dials: own},
+		"the default's": {dials: own},
+		"a direct box of a node that knows the fleet's own address": {runIn: config.PlacementDirect, asks: there, dials: own},
+		"a container box": {runIn: config.PlacementContainer,
+			refused: []string{"api.external_url", mcpbridge.BaseURLVar}},
+		"a container box where the fleet's own address has answered": {runIn: config.PlacementContainer, asks: there,
+			dials: fleetsAddress},
+		"a container box where something else answers there": {runIn: config.PlacementContainer, asks: reachUnanswered(t),
+			refused: []string{fleetsAddress, mcpbridge.BaseURLVar}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			c, seat := chainCompany(t, chainMember{key: "api", agent: "claude-code",
 				model: "claude-golden", runIn: tc.runIn})
-			e, jobs := launchRig(t, c, hostOnlyBridge(t))
+			bridge := hostOnlyBridge(t)
+			if tc.asks != nil {
+				bridge = fleetBridge(t, own)
+				_ = bridge.TryFleet(t.Context(), tc.asks)
+			}
+			e, jobs := launchRig(t, c, bridge)
 			l := launcherOn(e, c, seat, "t1")
 			_, err := l.LaunchExecutor(t.Context(), launchRequest(l, nil))
-			if tc.refuse {
+			if tc.refused != nil {
 				if err == nil {
-					t.Fatal("a box off this host launched with only a loopback address to dial")
+					t.Fatal("a box off this host launched with no address of the fleet's to dial")
 				}
-				if !strings.Contains(err.Error(), mcpbridge.BaseURLVar) ||
-					!strings.Contains(err.Error(), string(tc.runIn)) ||
-					strings.Contains(err.Error(), "api.port") {
-					t.Errorf("the refusal does not name the variable and the cell: %v", err)
+				for _, word := range append(tc.refused, string(tc.runIn)) {
+					if !strings.Contains(err.Error(), word) {
+						t.Errorf("the refusal does not name %s: %v", word, err)
+					}
+				}
+				if strings.Contains(err.Error(), "api.port") {
+					t.Errorf("the refusal names api.port, which is set: %v", err)
 				}
 				if why, ok := sandbox.WhyOf(err); !ok || why != sandbox.WhyConfiguration {
 					t.Errorf("the refusal is classed %q (%v), want %q", why, ok, sandbox.WhyConfiguration)
@@ -64,7 +86,7 @@ func TestALaunchDialsTheBridgeWhereItsCellReachesIt(t *testing.T) {
 				return
 			}
 			if err != nil {
-				t.Fatalf("a direct box was refused with the node's own listener to dial: %v", err)
+				t.Fatalf("a box was refused with %s to dial: %v", tc.dials, err)
 			}
 			started := jobs.Started()
 			if len(started) != 1 {
@@ -76,50 +98,10 @@ func TestALaunchDialsTheBridgeWhereItsCellReachesIt(t *testing.T) {
 					dialed = server.URL
 				}
 			}
-			if !strings.HasPrefix(dialed, "http://127.0.0.1:8080"+mcpbridge.PathPrefix) {
-				t.Errorf("the box dials the bridge at %q, want the node's own listener", dialed)
+			if !strings.HasPrefix(dialed, tc.dials+mcpbridge.PathPrefix) {
+				t.Errorf("the box dials the bridge at %q, want it under %s", dialed, tc.dials)
 			}
 		})
-	}
-}
-
-// A CONTAINER CELL'S FIX SAYS WHAT A LOOPBACK ADDRESS NEEDS THERE: it reaches
-// a container box on this host under the runtime's name for the host only where
-// the bridge hears that name. On Docker Desktop and Podman's machine it arrives
-// on the host's loopback, which the bridge admits; on Linux it arrives from the
-// boxes' own network, which a loopback bind never hears, so the fix names that
-// network's address, served by the public listener while api.host keeps
-// loopback. Without it a Linux operator sets a value that leaves every executor
-// without its tools, or opens api.port to every box.
-//
-// Mutation: drop the Linux clause from the fix and the address goes unnamed.
-func TestAContainerCellsFixSaysWhatALoopbackAddressNeeds(t *testing.T) {
-	t.Parallel()
-	cfg, err := config.ParseCompany([]byte(`name: Acme
-providers:
-  sandbox:
-    local: {image: example.com/coding:1}
-    default_run_in: container
-  llm:
-    main:
-      model: claude-golden
-roles:
-  - name: SWE
-    llm: main
-`))
-	if err != nil {
-		t.Fatalf("the fixture does not parse: %v", err)
-	}
-	gaps := bridgeGaps(cfg, false, hostOnlyBridge(t))
-	if len(gaps) != 1 || gaps[0].cell != config.PlacementContainer {
-		t.Fatalf("gaps = %+v, want the container cell alone", gaps)
-	}
-	for _, want := range []string{mcpbridge.BaseURLVar, "runtime's name for the host",
-		"on a Linux host", "the address the boxes' network reaches it at", "api.public.host",
-		"api.host keeps loopback"} {
-		if !strings.Contains(gaps[0].fix, want) {
-			t.Errorf("the container cell's fix does not say %q: %s", want, gaps[0].fix)
-		}
 	}
 }
 
@@ -144,8 +126,8 @@ roles:
     llm: main
 `
 
-// A NODE WITH NO BRIDGE AT ALL REFUSES AN EXECUTOR, naming the fleet's
-// address, and opens nothing: a box without the seat's tools burns its run on
+// A NODE WITH NO BRIDGE AT ALL REFUSES AN EXECUTOR, naming the settings that
+// give it one, and opens nothing: a box without the seat's tools burns its run on
 // prose nothing collects. Classed as configuration, which no wait clears.
 //
 // Mutation: drop the class from the refusal and this goes red.
@@ -156,9 +138,8 @@ func TestAnExecutorIsRefusedOnANodeWithNoBridge(t *testing.T) {
 	e.bridge = nil
 	l := launcherOn(e, c, seat, "t1")
 	_, err := l.LaunchExecutor(t.Context(), launchRequest(l, nil))
-	if err == nil || !strings.Contains(err.Error(), mcpbridge.BaseURLVar) {
-		t.Fatalf("a launch on a node with no bridge = %v, want it refused naming %s",
-			err, mcpbridge.BaseURLVar)
+	if err == nil || !strings.Contains(err.Error(), "api.port") || !strings.Contains(err.Error(), "api.external_url") {
+		t.Fatalf("a launch on a node with no bridge = %v, want it refused naming api.port and api.external_url", err)
 	}
 	if why, ok := sandbox.WhyOf(err); !ok || why != sandbox.WhyConfiguration {
 		t.Errorf("the refusal is classed %q (%v), want %q", why, ok, sandbox.WhyConfiguration)
@@ -166,17 +147,17 @@ func TestAnExecutorIsRefusedOnANodeWithNoBridge(t *testing.T) {
 	refusedCleanly(t, e, "t1", jobs)
 }
 
-// AN UNREACHABLE CELL IS SAID ONCE, AT APPLY, PER CELL, since every launch in
+// AN UNREACHABLE CELL IS FOUND ONCE, WHOEVER RUNS IN IT, since every launch in
 // it is refused with the same fix. Each cell the company's executors launch
 // in, a fallback member's included, is weighed against the fleet's reach rule:
 // nothing where this node serves the API on no listener, the fleet's address
 // alone where it has no bridge, a direct cell on the node's own listener, any
-// other cell on the variable alone.
+// other cell on an address of the fleet's alone.
 //
 // Mutation: weigh only the catalogue's default and the container row is never
 // said; give every cell the host address and the container row reads as
 // reachable.
-func TestEveryCellAnExecutorCannotReachIsSaidOnceAtApply(t *testing.T) {
+func TestEveryCellAnExecutorCannotReachIsFoundOnce(t *testing.T) {
 	t.Parallel()
 	cfg, err := config.ParseCompany([]byte(bridgeReachCompany))
 	if err != nil {
@@ -200,7 +181,7 @@ func TestEveryCellAnExecutorCannotReachIsSaidOnceAtApply(t *testing.T) {
 		},
 		"a node with no bridge": {
 			bridge: nil,
-			want: map[config.Placement]string{config.PlacementDirect: mcpbridge.BaseURLVar,
+			want: map[config.Placement]string{config.PlacementDirect: "api.port",
 				config.PlacementContainer: mcpbridge.BaseURLVar},
 		},
 		"its own listener alone": {
@@ -213,7 +194,9 @@ func TestEveryCellAnExecutorCannotReachIsSaidOnceAtApply(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			gaps := bridgeGaps(cfg, tc.offline, tc.bridge)
+			gaps := bridgeGaps(cfg, func(cell config.Placement) (string, error) {
+				return toolsOutOfReach(cell, tc.offline, tc.bridge)
+			})
 			got := map[config.Placement]string{}
 			for _, gap := range gaps {
 				if _, twice := got[gap.cell]; twice {

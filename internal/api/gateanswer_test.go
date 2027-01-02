@@ -98,6 +98,10 @@ func gateAnswerScenarios() map[string]engine.GateResult {
 	lost.ReadKnown = givesUp.ReadKnown
 	lostUnread := result(engine.DomainGate{Outcome: statelog.OutcomeApplied, Position: at, LostUnread: true})
 	lostUnread.ReadKnown = givesUp.ReadKnown
+	bad := &statelog.BadRecord{Kind: statelog.BadForged, Through: at.Seq - 2,
+		At: statelog.Position{Stream: at.Stream, Generation: at.Generation, Seq: at.Seq - 2}}
+	lostAtRecord := result(engine.DomainGate{Outcome: statelog.OutcomePending, Position: at, StandsAt: bad, Lost: []statelog.GoesToo{goes}})
+	lostAtRecord.ReadKnown = givesUp.ReadKnown
 	wentOn := result(engine.DomainGate{
 		Outcome: statelog.OutcomeApplied, Position: at, WentOn: &statelog.PeerShown{
 			Stream: logs[1].Stream().Name, Peer: "node-4", At: coord.DomainPosition{Generation: 1},
@@ -108,6 +112,13 @@ func gateAnswerScenarios() map[string]engine.GateResult {
 			Outcome: statelog.OutcomeApplied, Position: at}),
 		"pending": result(engine.DomainGate{
 			Outcome: statelog.OutcomePending, Position: at}),
+		"pending_at_bad_record":          result(engine.DomainGate{Outcome: statelog.OutcomePending, Position: at, StandsAt: bad}),
+		"pending_at_bad_record_gives_up": lostAtRecord,
+		"name_record": result(engine.DomainGate{Err: fmt.Errorf("%s: %w", logs[1].Name(),
+			&statelog.Unavailable{Reason: statelog.ReasonNameRecord,
+				Detail: "this node can't read two records that say who is evicted",
+				Name: []statelog.Position{{Stream: at.Stream, Generation: at.Generation, Seq: at.Seq - 2},
+					{Stream: at.Stream, Generation: at.Generation, Seq: at.Seq - 1}}})}),
 		"gives_up":         givesUp,
 		"gives_up_went_on": wentOn,
 		"gives_up_lost":    lost,

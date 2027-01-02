@@ -75,6 +75,12 @@ func TestOneRefusalNamesAllThatTheForceFlagGoesPast(t *testing.T) {
 		}, says: "let this one take its snapshot. That may give up 3 records up to record 9250 of generation 1 for good, as was decided"},
 		"the same, and nobody gave that up, so the node asks before it takes one": {is: func(in *statelog.ReanchorInputs) {
 			olderCopyEvicted(in, 9_250)
+		}, says: "let this one take its snapshot. It does so by itself only where that node's rows hold 3 records up to record 9250 of generation 1 " +
+			"too: nobody gave that up. This node is readmitted there then"},
+		"the same, and every node that counts is shown to hold it, so it takes one unasked": {is: func(in *statelog.ReanchorInputs) {
+			olderCopyEvicted(in, 9_250)
+			in.Others = []statelog.RegisterRow{{Node: "node-b"}}
+			in.OwnTail.Holders = []statelog.LostHolder{{RegisterRow: in.Others[0], Proven: true}}
 		}, says: "let this one take its snapshot. This node is readmitted there then"},
 		"the same, and the log begins after it, by a trim alone or after a restore": {is: func(in *statelog.ReanchorInputs) {
 			olderCopyEvicted(in, 40)
@@ -245,14 +251,16 @@ func TestAForcedReadmissionIsNeverPrintedWithoutWhatItStops(t *testing.T) {
 }
 
 // AN EVICTION THAT NOBODY CAN PLACE IS ONE OF THIS NODE ALL THE SAME: its rows say nothing of it, and the answer names its readmission.
+// So it does of an evicted holder that the register has no row of.
 //
-// Mutations: go by the rows alone; take every other node for evicted.
+// Mutations: go by the rows alone; take every other node for evicted; judge those of the register alone.
 func TestTheReadmissionOfANodeWhoseEvictionNobodyPlacesIsJudged(t *testing.T) {
 	t.Parallel()
 	others := []statelog.RegisterRow{{Node: "node-b"}, {Node: "node-c", Evicted: true}}
 	for name, tc := range map[string]struct {
 		evicted  bool
 		unplaced []string
+		holders  []string
 		want     []string
 	}{
 		"it counts":                              {want: []string{"node-c"}},
@@ -260,8 +268,12 @@ func TestTheReadmissionOfANodeWhoseEvictionNobodyPlacesIsJudged(t *testing.T) {
 		"nobody can place its eviction":          {unplaced: []string{"node-a"}, want: []string{"node-a", "node-c"}},
 		"both":                                   {evicted: true, unplaced: []string{"node-a"}, want: []string{"node-a", "node-c"}},
 		"nobody can place that of somebody else": {unplaced: []string{"node-x"}, want: []string{"node-c"}},
+		"a holder has no row":                    {evicted: true, holders: []string{"node-c", "node-d"}, want: []string{"node-a", "node-c", "node-d"}},
 	} {
 		in := statelog.ReanchorInputs{Node: "node-a", Others: others, Unplaced: tc.unplaced}
+		for _, node := range tc.holders {
+			in.Voids = append(in.Voids, statelog.LostRecord{Holders: []statelog.LostHolder{{RegisterRow: statelog.RegisterRow{Node: node, Evicted: true}}}})
+		}
 		if got := in.Readmitted(tc.evicted); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: judged are %q, want %q", name, got, tc.want)
 		}

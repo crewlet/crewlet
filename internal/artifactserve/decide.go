@@ -224,13 +224,13 @@ func (h *Handler) ArtifactsMoved(moved []artifactsdomain.Moved) {
 	for _, m := range moved {
 		if m.What == artifactsdomain.MoveReset {
 			h.verdicts.forget(nil, true)
-			h.versions.removeIf(func(versionKey) bool { return true })
+			h.versions.RemoveIf(func(versionKey) bool { return true })
 			return
 		}
 		ids = append(ids, m.Artifact)
 		if m.What == artifactsdomain.MovePurge {
 			id := m.Artifact
-			h.versions.removeIf(func(k versionKey) bool { return k.artifact == id })
+			h.versions.RemoveIf(func(k versionKey) bool { return k.artifact == id })
 		}
 	}
 	if len(ids) > 0 {
@@ -270,7 +270,7 @@ func (h *Handler) authorize(ctx context.Context, c artifacts.TicketClaims, fresh
 	key := ticketKey(c)
 	if !fresh {
 		if got, ok := h.verdicts.get(key); ok {
-			if v, ok := h.versions.get(versionKey{c.Artifact, c.Version}); ok {
+			if v, ok := h.versions.Get(versionKey{c.Artifact, c.Version}); ok {
 				return got, v, nil
 			}
 		}
@@ -307,7 +307,7 @@ func (h *Handler) decide(ctx context.Context, c artifacts.TicketClaims, key stri
 	if ref != nil {
 		return verdict{}, artifactsdomain.Version{}, ref
 	}
-	h.versions.put(versionKey{c.Artifact, c.Version}, v)
+	h.versions.Put(versionKey{c.Artifact, c.Version}, v)
 	h.verdicts.put(key, got, gen)
 	return got, v, nil
 }

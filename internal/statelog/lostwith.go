@@ -59,9 +59,22 @@ func (in ReanchorInputs) goneOnWithout() []LostRecord {
 	return goes
 }
 
-// goWith is which of goes go with evicted.
+// unregistered is each node that counts or is one of evicted and that the log alone shows. NOT ONE THAT HAD NO ROW AS IT WAS EVICTED
+// BEFORE, which says nothing of the others; one whose row went since counts again ([Standings.Gone]).
+func (in ReanchorInputs) unregistered(evicted []string) (nodes []string) {
+	for _, row := range in.Rowless {
+		if !row.Evicted || slices.Contains(evicted, row.Node) {
+			nodes = append(nodes, row.Node)
+		}
+	}
+	return nodes
+}
+
+// goWith is which of goes go with evicted. FOR SURE ONLY WHERE THE REGISTER CAN BE COMPLETE: one without the row of a node that the log
+// shows was restored from a copy, and nothing says what that node holds, nor whether it lacks more.
 func (in ReanchorInputs) goWith(goes []LostRecord, evicted []string) []GoesToo {
-	lost := []GoesToo{}
+	lost, unregistered := []GoesToo{}, in.unregistered(evicted)
+	unknown := slices.ContainsFunc(unregistered, func(node string) bool { return slices.Contains(evicted, node) })
 	for _, r := range goes {
 		var theirs, stays []string
 		shown, kept := false, false
@@ -70,8 +83,8 @@ func (in ReanchorInputs) goWith(goes []LostRecord, evicted []string) []GoesToo {
 				theirs, shown = append(theirs, h.Node), shown || h.Proven
 				continue
 			}
-			if h.consents() {
-				continue // its own eviction gave that up
+			if h.staysOut(evicted) {
+				continue // its own eviction gave that up, and a reanchor can't make that void
 			}
 			stays, kept = append(stays, h.Node), kept || h.Proven && !h.Evicted
 		}
@@ -79,7 +92,7 @@ func (in ReanchorInputs) goWith(goes []LostRecord, evicted []string) []GoesToo {
 		switch {
 		case in.unlisted():
 			l.May = "nobody can say which other node still holds"
-		case kept || len(theirs) == 0:
+		case kept || len(theirs) == 0 && !unknown:
 			continue
 		case len(stays) > 0:
 			l.May = words.And(stays) + " may still hold"
@@ -87,6 +100,8 @@ func (in ReanchorInputs) goWith(goes []LostRecord, evicted []string) []GoesToo {
 			l.May = "nobody can tell whether this node's rows hold"
 		case r.Part:
 			l.May = "this node's rows may have some of"
+		case len(unregistered) > 0:
+			l.May = fmt.Sprintf("with no row of %s in the positions register, nobody can say who still holds", words.And(unregistered))
 		case !shown:
 			l.May = "only " + words.And(theirs) + " may still hold"
 		}

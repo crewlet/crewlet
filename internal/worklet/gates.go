@@ -401,8 +401,8 @@ func (w *Writer) PurgeTask(ctx context.Context, opID, id, project, reason string
 // per log, one gesture could leave a node evicted on one log and counted on
 // another. EvictedBy is this writer's actor, so the caller hands it a writer
 // acting as the operator who ran the gesture — see [Writer.As].
-func (w *Writer) EvictNode(ctx context.Context, opID, nodeID string) (WriteResult, error) {
-	return w.gateNode(ctx, opID, nodeID, false)
+func (w *Writer) EvictNode(ctx context.Context, opID, nodeID string, past ...statelog.Position) (WriteResult, error) {
+	return w.gateNode(ctx, opID, nodeID, false, past)
 }
 
 // ReadmitNode is the INVERSE COMMIT rather than a delete, so an eviction's
@@ -413,8 +413,8 @@ func (w *Writer) EvictNode(ctx context.Context, opID, nodeID string) (WriteResul
 // refused a readmission by the engine's node gate, which reads the positions
 // register, the published floors and every identity-claiming log once, before
 // any log is written — see [statelog.PermitReadmission].
-func (w *Writer) ReadmitNode(ctx context.Context, opID, nodeID string) (WriteResult, error) {
-	return w.gateNode(ctx, opID, nodeID, true)
+func (w *Writer) ReadmitNode(ctx context.Context, opID, nodeID string, past ...statelog.Position) (WriteResult, error) {
+	return w.gateNode(ctx, opID, nodeID, true, past)
 }
 
 // gateNode publishes one eviction record.
@@ -424,7 +424,7 @@ func (w *Writer) ReadmitNode(ctx context.Context, opID, nodeID string) (WriteRes
 // the ledger cannot say — whether the record its operation landed is still in
 // force, judged from the node's own row in the same snapshot
 // ([statelog.GateStanding]).
-func (w *Writer) gateNode(ctx context.Context, opID, nodeID string, readmit bool) (WriteResult, error) {
+func (w *Writer) gateNode(ctx context.Context, opID, nodeID string, readmit bool, past []statelog.Position) (WriteResult, error) {
 	if nodeID == "" {
 		return WriteResult{}, fmt.Errorf("worklet: an eviction names no node")
 	}
@@ -436,7 +436,7 @@ func (w *Writer) gateNode(ctx context.Context, opID, nodeID string, readmit bool
 		Scope:    scope.Resolve(subject),
 		OpID:     opID,
 		Pattern:  statelog.PatternArbitrated,
-		NodeGate: true,
+		NodeGate: true, Past: past,
 		Standing: func(tx *sql.Tx, held statelog.Position) error {
 			row, found, err := standingIn(ctx, tx, nodeID)
 			if err != nil {
@@ -447,7 +447,7 @@ func (w *Writer) gateNode(ctx context.Context, opID, nodeID string, readmit bool
 		Decide: func(tx *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
 			return w.decide(ctx, tx, stamp, subject, OpEviction, "", scope, opID, Eviction{
 				NodeID:    nodeID,
-				EvictedBy: w.Actor, EvictedAt: at, Readmitted: readmit, Stands: stamp.Stands(readmit),
+				EvictedBy: w.Actor, EvictedAt: at, Readmitted: readmit, Stands: stamp.Stands(readmit), Past: stamp.Past(),
 			}, nil, at)
 		},
 	})

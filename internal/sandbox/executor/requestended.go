@@ -45,8 +45,9 @@ const droppedMark = `{"type":"crewlet.request_dropped"}`
 
 // A SIDE REQUEST ITS HARNESS GAVE UP, one beside the work that the run went on
 // without, is spend nobody stated too: Grok Build's session title as its turn
-// ends, and Qwen Code's recall of its memory (qwenrecall.go). It is named for what
-// it is ([types.SpendWhySideUnanswered]), since it interrupted nothing.
+// ends, Qwen Code's recall of its memory (qwenrecall.go), and a text OpenCode has a
+// model write beside an agent's steps, which its decoder reads ([sideAsker]). It is named
+// for what it is ([types.SpendWhySideUnanswered]), since it interrupted nothing.
 
 // sideMark is the line that says a side request of the run's was given up
 // unanswered, sideUnreadMark the one that says the run may have asked one on a
@@ -62,6 +63,14 @@ const (
 // unanswerer is a decoder whose stream says whether a request of its run had no
 // answer when the stream ended. Asked once the stream is over.
 type unanswerer interface{ unanswered() bool }
+
+// sideAsker is a decoder whose stream says whether a side request of its run's had
+// no answer when the stream ended.
+type sideAsker interface{ sideUnanswered() bool }
+
+// noneSender is a decoder whose stream may say, as [noneSentMark] does, that its run sent
+// no request at all.
+type noneSender interface{ noneSent() bool }
 
 // noneAnswerer is a decoder whose stream says that no request of its run had an
 // answer, of a harness whose missing figure would read as a record gone missing.

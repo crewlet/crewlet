@@ -104,10 +104,11 @@
 | `oidc` | The OpenID Connect relying party for the one issuer a node configures (ADR-0185): discovery, PKCE S256, the code exchange and every ID token check. Holds no session; `api/authapi` signs the person in |
 | `oidc/oidctest` | An OpenID Connect issuer a test serves itself over https: discovery, keys, PKCE-checked codes and ID tokens a test reshapes to prove each refusal |
 | `mcp/catalogue` | The MCP servers this build knows: the curated table, the one recognition of a configured server by address or command, and the search of a community registry |
+| `lru` | A least-recently-used cache bounded in bytes, in which nothing expires by itself. |
 | `module/asks` | What a module asks of the company that installs it: its hosts, secrets, box entries, tools and every sentence an agent is told, and what an update adds. |
 | `module/modulekeep` | Finds the package of a module the settings name: this node's folder, then the company's object store, then its registry; and has the company keep it. |
 | `module/pack` | A module as one file: the archive its author publishes, written the same each time and read with every bound held before a byte is unpacked, and the digest that names it. |
-| `module/storeindex` | The signed list of modules a company can browse: read from a registry and kept an hour, built and signed for the store that publishes it. |
+| `module/storeindex` | The signed list of modules a company can browse, and the files it names, each module's details and logo: read from a registry and kept, built and signed for the store that publishes them. |
 | `module/registry` | Fetches a module's package from the container registry it was published to: one request for a pinned digest, the manifest only for a version somebody typed, public packages only. |
 | `meet` | A meet between agent seats: its record (who is in it and in which run, its budget, how it closed; no words but its title), the transitions that return each change with its row, and the store over the fleet's. |
 | `decision` | The shape of a structured ask (question, two to four options, recommendation, evidence, role) and its validation, shared by the tracker and executor asks that put a choice to a person. |
@@ -315,6 +316,8 @@
 | `vaultkeyring`, `vaultkeyring/vaultkeyringtest` | Opens a keyring kept as Vault transit ciphertext (`secrets.vault`) at start, one login and one decrypt per entry, the token dropped; and a recorded fake of those two calls. |
 | `textcut` | Shortening text with one marker for every cut: a payload named by size and digest, a long text kept at both ends, a rune-boundary cut last |
 | `unseen` | The signs that take no room where a text is shown, and the one rule for which of them its letters and pictures need and which only hide something; the text without them, or with those marked. A leaf over the standard library and `golang.org/x/text`. |
+| `pagecharset` | Reads a page or a text as browsers do where its character set is in question: which one it is in, and what its bytes stand for in that, for the pages of an email and for what an agent opens. A leaf over `pagetokens`, `golang.org/x/net` and `golang.org/x/text`. |
+| `pagetokens` | Takes a page apart into its tokens as `golang.org/x/net/html` does, with the end of a script where browsers have it. A leaf over the standard library and `golang.org/x/net`. |
 | `activityline` | The executor activity transcript's line grammar: a numbered call, its whole input where cut, its timed result; written by `sandbox/executor`, read by the dashboard. |
 | `runstep` | What went wrong in a run's own steps: its calls that failed or were made over and over, counted by `sandbox/executor` and told to the round's reviewer. |
 | `tabular` | CSV and XLSX downloads of a table, one implementation of each, escaping formula-like cells and refusing what a format cannot hold, shared by the datastore export and the assistant's table cards |

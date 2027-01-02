@@ -3062,7 +3062,7 @@ func (row memoryStore) shadowing(paths Paths, read memoryRead, launched map[stri
 			dir = p
 		}
 		if inSkills(p) {
-			launchedNames[cmp.Or(names[dir], path.Base(dir))], launchedDirs[dir] = true, true
+			launchedNames[cmp.Or(names[dir], row.SkillName("", path.Base(dir)))], launchedDirs[dir] = true, true
 		}
 	}
 	out := map[string]bool{}

@@ -94,13 +94,17 @@ const (
 	// StopRetrying is no stop of the loop: it has failed for longer than
 	// [ApplyRetryBudget], when its copy leaves service ([Runner.Retrying]).
 	StopRetrying StopCause = "retrying"
+
+	// StopRowMissing is [StopRetrying] at a record that builds on a row these rows don't hold
+	// ([RowMissingError]). ITS OWN CAUSE because no try succeeds there, which is what the other's advice waits for.
+	StopRowMissing StopCause = "row_missing"
 )
 
 // StopCauses is every cause, in the order declared.
 var StopCauses = []StopCause{StopNewerBuild, StopUnknownKey, StopForged, StopUnreadable,
 	StopHole, StopRecreated, StopDiverged, StopReadBefore, StopPassed, StopNoDonor, StopNoDonorRebuilt,
 	StopNotInstalled, StopNotAsked, StopNotOffered, StopUndecided, StopUndecidedRebuilt,
-	StopNotOpen, StopUnplaced, StopRetrying}
+	StopNotOpen, StopUnplaced, StopRetrying, StopRowMissing}
 
 // Valid reports whether this build defines the cause.
 func (c StopCause) Valid() bool { _, ok := stopWords[c]; return ok }
@@ -117,12 +121,9 @@ func (c StopCause) anotherHistory() bool {
 	return false
 }
 
-// unrepaired ends the advice of the three stops that stay after what it says to
-// check: a forged, an unreadable or a missing record is met again by every
-// restart, and by every peer, since each reads the same log. It names the one
-// thing an operator would try, for what that costs.
-const unrepaired = ". While that record is what is wrong, no crewlet command ends this stop yet, and " +
-	"deleting the log loses everything written after it"
+// unrepaired ends the advice of the three stops that stay after what it says to check: a forged, an unreadable or a
+// missing record is met again by every restart, and by every peer, since each reads the same log.
+const unrepaired = ". " + KeepAtBadRecord
 
 // reanchorOnOne opens the advice of a stop that whatever happened to the broker
 // can have left on every log at once. A snapshot is adopted whole, so two nodes
@@ -276,6 +277,7 @@ var stopWords = map[StopCause][2]string{
 	StopRetrying: {"its applier keeps failing: {why}", "It goes on trying, and the alarm ends with the first " +
 		"try that succeeds. Until then look at what the error names: the message broker, or this node's disk " +
 		"and database"},
+	StopRowMissing: {"its applier can't apply a record that builds on a row this node doesn't hold: {why}", rowMissingWays},
 }
 
 // overRebuilt is the cause a passed log's becomes where the log was rebuilt too.
@@ -284,6 +286,7 @@ var overRebuilt = map[StopCause]StopCause{StopNoDonor: StopNoDonorRebuilt, StopU
 // stopError is a stop that says its cause. Its text is the error's own.
 type stopError struct {
 	cause StopCause
+	at    Position // the record it stopped at, zero where it is at none
 	err   error
 }
 
@@ -292,6 +295,20 @@ func (e *stopError) Unwrap() error { return e.err }
 
 // stopFor marks err, which wraps [ErrStopped], with why the applier stopped.
 func stopFor(cause StopCause, err error) error { return &stopError{cause: cause, err: err} }
+
+// stopAt is [stopFor] at one record.
+func stopAt(cause StopCause, at Position, err error) error {
+	return &stopError{cause: cause, at: at, err: err}
+}
+
+// stoppedAt is the record err stopped an applier at, zero for one at none.
+func stoppedAt(err error) Position {
+	var marked *stopError
+	if errors.As(err, &marked) {
+		return marked.at
+	}
+	return Position{}
+}
 
 // stopCauseOf is why err stopped an applier, and empty for a stop nothing marked.
 func stopCauseOf(err error) StopCause {
@@ -318,13 +335,13 @@ type Halt struct {
 	At    Position
 
 	// Kept is what [StopUndecided] and [StopUndecidedRebuilt] wait over, and Besides
-	// what is said of the logs that could not be asked ([UnreadSaid]).
+	// what is said of the logs that could not be asked, and of a node evicted already ([BesidesSaid]).
 	Kept, Besides string
 
 	// KeepsNoRows is whether those rows can't be chosen as they are ([KeepsNoRows]).
 	KeepsNoRows bool
 
-	// Why is the error [StopNotOpen], [StopUnplaced] and [StopRetrying] stand on, and what [StopReadBefore] is over.
+	// Why is the error [StopNotOpen], [StopUnplaced], [StopRetrying] and [StopRowMissing] stand on, and what [StopReadBefore] is over.
 	Why string
 
 	// Way is what ends [StopReadBefore] where that isn't the cause's own remedy ([LostRead.way]), "" where it is.
@@ -439,7 +456,11 @@ func (r *Runner) Retrying(now time.Time) (Halt, bool) {
 	}
 	at := r.Committed()
 	at.Stream = r.spec.Name
-	return Halt{Cause: StopRetrying, At: at, Why: why}, true
+	cause := StopRetrying
+	if bad, stands := r.StandsAt(); stands && bad.Kind == BadRowMissing {
+		cause = StopRowMissing
+	}
+	return Halt{Cause: cause, At: at, Why: why}, true
 }
 
 // EstateLost tells the runner that this node has no replicated database open,

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"sync"
 	"time"
 
@@ -165,7 +164,7 @@ func (s *Standings) Gone(ctx context.Context, node string, reg Register, below u
 	}
 	if !found {
 		// ONE THE ROWS READ is still the record that has to name where the peer stood.
-		gates, readErr := s.ordered(ctx)
+		gates, readErr := s.about(ctx, node)
 		if readErr != nil {
 			return false, readErr
 		}
@@ -178,21 +177,25 @@ func (s *Standings) Gone(ctx context.Context, node string, reg Register, below u
 		}
 		return false, nil
 	}
-	gates, err := s.ordered(ctx)
+	gates, err := s.about(ctx, node)
 	if err != nil || gates.cameBack(node, word.seq) {
 		return false, err
 	}
 	if reg.Passing {
-		own := s.cp.At.Generation
-		if s.rebuilt {
-			own = 0
-		}
-		if !gates.left(max(own, reg.Over), math.MaxUint64).standing[s.gates.subject(node)].evicts {
+		if !gates.keepsOut(node, max(s.own(), reg.Over)) {
 			return false, nil
 		}
 	}
 	wrote, err := s.gates.wroteAfter(ctx, node, word, below, reg.Walks)
 	return !wrote && err == nil, err
+}
+
+// own is the generation of the log that these rows stand in, 0 where theirs is of a log before it.
+func (s *Standings) own() uint32 {
+	if s.rebuilt {
+		return 0
+	}
+	return s.cp.At.Generation
 }
 
 // unchanged is whether row is exactly the one that w, an eviction, names, which shows what a restore
@@ -236,10 +239,7 @@ func (s *Standings) past(ctx context.Context, node string, row PeerStands, stood
 	if err != nil {
 		return false, fmt.Errorf("statelog: read which stream %s is: %w", s.gates.stream, err)
 	}
-	above := own
-	if s.rebuilt {
-		above = 0
-	}
+	above := s.own()
 	further := func(p PeerStands) bool {
 		switch at := p.StreamCreatedAt; {
 		case at.IsZero():
@@ -263,7 +263,7 @@ func (s *Standings) past(ctx context.Context, node string, row PeerStands, stood
 	}
 	gates, err := s.folded(ctx)
 	if err == nil && gates == nil && row.LastRead {
-		gates, err = s.ordered(ctx)
+		gates, err = s.known(ctx)
 	}
 	if err != nil || gates == nil {
 		return false, err
