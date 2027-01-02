@@ -1,0 +1,150 @@
+name: collector
+on:
+  push:
+    branches:
+    - tmp/ci-gc
+permissions:
+  contents: read
+jobs:
+  flags:
+    name: ${{ matrix.what }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        what:
+        - engine
+        - others
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: b5befbd1ae6283cfec322a6d2d8ddeea5a36b34b
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        path: rig
+        persist-credentials: false
+    - name: the rig apart from the tree
+      run: mv rig "$RUNNER_TEMP/rig"
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version-file: go.mod
+        cache: false
+    - name: locate the Go caches, and mark when this job began using them
+      run: 'touch "$RUNNER_TEMP/gocache-epoch"
+
+        aged="$(TZ=UTC0 date -v-2H +%Y%m%d%H%M.%S 2>/dev/null || TZ=UTC0 date -d ''-2 hours'' +%Y%m%d%H%M.%S)"
+
+        echo "GOCACHE_AGED=$aged" >> "$GITHUB_ENV"
+
+        gocache="$(go env GOCACHE)"
+
+        gomodcache="$(go env GOMODCACHE)"
+
+        echo "GOCACHE=$gocache" >> "$GITHUB_ENV"
+
+        echo "GOMODCACHE=$gomodcache" >> "$GITHUB_ENV"
+
+        '
+    - name: restore the module cache
+      id: gomod
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ env.GOMODCACHE }}
+        key: gomod-${{ runner.os }}-${{ hashFiles('go.sum') }}
+    - name: restore the suite's build cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ env.GOCACHE }}
+        key: gobuild-${{ runner.os }}-suitebuild-0-none
+        restore-keys: 'gobuild-${{ runner.os }}-suitebuild-0-
+
+          '
+    - name: name the pinned gits' cache directory and OS release
+      run: 'echo "CREWLET_GIT_CACHE=$HOME/.cache/crewlet/git" >> "$GITHUB_ENV"
+
+        echo "CREWLET_GIT_CACHE_OS=${ImageOS:?the runner image sets no ImageOS}" >> "$GITHUB_ENV"
+
+        '
+    - name: restore the pinned gits main built
+      id: git
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ env.CREWLET_GIT_CACHE }}
+        key: git-${{ runner.os }}-${{ runner.arch }}-${{ env.CREWLET_GIT_CACHE_OS }}-${{ hashFiles('scripts/git-pin.env', 'scripts/git.sh') }}
+    - name: point apt at Ubuntu's own archive alone
+      run: "src=\"$RUNNER_TEMP/apt-ubuntu\"\nmkdir -p \"$src\"\nfor f in /etc/apt/sources.list /etc/apt/sources.list.d/*; do\n  if [ -f \"$f\" ] && grep -qE 'apt-mirrors\\.txt|archive\\.ubuntu\\.com|security\\.ubuntu\\.com' \"$f\"; then\n    cp \"$f\" \"$src/\"\n  fi\ndone\nif [ -z \"$(ls -A \"$src\")\" ]; then\n  echo \"::error::no apt source names Ubuntu's archive\"; exit 1\nfi\nprintf 'Dir::Etc::sourcelist \"/dev/null\";\\nDir::Etc::sourceparts \"%s\";\\nAcquire::Retries \"5\";\\n' \"$src\" |\n  sudo tee /etc/apt/apt.conf.d/zzz-ubuntu-archive-alone >/dev/null\ncat > \"$RUNNER_TEMP/apt-update\" <<'EOF'\n#!/bin/sh\nfor try in 1 2 3; do\n  sudo timeout -k 10 180 apt-get update && exit 0\n  status=$?\n  case $status in\n    124|137) why=\"stalled past 180 s\" ;;\n    *) why=\"failed with status $status\" ;;\n  esac\n  echo \"::warning::apt-get update, try $try of 3, $why\"\ndone\necho \"::error::apt-get update $why on its third try: Ubuntu's mirror stalled or refused this runner; rerun the job\"\nexit 1\nEOF\nchmod +x \"$RUNNER_TEMP/apt-update\"\necho \"APT_UPDATE=$RUNNER_TEMP/apt-update\" >> \"$GITHUB_ENV\"\n"
+    - name: install what building git needs
+      if: steps.git.outputs.cache-hit != 'true'
+      timeout-minutes: 15
+      run: '"$APT_UPDATE"
+
+        sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev zlib1g-dev
+
+        '
+    - name: install every awk and shell a box may run
+      timeout-minutes: 15
+      run: "missing=\"\"\nfor p in gawk:gawk busybox:busybox original-awk:original-awk mawk:mawk dash:dash bash:bash mksh:mksh; do\n  command -v \"${p%%:*}\" >/dev/null || missing=\"$missing ${p#*:}\"\ndone\nif [ -n \"$missing\" ]; then\n  \"$APT_UPDATE\"\n  sudo apt-get install -y --no-install-recommends $missing\nfi\n"
+    - name: name the pinned Chromiums' cache directory, and read what names their builds
+      id: chromium-key
+      run: 'echo "CREWLET_CHROMIUM_CACHE=$HOME/.cache/crewlet/chromium" >> "$GITHUB_ENV"
+
+        echo "layout=$(sed -n ''s/^layout=\([0-9][0-9]*\)$/\1/p'' scripts/chromium.sh)" >> "$GITHUB_OUTPUT"
+
+        echo "pins=$(grep ''^CHROMIUM_'' scripts/chromium-pin.env | sha256sum | cut -c1-64)" >> "$GITHUB_OUTPUT"
+
+        '
+    - name: restore the pinned Chromiums main fetched
+      id: chromium
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ env.CREWLET_CHROMIUM_CACHE }}
+        key: chromium-${{ runner.os }}-${{ runner.arch }}-l${{ steps.chromium-key.outputs.layout }}.${{ steps.chromium-key.outputs.pins }}
+    - name: name the sshd test images' cache directory
+      run: echo "CREWLET_SSHDTEST_CACHE=$HOME/.cache/crewlet/sshdtest" >> "$GITHUB_ENV"
+    - name: restore the sshd test images main built
+      id: sshdtest
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ env.CREWLET_SSHDTEST_CACHE }}
+        key: sshdtest-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('internal/ssh/sshdtest/sshdtest.go', 'internal/imagetest/imagetest.go') }}
+    - name: name the floor Node's cache directory, and read what names its build
+      id: node-key
+      run: 'echo "CREWLET_NODE_CACHE=$HOME/.cache/crewlet/node" >> "$GITHUB_ENV"
+
+        echo "layout=$(sed -n ''s/^layout=\([0-9][0-9]*\)$/\1/p'' scripts/node.sh)" >> "$GITHUB_OUTPUT"
+
+        echo "pins=$(grep ''^NODE_FLOOR_'' scripts/node-pin.env | sha256sum | cut -c1-64)" >> "$GITHUB_OUTPUT"
+
+        '
+    - name: restore the floor Node main fetched
+      id: node
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ env.CREWLET_NODE_CACHE }}
+        key: node-${{ runner.os }}-${{ runner.arch }}-l${{ steps.node-key.outputs.layout }}.${{ steps.node-key.outputs.pins }}
+    - name: name the Playwright tree's cache directory, and read what names it
+      id: playwright-tree-key
+      run: 'echo "CREWLET_PLAYWRIGHT_TREE_CACHE=$HOME/.cache/crewlet/playwright-tree" >> "$GITHUB_ENV"
+
+        echo "layout=$(sed -n ''s/^layout=\([0-9][0-9]*\)$/\1/p'' scripts/playwright-tree.sh)" >> "$GITHUB_OUTPUT"
+
+        '
+    - name: restore the Playwright tree main installed
+      id: playwright-tree
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ env.CREWLET_PLAYWRIGHT_TREE_CACHE }}
+        key: playwright-tree-${{ runner.os }}-l${{ steps.playwright-tree-key.outputs.layout }}.${{ hashFiles('internal/browser/boxhelper/tree/package.json', 'internal/browser/boxhelper/tree/package-lock.json', 'internal/browser/boxhelper/tree/installed.sha256') }}
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: latest
+    - name: Chromium's own sandbox, allowed its user namespaces
+      run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+    - name: the pinned gits, Chromiums, floor Node and Playwright tree
+      run: make git chromium node playwright-tree
+    - name: measure
+      run: 'make -s static/dashboard/index.html
+
+        bash "$RUNNER_TEMP/rig/gc.sh" ${{ matrix.what }}'
