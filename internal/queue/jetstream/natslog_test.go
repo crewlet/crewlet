@@ -122,16 +122,30 @@ func TestALinkThatIsNotMadeIsAsBadAsWhoseDoingItIs(t *testing.T) {
 	ours := testFleetAuth()
 	foreign := fleetAuthOf(t, runtoken.OneKey("k9", "another fleet's placeholder material"))
 	impostor := fleetAuthOf(t, runtoken.OneKey(testRing.ActiveID, "not this fleet's material"))
-	// met is what each end says of a handshake between two nodes.
+	// met is what each end says of a handshake between two nodes. OVER A REAL CONNECTION, which holds what one end writes
+	// while the other turns it away: over net.Pipe each waits for the other to read.
 	met := func(caller, member FleetAuth) (dialled, answered error) {
-		near, far := net.Pipe()
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer listener.Close()
 		done := make(chan error, 1)
 		go func() {
+			far, err := listener.Accept()
+			if err != nil {
+				done <- err
+				return
+			}
+			defer far.Close()
 			done <- tls.Server(far, member.identity.Link(routeProtocol, nil)).Handshake()
-			_ = far.Close()
 		}()
+		near, err := net.Dial("tcp", listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer near.Close()
 		dialled = tls.Client(near, caller.identity.Link(routeProtocol, nil)).Handshake()
-		_ = near.Close()
 		return dialled, <-done
 	}
 	noKey, strangers := met(foreign, ours)

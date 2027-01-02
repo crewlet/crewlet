@@ -41,6 +41,10 @@ certificate at its start, signed by an authority that every node derives from it
 turned away before the broker hears of it, and a proxy that ends the address's own TLS reads
 nothing of what passes.
 
+The leaf link has TLS of its own inside that (ADR-0094), which proves the member alone. This one
+stays, since it proves the caller before nats-server reads a byte of theirs, and the address is
+open to everybody.
+
 **A stranger is turned away by their request.** Proving takes two round trips and a place for
 as long, and anybody reaches the address. Were strangers given places, as many as they ask for
 would take memory, and a bound would let them keep the company's own servers out. So the
