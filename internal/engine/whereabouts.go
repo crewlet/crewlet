@@ -416,7 +416,8 @@ func (r nodeRoster) Silent(ctx context.Context, node string) (time.Duration, err
 // boxHost is node as the holder of a seat asks about it whose settled run left its box there
 // ([sandbox.CoordinatorOptions.BoxHost]). ONE SOMEBODY EVICTED IS GONE, whatever it does, as for a
 // kept box that is to move ([Engine.moveKept]), and one that runs no engine is waited for by the
-// same rule ([Engine.awaited]).
+// same rule ([Engine.awaited]), BUT FOR ONE THAT IS STARTED AGAIN, here for the host grace alone: the
+// holder's wait takes one of its seat's slots, where a message that wants a kept box takes none.
 func (e *Engine) boxHost(ctx context.Context, node string) (sandbox.BoxHost, error) {
 	if e.evictedKeeper(ctx, node) {
 		return sandbox.BoxHost{}, nil
@@ -429,5 +430,12 @@ func (e *Engine) boxHost(ctx context.Context, node string) (sandbox.BoxHost, err
 		return sandbox.BoxHost{Boot: boot}, nil
 	}
 	awaited, err := e.awaited(ctx, node, at)
+	if err == nil && at.startsAgain() {
+		_, left, unread := e.graceLeft(ctx, node, at)
+		if unread != nil || left <= 0 {
+			return sandbox.BoxHost{}, unread
+		}
+		awaited.why += fmt.Sprintf(", and is given up in %s", left.Round(time.Second))
+	}
 	return sandbox.BoxHost{Awaited: awaited.why}, err
 }

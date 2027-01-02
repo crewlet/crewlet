@@ -144,8 +144,8 @@ func evictedOnExecutorLog(t *testing.T, node string, back bool) *store.DB {
 	return db
 }
 
-// A BOX'S HOST IS WAITED FOR WHILE IT RUNS OR IS STARTED AGAIN, however its starts fail: the box is on
-// its disk. So is one that nothing names, for the host grace. One that was stopped keeps no box; nor
+// A BOX'S HOST IS WAITED FOR WHILE IT RUNS, and for the host grace where it is started again, however its
+// starts fail, or where nothing names it: the box is on its disk. One that was stopped keeps no box; nor
 // does one that was evicted, whatever it does since: an eviction is how a person ends the wait.
 //
 // Mutation: take a node that is down to start again, that fails to, or that nothing names, for one
@@ -163,10 +163,10 @@ func TestABoxsHostIsWaitedForWhileItRunsOrStartsAgain(t *testing.T) {
 		"it was evicted, and is down":    {away: []coord.NodeAway{isAway("node-a", coord.AwayGone)}, evicted: true},
 		"it was evicted and taken back":  {holds: "node-a:1", evicted: true, back: true, want: sandbox.BoxHost{Boot: "node-a:1"}},
 		"it takes work":                  {holds: "node-a:1", want: sandbox.BoxHost{Boot: "node-a:1"}},
-		"it is down":                     {away: []coord.NodeAway{isAway("node-a", coord.AwayGone)}, want: sandbox.BoxHost{Awaited: "is starting again"}},
-		"it starts":                      {away: []coord.NodeAway{isAway("node-a", coord.AwayStarting)}, want: sandbox.BoxHost{Awaited: "is starting again"}},
+		"it is down":                     {away: []coord.NodeAway{isAway("node-a", coord.AwayGone)}, want: sandbox.BoxHost{Awaited: "is starting again, and is given up in 15m0s"}},
+		"it starts":                      {away: []coord.NodeAway{isAway("node-a", coord.AwayStarting)}, want: sandbox.BoxHost{Awaited: "is starting again, and is given up in 15m0s"}},
 		"it fails to start": {away: []coord.NodeAway{isAway("node-a", coord.AwayFailed)}, want: sandbox.BoxHost{
-			Awaited: "has yet to get its engine started (failed starts in a row: 1)"}},
+			Awaited: "has yet to get its engine started (failed starts in a row: 1), and is given up in 15m0s"}},
 		"it was stopped": {away: []coord.NodeAway{isStopped("node-a")}},
 		"it is nowhere": {want: sandbox.BoxHost{Awaited: "runs no engine and has not said why, for 0s so far, " +
 			"and is given up in 15m0s"}},

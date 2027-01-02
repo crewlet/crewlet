@@ -29,11 +29,11 @@ func keepHolds(rig *coordRig, run PendingRun) (slots int, conversation, seat boo
 
 // AN ANSWER THAT DID NOT COME DECIDES NOTHING ABOUT A BOX: whichever read or write of its keep
 // gets none, the box stays, only its conversation waiting, and it is kept once one comes, its
-// home read once. The stores the ending cannot finish without are asked for as long as they are
-// silent; the node's own records, as long as a cell that is away.
+// home read once. NONE IS ASKED FOR EVER: past [keepUnlookedFor] the box goes, and with the
+// conversation's head unread it is kept, which costs nobody's work; the run's slot is free either way.
 //
-// Mutations: let the box go on any one of them, and its work is deleted; count a store's silence
-// as a cell's, and a longer one deletes it; scan again for a record or a count that failed, and
+// Mutations: let the box go on any one of them at once, and its work is deleted; ask any one for as
+// long as it is silent, and the run holds its slot; let it go for a head unread; scan again for a record or a count that failed, and
 // the next turn is not told what the scan removed; hold the seat for it, and its mail waits; count
 // the box as needed ([PendingRun.needsBox]), and a node that is to stop waits for it.
 func TestAnUnansweredKeepLeavesItsBox(t *testing.T) {
@@ -48,26 +48,27 @@ func TestAnUnansweredKeepLeavesItsBox(t *testing.T) {
 	}
 	silence := errors.New("no answer")
 	for name, tc := range map[string]struct {
-		ask     func(rig *coordRig, records *keptStore, silent bool)
-		bounded bool
+		ask func(rig *coordRig, records *keptStore, silent bool)
+		// kept is what becomes of the box where the silence lasts.
+		kept bool
 	}{
 		"the runs bucket's clock":            {ask: store("RunsNow")},
 		"what the box was handed":            {ask: store("Handed")},
 		"the record of what it holds now":    {ask: store("JoinHanded")},
 		"the count of the boxes held beside": {ask: store("ListActive")},
-		"the conversation's head": {ask: func(rig *coordRig, _ *keptStore, silent bool) {
+		"the conversation's head": {kept: true, ask: func(rig *coordRig, _ *keptStore, silent bool) {
 			rig.coordinator.kept.heads = headsSpy{}
 			if silent {
 				rig.coordinator.kept.heads = headsSpy{err: silence}
 			}
 		}},
-		"the kept boxes' records": {bounded: true, ask: func(_ *coordRig, records *keptStore, silent bool) {
+		"the kept boxes' records": {ask: func(_ *coordRig, records *keptStore, silent bool) {
 			records.listErr = nil
 			if silent {
 				records.listErr = silence
 			}
 		}},
-		"the write of its record": {bounded: true, ask: func(_ *coordRig, records *keptStore, silent bool) {
+		"the write of its record": {ask: func(_ *coordRig, records *keptStore, silent bool) {
 			records.failKeep = nil
 			if silent {
 				records.failKeep = func() (bool, error) { return false, silence }
@@ -98,15 +99,21 @@ func TestAnUnansweredKeepLeavesItsBox(t *testing.T) {
 						t.Error("the box still to keep holds its node from a stop, its job's result collected")
 					}
 					if long {
-						rig.now = rig.now.Add(2 * keepUnlookedFor)
+						rig.now = rig.now.Add(keepUnlookedFor - time.Second)
+						if rig.fireRetries(); killed() || rig.gone("t2") {
+							t.Fatalf("a second before its time the box is killed %v and its ending finished %v, want neither",
+								killed(), rig.gone("t2"))
+						}
+						rig.now = rig.now.Add(time.Second)
 						rig.fireRetries()
-						if killed() != tc.bounded || rig.gone("t2") != tc.bounded {
-							t.Fatalf("with no answer for long the box is killed %v and its ending finished %v, want %v",
-								killed(), rig.gone("t2"), tc.bounded)
+						_, recorded := records.record(run.SandboxID)
+						slots, conversation, seat = keepHolds(rig, run)
+						if killed() == tc.kept || recorded != tc.kept || !rig.gone("t2") || slots != 0 || conversation || seat {
+							t.Errorf("with no answer for long the box is killed %v and recorded %v, its ending finished %v, "+
+								"%d slots, the conversation %v and the seat %v held; want it kept %v and nothing held",
+								killed(), recorded, rig.gone("t2"), slots, conversation, seat, tc.kept)
 						}
-						if tc.bounded {
-							return
-						}
+						return
 					}
 					tc.ask(rig, records, false)
 					if rig.fireRetries() == 0 {
@@ -136,7 +143,7 @@ func TestAnUnansweredKeepLeavesItsBox(t *testing.T) {
 // not answer, then the runs bucket's clock for longer than the records are asked for. The box
 // stays, and is kept once both answer.
 //
-// Mutation: bound every silence by the first look that got no answer, and the clock's deletes it.
+// Mutation: count every silence from the first try that got no answer, and the clock's deletes it.
 func TestAStoresSilenceAfterTheRecordsLeavesTheBox(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
@@ -145,7 +152,7 @@ func TestAStoresSilenceAfterTheRecordsLeavesTheBox(t *testing.T) {
 		run := decideSettled(t, rig, "t2", CaptureLanded)
 		records.listErr = errors.New("no answer")
 		endUnanswered(t, rig, run)
-		if rig.coordinator.unlookedSince(run).IsZero() {
+		if rig.coordinator.keepSilencesOf(run).cell.IsZero() {
 			t.Fatal("the premise: the records' silence is not counted")
 		}
 		records.listErr = nil
@@ -161,6 +168,72 @@ func TestAStoresSilenceAfterTheRecordsLeavesTheBox(t *testing.T) {
 			t.Errorf("once both answered the box is recorded %v, its ending finished %v; want it kept", kept, rig.gone("t2"))
 		}
 	})
+}
+
+// A STORE THAT TAKES NO WORD THAT THE BOX WENT COSTS NO BOX, however long it is silent: the run's end
+// couldn't be recorded either, so its slot would stay held and the work be gone. The box is kept once
+// the store answers.
+//
+// Mutations: let the box go before the row takes it, and it is deleted for nothing; hold the seat for
+// the word that did not land, and its mail waits.
+func TestAStoreSilentAltogetherCostsNoBox(t *testing.T) {
+	t.Parallel()
+	for _, call := range []string{"RunsNow", "JoinHanded", "ListActive"} {
+		t.Run(call, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, logbook, provider, records, _, m := keepingNode(t, 32<<30)
+				launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
+				run := decideSettled(t, rig, "t2", CaptureLanded)
+				rig.coordinator.seatCap = func(string) int { return 2 }
+				rig.coordinator.pending = &refusingStore{inner: rig.pending, refuse: []string{call, "MarkBoxDone"}}
+				endUnanswered(t, rig, run)
+				for range 3 {
+					rig.now = rig.now.Add(keepUnlookedFor)
+					rig.fireRetries()
+				}
+				_, _, seat := keepHolds(rig, run)
+				if killed := slices.Contains(provider.KilledIDs(), run.SandboxID); killed || !rig.get("t2").KeepingBox() || seat {
+					t.Fatalf("with the store silent the box is killed %v, still to keep %v, the whole seat held %v; want it "+
+						"there and its conversation alone waiting", killed, rig.get("t2").KeepingBox(), seat)
+				}
+				rig.coordinator.pending = rig.pending
+				rig.fireRetries()
+				if _, kept := records.record(run.SandboxID); !kept || !rig.gone("t2") {
+					t.Errorf("once the store answers the box is recorded %v, its ending finished %v; want it kept", kept, rig.gone("t2"))
+				}
+			})
+		})
+	}
+}
+
+// A LOG THAT HANGS LEAVES THE KEEP ITS TIME: the head's read takes all that the steps before the scan
+// have, and past the wait for it the box is still readied and kept. Mutation: ready the box on what the
+// read left, and it is taken for one that can't be kept.
+func TestAHeadThatHangsLeavesTheKeepItsTime(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, provider, records, _, m := keepingNode(t, 32<<30)
+		launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
+		run := decideSettled(t, rig, "t2", CaptureLanded)
+		rig.coordinator.kept.heads = hungHeads{}
+		rig.provider.ConnectFunc = func(ctx context.Context, _ string) error { return ctx.Err() }
+		endUnanswered(t, rig, run)
+		rig.now = rig.now.Add(keepUnlookedFor)
+		rig.fireRetries()
+		_, kept := records.record(run.SandboxID)
+		if killed := slices.Contains(provider.KilledIDs(), run.SandboxID); !kept || killed || !rig.gone("t2") {
+			t.Errorf("the box is recorded %v, killed %v, its ending finished %v; want it kept", kept, killed, rig.gone("t2"))
+		}
+	})
+}
+
+// hungHeads answers no head until its asker gives up.
+type hungHeads struct{}
+
+func (hungHeads) ReadAfter(ctx context.Context, _, _ string, _ int64) (bool, error) {
+	<-ctx.Done()
+	return false, ctx.Err()
 }
 
 // A NODE STOPPED WHILE A STORE IS SILENT KEEPS THE BOX ONCE IT IS BACK: the job's result is kept and

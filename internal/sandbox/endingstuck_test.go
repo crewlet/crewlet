@@ -30,6 +30,18 @@ func refusedEnding(t *testing.T) (*coordRig, *refusingStore) {
 	return rig, store
 }
 
+// refusedForGood is what a store refuses an ending that call stops for good, nothing for none. THE
+// RUNS' CLOCK ALONE STOPS NONE: past its wait the box is let go, unless the row takes no word of that.
+func refusedForGood(call string) []string {
+	switch call {
+	case "":
+		return nil
+	case "RunsNow":
+		return []string{call, "MarkBoxDone"}
+	}
+	return []string{call}
+}
+
 // saysStuck fails the case unless the node says exactly the runs of turns can't be closed.
 func (r *coordRig) saysStuck(when string, turns ...string) []EndingStuck {
 	r.t.Helper()
@@ -262,12 +274,12 @@ func TestAStuckRunSaysWhetherTheInboxWaitsForIt(t *testing.T) {
 					}
 				} else {
 					rig.coordinator.syncSeat(t.Context(), "swe") // which counts its runs
-					store.refuse = []string{"RunsNow"}
+					store.refuse = refusedForGood("RunsNow")
 					rig.finishes(run, false)
 				}
 				fails := func(call string, held, waits bool) {
 					t.Helper()
-					store.refuse = []string{call}
+					store.refuse = refusedForGood(call)
 					rig.fireRetries()
 					rig.now = rig.now.Add(EndingStuckAfter)
 					if rig.fireRetries() == 0 || rig.gone("t1") || holds.holding("swe") != held {
@@ -318,7 +330,7 @@ func TestAWaitForUnreadRunsEndsWithoutTheStuckRun(t *testing.T) {
 				store := &refusingStore{inner: c.pending}
 				c.pending = store
 				c.syncSeat(t.Context(), "swe")
-				store.refuses(refusals(tc.call)...)
+				store.refuses(refusedForGood(tc.call)...)
 				if tc.marks {
 					c.steersEnded = func(context.Context, PendingRun) error { return errRefusedCall }
 				}
@@ -335,7 +347,7 @@ func TestAWaitForUnreadRunsEndsWithoutTheStuckRun(t *testing.T) {
 				}
 				says("before the wait", tc.holds)
 
-				store.refuses(append(refusals(tc.call), "ListActiveForSeat")...)
+				store.refuses(append(refusedForGood(tc.call), "ListActiveForSeat")...)
 				if !c.AwaitRuns(t.Context(), "swe", errors.New("the seat's runs aren't listed")) {
 					t.Fatal("the seat's mail was not taken to wait")
 				}
@@ -346,7 +358,7 @@ func TestAWaitForUnreadRunsEndsWithoutTheStuckRun(t *testing.T) {
 				}
 				says("while the runs can't be listed", true)
 
-				store.refuses(refusals(tc.call)...)
+				store.refuses(refusedForGood(tc.call)...)
 				rig.fireRetries()
 				if c.AwaitsRuns(t.Context(), "swe") || !slices.Equal(holds.readmitted(), []string{"swe/" + UnreadKey}) {
 					t.Errorf("once the runs are listed the seat waits on, and was handed back %v", holds.readmitted())
@@ -381,7 +393,7 @@ func TestAStuckRunStaysSaidAsItsSeatWorks(t *testing.T) {
 		rig.launchedBy("beside", "")
 		rig.withCap(2)
 		holds := rig.withHold()
-		store := &byTurns{refusingStore: &refusingStore{inner: rig.coordinator.pending, refuse: []string{"RunsNow"}},
+		store := &byTurns{refusingStore: &refusingStore{inner: rig.coordinator.pending, refuse: refusedForGood("RunsNow")},
 			turn: "beside"}
 		rig.coordinator.pending = store
 		rig.coordinator.syncSeat(t.Context(), "swe")
@@ -873,16 +885,12 @@ func TestEveryStepOfAnEndingRefusedForGoodIsSaid(t *testing.T) {
 			rig.coordinator.wakesWorked = func(context.Context, PendingRun) error { return errRefusedCall }
 			rig.stops()
 		}},
-		"the keep, its conversation's head unread": {settled: func(rig *coordRig, run PendingRun) {
-			rig.coordinator.kept.heads = headsSpy{err: errStoreUnanswered}
+		"the keep, the runs' clock unread and no word of its box taken": {settled: func(rig *coordRig, run PendingRun) {
+			rig.refuses("RunsNow", "MarkBoxDone")
 			rig.finishes(run, false)
 		}},
-		"the keep, the runs' clock unread": {settled: func(rig *coordRig, run PendingRun) {
-			rig.refuses("RunsNow")
-			rig.finishes(run, false)
-		}},
-		"the keep, its box's values not recorded": {settled: func(rig *coordRig, run PendingRun) {
-			rig.refuses("JoinHanded")
+		"the keep, its box's values not recorded nor any word of it": {settled: func(rig *coordRig, run PendingRun) {
+			rig.refuses("JoinHanded", "MarkBoxDone")
 			rig.finishes(run, false)
 		}},
 		"its harness's passes ended": {from: func(t *testing.T) *coordRig { return stopsInItsPasses(t, "EndPasses") }},

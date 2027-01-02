@@ -596,9 +596,9 @@ type answerRetry struct {
 	// holder, which counts from its own first unanswered ask.
 	silent silence
 
-	// unlooked is when a keep of the box this series ends its run with first got no answer
-	// of the box's cell or its records, by this node's clock; zero until then ([Coordinator.notKept]).
-	unlooked time.Time
+	// unkept is who has given the keep of the box this series ends its run with no answer, and
+	// since when, by this node's clock ([Coordinator.notKept]).
+	unkept keepSilences
 
 	// stuck is the unbroken series of failed tries at this series' ending, zero while none has
 	// failed ([Coordinator.endingTried], endingstuck.go).
@@ -1637,8 +1637,8 @@ func (c *Coordinator) oweEndingAfter(ctx context.Context, run PendingRun, e endi
 // NOT OWED BY THE SEAT, as [Coordinator.oweEndingAfter] has it: it holds up only what waits for this
 // run (its slot, its conversation), which the run must be counted for ([Coordinator.holdsItsOwn]).
 // A step that fails is kept, and owed, as any ending ([Coordinator.keepEnding]).
-// unlooked is one whose cell did not answer ([errKeepUnlooked]), tried from the first of them.
-func (c *Coordinator) finishWaiting(run PendingRun, e ending, delay time.Duration, unlooked bool) {
+// why is what its last try waited for, nil for none: a keep's silences count from the first ([keepSilences]).
+func (c *Coordinator) finishWaiting(run PendingRun, e ending, delay time.Duration, why error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	r := c.retries[run.TurnID]
@@ -1647,9 +1647,7 @@ func (c *Coordinator) finishWaiting(run PendingRun, e ending, delay time.Duratio
 		c.retries[run.TurnID] = r
 	}
 	r.ending = &e
-	if unlooked && r.unlooked.IsZero() {
-		r.unlooked = c.now()
-	}
+	r.unkept.began(why, c.now())
 	c.scheduleOwedLocked(run.TurnID, delay)
 }
 
@@ -1729,19 +1727,17 @@ func (c *Coordinator) waitsApart(run PendingRun) bool {
 	return at || c.keepAhead(run)
 }
 
-// unlookedSince is when run's box first got no answer of its cell here, zero where it has
-// not yet. FROM THIS PROCESS'S OWN LOOK, never from the decision: a node that was off, or up
-// before its container runtime, would have spent the time it asks in before it asked once.
-func (c *Coordinator) unlookedSince(run PendingRun) time.Time {
+// keepSilencesOf is who has given the keep of run's box no answer here, and since when.
+func (c *Coordinator) keepSilencesOf(run PendingRun) keepSilences {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if r := c.retries[run.TurnID]; r != nil {
-		return r.unlooked
+		return r.unkept
 	}
 	if h := c.hosted[run.TurnID]; h != nil {
-		return h.unlooked
+		return h.silent
 	}
-	return time.Time{}
+	return keepSilences{}
 }
 
 // oweRevival keeps a dead claim's revival that did not land

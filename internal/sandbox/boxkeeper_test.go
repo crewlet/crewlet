@@ -1045,19 +1045,24 @@ func TestAHostSaysThatItIsAtTheKeep(t *testing.T) {
 }
 
 // A HOST THAT KEEPS NO SUCH BOX SAYS SO AT ONCE, and deletes it: the conversation waits for nothing
-// more. One whose cell doesn't answer tries for as long as for a seat of its own.
+// more. One that gets no answer tries for as long as for a seat of its own, and then decides as there.
 //
 // Mutations: leave the refusal to the holder's count, and the next message waits minutes; count no
-// silence of a hosted keep, and its conversation waits for the box's age.
+// silence of a hosted keep, and its conversation waits for the box's age; let the box go for a head
+// unread.
 func TestAHostThatKeepsNoBoxSaysSoAtOnce(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		refuse func(*movedSeat)
 		after  time.Duration
+		kept   bool
 	}{
 		"a later turn ended": {refuse: func(s *movedSeat) { s.host.kept.heads = headsSpy{later: true} }},
-		"the log silent on what came later": {after: keepUnlookedFor,
+		"the log silent on what came later": {after: keepUnlookedFor, kept: true,
 			refuse: func(s *movedSeat) { s.host.kept.heads = headsSpy{err: errors.New("no answer")} }},
+		"the store silent on its box's values": {after: keepUnlookedFor, refuse: func(s *movedSeat) {
+			s.host.pending = &refusingStore{inner: s.pending, refuse: []string{"JoinHanded"}}
+		}},
 		"its records silent": {after: keepUnlookedFor,
 			refuse: func(s *movedSeat) { s.records.listErr = errors.New("no answer") }},
 	} {
@@ -1069,14 +1074,14 @@ func TestAHostThatKeepsNoBoxSaysSoAtOnce(t *testing.T) {
 				s.pass(t)
 				if tc.after > 0 {
 					if !s.waits() || s.killed() {
-						t.Fatal("the box went on the first silence of its cell, want it tried again")
+						t.Fatal("the box went on the first silence, want it tried again")
 					}
 					s.now = s.now.Add(tc.after)
 					s.pass(t)
 				}
-				if row := s.get("t2"); !row.BoxDone || row.BoxKeptOn != "" || !s.killed() {
-					t.Errorf("the row says done %v, kept on %q, and the box is deleted %v; want it let go",
-						row.BoxDone, row.BoxKeptOn, s.killed())
+				if row := s.get("t2"); !row.BoxDone || (row.BoxKeptOn == "node-a") != tc.kept || s.killed() == tc.kept {
+					t.Errorf("the row says done %v, kept on %q, and the box is deleted %v; want it kept: %v",
+						row.BoxDone, row.BoxKeptOn, s.killed(), tc.kept)
 				}
 			})
 		})

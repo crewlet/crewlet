@@ -84,18 +84,23 @@ func (e *Engine) awaited(ctx context.Context, node string, at whereabouts) (awai
 	case at.stopped != nil || at.entry() != nil:
 		return awaitedNode{}, nil
 	}
-	silent, err := e.silentFor(ctx, node, at)
-	if err != nil {
+	silent, left, err := e.graceLeft(ctx, node, at)
+	if err != nil || left <= 0 {
 		return awaitedNode{}, err
+	}
+	return awaitedNode{left: left, why: fmt.Sprintf("runs no engine and has not said why, for %s so far, and is "+
+		"given up in %s", silent.Round(time.Second), left.Round(time.Second))}, nil
+}
+
+// graceLeft is how long node, at being where it is, has run no engine, and what that leaves of the
+// host grace, nothing or less once it is over.
+func (e *Engine) graceLeft(ctx context.Context, node string, at whereabouts) (silent, left time.Duration, err error) {
+	if silent, err = e.silentFor(ctx, node, at); err != nil {
+		return 0, 0, err
 	}
 	grace := sandbox.DefaultHostGrace
 	if m := e.sandboxManager(); m != nil {
 		grace = m.HostGrace()
 	}
-	left := grace - silent
-	if left <= 0 {
-		return awaitedNode{}, nil
-	}
-	return awaitedNode{left: left, why: fmt.Sprintf("runs no engine and has not said why, for %s so far, and is "+
-		"given up in %s", silent.Round(time.Second), left.Round(time.Second))}, nil
+	return silent, grace - silent, nil
 }

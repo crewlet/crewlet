@@ -38,6 +38,9 @@
   - `internal/sandbox.TestAnEndingRunAgainNeverTouchesTheBoxItKept`
   - `internal/sandbox.TestATurnsEndWaitsForItsRowToSayItsBoxIsDoneWith`
   - `internal/sandbox.TestABoxAnEndingLetGoIsNeverKeptLater`
+  - `internal/sandbox.TestAnUnansweredKeepLeavesItsBox`
+  - `internal/sandbox.TestAStoreSilentAltogetherCostsNoBox`
+  - `internal/engine.TestANodeWhoseStartsKeepFailingIsSilent`
   - `internal/sandbox.TestABoxWhoseRecordsCannotBeReadIsReclaimedAtItsEnding`
   - `internal/sandbox.TestASettledBoxItsEndingHasYetToKeepSharesTheBudget`
   - `internal/sandbox.TestAnUnreadClockFailsNoCountOfTheHeldBoxes`
@@ -383,6 +386,20 @@ boxes are on its disk while its machine boots, so giving it up at the first look
 that found it missing cost the work of every crash. One count serves every such
 wait ([ADR-0065](0065-a-local-box-is-driven-by-the-node-that-launched-it.md)), so no
 two of them disagree about a node. Whoever knows better evicts the node.
+
+A node that is started again, however many of its starts fail, is given up on that
+count by the holder alone: its wait takes one of the seat's slots, where a message
+that wants a kept box takes none and waits until the box's age.
+
+**A keep that gets no answer is decided without one after eight minutes**, as long as
+a take asks a cell that is away, counted for each it asks: the cell, the coordination
+store, the executor log. Waiting on costs the seat a slot for as long as the fault
+lasts; deciding costs at most what the turn left uncommitted, its session being saved
+by then. Where the cell or the coordination store is silent the box goes, for the
+store only once the run's row takes that it did: a store that takes nothing ends no
+run either, so the box would be deleted and the slot stay held. Where the log is
+silent the box is kept: the log would only say that a later turn has made the box
+useless, and a useless box goes by its age or the budget.
 
 **The record lies beside the boxes, never in the node's database.** Only the
 host whose disk holds a box has to agree that it is kept, and the record must

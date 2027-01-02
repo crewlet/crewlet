@@ -50,12 +50,12 @@ const (
 var errHostKeeps = errors.New("sandbox: the run's box is its host's to keep, which has not said yet that it did")
 
 // BoxHost is what the fleet says of a node that hosts a box ([CoordinatorOptions.BoxHost]). The
-// zero value is one that is gone: evicted, stopped, or silent for the host grace.
+// zero value is one that is gone: evicted, stopped, or without an engine for the host grace.
 type BoxHost struct {
 	// Boot is the process running its engine, "" where none does.
 	Boot string
 	// Awaited is why the node is waited for though none does, as said after its name: it is
-	// started again, however many of its starts failed, or has not been silent for long.
+	// started again or silent, and neither for long.
 	Awaited string
 }
 
@@ -95,9 +95,9 @@ func (c *Coordinator) HostWaits() HostWaits {
 	return waits
 }
 
-// hostedKeep is a keep this node makes for a seat it doesn't hold. unlooked is when its cell first
-// gave no answer, as [answerRetry] has it for a seat held here.
-type hostedKeep struct{ unlooked time.Time }
+// hostedKeep is a keep this node makes for a seat it doesn't hold. silent is who has given it no
+// answer, as [answerRetry] has it for a seat held here.
+type hostedKeep struct{ silent keepSilences }
 
 // unsaidKeep is a box kept here that the run's row hasn't been seen to name: whose it is, the turn's
 // end says once the row is gone ([Coordinator.settleUnsaid]).
@@ -139,7 +139,7 @@ func (c *Coordinator) awaitHost(ctx context.Context, run PendingRun) error {
 		return c.hostStill(ctx, run, fmt.Errorf("node %s, which is to keep the box, %s (evicting it ends the "+
 			"wait, without the box)", run.LaunchNode, host.Awaited))
 	case host.Boot == "":
-		why = "its node, which alone keeps it, is gone"
+		why = "its node, which alone keeps it, is gone or has run no engine for the host grace"
 	case keeper != nil && keeper.Boot == host.Boot && !keeper.At.StoodFor(now, boxKeeperSilent):
 		return c.hostStill(ctx, run, fmt.Errorf("node %s is at it", run.LaunchNode))
 	default:
@@ -187,7 +187,7 @@ func (c *Coordinator) hostWaited(run PendingRun, process string) (waited time.Du
 }
 
 // hostStill is a look that waits on, for why. A WAIT IS SAID ONCE, with its node and its way out: one for
-// a node that never starts lasts until the box's age, the conversation's next message waiting.
+// a node that never starts lasts the host grace, the conversation's next message waiting.
 func (c *Coordinator) hostStill(ctx context.Context, run PendingRun, why error) error {
 	c.mu.Lock()
 	w := c.hostWaits[run.TurnID]
@@ -301,13 +301,11 @@ func (c *Coordinator) keepForHolder(ctx context.Context, run PendingRun) {
 	}
 	kept, err := c.keepBox(ctx, current)
 	if err != nil {
-		if errors.Is(err, errKeepUnlooked) {
-			c.mu.Lock()
-			if h := c.hosted[run.TurnID]; h != nil && h.unlooked.IsZero() {
-				h.unlooked = c.now()
-			}
-			c.mu.Unlock()
+		c.mu.Lock()
+		if h := c.hosted[run.TurnID]; h != nil {
+			h.silent.began(err, c.now())
 		}
+		c.mu.Unlock()
 		return // SAID by the keep itself ([Coordinator.notKept])
 	}
 	settled, err := c.sayBoxDone(ctx, current, kept)

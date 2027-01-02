@@ -164,17 +164,19 @@ func TestANodeStoppedByWhatRunsItIsWaitedForUntilItIsBack(t *testing.T) {
 		}
 		startsOn(t, f.backends.Fleet)
 		synctest.Wait()
-		if host, err := f.boxHost(t.Context(), "node-a"); err != nil || host.Awaited != "is starting again" {
+		if host, err := f.boxHost(t.Context(), "node-a"); err != nil || !strings.HasPrefix(host.Awaited, "is starting again") {
 			t.Errorf("as its next process starts the box's host is %+v (%v), want one that starts again", host, err)
 		}
 	})
 }
 
-// A NODE THAT NEVER GETS ITS ENGINE STARTED RUNS NONE, though it says so at each try: its box is waited
-// for as long as it tries, and what is given up with a silent node is after the host grace. Once a
-// start succeeds it is silent no longer.
+// A NODE THAT NEVER GETS ITS ENGINE STARTED RUNS NONE, though it says so at each try: what is given up
+// with a silent node is after the host grace, a run's wait for it to keep its box included, which takes a
+// slot of the run's seat. A box it keeps already is waited for as long as it tries. Once a start
+// succeeds it is silent no longer.
 //
-// Mutation: count from the last row it wrote; let its entry among the nodes away say that it runs.
+// Mutation: count from the last row it wrote; let its entry among the nodes away say that it runs; have
+// the run wait for as long as the kept box's message, or that one for no longer than the run.
 func TestANodeWhoseStartsKeepFailingIsSilent(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -189,12 +191,19 @@ func TestANodeWhoseStartsKeepFailingIsSilent(t *testing.T) {
 		}
 		f.goesBy(t, spell{20 * time.Minute, "a b"})
 		writesAway(t.Context(), t, f.backends.Fleet, isAway("node-a", coord.AwayFailed))
-		f.goesBy(t, spell{sandbox.DefaultHostGrace, "a/starts b"})
+		f.goesBy(t, spell{sandbox.DefaultHostGrace - statelog.PositionHeartbeat, "a/starts b"})
+		if host, err := f.boxHost(t.Context(), "node-a"); err != nil || host.Awaited == "" {
+			t.Errorf("a heartbeat before the grace is over the box's host is %+v (%v), want one that is waited for", host, err)
+		}
+		f.goesBy(t, spell{statelog.PositionHeartbeat, "a/starts b"})
 		if got := silent(); got != sandbox.DefaultHostGrace {
 			t.Errorf("a node whose starts have failed for the host grace has been silent for %v", got)
 		}
-		if host, err := f.boxHost(t.Context(), "node-a"); err != nil || host.Awaited == "" {
-			t.Errorf("the box's host is %+v (%v), want one that is waited for", host, err)
+		if host, err := f.boxHost(t.Context(), "node-a"); err != nil || host != (sandbox.BoxHost{}) {
+			t.Errorf("once the grace is over the box's host is %+v (%v), want one that is gone", host, err)
+		}
+		if moved := f.moveKept(t.Context(), askedFor); moved.unread == nil {
+			t.Errorf("the launch that wants a box it keeps is told %+v, want its message to wait", moved)
 		}
 		holdsPresence(t, f.backends.Coord, "node-a", "node-a:1")
 		f.goesBy(t, spell{statelog.PositionHeartbeat, "a b"})
