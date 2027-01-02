@@ -13,9 +13,12 @@
  */
 
 import { useEffect, useMemo, useState } from "react";
-import { namesProvider, type ModelSignInRoute } from "~/contract/models.ts";
+import type { ModelSignInRoute } from "~/contract/models.ts";
 import { useClient } from "~/lib/store-hooks.ts";
 import type { ModelsAnswer } from "~/protocol/models.ts";
+
+/** Whether the harness's model names its provider first, `<provider>/<model>`. */
+export const namesProvider = (harness: string): boolean => harness === "opencode";
 
 /** The `llm_models` question that names a model on a harness, or null where none can. */
 export function catalogueOf(

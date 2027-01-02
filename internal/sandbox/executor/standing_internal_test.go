@@ -28,9 +28,6 @@ const (
 	// routeReimport: the harness replays what its session stored, and the
 	// runner re-imports the session, which stores none, before the resume.
 	routeReimport standingRoute = "rewrite (re-import)"
-	// routeSupersede: the harness keeps the earlier text and adds this
-	// launch's, marked as replacing it, in its own words.
-	routeSupersede standingRoute = "supersede"
 )
 
 // standingText is the launch's standing instructions every row hands its
@@ -264,10 +261,8 @@ func openCodeReimportedLeads(t *testing.T) {
 
 // A CONTINUED RUN HANDS ITS MODEL THIS LAUNCH'S STANDING INSTRUCTIONS AS
 // CURRENT, on every registered runner, by its row's route: the harness reloads
-// them, the runner rewrites what the session stored, the harness supersedes
-// the stored text in its own words, or the runner hands the history to a new
-// session. An earlier launch's thread, questions, memory and knowledge never
-// read as current.
+// them, or the runner rewrites what the session stored. An earlier launch's
+// thread, questions, memory and knowledge never read as current.
 //
 // Mutation: drop Claude Code's snapshot switch; Codex's, Kimi's, Grok Build's
 // or Hermes Agent's renew; the reload channel of Qwen Code, Copilot, Muse

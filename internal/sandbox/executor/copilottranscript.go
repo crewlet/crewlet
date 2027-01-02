@@ -718,8 +718,7 @@ func (l *copilotNoteLine) data(w *lineWalk, name string, k jsonscan.Kind) error 
 		if l.summary == nil {
 			return w.skip(k)
 		}
-		_, err = l.summary.read(w, k)
-		return err
+		return l.summary.read(w, k)
 	case "retainedInputMessages":
 		raw, rawErr := w.numberAsWritten(k)
 		l.Data.RetainedInputMessages, ok, err = looseInt(raw), true, rawErr

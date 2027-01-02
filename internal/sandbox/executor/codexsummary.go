@@ -53,8 +53,7 @@ func (c *codexCompaction) messageField(w *lineWalk, k jsonscan.Kind, typ string)
 	if c == nil || typ != "" && typ != "compacted" {
 		return w.skip(k)
 	}
-	_, err := c.message.read(w, k)
-	return err
+	return c.message.read(w, k)
 }
 
 // envelopeTook says whether the envelope's decode takes a member the walk

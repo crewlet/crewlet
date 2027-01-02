@@ -11,10 +11,10 @@
 
 import { Callout, ChoiceList, Copyable, FormField, Select, Text, ValueField } from "@crewlethq/ui";
 import type { ReactNode } from "react";
-import { namesProvider } from "~/contract/models.ts";
 import { listed } from "~/lib/format.ts";
 import { HostLogin } from "../../HostLogin.tsx";
 import type { ModelView } from "../../data.ts";
+import { namesProvider } from "../../modelNames.ts";
 import { product } from "../../words.ts";
 import {
   CLOUD_FIELDS,

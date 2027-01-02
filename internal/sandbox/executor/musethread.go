@@ -451,8 +451,7 @@ func (l *museNoteLine) readEvent(w *lineWalk, k jsonscan.Kind) error {
 				if name != "text" {
 					return w.scan.Skip()
 				}
-				_, textErr := l.summary.read(w, k)
-				return textErr
+				return l.summary.read(w, k)
 			})
 			return err
 		case "event":

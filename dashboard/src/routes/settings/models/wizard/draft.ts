@@ -18,7 +18,6 @@ import {
   DEFAULT_HARNESS,
   DEFAULT_HARNESS_AUTH_MODE,
   MODEL_KEY_PATTERN,
-  namesProvider,
   type HarnessAuthMode,
   type RunnerCellName,
 } from "~/contract/models.ts";
@@ -36,6 +35,7 @@ import {
   type Uses,
 } from "~/lib/modelUses.ts";
 import { autoModeOf } from "../autoMode.ts";
+import { namesProvider } from "../modelNames.ts";
 import { WIZARD_STEPS, type WizardStep } from "../parts.tsx";
 import type { ModelView } from "../data.ts";
 import { product } from "../words.ts";

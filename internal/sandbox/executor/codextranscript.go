@@ -282,7 +282,7 @@ func (r *codexReading) content(k jsonscan.Kind) (bool, error) {
 		codexContentParts)
 	took := true
 	ok, err := r.listField(k, func(k jsonscan.Kind) error {
-		part, err := r.joinPart(j, k, nil)
+		part, err := r.joinPart(j, k)
 		took = took && part
 		return err
 	})
@@ -339,7 +339,7 @@ func (r *codexReading) output(k jsonscan.Kind) error {
 		return err
 	}
 	return r.elements(func(k jsonscan.Kind) (bool, error) {
-		ok, err := r.joinPart(&o.parts, k, nil)
+		ok, err := r.joinPart(&o.parts, k)
 		o.partsTook = o.partsTook && ok
 		return true, err
 	})

@@ -80,12 +80,10 @@ func (w *lineWalk) textEntry(t *valueText, e TranscriptEntry, ordinal int) pendi
 }
 
 // joinPart reads one element of a list j joins: an object whose `type` (none
-// for a rule of any kind) and `text` it joins and whose other members more
-// reads (nil for none), or null; the image bytes the walk passed in it size
-// its place ([imagePlaceholder]). It reports whether the element's struct
-// takes it.
-func (w *lineWalk) joinPart(j *textJoin, k jsonscan.Kind,
-	more func(name string, k jsonscan.Kind) (bool, error)) (bool, error) {
+// for a rule of any kind) and `text` it joins, or null; the image bytes the
+// walk passed in it size its place ([imagePlaceholder]). It reports whether the
+// element's struct takes it.
+func (w *lineWalk) joinPart(j *textJoin, k jsonscan.Kind) (bool, error) {
 	j.partStart()
 	imaged := w.src.skipped
 	took := true
@@ -107,12 +105,7 @@ func (w *lineWalk) joinPart(j *textJoin, k jsonscan.Kind,
 			took = false
 			return w.skip(k)
 		}
-		if more == nil {
-			return w.skip(k)
-		}
-		ok, err := more(name, k)
-		took = took && ok
-		return err
+		return w.skip(k)
 	})
 	j.partImage = w.src.skipped - imaged
 	j.partEnd()

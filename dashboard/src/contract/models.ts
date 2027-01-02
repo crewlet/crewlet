@@ -57,9 +57,6 @@ export const HARNESS_PRODUCTS: Readonly<Record<string, string>> = {
   "qwen-code": "Qwen Code",
 };
 
-/** Whether the harness's model names its provider first, `<provider>/<model>`. */
-export const namesProvider = (harness: string): boolean => harness === "opencode";
-
 /** The harness an entry that names no `harness` drives. */
 export const DEFAULT_HARNESS = "claude-code";
 

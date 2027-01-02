@@ -8,7 +8,7 @@
  * with no example here is named instead ("The model's id at Groq").
  */
 
-import { namesProvider } from "~/contract/models.ts";
+import { namesProvider } from "../modelNames.ts";
 import { CLOUD_FIELDS, providersFor, type Draft } from "./draft.ts";
 
 /** A new model's name, for any harness: a name is the company's, never a vendor's. */

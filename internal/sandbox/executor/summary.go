@@ -203,15 +203,15 @@ func (s *summaryText) joined(t *summaryText) {
 }
 
 // read reads the value k begins off w into s, which a value but a string
-// leaves unset, and reports whether a string field takes it.
-func (s *summaryText) read(w *lineWalk, k jsonscan.Kind) (bool, error) {
+// leaves unset.
+func (s *summaryText) read(w *lineWalk, k jsonscan.Kind) error {
 	s.reset()
 	if k != jsonscan.String {
 		s.odd = k != jsonscan.Null
-		return !s.odd, w.skip(k)
+		return w.skip(k)
 	}
 	s.set = true
-	return true, w.read(s)
+	return w.read(s)
 }
 
 // errSummaryPast is the newest summary past [summaryReadMaxBytes].

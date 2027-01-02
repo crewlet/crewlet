@@ -175,8 +175,7 @@ func (l *kimiWireLine) read(w *lineWalk) error {
 			if l.summary == nil {
 				return w.scan.Skip()
 			}
-			_, err = l.summary.read(w, k)
-			return err
+			return l.summary.read(w, k)
 		default:
 			return w.scan.Skip()
 		}
@@ -448,7 +447,7 @@ func (r *kimiReading) message(k jsonscan.Kind) (bool, error) {
 		case "content":
 			r.words.start(r.b, TranscriptEntry{Kind: EntryBrief}, r.b.shapes(EntryBrief, r.b.seen), kimiParts)
 			ok, err = r.listField(k, func(k jsonscan.Kind) error {
-				took, partErr := r.joinPart(&r.words, k, nil)
+				took, partErr := r.joinPart(&r.words, k)
 				r.mistyped = r.mistyped || !took
 				return partErr
 			})
@@ -542,7 +541,7 @@ func (r *kimiReading) answer(k jsonscan.Kind) (readText, error) {
 	r.output.start(r.b, e, shaped, kimiParts)
 	parts := true
 	err := r.elements(func(k jsonscan.Kind) (bool, error) {
-		took, err := r.joinPart(&r.output, k, nil)
+		took, err := r.joinPart(&r.output, k)
 		parts = parts && took
 		return true, err
 	})
