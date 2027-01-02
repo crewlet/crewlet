@@ -452,11 +452,17 @@ func (e *Engine) routeMeets(ctx context.Context, handle string, listed []sandbox
 			}
 			return meetVerdict{act: meetLeave, why: meet.ReasonAtCapacity}
 		})
-		switch e.actOnMeet(ctx, s, ev, msg, m, v) {
-		case meetSilent:
+		held, isHeld := meetHeld(s.c)
+		switch act := e.actOnMeet(ctx, s, ev, msg, m, v); {
+		case act == meetSilent:
 			undecided(msg)
-		case meetUndecided:
+		case act == meetUndecided:
 			holdBack(meetPlaceKey(msg))
+			if isHeld && held.act == meetUndecided {
+				// A SEAT'S PAUSE NOT READ YET did not answer either, and may before the page ends: taken for
+				// one left to the dispatcher, the message would lie behind the router's place.
+				answered = false
+			}
 		}
 	}
 	return rest, answered

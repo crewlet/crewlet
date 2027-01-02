@@ -248,7 +248,7 @@ func TestAMeetsMessageHandedBackIsReadAheadOfALaterOne(t *testing.T) {
 // A MESSAGE THAT WAITS FOR THE SEAT'S PAUSE TO BE READ HOLDS BACK THE LATER ONES OF ITS MEET TOO: the
 // pause is read between the two, and the run would hear the later one alone.
 //
-// Mutation: hold back behind a silent record alone.
+// Mutation: hold back behind a silent store alone.
 func TestAMessageBeforeThePauseIsReadHoldsBackTheLaterOne(t *testing.T) {
 	t.Parallel()
 	q := newOrderRig(t, unreadQueues["memory"](t))
@@ -272,6 +272,87 @@ func TestAMessageBeforeThePauseIsReadHoldsBackTheLaterOne(t *testing.T) {
 		t.Fatalf("premise: the ledger was asked %d times, want once for each message", decided)
 	}
 	q.hearsInOrder(t, first, second)
+}
+
+// SO DOES ONE PAST THE OLDEST LETTERS, for the router's next pass too: the pause is read before its
+// page ends, and the later message arrives once that pass is over.
+//
+// Mutations, each red: take it for one left to the dispatcher, and the router's place moves past it;
+// hold back the rest of the page with it.
+func TestAMessageBeforeThePauseIsReadKeepsTheRoutersPlace(t *testing.T) {
+	t.Parallel()
+	q := newOrderRig(t, unreadQueues["memory"](t))
+	known := func(known bool) {
+		q.e.pauses.mu.Lock()
+		defer q.e.pauses.mu.Unlock()
+		q.e.pauses.known = known
+	}
+	q.letters(t, 0, routeReadLimit)
+	first := q.says(t, q.in[0], 1, "stop the canary")
+	other := q.says(t, q.in[1], 1, "the notes are out")
+	if at := q.front(t); !at.further {
+		t.Fatalf("premise: the oldest letters' read answered %+v, want more to read", at)
+	}
+	decided := 0
+	q.e.runSteers.completions = &workedThen{Completions: q.e.runSteers.completions, then: func() {
+		decided++
+		known(decided > 1) // Unread for the first message alone.
+	}}
+	if at := q.further(t); !at.further || decided != 0 {
+		t.Fatalf("premise: the pass's first page answered %+v after %d messages, want the letters alone", at, decided)
+	}
+	if at := q.further(t); at.further || decided < 2 || q.hears(t, first) {
+		t.Fatalf("premise: the pass answered %+v after %d messages, want it over with the first undecided", at, decided)
+	}
+	if !q.hears(t, other) {
+		t.Error("the other meet's message on the page was held back too")
+	}
+	second := q.says(t, q.in[0], 2, "start it again")
+	for at := q.front(t); at.further; {
+		at = q.further(t)
+	}
+	if ids := q.idsOn(t, "run-1"); slices.Contains(ids, second.ID.String()) && !slices.Contains(ids, first.ID.String()) {
+		t.Error("the run was handed the second message with the first undecided in the pass before")
+	}
+	q.hearsInOrder(t, first, second)
+}
+
+// roomOnce is a queue whose inbox takes new mail the first time it is asked, and none after.
+type roomOnce struct {
+	queue.EventQueue
+	asked atomic.Int64
+}
+
+func (q *roomOnce) TakesNew(context.Context, string, string) (bool, error) {
+	return q.asked.Add(1) == 1, nil
+}
+
+// A MESSAGE LEFT TO THE DISPATCHER HOLDS BACK THE LATER ONES FOR ITS PARTICIPANT: the inbox fills up
+// between the two, and the seat would leave the meet over the later one with the first still to run.
+//
+// Mutation: hold nothing back behind it.
+func TestAMessageLeftToTheDispatcherHoldsBackALaterOne(t *testing.T) {
+	t.Parallel()
+	q := newMutedRig(t, unreadQueues["memory"](t))
+	q.nodeHoldsSwe(t)
+	m := q.in[0]
+	if _, ok, err := q.store.DecideEnding(t.Context(), "run-1", sandbox.Decision{
+		License: sandbox.License{WhileIn: sandbox.Active, Launch: sandbox.EveryLaunch}}); err != nil || !ok {
+		t.Fatalf("DecideEnding = %v, %v", ok, err)
+	}
+	q.holdsInbox(t)
+	q.says(t, m, 1, "look at the canary")
+	q.says(t, m, 2, "and at the notes")
+	room := &roomOnce{EventQueue: q.q}
+	q.e.backends.Queue = room
+	q.e.routeSeat(t.Context(), "swe", q.subject, q.group, q.e.seatRoute("swe"))
+	now, err := q.e.meets.Get(t.Context(), m.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := now.Participant("swe"); p.State == meet.StateLeft || room.asked.Load() == 0 {
+		t.Errorf("swe is %+v after %d questions for room, want it in the meet for its first message", p, room.asked.Load())
+	}
 }
 
 // A MESSAGE LEFT TO THE DISPATCHER HOLDS BACK NO OTHER PARTICIPANT'S: one for the seat's own place in
