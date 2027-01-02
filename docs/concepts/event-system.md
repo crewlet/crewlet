@@ -654,6 +654,14 @@ node_ordered               # a node told to restart, to drain, to stop, to start
                            # (ordered_node), the action, the settings by path, its
                            # mode, now and force, what a removal was to go without,
                            # the outcome and the refusal
+node_join_acted            # a server that joins the fleet: a code made for it (make),
+                           # the server let in (approve) or its join ended (end), by
+                           # a person, refused ones included, and its settings given
+                           # to it with the company's keys (give), which is Crewlet's
+                           # own. The code's id (join), what the server calls itself
+                           # (machine), the node that it becomes (ordered_node), and
+                           # the address that it was asked from, or the settings went
+                           # to (remote). STORED, NOT FED
 code_repair_requested      # a POST /gitlet/repair: how many damaged copies
                            # of repositories the Gitlet nodes repair for it
                            # (copies), the outcome and the refusal

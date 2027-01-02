@@ -88,6 +88,7 @@ import { downTag, GoneNode, GoneNodes } from "./GoneNodes.tsx";
 import { AwayTag } from "./AwayTag.tsx";
 import { FleetSettingsView } from "./FleetSettings.tsx";
 import { NodeAlarms } from "./NodeAlarms.tsx";
+import { AddServer, JoiningServers } from "./NodeJoins.tsx";
 import { NodeLacksCard, unplaceableNotices } from "./NodeLacks.tsx";
 import { strandedOf } from "./stranded.ts";
 import { AwayNodes, AwayNote, DownNodeOrders, NodeOrders } from "./NodeOrders.tsx";
@@ -268,6 +269,10 @@ function FleetScreen() {
 
   return (
     <>
+      <PageActions>
+        <AddServer onTold={told} />
+      </PageActions>
+
       {/* TWO DIFFERENT FAILURES. A poll that failed AFTER one succeeded
           leaves a reading on screen, and the banner says it is old. One that
           failed with no reading ever taken has nothing to be the last of: it
@@ -318,6 +323,7 @@ function FleetScreen() {
                 }
           }
         >
+          <JoiningServers answer={data} now={now} onTold={told} />
           <NodeAlarms answer={data} />
           <AwayNodes away={data.away.filter((a) => !removalOf(data, a.node))} now={now} />
 

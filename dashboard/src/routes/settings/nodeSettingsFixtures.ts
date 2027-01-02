@@ -158,6 +158,7 @@ export function fleetOf(gone: AwayNode[] = [], over: Partial<FleetAnswer> = {}):
     unmanned_roles: [],
     away: gone,
     removals: [],
+    joins: [],
     this_node: "core-2",
     target_epoch: 3,
     ...over,

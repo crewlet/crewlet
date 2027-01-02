@@ -156,7 +156,7 @@ func (s *Secrets) OpenFromVault(ctx context.Context) error {
 	}
 	source := v.sourceDigest(wrapped)
 	if keys, ok := unwrapped.get(source); ok {
-		s.Keys, s.Vault = keys, nil
+		s.Keys, s.Vault, s.unwrapped = keys, nil, true
 		return s.validate(field("secrets"))
 	}
 	plain, err := vaultkeyring.Unwrap(ctx, vaultkeyring.Source{
@@ -177,7 +177,7 @@ func (s *Secrets) OpenFromVault(ctx context.Context) error {
 		keys = append(keys, SecretKey{ID: id, Material: strings.TrimSpace(plain[id])})
 	}
 	unwrapped.put(source, keys)
-	s.Keys, s.Vault = slices.Clone(keys), nil
+	s.Keys, s.Vault, s.unwrapped = slices.Clone(keys), nil, true
 	return s.validate(field("secrets"))
 }
 
