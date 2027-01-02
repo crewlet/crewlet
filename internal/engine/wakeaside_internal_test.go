@@ -509,17 +509,12 @@ func leadsMessagesBesideAnEnd(t *testing.T, state string) {
 	t.Helper()
 	ctx := t.Context()
 	r := newChartRig(t)
-	heads := newHeadLog()
-	recovered := make(chan struct{})
-	retries := sync.OnceFunc(func() { close(recovered) })
+	heads, retries := newHeadLog(), &capturedRetries{}
 	coordinator := besideRigOf(t, r, 2, func(_ *routerRig, opts *sandbox.CoordinatorOptions) {
 		opts.Restore, opts.Sessions, opts.Keep = headRestore{heads}, executorRecordsOf(heads, nil), conversingKeep{}
 		// NO RETRY BEFORE THE RECOVERY IS OVER: an engine's seat takes no mail until then, and this inbox is open.
-		opts.After = func(d time.Duration, f func()) func() bool {
-			return time.AfterFunc(d, func() { <-recovered; f() }).Stop
-		}
+		opts.After = retries.after
 	})
-	t.Cleanup(retries)
 	r.e.runWaits.deliver = func(context.Context, sandbox.PendingRun) error { return nil } // No next job opens.
 	t.Cleanup(r.e.stopRunWaits)
 	ran := subscribeBeside(t, r)
@@ -573,7 +568,7 @@ func leadsMessagesBesideAnEnd(t *testing.T, state string) {
 	if err := coordinator.RecoverSeat(ctx, "swe", "node-b:1", 2, 1, nil); err != nil {
 		t.Fatalf("RecoverSeat: %v", err)
 	}
-	retries()
+	go retries.fire() // It waits there for the session.
 	startedOn("as the end waited for the session", plan, stop)
 	startedOn("for somebody else in that conversation", r.post(t, "ceo", "chat:C2", "and for Monday?", 10))
 	startedOn("for the lead elsewhere", r.post(t, "boss", "chat:C3", "who is on call?", 11))
