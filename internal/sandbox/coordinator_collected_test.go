@@ -673,6 +673,10 @@ func TestARunsNegativeUsageIsReadAsNothingSpent(t *testing.T) {
 	if rec.HarnessTurns != 0 {
 		t.Errorf("harness_turns = %d, want a negative count read as none", rec.HarnessTurns)
 	}
+	// NOR IS LESS THAN NOTHING WRITTEN BESIDE IT, which would read as output of its own.
+	if floored, _ := (Result{OutputBeside: -1}).usageFloored(); floored.wrote() {
+		t.Error("a run that wrote nothing reads as one that did, by a negative count of what was written beside it")
+	}
 }
 
 // A COLLECTED LAUNCH WHOSE SUB-AGENT'S ANSWER NEVER REACHED ITS MAIN AGENT SAYS

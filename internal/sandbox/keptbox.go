@@ -1948,7 +1948,8 @@ func (c *Coordinator) unrecorded(ctx context.Context, m *Manager, ended time.Tim
 // ([KeptBox.MemoryNext]), BEFORE [setUpTaken], so the steps run again over
 // what a new box's would. It answers the launch's runner, the digest the box was
 // held to and the scopes it could not bring back; [ErrSetupUnknown] is a box not to
-// be taken. It writes nothing of the launch's own.
+// be taken, and says why by each record asked. Any other failure by next decides
+// alone: the box may be brought back yet. It writes nothing of the launch's own.
 func revertTaken(ctx context.Context, m *Manager, harness string, box Sandbox, from, next string) (
 	Runner, string, SetupReverted, error) {
 
@@ -1962,8 +1963,12 @@ func revertTaken(ctx context.Context, m *Manager, harness string, box Sandbox, f
 	}
 	reverted, err := reverter.RevertSetup(ctx, box, from)
 	if errors.Is(err, ErrSetupUnknown) && next != "" {
+		byLast := err
 		from = next
 		reverted, err = reverter.RevertSetup(ctx, box, from)
+		if errors.Is(err, ErrSetupUnknown) {
+			err = fmt.Errorf("by the record of its last launch: %w; by that of the launch begun since: %w", byLast, err)
+		}
 	}
 	if err != nil {
 		return nil, "", SetupReverted{}, err

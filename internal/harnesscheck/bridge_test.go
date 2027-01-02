@@ -48,6 +48,9 @@ type beside struct {
 	// hold says what becomes of the work the run's agent leaves running, asked as the
 	// engine is ([mcpbridge.Session.Hold]): nil for a run nobody holds.
 	hold *holding
+	// passing is handed the run's answer as the engine reads it where its harness works on past
+	// its turn ([sandbox.JobFinishing]), once; nil where nobody asks.
+	passing func(answer sandbox.Result)
 }
 
 // serveBridge opens a session for a run of harness, with what it is given beside its

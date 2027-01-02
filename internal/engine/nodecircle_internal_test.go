@@ -129,18 +129,9 @@ type trioNode struct {
 	works time.Duration
 	goes  chan struct{}
 	// left is its having been let go by an order, until its broker is up again. warned is the streams of its last whole
-	// copies as somebody last forced it, who was told of those, and saw what its engine found as it last looked ([trio.looks]).
+	// copies as somebody last forced it, who was told of those.
 	left   bool
 	warned map[string]bool
-	saw    trioSaw
-}
-
-// trioSaw is what a node's engine could know of the node's own copies as it looked, which was at: those written no more that
-// may be the last whole ones, and the streams of which one of those is the only whole one, each with who had its own cut.
-type trioSaw struct {
-	at   time.Time
-	last []shortcopy.Last
-	only map[string]string
 }
 
 // trioCopy is of's copy of stream, and trioDoubt whether that a start may have cut it down was looked into since: no wait
@@ -448,17 +439,6 @@ func (f *trio) lastOf(n *trioNode) (out []shortcopy.Last) {
 	return out
 }
 
-// looks keeps what n's engine can know as it reads what its broker says. f.mu is held, in one step with that reading.
-func (f *trio) looks(n *trioNode) {
-	n.saw = trioSaw{at: time.Now(), last: f.lastOf(n), only: map[string]string{}}
-	for _, stream := range trioStreams {
-		cut := slices.IndexFunc(f.beside(n), func(o *trioNode) bool { return o.cut[stream] })
-		if !n.writes(stream) && !n.lacks(stream) && cut >= 0 && !f.wholeBeside(n, stream) {
-			n.saw.only[stream] = f.beside(n)[cut].id
-		}
-	}
-}
-
 // third is the one beside n and o.
 func (f *trio) third(n, o *trioNode) *trioNode {
 	return f.nodes[trioIDs[slices.IndexFunc(trioIDs, func(id string) bool { return id != n.id && id != o.id })]]
@@ -754,21 +734,16 @@ func (f *trio) movesOn(n *trioNode) {
 
 // keepsLast fails the case where n, which was just let go, starts copies again by itself that may be the last whole ones and
 // that nobody forced it past, or stays down with such and whoever starts it isn't told.
-//
-// BY WHAT ITS ENGINE LAST SAW, not by what n is like now. Once the others let n go for its engine, its broker may ask them
-// too ([brokerleave.Member.Ask]) and step aside at that same instant, if they can spare it: its copies stop then
-// that were written each time the engine looked. That look is no older than a step of the nodes, which the askings fit in.
 func (f *trio) keepsLast(n *trioNode, stays bool) {
 	f.t.Helper()
 	var last []shortcopy.Last
 	f.is(func() {
-		if ago := f.age(n.saw.at); ago >= trioStep {
-			f.t.Errorf("%s goes by what it saw %v ago", n.id, ago)
-		}
-		last = slices.DeleteFunc(slices.Clone(n.saw.last), func(l shortcopy.Last) bool { return !stays && n.warned[l.Stream] })
-		for stream, cut := range n.saw.only {
-			if !stays && !n.warned[stream] && !slices.ContainsFunc(last, func(l shortcopy.Last) bool { return l.Stream == stream }) {
-				f.t.Errorf("%s restarts with the only whole copy of %s, as if %s, whose start cut its own, had one", n.id, stream, cut)
+		last = slices.DeleteFunc(f.lastOf(n), func(l shortcopy.Last) bool { return !stays && n.warned[l.Stream] })
+		for _, stream := range trioStreams {
+			cut := slices.IndexFunc(f.beside(n), func(o *trioNode) bool { return o.cut[stream] })
+			only := !n.writes(stream) && !n.lacks(stream) && cut >= 0 && !f.wholeBeside(n, stream)
+			if only && !stays && !n.warned[stream] && !slices.ContainsFunc(last, func(l shortcopy.Last) bool { return l.Stream == stream }) {
+				f.t.Errorf("%s restarts with the only whole copy of %s, as if %s, whose start cut its own, had one", n.id, stream, f.beside(n)[cut].id)
 			}
 		}
 	})
@@ -913,7 +888,6 @@ func (q trioQueue) OthersLack(context.Context) (shortcopy.Others, error) {
 	out := shortcopy.Others{Heard: map[string]string{}, Lacking: map[string][]string{}, Stopped: map[string][]string{}, Uncompared: map[string][]string{}}
 	q.f.is(func() {
 		self := q.f.nodes[q.id]
-		q.f.looks(self)
 		untold := func(stream string, o *trioNode) {
 			if !self.aside && !self.copies[stream] {
 				out.Uncompared[stream] = append(out.Uncompared[stream], o.id)
@@ -992,7 +966,6 @@ func (q trioQueue) OthersLack(context.Context) (shortcopy.Others, error) {
 func (q trioQueue) LastCopies() (last []shortcopy.Last) {
 	q.f.is(func() {
 		n := q.f.nodes[q.id]
-		q.f.looks(n)
 		last = q.f.lastOf(n)
 	})
 	return last
@@ -1021,7 +994,6 @@ func (q trioQueue) StreamCopies(context.Context) (streams []shortcopy.Stream, _ 
 func (q trioQueue) StoppedWrites() (out []stoppedwrites.Stop) {
 	q.f.is(func() {
 		n := q.f.nodes[q.id]
-		q.f.looks(n)
 		if n.aside {
 			out = append(out, stoppedwrites.Stop{Scope: stoppedwrites.Broker})
 			return

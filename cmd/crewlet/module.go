@@ -5,11 +5,13 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -54,13 +56,20 @@ Usage:
   crewlet module try DIR -delivery FILE    Show whom a recorded delivery would wake; keeps nothing
   crewlet module push FILE|DIR ADDRESS     Publish a module to a registry, under its version;
                                            with -check, only say whether it could be
-  crewlet module store DIR [ADDRESS]       Check a store's folder; with an address, sign and publish its list
+  crewlet module store DIR                 Check every version that a store's folder lists
+  crewlet module store DIR -unsigned       Write its list, unsigned, to the standard output
+  crewlet module store DIR ADDRESS         Sign the list and publish it
 
 Flags of list, add and remove:
   -config PATH   Tier A config of the node to ask (default ./crewlet.yaml)
   -api URL       The node's API, where this machine holds no config of it
   -name NAME     add: the name to connect it by, instead of its own
   -yes           add, remove: don't ask
+
+Flags of store:
+  -since ADDRESS   -unsigned: take over from the list published there, and read what is new
+  -list FILE       ADDRESS: sign the list in FILE, which -unsigned wrote, and open no package
+  -all-of NAME     refuse a list without every version of this publisher's
 
 add prints what the module asks for, and asks before it changes the company's
 settings. The node's token comes from ` + apiTokenEnv + `. push signs in to the
@@ -654,7 +663,12 @@ func modulePush(environ config.Source, args []string, stdout, stderr io.Writer) 
 
 // publisher is the registry an author publishes to.
 type publisher interface {
+	window
 	Push(ctx context.Context, r registry.Reference, archive []byte, login registry.Login) error
+}
+
+// window is what a registry shows of what was published.
+type window interface {
 	Published(ctx context.Context, r registry.Reference, login registry.Login) (string, error)
 }
 
@@ -719,7 +733,7 @@ func pushModule(environ config.Source, args []string, stdout, stderr io.Writer, 
 // fetchable reads back what was just published as a node does, which has no
 // sign-in: a registry may keep a new repository to its owner, who would hear of
 // it from the first company that can't install the module.
-func fetchable(ctx context.Context, from publisher, r registry.Reference) error {
+func fetchable(ctx context.Context, from window, r registry.Reference) error {
 	switch there, err := from.Published(ctx, r, registry.Login{}); {
 	case err != nil:
 		return fmt.Errorf("it is published, and reading it back as a node does failed: %w", err)
@@ -741,42 +755,155 @@ If a change to the engine is why, and it is meant to be, land it in this order:
   2. take the refused version off the store's list
   3. merge the engine's change`
 
-// moduleStore builds the signed list of modules a store's folder names. Without
-// an address it only checks the folder, which needs no key: a pull request to a
-// store is checked by somebody who doesn't hold it.
+// storeOptions are the flags of the store command.
+type storeOptions struct {
+	dir, address string
+
+	unsigned           bool
+	since, list, allOf string
+}
+
+func (o storeOptions) check() error {
+	switch {
+	case o.dir == "":
+		return errors.New("name the folder with one file for each module, and the address to publish the list at")
+	case o.unsigned && o.address != "":
+		return errors.New("-unsigned writes the list and publishes nothing: leave the address out, or give it as -since")
+	case o.since != "" && !o.unsigned:
+		return errors.New("-since goes with -unsigned")
+	case o.list != "" && o.address == "":
+		return errors.New("-list goes with the address to publish the list at")
+	case o.allOf != "" && !o.unsigned && o.list == "":
+		return errors.New("-all-of goes with -unsigned or -list: without them a version that is gone is refused, whoever's it is")
+	}
+	return nil
+}
+
+// storeRegistry is where a store's packages and its list are.
+type storeRegistry interface {
+	storeindex.Packages
+	storeindex.Registry
+	window
+	Replace(ctx context.Context, r registry.Reference, list []byte, login registry.Login) error
+}
+
 func moduleStore(environ config.Source, args []string, stdout, stderr io.Writer) error {
-	dir, args := splitSubject(args)
-	address, args := splitSubject(args)
+	return runStore(environ, args, stdout, stderr, registry.New())
+}
+
+// runStore makes the signed list of modules a store's folder names, in one go or in two
+// halves that need not run on one machine: -unsigned opens the packages and has no key,
+// -list has the key and opens none. With neither and no address it only checks the folder.
+func runStore(environ config.Source, args []string, stdout, stderr io.Writer, client storeRegistry) error {
+	var o storeOptions
+	o.dir, args = splitSubject(args)
+	o.address, args = splitSubject(args)
 	fs := flag.NewFlagSet("module store", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	fs.BoolVar(&o.unsigned, "unsigned", false, "write the list, unsigned, to the standard output")
+	fs.StringVar(&o.since, "since", "", "with -unsigned: the address of the list to take over from, so that only what is new is read")
+	fs.StringVar(&o.list, "list", "", "with an address: the file that -unsigned wrote, to be signed without opening a package")
+	fs.StringVar(&o.allOf, "all-of", "", "refuse a list without every version of this publisher's")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if dir == "" || fs.NArg() > 0 {
-		return errors.New("name the folder with one file for each module, and the address to publish the list at")
+	if fs.NArg() > 0 {
+		return fmt.Errorf("%q is one too many: name one folder, then one address, and the flags after them", fs.Arg(0))
 	}
-	programs, done, err := compiler()
+	// A VARIABLE THAT NOBODY SET is no flag left out: without -list, whoever holds the key
+	// would open every package.
+	var empty string
+	fs.Visit(func(f *flag.Flag) {
+		if f.Value.String() == "" {
+			empty = f.Name
+		}
+	})
+	if empty != "" {
+		return fmt.Errorf("-%s has an empty value", empty)
+	}
+	if err := o.check(); err != nil {
+		return err
+	}
+	ctx, folder := context.Background(), os.DirFS(o.dir)
+	index, err := storeList(ctx, o, folder, stderr, client)
+	if err == nil && o.allOf != "" {
+		err = index.Whole(folder, o.allOf)
+	}
+	var missing []storeindex.Missing
+	if err == nil && o.list != "" {
+		missing, err = index.Missing(folder)
+	}
 	if err != nil {
 		return err
 	}
+	for _, m := range missing {
+		fmt.Fprintf(stderr, "left out %s %s: it isn't in %s\n", m.Module, m.Version, o.list)
+	}
+	said := stdout
+	if o.unsigned {
+		said = stderr
+	}
+	for _, e := range index.Modules {
+		fmt.Fprintf(said, "%s: %s, %d versions, the newest %s\n", e.Name, e.Title, len(e.Versions), e.Versions[0].Version)
+	}
+	switch {
+	case o.unsigned:
+		return printJSON(stdout, index)
+	case o.address != "":
+		return publishList(ctx, environ, index, o.address, stdout, client)
+	}
+	return nil
+}
+
+// storeList is the list that o asks for: one that is written already, or one made now.
+func storeList(ctx context.Context, o storeOptions, folder fs.FS, stderr io.Writer, client storeRegistry) (*storeindex.Index, error) {
+	if o.list != "" {
+		file, err := os.ReadFile(o.list)
+		if err != nil {
+			return nil, err
+		}
+		return storeindex.Unsigned(file, folder, time.Now())
+	}
+	programs, done, err := compiler()
+	if err != nil {
+		return nil, err
+	}
 	defer done()
-	client := registry.New()
-	index, err := storeindex.Build(context.Background(), os.DirFS(dir), client, programs, time.Now())
+	made := storeindex.Options{LeaveOut: o.unsigned}
+	if o.unsigned {
+		made.Log = func(line string) { fmt.Fprintln(stderr, line) }
+	}
+	if o.since != "" {
+		keys, keysErr := storeindex.Keys()
+		if keysErr != nil {
+			return nil, keysErr
+		}
+		if made.Last, err = published(ctx, o.since, keys, client); err != nil {
+			fmt.Fprintf(stderr, "every version is read, since none can be taken over: %v\n", err)
+		}
+	}
+	index, err := storeindex.Build(ctx, folder, client, programs, time.Now(), made)
 	if unfetched := (*storeindex.Unfetched)(nil); errors.As(err, &unfetched) {
 		err = fmt.Errorf("%w\n\n%s", err, uncheckedNote)
 	}
 	if refused := (*storeindex.Refusal)(nil); errors.As(err, &refused) {
 		err = fmt.Errorf("%w\n\n%s", err, refusedOrder)
 	}
+	return index, err
+}
+
+// published is the list at address, where one of keys signed it.
+func published(ctx context.Context, address string, keys []ed25519.PublicKey, client storeRegistry) (*storeindex.Index, error) {
+	reader, err := storeindex.NewReader(address, keys, client)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	for _, e := range index.Modules {
-		fmt.Fprintf(stdout, "%s: %s, %d versions, the newest %s\n", e.Name, e.Title, len(e.Versions), e.Versions[0].Version)
-	}
-	if address == "" {
-		return nil
-	}
+	listing, err := reader.Read(ctx)
+	return listing.Index, err
+}
+
+// publishList signs the list and publishes it at address, in place of the one there.
+func publishList(ctx context.Context, environ config.Source, index *storeindex.Index, address string, stdout io.Writer, client storeRegistry) error {
 	r, err := registry.ParseReference(address)
 	if err != nil {
 		return err
@@ -796,11 +923,11 @@ func moduleStore(environ config.Source, args []string, stdout, stderr io.Writer)
 	}
 	user, _ := environ.Lookup(registryUserEnv)
 	token, _ := environ.Lookup(registryTokenEnv)
-	if err := client.Replace(context.Background(), r, file, registry.Login{User: user, Token: token}); err != nil {
+	if err := client.Replace(ctx, r, file, registry.Login{User: user, Token: token}); err != nil {
 		return err
 	}
 	fmt.Fprintf(stdout, "%s lists %d modules\n", r, len(index.Modules))
-	return fetchable(context.Background(), client, r)
+	return fetchable(ctx, client, r)
 }
 
 // sentences are said in one line, each with the full stop that its author may have left out.

@@ -82,6 +82,9 @@ var openCodeScopes = func() []memoryScope {
 		scopes = append(scopes, workspaceFile(name, executorkeep.FileConfig), homeFile(name, executorkeep.FileConfig))
 	}
 	return append(scopes, homeFile(claudeFolder+"/CLAUDE.md", executorkeep.FileInstructions),
+		// What its agents keep there for themselves (opencodepass.go).
+		memoryScope{Dir: openCodeFiles, Kind: executorkeep.FileMemory, Shared: true,
+			Folder: &memoryFolder{Own: []string{openCodeCopies, "**/__pycache__"}, Trees: fetchedTrees}},
 		// Its server's record, with a password, and what it writes its screen's settings through.
 		openCodeFolderScope(openCodeFolder, []string{"service.json*", "service-*", "cli.json.*"}, "AGENTS.md"),
 		// What its installer puts there, and the plans its plan agent writes.
@@ -289,7 +292,7 @@ func openCodeAlone(paths Paths, part string) string {
 // openCodeOwnPlugins are the engine's plugins a run may have, by their directories.
 func openCodeOwnPlugins(paths Paths) []string {
 	return []string{paths.OpenCodeToolEnvPlugin(), paths.OpenCodeOverPlugin(), paths.OpenCodeCountPlugin(),
-		paths.OpenCodeSteerPlugin(), paths.OpenCodeSkillsPlugin(), paths.OpenCodeCheckoutsPlugin()}
+		paths.OpenCodeSteerPlugin(), paths.OpenCodeSkillsPlugin(), paths.OpenCodeCheckoutsPlugin(), paths.OpenCodeSessionsPlugin()}
 }
 
 // openCodeAnySkill is a seat skill by a name no rule spells, which only a pattern over all of them matches.

@@ -1101,7 +1101,7 @@ func captureAct(t *testing.T, n *node, b *browser) actCapture {
 	if who.Handle != janeSeat {
 		t.Fatalf("the session acts as seat %q, want %s at %s", who.Handle, janeLogin, janeSeat)
 	}
-	exchange := b.act(n, tool, map[string]any{"favorites": map[string]any{
+	exchange := b.insistedAct(n, tool, map[string]any{"favorites": map[string]any{
 		"add": []any{map[string]any{"kind": "project", "id": "ENG"}},
 	}})
 	// NOT WAITED FOR HERE: the floor is the claim, so the read below is what
@@ -1267,7 +1267,7 @@ func captureChat(t *testing.T, n *node, founder *browser, conn *websocket.Conn,
 	// SAID, through the composer's route — the exchange the replay holds
 	// the client's floor to, so it is read at that floor here first, NOT
 	// waited for: the read is what has to wait on it.
-	said := founder.act(n, chatlet.PostMessageTool, map[string]any{
+	said := founder.insistedAct(n, chatlet.PostMessageTool, map[string]any{
 		"channel": made.Channel, "body": "The launch checklist is on the wiki.",
 	})
 	saidAnswer := answerOf(t, said)
