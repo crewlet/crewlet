@@ -292,13 +292,13 @@ func TestAnInboxPassedAtTheSeatsCapIsReadAgainOnceItHasRoom(t *testing.T) {
 }
 
 // AN INBOX IS NOT READ ON FOR A RUN WHOSE END IS DECIDED, which nothing in a meet carries on any more: its
-// record can stand for hours, until its session is saved.
+// record can stand for hours, until its session is saved, and names the meet all the while.
 //
-// Mutation: in waitsInMeet count a run whose end is decided.
+// Mutations: in waitsInMeet, or for the meets on its record in inAMeet, count a run whose end is decided.
 func TestAnInboxIsNotReadOnForAnEndedRunInAMeet(t *testing.T) {
 	t.Parallel()
 	l := newLongInboxRig(t, newRouterRig(t), 2, lettersAhead)
-	l.putIn(t, "run-1", runWaitsInMeet, "")
+	l.parksIn(t, "run-1", l.meetOf(t, "run-1"))
 	if read, failed := l.pass(t); read == 0 || failed {
 		t.Fatalf("premise: for the run in a meet the pass read on over %d letters, failed %t", read, failed)
 	}

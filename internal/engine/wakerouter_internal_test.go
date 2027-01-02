@@ -790,12 +790,13 @@ func TestAHeldRunsAnswerThatWasNotRecordedIsOfferedAgain(t *testing.T) {
 
 // A BUSY SEAT'S ROUTER READS AGAIN WITHIN SECONDS WHILE ONE OF ITS RUNS IS IN
 // A MEET, a parked one included: a joined run between its own steps is
-// carried by the next read, never by a nudge alone. With none in a meet it
-// keeps the two-minute backstop, and a pass that read nothing says nothing,
+// carried by the next read, never by a nudge alone. With none in a meet, or
+// only one whose end is decided, it keeps the two-minute backstop, and a pass that read nothing says nothing,
 // so the router keeps what it decided last.
 //
 // Mutation: read the meets off the routable runs alone, or answer the long
-// backstop whatever the rows say, and the parked run's meet goes unread.
+// backstop whatever the rows say, and the parked run's meet goes unread; or
+// count the meets of a run whose end is decided.
 func TestTheRouterReadsAgainWithinSecondsWhileARunIsInAMeet(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -831,6 +832,14 @@ func TestTheRouterReadsAgainWithinSecondsWhileARunIsInAMeet(t *testing.T) {
 	r.e.dispatch.enter("swe") // a turn of the seat dispatching: nothing is read
 	if got := r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute()).next; got != 0 {
 		t.Fatalf("an unread listing answers %v, want 0 (the router keeps its last)", got)
+	}
+	r.e.dispatch.leave("swe")
+	if _, ok, err := r.store.DecideEnding(ctx, "run-2", sandbox.Decision{
+		License: sandbox.License{WhileIn: sandbox.Active, Launch: sandbox.EveryLaunch}}); err != nil || !ok {
+		t.Fatalf("DecideEnding = %v, %v", ok, err)
+	}
+	if got := r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute()).next; got != routeBackstop {
+		t.Errorf("only an ended run in a meet: the next read in %v, want %v", got, routeBackstop)
 	}
 }
 

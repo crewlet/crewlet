@@ -1241,8 +1241,11 @@ func (e *Engine) readSeat(ctx context.Context, handle, subject, group string, me
 	return read, asks
 }
 
-// inAMeet reports whether run is in a meet, at work or parked.
-func inAMeet(run sandbox.PendingRun) bool { return len(run.Meets) > 0 || waitsInMeet(run) }
+// inAMeet reports whether run is in a meet, at work or parked. NOT ONE WHOSE END IS DECIDED, though its
+// record names its meets until it goes: it reads nothing there any more.
+func inAMeet(run sandbox.PendingRun) bool {
+	return run.Ending == nil && (len(run.Meets) > 0 || waitsInMeet(run))
+}
 
 // furtherRead is how far past a full inbox's oldest letters a router has decided what its
 // seat's runs in meets have there ([Engine.readFurther]).
@@ -1333,9 +1336,11 @@ func holdsSeat(runs []sandbox.PendingRun) bool {
 
 // routeBackstopFor is [routeMeetBackstop] where a run holds the seat and any of runs,
 // parked rows included, is in a meet, else [routeBackstop]: no wait call of a run that is
-// parked there is counting its minutes.
+// parked there is counting its minutes. Nor is one of a run whose end is decided ([inAMeet]).
 func routeBackstopFor(runs []sandbox.PendingRun) time.Duration {
-	if holdsSeat(runs) && slices.ContainsFunc(runs, func(run sandbox.PendingRun) bool { return len(run.Meets) > 0 }) {
+	if holdsSeat(runs) && slices.ContainsFunc(runs, func(run sandbox.PendingRun) bool {
+		return run.Ending == nil && len(run.Meets) > 0
+	}) {
 		return routeMeetBackstop
 	}
 	return routeBackstop
