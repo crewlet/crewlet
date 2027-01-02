@@ -103,6 +103,15 @@ jobs:
           gomodcache="$(go env GOMODCACHE)"
           echo "GOCACHE=$gocache" >> "$GITHUB_ENV"
           echo "GOMODCACHE=$gomodcache" >> "$GITHUB_ENV"
+      # A RESTORE RUNS AT THE DISK'S SPEED otherwise: the kernel holds a program
+      # that writes once a fifth of the free memory waits to be written
+      # (vm.dirty_ratio 20), and most runners' disks take 190 MB/s. Unpacking
+      # the suite's build cache, 9.4 GB, took 57 and 65 s on two such runners,
+      # and 28 to 34 s with its writes held in memory (2027-01-02). At 80 it all
+      # fits in the 14.5 GB free, and the disk catches up behind the next steps.
+      - &restore-ahead
+        name: let the restores run ahead of the disk
+        run: sudo sysctl -w vm.dirty_ratio=80
       # Exact, with no restore-keys: a near-miss would restore a superset of
       # modules that only grows, and a miss costs one download from the proxy.
       - &gomod-restore
@@ -782,6 +791,7 @@ jobs:
       - *dashboard-download
       - *setup-go
       - *go-caches
+      - *restore-ahead
       - *gomod-restore
       # The whole suite compiled under -race, `suite build cache`'s one entry,
       # so the prebuild finds every package a deal can hand this leg. A shard
@@ -1007,6 +1017,7 @@ jobs:
       - *dashboard-download
       - *setup-go
       - *go-caches
+      - *restore-ahead
       - *gomod-restore
       - *suite-build-restore
       - *plan-download
@@ -1146,6 +1157,7 @@ jobs:
       - *dashboard-download
       - *setup-go
       - *go-caches
+      - *restore-ahead
       - *gomod-restore
       - *gobuild-restore
       - *gobuild-age
@@ -1300,6 +1312,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - *setup-go
       - *go-caches
+      - *restore-ahead
       - *gomod-restore
       - *lintbuild-restore
       # The Hub's script that writes the list runs in node.
@@ -1325,6 +1338,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - *setup-go
       - *go-caches
+      - *restore-ahead
       - *gomod-restore
       - *lintbuild-restore
       # THE LINTER'S ANALYSIS CACHE, kept here rather than by the action, which
@@ -1445,6 +1459,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - *setup-go
       - *go-caches
+      - *restore-ahead
       - *gomod-restore
       - *lintbuild-restore
       - *gobuild-age
