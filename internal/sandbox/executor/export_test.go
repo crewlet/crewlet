@@ -208,6 +208,13 @@ func RelayStep(paths Paths) (start, stop string) { return relayStep(paths) }
 // case that runs a piece of a script that ends what it started.
 func EndFunction(stop time.Duration) string { return endFunction(stop) }
 
+// EndsAsItStarts are the pieces of a run's script that run harness under the end protocol,
+// ended within stop after the step first: what opens it, and the launch, which leaves code
+// and endedas.
+func EndsAsItStarts(p Paths, harness, first string, stop time.Duration) (open, launch string) {
+	return endPrologue(p, stop) + endHarness(first) + "k=no\n", launchHarness(harness, p)
+}
+
 // RelayPrologue is the relay's variables and the functions that tell whether
 // $relay is still the relay ([relayPrologue]), which a relay step's piece of
 // a script runs behind.

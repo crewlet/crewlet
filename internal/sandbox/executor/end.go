@@ -206,7 +206,9 @@ func launchWatched(harness, watch string, paths Paths) string {
 	line(`%s <&3 3<&- &`, harness)
 	line(`harness=$!`)
 	line(`exec 3<&-`)
-	line(`[ -z "$endasked" ] || endharness`)
+	// NOT WHERE THE HANDLER HAS ENDED IT SINCE ITS PID WAS KEPT: a second end would take its
+	// first step again and record as asked a harness the first one killed.
+	line(`[ -z "$endasked" ] || [ -n "$endhalted" ] || endharness`)
 	if watch != "" {
 		line(`%s`, watch)
 	}
