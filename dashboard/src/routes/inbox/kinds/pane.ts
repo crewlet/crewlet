@@ -76,3 +76,16 @@ export type WorkRow = RowOf<"notice">;
 export type ReviewRow = RowOf<"change">;
 export type ArtifactRow = RowOf<"artifact">;
 export type AnsweredRow = RowOf<"answered">;
+
+/** A decision's row as the row of its subject, whose kind the caller has read. */
+export function rowAbout<Subject extends DecisionSubject>(
+  row: RowOf<"decision">,
+  subject: Subject,
+): RowOf<"decision"> & { subject: Subject } {
+  return { ...row, subject };
+}
+
+/** Whether a run's row is one that holds a call. */
+export function holdsCall(row: RunRow): row is HeldRow {
+  return Boolean(row.subject.run.held_call);
+}

@@ -33,9 +33,9 @@ import type { ExecutorRow, RunQuestionAnswer } from "~/protocol/index.ts";
 import { questionWithheld } from "~/lib/access.ts";
 import { useDictation } from "~/lib/dictation/source.ts";
 import { Evidence } from "./Evidence.tsx";
-import { answeredWith } from "./outcome.tsx";
+import { answeredWith } from "./Outcome.tsx";
 import { ASKED, type KindProps, type RunRow } from "./pane.ts";
-import { RunLink, StandingLine } from "./run.tsx";
+import { RunLink, StandingLine } from "./RunLines.tsx";
 
 /**
  * An executor parked on a question, read as an ask is: its question as the

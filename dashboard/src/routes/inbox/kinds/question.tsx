@@ -19,7 +19,7 @@ import { CHECKED_WORDS, renderInline, renderMarkdown, renderTokens } from "~/lib
 import { askContext, askHeadline, askIsItsTask, askTexts, noticeFloor } from "../model.ts";
 import { Conversation } from "./Conversation.tsx";
 import { Evidence } from "./Evidence.tsx";
-import { answeredWith } from "./outcome.tsx";
+import { answeredWith } from "./Outcome.tsx";
 import { ASKED, type KindProps, type QuestionRow } from "./pane.ts";
 
 export function AskPane({ row, frame, index, now, answered, onSettled }: KindProps<QuestionRow>) {

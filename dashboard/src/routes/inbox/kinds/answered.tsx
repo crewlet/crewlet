@@ -34,9 +34,9 @@ import {
 } from "../model.ts";
 import { TaskLink } from "../TaskLink.tsx";
 import { Conversation } from "./Conversation.tsx";
-import { questionsOutcome, saidOutcome } from "./outcome.tsx";
+import { questionsOutcome, saidOutcome } from "./Outcome.tsx";
 import type { AnsweredRow, Frame, KindProps } from "./pane.ts";
-import { RunLink } from "./run.tsx";
+import { RunLink } from "./RunLines.tsx";
 
 /** What each role was asked for, as an answered ask's byline says it. */
 const WAS_ASKED: Readonly<Record<string, string>> = {

@@ -19,7 +19,7 @@ import { RunQuestion } from "~/components/RunQuestion.tsx";
 import { TokenScope } from "~/components/InlineToken.tsx";
 import { CHECKED_WORDS, renderMarkdown } from "~/lib/markdown.ts";
 import type { HeldRow, KindProps } from "./pane.ts";
-import { RunLink, StandingLine } from "./run.tsx";
+import { RunLink, StandingLine } from "./RunLines.tsx";
 
 /**
  * An executor parked on a call held for approval: the call as its question

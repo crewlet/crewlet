@@ -40,7 +40,7 @@ import {
 } from "./model.ts";
 import { Badge } from "./Badge.tsx";
 import { TaskLink } from "./TaskLink.tsx";
-import { paneOf } from "./kinds/index.ts";
+import { KindPane } from "./kinds/index.tsx";
 import type { Frame, KindProps } from "./kinds/pane.ts";
 
 interface PaneProps extends Omit<KindProps<InboxRow>, "row" | "frame"> {
@@ -170,9 +170,8 @@ function OpenPane({
     ),
   };
 
-  const Kind = paneOf(row);
   return (
-    <Kind
+    <KindPane
       row={row}
       frame={frame}
       index={index}
