@@ -1,5 +1,5 @@
 /**
- * The store's three questions: whether to install or update a module, knowing
+ * The Hub's three questions: whether to install or update a module, knowing
  * what it asks for; which package an address or a file names; and whether to
  * remove one.
  */
@@ -87,7 +87,7 @@ export function InstallDialog({
     >
       <div className="int-dialog">
         {/* WHAT IT IS FOR comes before what it may do: the question is opened from a
-            page of the store, and an address or a file opens it from nowhere. */}
+            page of the Hub, and an address or a file opens it from nowhere. */}
         {was === null && <p>{m.summary}</p>}
         {!publisher && !same && <Unlisted unread={publisher === null} />}
         {was !== null && was.source !== m.source && !same && (
@@ -150,7 +150,7 @@ export function AddDialog({
       open
       onClose={onClose}
       title="Add from an address"
-      subtitle="For a module that isn't in the store."
+      subtitle="For a module that isn't in the Hub."
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>

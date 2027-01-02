@@ -99,7 +99,7 @@ var personSettings = []string{
 	// A library the engine loads, and a file it appends to and renames, whatever that file is.
 	"dictation.recognizer_dir", "logging.file.path",
 	// Whose list of integrations people pick from, and where the node asks for it.
-	"modules.store",
+	"modules.catalog",
 	// Whether the engine leaves the file to a tool.
 	"node.managed_by",
 }

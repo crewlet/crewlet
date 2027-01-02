@@ -281,7 +281,7 @@ func TestAnAgentIsTurnedOnAtAModule(t *testing.T) {
 		}
 	}
 	// A NAME NO CONNECTION CAN HAVE never reaches a route.
-	for _, named := range []string{"store", "../secrets", ""} {
+	for _, named := range []string{"catalog", "../secrets", ""} {
 		_, err := tool.Preview(t.Context(), func(context.Context, exec.Request) (exec.Response, error) {
 			t.Errorf("%q was read", named)
 			return exec.Response{Status: http.StatusNotFound}, nil

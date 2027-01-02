@@ -277,7 +277,7 @@ func TestALinkHoldsEachParameterToItsGrammar(t *testing.T) {
 		"a parameter not taken":    {"home", map[string]string{"id": "x"}},
 		"a screen the table lacks": {"vault", nil},
 		"a turn named by a key":    {"turn", map[string]string{"id": "ENG-1"}},
-		"another page's name":      {"integration", map[string]string{"kind": "store"}},
+		"another page's name":      {"integration", map[string]string{"kind": "catalog"}},
 		"a path as an integration": {"integration", map[string]string{"kind": "../../settings"}},
 	} {
 		if _, err := cards.Link(c.screen, c.params, ""); !errors.Is(err, cards.ErrNoLink) {

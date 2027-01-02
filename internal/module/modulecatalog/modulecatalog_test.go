@@ -1,4 +1,4 @@
-package storeindex_test
+package modulecatalog_test
 
 import (
 	"bytes"
@@ -21,15 +21,15 @@ import (
 
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/asks"
+	"github.com/crewlet/crewlet/internal/module/modulecatalog"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/module/pack"
 	"github.com/crewlet/crewlet/internal/module/registry"
-	"github.com/crewlet/crewlet/internal/module/storeindex"
 )
 
 const (
 	source = "registry.example.com/acme/tracker"
-	listAt = "registry.example.com/acme/store"
+	listAt = "registry.example.com/acme/catalog"
 )
 
 // shelf is a registry: what stands under each tag, and every file by digest.
@@ -145,36 +145,36 @@ func newKey(t *testing.T) (ed25519.PublicKey, ed25519.PrivateKey) {
 
 var monday = time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
 
-// built is the list of a store that names the given versions of the tracker.
-func built(t *testing.T, s *shelf, at time.Time, versions ...string) *storeindex.Index {
+// built is the list of a catalog that names the given versions of the tracker.
+func built(t *testing.T, s *shelf, at time.Time, versions ...string) *modulecatalog.Index {
 	t.Helper()
 	entry := "publisher: Acme\nsource: " + source + "\nversions:\n"
 	for _, v := range versions {
 		entry += "  " + v + ": {published: 2026-12-14, digest: \"" + s.published(t, v) + "\"}\n"
 	}
-	index, err := storeindex.Build(t.Context(), fstest.MapFS{"tracker.yaml": {Data: []byte(entry)}}, s, programs{}, at, storeindex.Options{})
+	index, err := modulecatalog.Build(t.Context(), fstest.MapFS{"tracker.yaml": {Data: []byte(entry)}}, s, programs{}, at, modulecatalog.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return index
 }
 
-func sealed(t *testing.T, index *storeindex.Index, key ed25519.PrivateKey) []byte {
+func sealed(t *testing.T, index *modulecatalog.Index, key ed25519.PrivateKey) []byte {
 	t.Helper()
 	return apart(t, index, key).List
 }
 
-func apart(t *testing.T, index *storeindex.Index, key ed25519.PrivateKey) *storeindex.Sealed {
+func apart(t *testing.T, index *modulecatalog.Index, key ed25519.PrivateKey) *modulecatalog.Sealed {
 	t.Helper()
-	sealed, err := storeindex.Seal(index, key)
+	sealed, err := modulecatalog.Seal(index, key)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return sealed
 }
 
-// keeps has s serve index as a store publishes it, its list and every file that it names.
-func (s *shelf) keeps(t *testing.T, index *storeindex.Index, key ed25519.PrivateKey) {
+// keeps has s serve index as a catalog publishes it, its list and every file that it names.
+func (s *shelf) keeps(t *testing.T, index *modulecatalog.Index, key ed25519.PrivateKey) {
 	t.Helper()
 	sealed := apart(t, index, key)
 	for _, m := range sealed.Files {
@@ -183,9 +183,9 @@ func (s *shelf) keeps(t *testing.T, index *storeindex.Index, key ed25519.Private
 	s.put(listAt+":latest", sealed.List)
 }
 
-func reader(t *testing.T, s *shelf, key ed25519.PublicKey) *storeindex.Reader {
+func reader(t *testing.T, s *shelf, key ed25519.PublicKey) *modulecatalog.Reader {
 	t.Helper()
-	r, err := storeindex.NewReader(listAt, []ed25519.PublicKey{key}, s)
+	r, err := modulecatalog.NewReader(listAt, []ed25519.PublicKey{key}, s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,9 +197,9 @@ func reader(t *testing.T, s *shelf, key ed25519.PublicKey) *storeindex.Reader {
 func TestAListIsBuiltFromThePackages(t *testing.T) {
 	t.Parallel()
 	s := newShelf()
-	folder := store("1.9.0", s.published(t, "1.9.0", "title: Acme Tracker", "title: Old Tracker"), "1.10.0", s.published(t, "1.10.0"),
+	folder := catalog("1.9.0", s.published(t, "1.9.0", "title: Acme Tracker", "title: Old Tracker"), "1.10.0", s.published(t, "1.10.0"),
 		"2.0.0-rc.1", s.published(t, "2.0.0-rc.1", "title: Acme Tracker", "title: Unfinished Tracker"), "1.10.0-beta", s.published(t, "1.10.0-beta"))
-	index, err := storeindex.Build(t.Context(), folder, s, programs{}, monday, storeindex.Options{})
+	index, err := modulecatalog.Build(t.Context(), folder, s, programs{}, monday, modulecatalog.Options{})
 	if err != nil || len(index.Modules) != 1 {
 		t.Fatalf("%v, %+v", err, index)
 	}
@@ -229,8 +229,8 @@ func TestAListIsSmallAndNamesTheRest(t *testing.T) {
 		return s.packed(t, version, pack.Files{Definition: definition, Products: products, Program: []byte("\x00asm\x01\x00\x00\x00")})
 	}
 	digest := suite("1.0.0")
-	folder := fstest.MapFS{"suite.yaml": store("1.0.0", digest, "0.9.0", suite("0.9.0"))["tracker.yaml"]}
-	index, err := storeindex.Build(t.Context(), folder, s, programs{}, monday, storeindex.Options{})
+	folder := fstest.MapFS{"suite.yaml": catalog("1.0.0", digest, "0.9.0", suite("0.9.0"))["tracker.yaml"]}
+	index, err := modulecatalog.Build(t.Context(), folder, s, programs{}, monday, modulecatalog.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,10 +285,10 @@ func TestAListIsSmallAndNamesTheRest(t *testing.T) {
 // all there are.
 func TestAListHasWhatEachEngineIsOffered(t *testing.T) {
 	t.Parallel()
-	release := func(version string, format int) storeindex.Release {
-		return storeindex.Release{Version: version, Format: format}
+	release := func(version string, format int) modulecatalog.Release {
+		return modulecatalog.Release{Version: version, Format: format}
 	}
-	for name, all := range map[string][]storeindex.Release{
+	for name, all := range map[string][]modulecatalog.Release{
 		"one format":              {release("1.1.0", 1), release("1.0.0", 1)},
 		"an unfinished one first": {release("2.0.0-rc.1", 1), release("1.0.0", 1)},
 		"nothing finished":        {release("0.2.0-rc.1", 1), release("0.1.0-rc.1", 1)},
@@ -297,12 +297,12 @@ func TestAListHasWhatEachEngineIsOffered(t *testing.T) {
 		"finished in an older one alone": {release("3.0.0-rc.1", 3), release("2.0.0-rc.1", 2), release("1.1.0", 1),
 			release("1.0.0", 1)},
 	} {
-		var listed []storeindex.Release
-		for _, i := range storeindex.Offered(all) {
+		var listed []modulecatalog.Release
+		for _, i := range modulecatalog.Offered(all) {
 			listed = append(listed, all[i])
 		}
 		for format := range 5 {
-			i, j := storeindex.Newest(all, format), storeindex.Newest(listed, format)
+			i, j := modulecatalog.Newest(all, format), modulecatalog.Newest(listed, format)
 			if (i < 0) != (j < 0) || i >= 0 && all[i] != listed[j] {
 				t.Errorf("%s: an engine of format %d is offered %d of %+v, and %d of %+v", name, format, i, all, j, listed)
 			}
@@ -448,7 +448,7 @@ func TestOneRequestServesEverybodyWhoWaits(t *testing.T) {
 	})
 }
 
-func TestAStoreThatListsWhatIsNotThereIsNotBuilt(t *testing.T) {
+func TestACatalogThatListsWhatIsNotThereIsNotBuilt(t *testing.T) {
 	t.Parallel()
 	s := newShelf()
 	digest := s.published(t, "1.4.0")
@@ -463,7 +463,7 @@ func TestAStoreThatListsWhatIsNotThereIsNotBuilt(t *testing.T) {
 		"field licence not found in typ": "publisher: Acme\nlicence: MIT\nsource: " + source + "\nversions: {1.4.0: {published: 2026-12-14, digest: \"" + digest + "\"}}\n",
 	} {
 		synctest.Test(t, func(t *testing.T) {
-			_, err := storeindex.Build(t.Context(), fstest.MapFS{"tracker.yaml": {Data: []byte(file)}}, s, programs{}, monday, storeindex.Options{})
+			_, err := modulecatalog.Build(t.Context(), fstest.MapFS{"tracker.yaml": {Data: []byte(file)}}, s, programs{}, monday, modulecatalog.Options{})
 			if err == nil || !strings.Contains(err.Error(), says) || !strings.Contains(err.Error(), "tracker") {
 				t.Errorf("%q says %v", says, err)
 			}
@@ -475,13 +475,13 @@ func TestAStoreThatListsWhatIsNotThereIsNotBuilt(t *testing.T) {
 func TestAListAPageCannotShowIsNoList(t *testing.T) {
 	t.Parallel()
 	_, private := newKey(t)
-	for says, spoil := range map[string]func(*storeindex.Index){
-		"listed twice":   func(x *storeindex.Index) { x.Modules = append(x.Modules, x.Modules[0]) },
-		"in no category": func(x *storeindex.Index) { x.Modules[0].Category = "toys" },
+	for says, spoil := range map[string]func(*modulecatalog.Index){
+		"listed twice":   func(x *modulecatalog.Index) { x.Modules = append(x.Modules, x.Modules[0]) },
+		"in no category": func(x *modulecatalog.Index) { x.Modules[0].Category = "toys" },
 	} {
 		index := built(t, newShelf(), monday, "1.4.0")
 		spoil(index)
-		if _, err := storeindex.Seal(index, private); err == nil || !strings.Contains(err.Error(), says) {
+		if _, err := modulecatalog.Seal(index, private); err == nil || !strings.Contains(err.Error(), says) {
 			t.Errorf("a list with a module %s says %v", says, err)
 		}
 	}
@@ -494,7 +494,7 @@ func TestOnlyASignedListIsRead(t *testing.T) {
 	stranger, strangers := newKey(t)
 	index := built(t, newShelf(), monday, "1.4.0")
 	file := sealed(t, index, private)
-	if got, err := storeindex.Open(file, []ed25519.PublicKey{stranger, public}); err != nil || got.Modules[0].Name != "tracker" {
+	if got, err := modulecatalog.Open(file, []ed25519.PublicKey{stranger, public}); err != nil || got.Modules[0].Name != "tracker" {
 		t.Fatalf("a signed list: %v", err)
 	}
 	first, list, _ := bytes.Cut(file, []byte("\n"))
@@ -503,19 +503,19 @@ func TestOnlyASignedListIsRead(t *testing.T) {
 		file []byte
 		err  error
 	}{
-		"a changed list":        {changed, storeindex.ErrSignature},
-		"a stranger's":          {sealed(t, index, strangers), storeindex.ErrSignature},
+		"a changed list":        {changed, modulecatalog.ErrSignature},
+		"a stranger's":          {sealed(t, index, strangers), modulecatalog.ErrSignature},
 		"a list with no header": {list, nil},
 		"nothing":               {nil, nil},
 	} {
-		got, err := storeindex.Open(tc.file, []ed25519.PublicKey{public})
+		got, err := modulecatalog.Open(tc.file, []ed25519.PublicKey{public})
 		if err == nil || got != nil || tc.err != nil && !errors.Is(err, tc.err) {
 			t.Errorf("%s is read as %+v (%v)", name, got, err)
 		}
 	}
 	// THE SAME BYTES SIGNED AS SOMETHING ELSE are no list.
 	bare := []byte("crewlet-module-index-v1 " + b64(ed25519.Sign(private, list)) + "\n" + string(list))
-	if _, err := storeindex.Open(bare, []ed25519.PublicKey{public}); !errors.Is(err, storeindex.ErrSignature) {
+	if _, err := modulecatalog.Open(bare, []ed25519.PublicKey{public}); !errors.Is(err, modulecatalog.ErrSignature) {
 		t.Errorf("a signature over other bytes than a list's says %v", err)
 	}
 }
@@ -532,7 +532,7 @@ func TestAnOlderBuildsDetailsAskForNothingItDidNotKnow(t *testing.T) {
 	read := func(file []byte) asks.Asks {
 		t.Helper()
 		s.files[pack.Digest(file)] = file
-		got, err := r.Details(t.Context(), storeindex.Item{Details: storeindex.File{Digest: pack.Digest(file), Size: int64(len(file))}})
+		got, err := r.Details(t.Context(), modulecatalog.Item{Details: modulecatalog.File{Digest: pack.Digest(file), Size: int64(len(file))}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -559,11 +559,11 @@ func TestAnOlderBuildsDetailsAskForNothingItDidNotKnow(t *testing.T) {
 func TestAListInAnotherFormatSaysSo(t *testing.T) {
 	t.Parallel()
 	public, private := newKey(t)
-	for format, says := range map[int]string{storeindex.Format + 1: "a newer engine reads it", storeindex.Format - 1: "its publisher has to write it again"} {
+	for format, says := range map[int]string{modulecatalog.Format + 1: "a newer engine reads it", modulecatalog.Format - 1: "its publisher has to write it again"} {
 		list := fmt.Appendf(nil, `{"format": %d, "modules": {"now": "a map"}}`, format)
 		file := []byte("crewlet-module-index-v1 " + b64(ed25519.Sign(private, append([]byte("crewlet-module-index-v1\n"), list...))) +
 			"\n" + string(list))
-		if _, err := storeindex.Open(file, []ed25519.PublicKey{public}); err == nil || !strings.Contains(err.Error(), says) {
+		if _, err := modulecatalog.Open(file, []ed25519.PublicKey{public}); err == nil || !strings.Contains(err.Error(), says) {
 			t.Errorf("one in format %d says %v", format, err)
 		}
 	}
@@ -576,7 +576,7 @@ func TestAListIsKeptForAnHourAndOutlivesItsRegistry(t *testing.T) {
 	public, private := newKey(t)
 	s, now := newShelf(), monday
 	s.put(listAt+":latest", sealed(t, built(t, s, monday, "1.4.0"), private))
-	r, err := storeindex.NewReader(listAt, []ed25519.PublicKey{public}, s)
+	r, err := modulecatalog.NewReader(listAt, []ed25519.PublicKey{public}, s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -636,7 +636,7 @@ func TestAListArrivesThoughItsAskerLeft(t *testing.T) {
 		s := newShelf()
 		s.put(listAt+":latest", sealed(t, built(t, s, monday, "1.4.0"), private))
 		s.answers = make(chan struct{})
-		r, err := storeindex.NewReader(listAt, []ed25519.PublicKey{public}, s)
+		r, err := modulecatalog.NewReader(listAt, []ed25519.PublicKey{public}, s)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -670,7 +670,7 @@ func TestARegistryThatHangsIsGivenUpOn(t *testing.T) {
 		public, _ := newKey(t)
 		s := newShelf()
 		s.answers = make(chan struct{})
-		r, err := storeindex.NewReader(listAt, []ed25519.PublicKey{public}, s)
+		r, err := modulecatalog.NewReader(listAt, []ed25519.PublicKey{public}, s)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -684,20 +684,20 @@ func TestANodeThatReadsNoListSaysWhy(t *testing.T) {
 	t.Parallel()
 	public, _ := newKey(t)
 	s := newShelf()
-	r, err := storeindex.NewReader(storeindex.None, []ed25519.PublicKey{public}, s)
+	r, err := modulecatalog.NewReader(modulecatalog.None, []ed25519.PublicKey{public}, s)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.Read(t.Context()); !errors.Is(err, storeindex.ErrNone) {
+	if _, err := r.Read(t.Context()); !errors.Is(err, modulecatalog.ErrNone) {
 		t.Errorf("a node set to none says %v", err)
 	}
-	if r, err = storeindex.NewReader(listAt, []ed25519.PublicKey{public}, s); err != nil {
+	if r, err = modulecatalog.NewReader(listAt, []ed25519.PublicKey{public}, s); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.Read(t.Context()); !errors.Is(err, registry.ErrNotFound) {
 		t.Errorf("a list nobody published says %v", err)
 	}
-	if _, err := storeindex.NewReader("https://example.com/list", nil, s); err == nil {
+	if _, err := modulecatalog.NewReader("https://example.com/list", nil, s); err == nil {
 		t.Error("a web address is taken for a registry's")
 	}
 }
@@ -714,21 +714,21 @@ func TestKeysAreReadAsOpenSSLWritesThem(t *testing.T) {
 		}
 		file = append(file, pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})...)
 	}
-	if keys, err := storeindex.ParseKeys(file); err != nil || len(keys) != 2 || !keys[1].Equal(public) {
+	if keys, err := modulecatalog.ParseKeys(file); err != nil || len(keys) != 2 || !keys[1].Equal(public) {
 		t.Errorf("two keys read as %d (%v)", len(keys), err)
 	}
 	der, err := x509.MarshalPKCS8PrivateKey(private)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if key, err := storeindex.ParseSigningKey(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})); err != nil || !key.Equal(private) {
+	if key, err := modulecatalog.ParseSigningKey(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})); err != nil || !key.Equal(private) {
 		t.Errorf("the signing key: %v", err)
 	}
 	for _, bad := range []string{"", "words"} {
-		if _, err := storeindex.ParseKeys([]byte(bad)); err == nil {
+		if _, err := modulecatalog.ParseKeys([]byte(bad)); err == nil {
 			t.Errorf("%q is read as keys", bad)
 		}
-		if _, err := storeindex.ParseSigningKey([]byte(bad)); err == nil {
+		if _, err := modulecatalog.ParseSigningKey([]byte(bad)); err == nil {
 			t.Errorf("%q is read as a signing key", bad)
 		}
 	}
@@ -736,9 +736,9 @@ func TestKeysAreReadAsOpenSSLWritesThem(t *testing.T) {
 
 // THE FILE OF KEYS READS, AND HOLDS ONE: a node doesn't start on a file that
 // can't be read, and without a key it could take no list.
-func TestTheEngineShipsAKeyForTheStoresList(t *testing.T) {
+func TestTheEngineShipsAKeyForTheCatalog(t *testing.T) {
 	t.Parallel()
-	if keys, err := storeindex.Keys(); err != nil || len(keys) == 0 {
+	if keys, err := modulecatalog.Keys(); err != nil || len(keys) == 0 {
 		t.Errorf("the engine ships %d keys (%v)", len(keys), err)
 	}
 }

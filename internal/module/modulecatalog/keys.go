@@ -1,4 +1,4 @@
-package storeindex
+package modulecatalog
 
 import (
 	"crypto/ed25519"
@@ -26,11 +26,11 @@ func ParseKeys(file []byte) ([]ed25519.PublicKey, error) {
 		}
 		parsed, err := x509.ParsePKIXPublicKey(block.Bytes)
 		if err != nil {
-			return nil, fmt.Errorf("a store's public key can't be read: %w", err)
+			return nil, fmt.Errorf("a catalog's public key can't be read: %w", err)
 		}
 		key, ok := parsed.(ed25519.PublicKey)
 		if !ok {
-			return nil, fmt.Errorf("a store's public key is a %T, and must be an Ed25519 key", parsed)
+			return nil, fmt.Errorf("a catalog's public key is a %T, and must be an Ed25519 key", parsed)
 		}
 		keys, file = append(keys, key), rest
 	}

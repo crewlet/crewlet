@@ -58,7 +58,7 @@ function fits(p: Omit<Searched, "products">, asked: string): number {
 const TOGETHER = 1;
 
 /**
- * THE ONE SEARCH OF WHAT CAN BE ADDED, in the store and in the tool servers'
+ * THE ONE SEARCH OF WHAT CAN BE ADDED, in the Hub and in the tool servers'
  * catalogue: the best fit first, by itself or by the product of its that fits
  * best. The order given is kept among equals, and an empty search finds
  * everything.

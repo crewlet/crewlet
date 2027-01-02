@@ -268,7 +268,7 @@ describe("which chunk draws a screen", () => {
     };
     expect(at("company", "integrations")).toBe("integrations");
     expect(at("company", "integrations", "email")).toBe("integrations");
-    expect(at("company", "integrations", "store", "acme")).toBe("integrations");
+    expect(at("company", "integrations", "catalog", "acme")).toBe("integrations");
     expect(at("company")).toBe("settings");
     const drawn = ["IntegrationPeek", "Integrations"];
     const integrations = await loadChunk("integrations");

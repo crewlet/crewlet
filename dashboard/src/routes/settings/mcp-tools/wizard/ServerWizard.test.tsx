@@ -818,11 +818,11 @@ test("Review changes past a failed test asks first, and the save asks no more", 
   expect(putEntity).toHaveBeenCalledTimes(1);
 });
 
-// AN APP WITH AN INTEGRATION HAS NO CARD, so a search leads to it in the store: by what the
-// store says of the app or of one of its products.
+// AN APP WITH AN INTEGRATION HAS NO CARD, so a search leads to it in the Hub: by what the
+// Hub says of the app or of one of its products.
 //
 // Mutation: read no product's name, and `jira` finds nothing.
-test("a search of the catalogue finds its servers and the store's integrations", async () => {
+test("a search of the catalogue finds its servers and the Hub's integrations", async () => {
   const listed = (
     name: string,
     title: string,
@@ -862,44 +862,44 @@ test("a search of the catalogue finds its servers and the store's integrations",
     fireEvent.change(screen.getByLabelText("Search the catalogue"), { target: { value: words } });
     await settle();
   };
-  const inTheStore = () =>
+  const inTheHub = () =>
     screen
-      .queryAllByRole("link", { name: /in the store$/ })
+      .queryAllByRole("link", { name: /in the Hub$/ })
       .map((a) => `${a.getAttribute("aria-label")} ${a.getAttribute("href")}`);
 
   expect(screen.getByRole("radio", { name: /Sentry/ })).toBeDefined();
-  expect(inTheStore()).toEqual([]);
+  expect(inTheHub()).toEqual([]);
 
   await search("acme forge");
   expect(screen.queryByRole("radio", { name: /Sentry/ })).toBeNull();
   expect(screen.getByText("Acme Forge has an integration")).toBeDefined();
   expect(screen.getByText("Code and pull requests")).toBeDefined();
-  expect(inTheStore()).toEqual([
-    "Open Acme Forge in the store #/company/integrations/store/acme_forge",
+  expect(inTheHub()).toEqual([
+    "Open Acme Forge in the Hub #/company/integrations/catalog/acme_forge",
   ]);
 
   await search("pull requests");
-  expect(inTheStore()).toEqual([
-    "Open Acme Forge in the store #/company/integrations/store/acme_forge",
+  expect(inTheHub()).toEqual([
+    "Open Acme Forge in the Hub #/company/integrations/catalog/acme_forge",
   ]);
 
   await search("jira");
-  expect(inTheStore()).toEqual([
-    "Open Acme Suite in the store #/company/integrations/store/acme_suite",
+  expect(inTheHub()).toEqual([
+    "Open Acme Suite in the Hub #/company/integrations/catalog/acme_suite",
   ]);
 
   expect(screen.getByText("With Jira. Work and pages")).toBeDefined();
 
   await search("sentry");
   expect(screen.getByRole("radio", { name: /Sentry/ })).toBeDefined();
-  expect(inTheStore()).toEqual([]);
+  expect(inTheHub()).toEqual([]);
 
-  // As the store finds: from the start of a word, for a server as for an integration.
+  // As the Hub finds: from the start of a word, for a server as for an integration.
   await search("entry");
   expect(screen.queryByRole("radio", { name: /Sentry/ })).toBeNull();
   await search("orge");
-  expect(inTheStore()).toEqual([]);
+  expect(inTheHub()).toEqual([]);
 
   await search("nobody has this");
-  expect(screen.getByText(/^Nothing in the catalogue or the store matches/)).toBeDefined();
+  expect(screen.getByText(/^Nothing in the catalogue or the Hub matches/)).toBeDefined();
 });

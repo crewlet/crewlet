@@ -3,7 +3,7 @@
 // and every word of its author's that an agent reads.
 //
 // ONE ANSWER FOR EVERY PLACE THAT ASKS A PERSON, the command, the Integrations
-// page and the store's index, so none of them leaves something out. It is
+// page and the catalog, so none of them leaves something out. It is
 // read from the definition alone, never from what the author says about it.
 package asks
 

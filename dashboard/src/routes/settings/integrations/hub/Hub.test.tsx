@@ -1,7 +1,7 @@
 /**
- * The store and a module's page as an administrator meets them: what there is
+ * The Hub and a module's page as an administrator meets them: what there is
  * to pick, what is asked before anything is saved, what the save writes, and
- * what stands when the store, a package or a node is out of reach.
+ * what stands when the Hub, a package or a node is out of reach.
  */
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -11,8 +11,8 @@ import type {
   ModuleAsks,
   ModuleOffer,
   ModuleRow,
-  StoreAnswer,
-  StoreModule,
+  CatalogAnswer,
+  CatalogModule,
 } from "~/contract/modules.ts";
 import { useRoute } from "~/app/router.tsx";
 import {
@@ -30,7 +30,7 @@ import { Integrations } from "../Directory.tsx";
 import { deskSetup } from "../moduleFixtures.ts";
 import { Asks } from "./Asks.tsx";
 import { newer } from "./modules.ts";
-import { found } from "./StorePage.tsx";
+import { found } from "./HubPage.tsx";
 
 afterEach(() => {
   cleanup();
@@ -139,7 +139,7 @@ const STRIPE: ModuleRow = {
   licence: "MIT",
 };
 
-const LISTED: StoreModule = {
+const LISTED: CatalogModule = {
   name: "stripe",
   title: "Stripe",
   summary: STRIPE.summary,
@@ -161,10 +161,10 @@ const LISTED: StoreModule = {
   },
 };
 
-/** What the store has of `stripe` beside its tile. */
+/** What the Hub has of `stripe` beside its tile. */
 const BESIDE = { readme: STRIPE.readme, licence: "MIT", asks: ASKS };
 
-const SHELF: StoreAnswer = {
+const SHELF: CatalogAnswer = {
   off: false,
   problem: "",
   read_at: "2026-12-26T09:00:00Z",
@@ -211,8 +211,8 @@ function fleet(statuses: Record<string, "ok" | "error" | "">) {
 interface Engine {
   /** What is installed, or what is by then. */
   installed?: ModuleRow[] | (() => ModuleRow[] | Response);
-  shelf?: StoreAnswer | Response;
-  /** What the store answers for one module's page beside its tile, and for its logo. */
+  shelf?: CatalogAnswer | Response;
+  /** What the Hub answers for one module's page beside its tile, and for its logo. */
   beside?: Partial<typeof BESIDE> | (() => Response);
   logo?: () => Response;
   offer?: ModuleOffer | Response;
@@ -250,10 +250,10 @@ async function open(
       const now = typeof installed === "function" ? installed() : installed;
       return say(now instanceof Response ? now : { modules: now });
     }
-    if (path === "/modules/store") return say(engine.shelf ?? SHELF);
-    if (path?.startsWith("/modules/store/")) {
-      const { modules } = (engine.shelf ?? SHELF) as StoreAnswer;
-      const of = modules.find((m) => path.startsWith(`/modules/store/${m.name}`));
+    if (path === "/modules/catalog") return say(engine.shelf ?? SHELF);
+    if (path?.startsWith("/modules/catalog/")) {
+      const { modules } = (engine.shelf ?? SHELF) as CatalogAnswer;
+      const of = modules.find((m) => path.startsWith(`/modules/catalog/${m.name}`));
       if (path.endsWith("/logo")) {
         return engine.logo?.() ?? say({ digest: of?.logo, logo: STRIPE.logo });
       }
@@ -291,15 +291,15 @@ async function open(
   return calls;
 }
 
-const STORE = "#/company/integrations/store";
-const PAGE = `${STORE}/stripe`;
+const HUB = "#/company/integrations/catalog";
+const PAGE = `${HUB}/stripe`;
 
 const dialog = () => screen.findByRole("dialog");
 const saves = (calls: readonly EngineCall[]) =>
   calls.filter((c) => c.method === "PATCH" && !c.path.includes("dry_run"));
 
-test("the store lists the engine's own and other people's, who made them named", async () => {
-  await open(STORE);
+test("the Hub lists the engine's own and other people's, who made them named", async () => {
+  await open(HUB);
   const stripe = (await screen.findByRole("link", { name: "Stripe" })).closest("li")!;
   expect(stripe.textContent).toContain("by acme");
   expect(screen.getByRole("link", { name: "SSH" }).getAttribute("href")).toBe(
@@ -428,10 +428,10 @@ test("a search finds an app by what its category is looked for by", () => {
 // A SERVER REACHED OVER SSH is among the clouds and sells none of what they do.
 // Mutation: let the category's words find it.
 test("SSH is found by its own words and not by what a cloud is looked for by", async () => {
-  await open(STORE);
+  await open(HUB);
   await screen.findByRole("link", { name: "SSH" });
   const looked = (value: string) => {
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search the store" }), {
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search the Hub" }), {
       target: { value },
     });
     return screen.queryByText(/^Nothing matches/) === null;
@@ -442,9 +442,9 @@ test("SSH is found by its own words and not by what a cloud is looked for by", a
 
 // NOTHING FOUND IS NO EMPTY PAGE: what there is stands under a line that says so.
 test("a search that finds nothing shows everything there is", async () => {
-  await open(STORE);
+  await open(HUB);
   await screen.findByRole("link", { name: "Stripe" });
-  fireEvent.change(screen.getByRole("searchbox", { name: "Search the store" }), {
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search the Hub" }), {
     target: { value: "testflight" },
   });
   const said = screen.getByText("Nothing matches “testflight”. Here is everything there is.");
@@ -487,12 +487,12 @@ test("a module's logo is drawn as an image and never put into the page", async (
 });
 
 const asked = (calls: readonly EngineCall[], path: string) =>
-  calls.filter((c) => c.path === `/modules/store/stripe${path}`).length;
+  calls.filter((c) => c.path === `/modules/catalog/stripe${path}`).length;
 
 // WHAT ONE PAGE SHOWS IS READ FOR THAT PAGE, and an installed module brings its own.
-// Mutation: read it for the store's tiles, or for a module that is installed.
-test("what the store has of one module is read when its page is opened", async () => {
-  let calls = await open(STORE);
+// Mutation: read it for the Hub's tiles, or for a module that is installed.
+test("what the Hub has of one module is read when its page is opened", async () => {
+  let calls = await open(HUB);
   await screen.findByRole("link", { name: "Stripe" });
   expect(asked(calls, "")).toBe(0);
   cleanup();
@@ -523,7 +523,7 @@ test("a module whose README can't be read can be installed, and read again", asy
   expect(await screen.findByText("It watches payments.")).toBeTruthy();
 });
 
-// A STORE OF THOUSANDS IS SCROLLED THROUGH, and a logo nobody has come to costs nothing.
+// A HUB OF THOUSANDS IS SCROLLED THROUGH, and a logo nobody has come to costs nothing.
 // Mutation: read it at once, or again whenever its tile comes back.
 test("a logo is read once, when its tile is on screen", async () => {
   const watched: ((seen: boolean) => void)[] = [];
@@ -538,7 +538,7 @@ test("a logo is read once, when its tile is on screen", async () => {
     },
   );
   const shelf = { ...SHELF, modules: [{ ...LISTED, logo: digest("2") }] };
-  let calls = await open(STORE, { shelf });
+  let calls = await open(HUB, { shelf });
   await screen.findByRole("link", { name: "Stripe" });
   const mark = () =>
     screen.getByRole("link", { name: "Stripe" }).closest("li")!.querySelector(".module-logo");
@@ -550,7 +550,7 @@ test("a logo is read once, when its tile is on screen", async () => {
   expect(asked(calls, "/logo")).toBe(1);
   cleanup();
 
-  calls = await open(STORE, { shelf });
+  calls = await open(HUB, { shelf });
   await screen.findByRole("link", { name: "Stripe" });
   expect(mark()!.tagName).toBe("IMG");
   expect(asked(calls, "/logo")).toBe(0);
@@ -566,19 +566,19 @@ test("another logo than the one asked for is kept for none but itself", async ()
     await waitFor(() => expect(tile.querySelector("img.module-logo")).toBeTruthy());
     return decodeURIComponent(tile.querySelector<HTMLImageElement>("img.module-logo")!.src);
   };
-  await open(STORE, {
+  await open(HUB, {
     shelf: shelf("4"),
     logo: () => engineAnswer({ digest: digest("5"), logo: other }, 200),
   });
   expect(await shownLogo()).toContain("other");
   cleanup();
 
-  let calls = await open(STORE, { shelf: shelf("4") });
+  let calls = await open(HUB, { shelf: shelf("4") });
   expect(await shownLogo()).not.toContain("other");
   expect(asked(calls, "/logo")).toBe(1);
   cleanup();
 
-  calls = await open(STORE, { shelf: shelf("5") });
+  calls = await open(HUB, { shelf: shelf("5") });
   expect(await shownLogo()).toContain("other");
   expect(asked(calls, "/logo")).toBe(0);
 });
@@ -590,7 +590,7 @@ test("a module's page has its README though what is installed can't be read", as
 });
 
 test("a module whose logo can't be read is drawn with a plug", async () => {
-  await open(STORE, {
+  await open(HUB, {
     shelf: { ...SHELF, modules: [{ ...LISTED, logo: digest("3") }] },
     logo: () => engineAnswer({ error: "unavailable" }, 503),
   });
@@ -878,9 +878,9 @@ test("each node says for itself whether it has the module, and why not", async (
 });
 
 // AN UPDATE ASKS FOR WHAT IS NEW and shows other words folded, before and after.
-// THE STORE'S VERSION IS AN UPDATE OF ITS OWN PACKAGE ALONE: one of the name from another
-// address or a file is somebody else's, and so is not said to be the store's maker's either.
-test("a tile and a module's page say Update where the store has a newer version of that package", async () => {
+// THE HUB'S VERSION IS AN UPDATE OF ITS OWN PACKAGE ALONE: one of the name from another
+// address or a file is somebody else's, and so is not said to be the Hub's maker's either.
+test("a tile and a module's page say Update where the Hub has a newer version of that package", async () => {
   const managed = { ...ADMIN_VIEWER, config_managed_by: ["acme-gitops"], config_writer: false };
   const others = [
     { ...OLD, source: "ghcr.io/example/crewlet-stripe" },
@@ -892,7 +892,7 @@ test("a tile and a module's page say Update where the store has a newer version 
     [STRIPE, "Installed", undefined],
     ...others.map((m) => [m, "Installed", undefined] as const),
   ] as const) {
-    await open(STORE, { installed: [installed], ...(viewer ? { viewer } : {}) });
+    await open(HUB, { installed: [installed], ...(viewer ? { viewer } : {}) });
     const link = await screen.findByRole("link", { name: "Stripe" });
     const tile = link.closest("li")!.textContent;
     expect(["Update", "Installed"].filter((word) => tile.includes(word))).toEqual([says]);
@@ -1033,7 +1033,7 @@ test("a module is removed by taking its entry out", async () => {
   expect(screen.queryByRole("button", { name: /Install|Update/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Remove" }));
   fireEvent.click(within(await dialog()).getByRole("button", { name: "Remove" }));
-  await waitFor(() => expect(location.hash).toBe(STORE));
+  await waitFor(() => expect(location.hash).toBe(HUB));
   expect(saves(calls)[0]!.body).toMatchObject({ modules: { stripe: null } });
 });
 
@@ -1057,11 +1057,11 @@ test("a connected module names what to disconnect before it can be removed", asy
 
 // AN ADDRESS THE COMPANY HAS NO INTEGRATION AT says what is so and leads on. Mutation:
 // look the name up among the modules alone, or say there is none while the list is unread.
-test("an integration that isn't installed leads to its page in the store", async () => {
+test("an integration that isn't installed leads to its page in the Hub", async () => {
   const at = (kind: string) => `#/company/integrations/${kind}`;
   await open(at("stripe"));
   expect(await screen.findByText("Stripe isn't installed")).toBeTruthy();
-  expect(screen.getByRole("link", { name: "See Stripe in the store" }).getAttribute("href")).toBe(
+  expect(screen.getByRole("link", { name: "See Stripe in the Hub" }).getAttribute("href")).toBe(
     PAGE,
   );
   cleanup();
@@ -1074,13 +1074,13 @@ test("an integration that isn't installed leads to its page in the store", async
   cleanup();
   await open(at("acme"));
   expect(await screen.findByText("There is no integration called “acme”")).toBeTruthy();
-  expect(screen.getByText("Neither the company nor the store has one.")).toBeTruthy();
+  expect(screen.getByText("Neither the company nor the Hub has one.")).toBeTruthy();
   expect(screen.getByRole("link", { name: "See all integrations" }).getAttribute("href")).toBe(
     "#/company/integrations",
   );
   cleanup();
   await open(at("acme"), { shelf: engineAnswer({ error: "unavailable" }, 503) });
-  expect(await screen.findByText(/the store's list can't be read right now/)).toBeTruthy();
+  expect(await screen.findByText(/the Hub's list can't be read right now/)).toBeTruthy();
 });
 
 // THE PEEK DATES THE DELIVERIES OF AN APP THAT SENDS ANY, by what the engine's row says of it.
@@ -1100,7 +1100,7 @@ test("a peek speaks of deliveries only where the app sends them", async () => {
   expect(screen.queryByText("Last delivery")).toBeNull();
 });
 
-// WHAT THE COMPANY HAS DECIDES, NOT THE STORE'S LIST: a product of an installed module was
+// WHAT THE COMPANY HAS DECIDES, NOT THE HUB'S LIST: a product of an installed module was
 // said not to be installed, and to come with the module that was there. Mutation: look the
 // name up in the list alone, or among the installed modules' own names alone.
 test("a product of an installed module leads to where it is connected", async () => {
@@ -1113,7 +1113,7 @@ test("a product of an installed module leads to where it is connected", async ()
   ).toBeTruthy();
   expect(lead()).toBe("#/company/integrations/stripe");
   cleanup();
-  // BY ITS ADDRESS, and the store's list unread.
+  // BY ITS ADDRESS, and the Hub's list unread.
   await open(at, {
     installed: [{ ...STRIPE, source: "ghcr.io/example/stripe" }],
     drawn: ["stripe"],
@@ -1192,9 +1192,9 @@ test("a peek at an integration shows a module's connection, or where to get one"
 // ANOTHER ADDRESS IS ANOTHER PACKAGE: what was found goes with the address it
 // was found at. Mutation: keep the offer when the address changes and Continue
 // agrees to a package nobody was shown.
-test("a module from an address is looked up, shown, and said to be nobody's the store knows", async () => {
+test("a module from an address is looked up, shown, and said to be nobody's the Hub knows", async () => {
   const stranger = { ...STRIPE, name: "crm", title: "Example CRM", digest: digest("c") };
-  const calls = await open(STORE, { offer: { ...FRESH, module: stranger, publisher: "" } });
+  const calls = await open(HUB, { offer: { ...FRESH, module: stranger, publisher: "" } });
   fireEvent.click(await screen.findByRole("button", { name: "Add one from an address or a file" }));
   const add = await dialog();
   const address = within(add).getByLabelText("Address");
@@ -1208,7 +1208,7 @@ test("a module from an address is looked up, shown, and said to be nobody's the 
   fireEvent.click(within(add).getByRole("button", { name: "Continue" }));
   await screen.findByText("Install Example CRM?");
   expect((await dialog()).textContent).toContain(
-    "It isn't in the store, so Crewlet can't say who made it.",
+    "It isn't in the Hub, so Crewlet can't say who made it.",
   );
   expect(calls.filter((c) => c.path === "/modules/look").map((c) => c.body)).toEqual([
     { address: "ghcr.io/example/crm:2.1.0" },
@@ -1218,13 +1218,13 @@ test("a module from an address is looked up, shown, and said to be nobody's the 
 
 // THE ENGINE KNOWS EVERY LISTED VERSION, so its word is taken and the page asks
 // nothing of its own list, which has the newest alone.
-test("an older version of the store's is said to be its maker's", async () => {
+test("an older version of the Hub's is said to be its maker's", async () => {
   const older = { ...STRIPE, version: "2.0.0", digest: digest("d") };
   for (const [publisher, words] of [
     ["acme", "Version 2.0.0, made by acme."],
-    [null, "This node can't read the store now, so Crewlet can't say who made it."],
+    [null, "This node can't read the Hub now, so Crewlet can't say who made it."],
   ] as const) {
-    await open(STORE, { offer: { ...FRESH, module: older, publisher } });
+    await open(HUB, { offer: { ...FRESH, module: older, publisher } });
     fireEvent.click(
       await screen.findByRole("button", { name: "Add one from an address or a file" }),
     );
@@ -1244,13 +1244,13 @@ test("an older version of the store's is said to be its maker's", async () => {
 });
 
 // A QUESTION BELONGS TO THE PAGE THAT ASKED IT. Mutation: keep it when the address
-// changes and it stands over the store.
+// changes and it stands over the Hub.
 test("going back from a module's page takes the question with it", async () => {
   await open(PAGE);
   fireEvent.click(await screen.findByRole("button", { name: "Install" }));
   await dialog();
   act(() => {
-    location.hash = STORE;
+    location.hash = HUB;
   });
   expect(await screen.findByRole("searchbox")).toBeTruthy();
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -1299,12 +1299,12 @@ test("a refused package says why and changes nothing", async () => {
   expect(calls.some((c) => c.path.startsWith("/config"))).toBe(false);
 });
 
-test("without the store, what is installed and what comes with Crewlet stand", async () => {
-  await open(STORE, {
+test("without the Hub, what is installed and what comes with Crewlet stand", async () => {
+  await open(HUB, {
     installed: [STRIPE],
     shelf: { off: false, problem: "ghcr.io did not answer", read_at: null, modules: [] },
   });
-  expect(await screen.findByText("The store can't be reached")).toBeTruthy();
+  expect(await screen.findByText("The Hub can't be reached")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   expect(screen.getByRole("link", { name: "SSH" })).toBeTruthy();
   const list = screen.getByRole("navigation", { name: "Integrations" });
@@ -1315,12 +1315,12 @@ test("without the store, what is installed and what comes with Crewlet stand", a
   ).toBe(PAGE);
 });
 
-// Mutation: leave the foot as it is over the store's own list.
+// Mutation: leave the foot as it is over the Hub's own list.
 test("a node that reads no list says that it offers only Crewlet's own", async () => {
-  await open(STORE, { shelf: { off: true, problem: "", read_at: null, modules: [] } });
+  await open(HUB, { shelf: { off: true, problem: "", read_at: null, modules: [] } });
   expect(await screen.findByText(/^Only what comes with Crewlet is offered here/)).toBeTruthy();
   expect(screen.getByRole("button", { name: "Add one from an address or a file" })).toBeTruthy();
-  expect(screen.queryByText("The store can't be reached")).toBeNull();
+  expect(screen.queryByText("The Hub can't be reached")).toBeNull();
 });
 
 // WHERE A TOOL HOLDS THE SETTINGS the page can't save, so it hands over what

@@ -7,15 +7,15 @@
 import { ButtonLink, EmptyState, Skeleton } from "@crewlethq/ui";
 import { PlugGlyph } from "@crewlethq/icons/glyphs";
 import { href } from "~/app/router.tsx";
-import type { ModuleRow, ModulesAnswer, StoreModule } from "~/contract/modules.ts";
+import type { ModuleRow, ModulesAnswer, CatalogModule } from "~/contract/modules.ts";
 import type { IntegrationRow } from "~/contract/integrations.ts";
 import type { RestResult } from "~/lib/useRest.ts";
 import { andList } from "~/lib/words.ts";
 import { integrationAddress } from "./address.ts";
-import { storeHref, useShelf } from "./store/modules.ts";
+import { hubHref, useShelf } from "./hub/modules.ts";
 
 /** The listed module that `kind` names, or the one it is a product of. */
-function offered(kind: string, listed: readonly StoreModule[]) {
+function offered(kind: string, listed: readonly CatalogModule[]) {
   const named = listed.find((m) => m.name === kind);
   if (named) return { title: named.title, module: named };
   for (const module of listed) {
@@ -42,7 +42,7 @@ export function NotHere({
   drawn = () => true,
 }: {
   kind: string;
-  /** What the company has installed: it decides before the store's list does. */
+  /** What the company has installed: it decides before the Hub's list does. */
   modules?: RestResult<ModulesAnswer>;
   /** The company's connections, each with the module or the product that it is to. */
   rows: ReadonlyMap<string, IntegrationRow>;
@@ -114,7 +114,7 @@ export function NotHere({
     return <Skeleton variant="text" rows={3} label="Looking at what is installed" />;
   }
   if (shelf.loading && !shelf.data) {
-    return <Skeleton variant="text" rows={3} label="Looking in the store" />;
+    return <Skeleton variant="text" rows={3} label="Looking in the Hub" />;
   }
 
   const found = offered(kind, shelf.data?.modules ?? []);
@@ -127,19 +127,19 @@ export function NotHere({
         title={`${found.title} isn't installed`}
         description={
           part
-            ? `It comes with ${found.module.title}. See in the store what that does and install it.`
-            : "See in the store what it does and install it."
+            ? `It comes with ${found.module.title}. See in the Hub what that does and install it.`
+            : "See in the Hub what it does and install it."
         }
         action={
-          <ButtonLink href={storeHref(found.module.name)}>
-            See {found.module.title} in the store
+          <ButtonLink href={hubHref(found.module.name)}>
+            See {found.module.title} in the Hub
           </ButtonLink>
         }
       />
     );
   }
 
-  // THE STORE'S LIST MAY BE WHERE IT IS: unread, it isn't said to have none.
+  // THE HUB'S LIST MAY BE WHERE IT IS: unread, it isn't said to have none.
   const unread = shelf.error !== null || !!shelf.data?.problem;
   return (
     <EmptyState
@@ -148,8 +148,8 @@ export function NotHere({
       title={`There is no integration called “${kind}”`}
       description={
         unread
-          ? "The company has none, and the store's list can't be read right now."
-          : "Neither the company nor the store has one."
+          ? "The company has none, and the Hub's list can't be read right now."
+          : "Neither the company nor the Hub has one."
       }
       action={
         <ButtonLink href={href(["company", "integrations"])}>See all integrations</ButtonLink>

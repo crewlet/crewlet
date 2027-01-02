@@ -507,8 +507,8 @@ export default defineConfig({
       "/mcp-sign-ins": { target: "http://localhost:8000" },
       "/mcp-approvals": { target: "http://localhost:8000" },
       "/setup": { target: "http://localhost:8000" },
-      // The store on the Integrations page: what is installed, what it offers,
-      // and a package read before it is added (integrations/store/modules.ts).
+      // The Hub on the Integrations page: what is installed, what it offers,
+      // and a package read before it is added (integrations/hub/modules.ts).
       "/modules": { target: "http://localhost:8000" },
       // The state log's two operator gates, evict and readmit, which the
       // Fleet screen's replication panels write. The retention document they

@@ -1,4 +1,4 @@
-// Package storeindex reads the list of modules a company can browse: a signed
+// Package modulecatalog reads the list of modules a company can browse: a signed
 // file in a container registry and the files it names beside it, each read when
 // somebody opens a page that shows some of it.
 //
@@ -18,15 +18,15 @@
 // # A list holds what this engine can run
 //
 // [Build] holds every listed version to what a node does: an install's reader,
-// and the compiler of its program. The store's own check runs it, and so does the
+// and the compiler of its program. The catalog's own check runs it, and so does the
 // engine's CI (`make listed-modules`), where a [Refusal] is a change that would
 // stop a module companies have, seen before it is merged.
 //
 // # Who opens packages has no key
 //
-// Most packages are strangers'. So a store makes its list in two halves: [Build], which
+// Most packages are strangers'. So a catalog makes its list in two halves: [Build], which
 // reads packages and can take over what the last list says of them, and [Unsigned] with
-// [Seal], which open none and hold the list to the store's own folder.
+// [Seal], which open none and hold the list to the catalog's own folder.
 //
 // # The signature is over the list, and the list names every digest
 //
@@ -37,7 +37,7 @@
 // A copy older than the list this node already holds is not taken. A node that
 // just started holds none, so it can be shown an old list: it then offers old
 // versions, each still held to its digest.
-package storeindex
+package modulecatalog
 
 import (
 	"bytes"
@@ -63,7 +63,7 @@ import (
 // ignores.
 const Format = 2
 
-// Index is everything a store publishes, in one: each module with all that the list
+// Index is everything a catalog publishes, in one: each module with all that the list
 // and the files it names say of it.
 type Index struct {
 	Format   int       `json:"format"`
@@ -97,7 +97,7 @@ type Release struct {
 	Source  string `json:"source"`
 	Digest  string `json:"digest"`
 
-	// Published is the day it was, as the store's folder says.
+	// Published is the day it was, as the catalog's folder says.
 	Published time.Time `json:"published"`
 
 	// Format is the module format it is written in.
@@ -105,7 +105,7 @@ type Release struct {
 }
 
 // Version is one published package, and what it asks for where some engine is offered it
-// ([offered]). Of the others nobody is shown that, and it would be most of a store.
+// ([offered]). Of the others nobody is shown that, and it would be most of a catalog.
 type Version struct {
 	Release
 
@@ -292,7 +292,7 @@ func openDetails(file []byte) (*Details, error) {
 
 func signed(list []byte) []byte { return append([]byte(heading+"\n"), list...) }
 
-// Sealed is a store as it is published: the signed list, and the files that it names,
+// Sealed is a catalog as it is published: the signed list, and the files that it names,
 // which have to be there before it is.
 type Sealed struct {
 	List  []byte

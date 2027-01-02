@@ -1,4 +1,4 @@
-package storeindex
+package modulecatalog
 
 import (
 	"bytes"
@@ -94,7 +94,7 @@ func (d *draft) signable(e Entry) (_ Entry, faults []error) {
 	return e, faults
 }
 
-// Missing is a version that a store's folder lists and its list goes without.
+// Missing is a version that a catalog's folder lists and its list goes without.
 type Missing struct{ Publisher, Module, Version string }
 
 // Missing is all that the folder lists and x has not.
@@ -113,7 +113,7 @@ func (x *Index) Missing(folder fs.FS) ([]Missing, error) {
 }
 
 // Whole refuses a list that goes without a version the folder names as publisher's. A
-// store knows its own packages are there, so where one seems gone it is the registry that
+// catalog knows its own packages are there, so where one seems gone it is the registry that
 // can't be believed, and nobody else's should be left out on its word.
 func (x *Index) Whole(folder fs.FS, publisher string) error {
 	missing, err := x.Missing(folder)

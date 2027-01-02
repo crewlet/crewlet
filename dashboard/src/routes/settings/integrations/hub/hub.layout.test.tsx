@@ -1,10 +1,10 @@
-// THE STORE, A MODULE'S PAGE AND THE INSTALL QUESTION, LAID OUT on a wide
+// THE HUB, A MODULE'S PAGE AND THE INSTALL QUESTION, LAID OUT on a wide
 // screen, a tablet and a phone in light and dark: nothing runs out sideways,
 // whatever long words a stranger's module brings.
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { page } from "vitest/browser";
-import type { ModuleAsks, ModuleCategory, StoreModule } from "~/contract/modules.ts";
+import type { ModuleAsks, ModuleCategory, CatalogModule } from "~/contract/modules.ts";
 import { useRoute } from "~/app/router.tsx";
 import { overflowing } from "~/test/layout.tsx";
 import { engineAnswer, mountSettings, stubEngine } from "~/test/settingsScreen.tsx";
@@ -108,7 +108,7 @@ const listed = (
   title: string,
   category: ModuleCategory,
   summary: string,
-): StoreModule => ({
+): CatalogModule => ({
   name,
   title,
   summary,
@@ -125,8 +125,8 @@ const listed = (
   },
 });
 
-/** What the store has of one module beside its tile. */
-const beside = ({ title, summary }: StoreModule) => ({
+/** What the Hub has of one module beside its tile. */
+const beside = ({ title, summary }: CatalogModule) => ({
   readme: `# ${title}\n\n${summary}.\n\n## Set it up\n\n1. Create a key.\n2. Paste it here.\n\n\`\`\`\nhttps://registry.example.com/a/very/long/address/that/no/phone/shows/on/one/line/of/its/screen\n\`\`\``,
   licence: "MIT",
   asks: ASKS,
@@ -164,14 +164,14 @@ function open(hash: string, looked?: Response) {
       );
     }
     if (path === "/modules") return engineAnswer({ modules: [] }, 200);
-    if (path === "/modules/store") {
+    if (path === "/modules/catalog") {
       return engineAnswer(
         { off: false, problem: "", read_at: "2026-12-26T09:00:00Z", modules: SHELF },
         200,
       );
     }
     if (path?.endsWith("/logo")) return engineAnswer({ digest: m.logo, logo: LOGO }, 200);
-    const opened = SHELF.find((one) => path === `/modules/store/${one.name}`);
+    const opened = SHELF.find((one) => path === `/modules/catalog/${one.name}`);
     if (opened) return engineAnswer({ ...opened, ...beside(opened) }, 200);
     if (path === "/setup/integrations") return engineAnswer({ tools: [], external_url: null }, 200);
     if (path === "/config" && call.method === "PATCH") {
@@ -203,14 +203,14 @@ const SIZES = [1440, 768, 390].flatMap((width) =>
 test.each(SIZES)("at %ipx in %s nothing runs out sideways", async (width, theme) => {
   await page.viewport(width, 1000);
   document.documentElement.setAttribute("data-theme", theme);
-  open("#/company/integrations/store");
+  open("#/company/integrations/catalog");
   fireEvent.click(await screen.findByRole("link", { name: "Example Payments" }));
   await screen.findByText("Set it up");
   expect(overflowing(document.body)).toEqual([]);
-  location.hash = "#/company/integrations/store";
+  location.hash = "#/company/integrations/catalog";
   await screen.findByRole("searchbox");
   expect(overflowing(document.body)).toEqual([]);
-  location.hash = "#/company/integrations/store/payments";
+  location.hash = "#/company/integrations/catalog/payments";
   fireEvent.click(await screen.findByRole("button", { name: "Install" }));
   await screen.findByText("Install Example Payments?");
   expect(overflowing(document.body)).toEqual([]);
@@ -222,7 +222,7 @@ test.each([1440, 390])("at %ipx a refused address breaks inside the dialog", asy
   await page.viewport(width, 1000);
   const address = `registry.example.com/a-publisher/crewlet-payments:2.1.0@sha256:${"a".repeat(63)}`;
   const detail = `"${address}" must have sha256: and 64 hex digits after the @, or end before it`;
-  open("#/company/integrations/store", engineAnswer({ error: "module_unusable", detail }, 422));
+  open("#/company/integrations/catalog", engineAnswer({ error: "module_unusable", detail }, 422));
   fireEvent.click(await screen.findByRole("button", { name: "Add one from an address or a file" }));
   const dialog = await screen.findByRole("dialog");
   fireEvent.change(within(dialog).getByLabelText("Address"), { target: { value: address } });
@@ -236,7 +236,7 @@ test.each([1440, 390])("at %ipx a refused address breaks inside the dialog", asy
 // of thing there is. Mutation: draw each line's rest open and this is red.
 test("the whole question is about a screen long", async () => {
   await page.viewport(1440, 900);
-  open("#/company/integrations/store/payments");
+  open("#/company/integrations/catalog/payments");
   fireEvent.click(await screen.findByRole("button", { name: "Install" }));
   await screen.findByText("Install Example Payments?");
   const body = document.querySelector(".crewlet-modal__body")!;
@@ -247,7 +247,7 @@ test("the whole question is about a screen long", async () => {
 // end of the body and it is below the window.
 test.each([1440, 390])("at %ipx a refused install is in view without scrolling", async (width) => {
   await page.viewport(width, 500);
-  open("#/company/integrations/store/payments");
+  open("#/company/integrations/catalog/payments");
   fireEvent.click(await screen.findByRole("button", { name: "Install" }));
   await screen.findByText("Install Example Payments?");
   const dialog = screen.getByRole("dialog");

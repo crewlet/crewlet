@@ -65,7 +65,7 @@ import {
   type Present,
 } from "./entries.ts";
 import { useLooked } from "./looks.ts";
-import { useInstalled } from "./store/modules.ts";
+import { useInstalled } from "./hub/modules.ts";
 import type { ModulesAnswer } from "~/contract/modules.ts";
 import type { RestResult } from "~/lib/useRest.ts";
 import { useRecheck } from "~/routes/settings/recheck.ts";

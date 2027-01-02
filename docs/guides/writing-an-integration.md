@@ -1,6 +1,6 @@
 # Writing an Integration
 
-An app that Crewlet doesn't work with yet becomes an integration through a module: a file that says what the app needs, whom its events wake and what an agent can do there, and where a file can't say it, a small program. You write it in a repository of your own, and nothing in the engine changes. A company [installs it](../getting-started/configuration.md#modules) from the store, from an address or as a file.
+An app that Crewlet doesn't work with yet becomes an integration through a module: a file that says what the app needs, whom its events wake and what an agent can do there, and where a file can't say it, a small program. You write it in a repository of your own, and nothing in the engine changes. A company [installs it](../getting-started/configuration.md#modules) from the Hub, from an address or as a file.
 
 - [Module Format](../reference/module-format.md) has every key of the file.
 - [crewlet/integrations](https://github.com/crewlet/integrations) has Crewlet's own modules. Expo's is a small one to begin from, GitHub's uses nearly everything.
@@ -396,7 +396,7 @@ Add the file it writes to a test company, under **Company › Integrations › A
 
 ## Publish it
 
-A package holds `module.yaml`, `README.md`, `LICENSE`, `logo.svg`, and `module.wasm` and `products/` where it has them. The logo is one SVG drawing of at most 256 KiB that needs no other file, is recognisable at 20 pixels and stands on a light and on a dark page. The first line of `LICENSE` names the licence, and the store shows it.
+A package holds `module.yaml`, `README.md`, `LICENSE`, `logo.svg`, and `module.wasm` and `products/` where it has them. The logo is one SVG drawing of at most 256 KiB that needs no other file, is recognisable at 20 pixels and stands on a light and on a dark page. The first line of `LICENSE` names the licence, and the Hub shows it.
 
 1. **Write the README** for whoever decides on installing it: what agents can do, what a person has to do at the app, what stays there, and what the module can't do. Say whether it has been tried with a real account.
 2. **Publish it** where anyone can download it. With [the Hub's action](https://github.com/crewlet/hublet#2-publish-it) in your repository, each version tag you push publishes it in your GitHub account, where the Hub looks for it. To any other container registry, push it with [`crewlet module push`](../reference/cli.md#crewlet-module-push): people install it from there by its address, and the Hub can't list it. A published version keeps its bytes, so any change is a new `version`.

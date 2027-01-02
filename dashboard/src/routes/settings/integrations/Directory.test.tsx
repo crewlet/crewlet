@@ -338,7 +338,7 @@ test("the directory groups by need, with Crewlet's own service first in each", a
   ]);
 });
 
-// AN APP NOBODY CONNECTED HAS NO LINE: those are in the store. Mutation: draw
+// AN APP NOBODY CONNECTED HAS NO LINE: those are in the Hub. Mutation: draw
 // every line for an Admin and SSH is back.
 test("each line carries its own state, and an app not in use has none", async () => {
   mount(ADMIN, undefined, BUILT_IN, { status: 200, body: noSSHListing }, undefined, noSSH);
@@ -346,7 +346,7 @@ test("each line carries its own state, and an app not in use has none", async ()
   const nav = screen.getByRole("navigation", { name: "Integrations" });
   expect(within(nav).queryByRole("link", { name: /SSH/ })).toBeNull();
   expect(screen.getByRole("link", { name: "Add integration" }).getAttribute("href")).toBe(
-    "#/company/integrations/store",
+    "#/company/integrations/catalog",
   );
   expect((await line(/Worklet/)).textContent).toContain("In use");
   expect((await line(/Chatlet/)).textContent).toContain("In use");

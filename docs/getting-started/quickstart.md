@@ -736,7 +736,7 @@ each), then wire them in:
   [a knowledge base](configuration.md#knowledge), Atlassian's for Confluence,
   so seats find shared procedures with `search_knowledge`; publish
   version-controlled docs with `crewlet knowledge import`
-- Connect a code host from the integration store, such as
+- Connect a code host from [Crewlet Hub](https://hub.crewlet.com), such as
   [GitHub](https://github.com/crewlet/integrations/tree/main/modules/github), and turn
   each seat that pushes on there: git signs in as the seat in its box
   ([code sandbox](../concepts/code-sandbox.md#git-at-an-installed-modules-host)), so

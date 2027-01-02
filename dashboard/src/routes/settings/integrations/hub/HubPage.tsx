@@ -1,5 +1,5 @@
 /**
- * The store: every integration a company can add, the engine's own beside the
+ * The Hub: every integration a company can add, the engine's own beside the
  * modules other people publish, in tiles to pick one from.
  */
 
@@ -41,7 +41,7 @@ export interface Found extends Offer {
   by?: string | undefined;
 }
 
-/** What the store shows for a search and a category, the page's order kept ([searched]). */
+/** What the Hub shows for a search and a category, the page's order kept ([searched]). */
 export function found(offers: readonly Offer[], words: string, category: string): Found[] {
   const within = offers
     .filter((o) => !category || [o, ...(o.products ?? [])].some((p) => p.category === category))
@@ -49,7 +49,7 @@ export function found(offers: readonly Offer[], words: string, category: string)
   return searched(within, words).map(({ it, by }) => ({ ...it, by }));
 }
 
-export function StorePage({
+export function HubPage({
   offers,
   problem,
   off,
@@ -59,7 +59,7 @@ export function StorePage({
   held,
 }: {
   offers: readonly Offer[];
-  /** Why the store's list is missing or not the newest, or empty. */
+  /** Why the Hub's list is missing or not the newest, or empty. */
   problem: string;
   /** Whether this node reads no list at all, so that it offers only Crewlet's own. */
   off: boolean;
@@ -88,11 +88,11 @@ export function StorePage({
   );
   return (
     <>
-      <h2 className="int-store-title">Store</h2>
+      <h2 className="int-hub-title">Hub</h2>
       {problem !== "" && (
         <Callout
           variant="neutral"
-          title="The store can't be reached"
+          title="The Hub can't be reached"
           action={
             <Button size="small" onClick={onAgain}>
               Try again
@@ -113,7 +113,7 @@ export function StorePage({
         clearLabel="Clear the search"
         leading={<SearchGlyph size="sm" />}
         placeholder="Search"
-        aria-label="Search the store"
+        aria-label="Search the Hub"
       />
       <FilterChipGroup
         label="Category"
@@ -155,7 +155,7 @@ export function StorePage({
           />
         ))}
       </TileGrid>
-      <p className="int-store-foot">
+      <p className="int-hub-foot">
         {off ? "Only what comes with Crewlet is offered here." : "Not here?"}{" "}
         {add("Add one from an address or a file")}
       </p>

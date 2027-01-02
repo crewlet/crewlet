@@ -27,7 +27,7 @@ paths:
 - `scripts/playwright-tree_test.sh` (`make playwright-tree-test`, npm `MinNPMMajor` or newer) and `scripts/keep-issue_test.mjs` (`make keep-issue-test`), of the scheduled checks' issues: offline, under `node`
 - `go vet ./...`, the only vet (both test targets run `go test -vet=off`)
 - `golangci-lint run`, a prebuilt release
-- `go build ./...`, a cross-compile of every release target, and `make listed-modules`, every module version the store lists
+- `go build ./...`, a cross-compile of every release target, and `make listed-modules`, every module version the catalog lists
 - the dashboard's `dashboard-lint` (`npm run format:check`), `dashboard-check` (rebuild and diff `static/artifacts`) and `dashboard-test` (`npm run typecheck && npm test && npm run test:layout`, the last in a headless browser)
 - `make git`, `make chromium`, `make node` and `make playwright-tree`: the pinned gits (built), Chromiums (fetched: the newest and the floor, `internal/browser.MinChromiumMajor`) and floor Node with its npm (fetched: the newest release of Node `internal/browser/boxhelper.MinNodeMajor`), once per machine, and the Playwright tree (installed with npm from `internal/browser/boxhelper/tree`'s lock, once per lock), and the dashboard (npm) where it changed. Both test targets depend on them, so no gate runs the machine's own git or Chrome, or the newest Node alone
 - `make test-gates`, `make test`, `make test-solo`

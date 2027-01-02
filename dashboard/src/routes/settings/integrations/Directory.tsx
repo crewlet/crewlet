@@ -16,13 +16,13 @@
  * `#/company/integrations/{kind}` selects a line: an app's key, a service
  * (`worklet`, `doclet`, `chat`, `gitlet`) or `email`, the agents' own
  * addresses; an app's tab and form are its query (`address.ts`).
- * The bare address shows what the company has active, and `store` everything
- * it can add (`store/Store.tsx`).
+ * The bare address shows what the company has active, and `catalog` everything
+ * it can add, the Hub (`hub/Hub.tsx`).
  *
  * # The list is the company's own
  *
  * An Admin's list holds what is connected or in use and the modules installed;
- * the rest is in the store, behind Add integration. A reader without Admin
+ * the rest is in the Hub, behind Add integration. A reader without Admin
  * can't be told what is connected, so theirs holds everything Crewlet serves.
  *
  * # Who reads it
@@ -88,10 +88,10 @@ import { connectionTo } from "./address.ts";
 import { EmailPane } from "./email/EmailPane.tsx";
 import { emailListed, useEmail } from "./email/use.ts";
 import { EMAIL, EMAIL_LINE, EMAIL_NAME, EmailDot, EmailMark } from "./email/words.tsx";
-import { MODULE_CATEGORIES } from "./store/categories.ts";
-import { STORE, storeHref, useShelf } from "./store/modules.ts";
+import { MODULE_CATEGORIES } from "./hub/categories.ts";
+import { HUB, hubHref, useShelf } from "./hub/modules.ts";
 import { EntryMark } from "./EntryMark.tsx";
-import { Store } from "./store/Store.tsx";
+import { Hub } from "./hub/Hub.tsx";
 import type { ModuleRow } from "~/contract/modules.ts";
 
 /**
@@ -177,7 +177,7 @@ const Name = ({ children }: { children: string }) => <span title={children}>{chi
 
 /**
  * `groups` with the modules installed, last under their category: each
- * connection to one, and one nobody has connected at the store's page of it.
+ * connection to one, and one nobody has connected at the Hub's page of it.
  */
 export function withModules(
   groups: readonly DirectoryGroup[],
@@ -207,7 +207,7 @@ export function withModules(
         category: m.category,
         item: {
           key: `module:${m.name}`,
-          href: storeHref(m.name),
+          href: hubHref(m.name),
           selected: m.name === module || m.name === kind,
           mark: <ModuleLogo logo={m.logo} size={16} />,
           label: <Name>{m.title}</Name>,
@@ -280,25 +280,25 @@ function Directory({
   model,
 }: {
   kind?: string | undefined;
-  /** The module the store's address names. */
+  /** The module the Hub's address names. */
   module?: string | undefined;
   model: Model | null;
 }) {
   const services = useBuiltIns();
   const installed = model?.modules.data?.modules;
-  const store = kind === STORE;
+  const hub = kind === HUB;
   // A CONNECTION NOBODY HAS MADE YET, named by its address with what it is to.
   const to = connectionTo(useRoute().query);
   const service = services.find((s) => s.key === kind);
   const tool = model ? toolFor(model, kind) : undefined;
   const entry = CATALOG.find((e) => e.key === kind || e.surfaces.some((s) => s.key === kind));
   // THE CRUMB NAMES WHAT THE PAGE IS ABOUT, not the segment.
-  const crumb = store
-    ? "Store"
+  const crumb = hub
+    ? "Hub"
     : kind === EMAIL
       ? EMAIL_NAME
       : (service?.name ?? entry?.name ?? tool?.entry.name);
-  const shelf = useShelf(store && model !== null);
+  const shelf = useShelf(hub && model !== null);
   const title = [...(installed ?? []), ...(shelf.data?.modules ?? [])].find(
     (m) => m.name === module,
   )?.title;
@@ -306,7 +306,7 @@ function Directory({
     useMemo(
       () => ({
         ...(kind && crumb ? { [kind]: crumb } : {}),
-        ...(module && title ? { [`store/${module}`]: title } : {}),
+        ...(module && title ? { [`catalog/${module}`]: title } : {}),
       }),
       [kind, crumb, module, title],
     ),
@@ -326,15 +326,9 @@ function Directory({
   }, [kind, model, services, installed, module]);
 
   let pane: ReactNode;
-  if (store) {
+  if (hub) {
     pane = model ? (
-      <Store
-        name={module}
-        model={model}
-        services={services}
-        modules={model.modules}
-        shelf={shelf}
-      />
+      <Hub name={module} model={model} services={services} modules={model.modules} shelf={shelf} />
     ) : (
       <AdminNote />
     );
@@ -377,10 +371,10 @@ function Directory({
         <ButtonLink
           className="int-add"
           block
-          variant={store && !module ? "accent" : "secondary"}
+          variant={hub && !module ? "accent" : "secondary"}
           leadingIcon={<PlusGlyph size="sm" />}
-          href={storeHref()}
-          {...(store && !module ? { "aria-current": "page" as const } : {})}
+          href={hubHref()}
+          {...(hub && !module ? { "aria-current": "page" as const } : {})}
         >
           Add integration
         </ButtonLink>
@@ -405,9 +399,9 @@ function Directory({
               className="int-back"
               size="small"
               variant="ghost"
-              href={module ? storeHref() : href(["company", "integrations"])}
+              href={module ? hubHref() : href(["company", "integrations"])}
             >
-              <ChevronLeftGlyph size="sm" aria-hidden /> {module ? "Store" : "All integrations"}
+              <ChevronLeftGlyph size="sm" aria-hidden /> {module ? "Hub" : "All integrations"}
             </ButtonLink>
           )}
           {pane}

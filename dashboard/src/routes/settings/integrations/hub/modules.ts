@@ -1,5 +1,5 @@
 /**
- * What the store's pages ask the engine, and the change of the company's
+ * What the Hub's pages ask the engine, and the change of the company's
  * settings that installs, updates or removes a module.
  *
  * INSTALLING IS A CHANGE OF THE SETTINGS and nothing else: a look reads a
@@ -12,9 +12,9 @@ import type {
   ModuleOffer,
   ModuleRow,
   ModulesAnswer,
-  StoreAnswer,
-  StoreModule,
-  StoreModulePage,
+  CatalogAnswer,
+  CatalogModule,
+  CatalogModulePage,
 } from "~/contract/modules.ts";
 import type { CompanyDocument } from "~/protocol/types.ts";
 import { moduleConnections } from "~/lib/connectedApps.ts";
@@ -25,17 +25,17 @@ import type { SettingChange } from "~/lib/useSettingWrite.ts";
 import { useViewer } from "~/lib/viewer.ts";
 import { href } from "~/app/router.tsx";
 
-/** The store's own segment under Integrations, which no module may be named. */
-export const STORE = "store";
+/** The Hub's own segment under Integrations, which no module may be named. */
+export const HUB = "catalog";
 
-export const storePath = (name?: string): string[] => [
+export const hubPath = (name?: string): string[] => [
   "company",
   "integrations",
-  STORE,
+  HUB,
   ...(name ? [name] : []),
 ];
 
-export const storeHref = (name?: string): string => href(storePath(name));
+export const hubHref = (name?: string): string => href(hubPath(name));
 
 /** The modules this company installed; asks nothing for a reader who may not read them. */
 export function useInstalled(asked: boolean): RestResult<ModulesAnswer> {
@@ -58,24 +58,24 @@ export function useConnectedModules(
   return useInstalled(viewer.admin && moduleConnections(company).length > 0).data?.modules;
 }
 
-/** What the store offers, asked for only by a page that shows some of it. */
-export function useShelf(asked: boolean): RestResult<StoreAnswer> {
+/** What the Hub offers, asked for only by a page that shows some of it. */
+export function useShelf(asked: boolean): RestResult<CatalogAnswer> {
   return useRest(
-    asked ? "/modules/store" : null,
-    async (signal) => (await rest.get("/modules/store", signal)) as StoreAnswer,
+    asked ? "/modules/catalog" : null,
+    async (signal) => (await rest.get("/modules/catalog", signal)) as CatalogAnswer,
   );
 }
 
-/** What the store has of one module beside its tile, asked for when its page is opened. */
-export function useStoreModule(name: string | null): RestResult<StoreModulePage> {
+/** What the Hub has of one module beside its tile, asked for when its page is opened. */
+export function useCatalogModule(name: string | null): RestResult<CatalogModulePage> {
   return useRest(
-    name === null ? null : `store-module:${name}`,
+    name === null ? null : `catalog-module:${name}`,
     async (signal) =>
-      (await rest.get(`/modules/store/${pathSegment(name!)}`, signal)) as StoreModulePage,
+      (await rest.get(`/modules/catalog/${pathSegment(name!)}`, signal)) as CatalogModulePage,
   );
 }
 
-/** What names a package: one of the store's by its name, an address, or a file. */
+/** What names a package: one of the Hub's by its name, an address, or a file. */
 export type Asked = { name: string } | { address: string } | { file: Blob };
 
 /**
@@ -172,12 +172,12 @@ export function snippetOf(m: { name: string; source: string; version: string; di
  * Whether what is installed is the listed module: one of its name from another
  * address, or from a file, is somebody else's.
  */
-export function isListed(installed: ModuleRow, listed: StoreModule | undefined): boolean {
+export function isListed(installed: ModuleRow, listed: CatalogModule | undefined): boolean {
   return !!installed.source && installed.source === listed?.newest?.source;
 }
 
-/** The version the store has for an installed module that is newer, or null. */
-export function updateOf(installed: ModuleRow | undefined, listed: StoreModule | undefined) {
+/** The version the Hub has for an installed module that is newer, or null. */
+export function updateOf(installed: ModuleRow | undefined, listed: CatalogModule | undefined) {
   const newest = listed?.newest;
   if (!installed || !newest || !isListed(installed, listed)) return null;
   return newer(newest.version, installed.version) ? newest : null;

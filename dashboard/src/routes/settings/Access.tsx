@@ -190,7 +190,7 @@ import { pathSegment, rest } from "~/protocol/index.ts";
 import type { CompanyDocument, ConfigRole } from "~/protocol/index.ts";
 import { EditPersonDialog, InvitePersonDialog, ServiceAccountDialog } from "./AccessDialogs.tsx";
 import { findingWords } from "./findingWords.ts";
-import { useConnectedModules } from "./integrations/store/modules.ts";
+import { useConnectedModules } from "./integrations/hub/modules.ts";
 
 // ---------------------------------------------------------------------------
 // The wire, as internal/api/iamapi writes it

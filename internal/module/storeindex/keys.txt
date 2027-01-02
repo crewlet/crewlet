@@ -1,6 +1,0 @@
-The public keys an engine takes the store's list from, as openssl pkey -pubout prints them.
-A new key is added here before the store signs with it, and the old one leaves after that.
-
------BEGIN PUBLIC KEY-----
-MCowBQYDK2VwAyEAzrE1TREnoO6pW0Qv4J5VHwMF9RJ01Gtknq7hYkFKPgI=
------END PUBLIC KEY-----

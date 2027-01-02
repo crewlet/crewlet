@@ -230,7 +230,7 @@ of its reads are answers no question on the socket gives.
 | `/mcp-probe` | What answers at an address, before an MCP server is added there. |
 | `/mcp-servers` | The MCP servers on each node: their state and tools, a check, a retry, a restart. |
 | `/mcp-sign-ins` | Where a sign-in to an MCP server stands. |
-| `/modules` | The [installed modules](../getting-started/configuration.md#modules), and the store they come from. |
+| `/modules` | The [installed modules](../getting-started/configuration.md#modules), and the catalog they come from. |
 | `/objects` | Going on without an object store that is gone for good. |
 | `/operator-notices` | The notices that whatever runs the engine set on the company. |
 | `/org` | The charter, and the org chart as anybody signed in may see it. |

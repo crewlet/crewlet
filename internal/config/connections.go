@@ -512,7 +512,7 @@ func (f form) judgePermissions(p *problems) {
 // agent's handle, and an app's item as a task of Worklet's.
 var takenNames = func() map[string]string {
 	names := map[string]string{
-		"store": "store is where the Integrations page lists what there is to install",
+		"catalog": "catalog is where the Integrations page lists what there is to install",
 	}
 	for _, own := range []string{"access_review", "alarms", "artifact", "atlas_drift", "chat", "code", "email",
 		"native", "page", "work"} {

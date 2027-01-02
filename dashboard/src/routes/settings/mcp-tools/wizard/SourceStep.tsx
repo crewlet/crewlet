@@ -6,7 +6,7 @@
  * - CATALOGUE: what the company runs already stands apart in one "Added"
  *   list, a row each with its live state and Open, so it is never offered
  *   twice and never greyed out; what is left is the choice. An app with an
- *   integration has no card, so a search names the store's too ([InTheStore]).
+ *   integration has no card, so a search names the Hub's too ([InTheHub]).
  * - ADDRESS: one field with its Check beside it and a few examples. While
  *   the engine checks it (`POST /mcp-probe`) the steps it walks say so; when
  *   it answers, one card says what it found: the server, its transport, the
@@ -49,14 +49,14 @@ import {
 } from "@crewlethq/icons/glyphs";
 import { href } from "~/app/router.tsx";
 import type { McpCatalogueEntry, McpMemberServerStatus, McpProbeAnswer } from "~/contract/mcp.ts";
-import type { StoreModule } from "~/contract/modules.ts";
+import type { CatalogModule } from "~/contract/modules.ts";
 import { fmtDate } from "~/lib/format.ts";
 import { refusalText } from "~/lib/refusal.ts";
 import { useRest } from "~/lib/useRest.ts";
 import type { RestError } from "~/protocol/rest.ts";
-import { storeHref, useShelf } from "../../integrations/store/modules.ts";
-import { StoreMark } from "../../integrations/store/StoreMark.tsx";
-import { says, searched, type Hit } from "../../integrations/store/search.ts";
+import { hubHref, useShelf } from "../../integrations/hub/modules.ts";
+import { HubMark } from "../../integrations/hub/HubMark.tsx";
+import { says, searched, type Hit } from "../../integrations/hub/search.ts";
 import { probeAddress, readCatalogue } from "../api.ts";
 import { ServerMark } from "../parts.tsx";
 import { failureWords, SIGN_IN, STATE } from "../words.ts";
@@ -106,8 +106,8 @@ function entryCard(e: McpCatalogueEntry): ChoiceCardOption {
   };
 }
 
-/** The integrations a search found, each leading to its page in the store. */
-function InTheStore({ found }: { found: readonly Hit<StoreModule>[] }) {
+/** The integrations a search found, each leading to its page in the Hub. */
+function InTheHub({ found }: { found: readonly Hit<CatalogModule>[] }) {
   if (found.length === 0) return null;
   return (
     <section className="mcp-field-group" aria-label="Integrations">
@@ -119,16 +119,16 @@ function InTheStore({ found }: { found: readonly Hit<StoreModule>[] }) {
         items={found.map(({ it: m, by }) => ({
           id: m.name,
           name: `${m.title} has an integration`,
-          avatar: <StoreMark module={m} size="lg" />,
+          avatar: <HubMark module={m} size="lg" />,
           // The app's own words, since not every one brings tools; and the
-          // product it was found by, as the store says it.
+          // product it was found by, as the Hub says it.
           fact: by ? `With ${by}. ${m.summary}` : m.summary,
           action: (
             <ButtonLink
               size="small"
               variant="ghost"
-              href={storeHref(m.name)}
-              aria-label={`Open ${m.title} in the store`}
+              href={hubHref(m.name)}
+              aria-label={`Open ${m.title} in the Hub`}
             >
               Open
             </ButtonLink>
@@ -158,7 +158,7 @@ export function SourceStep({
 }) {
   const catalogue = useRest("mcp-catalogue:", (signal) => readCatalogue("", signal));
   const curated = catalogue.data?.curated ?? [];
-  // Without the store's list the search is of the catalogue alone.
+  // Without the Hub's list the search is of the catalogue alone.
   const shelf = useShelf(true).data?.modules ?? [];
   const pick = (entry: McpCatalogueEntry | undefined) => {
     if (entry) set(fromCatalogue(entry, draft));
@@ -232,13 +232,13 @@ function Curated({
   draft: Draft;
   curated: readonly McpCatalogueEntry[];
   servers: readonly McpMemberServerStatus[];
-  shelf: readonly StoreModule[];
+  shelf: readonly CatalogModule[];
   onPick: (id: string) => void;
 }) {
   const [asked, setAsked] = useState("");
   const running = servers.filter((s) => s.configured && s.catalogue);
   const addedIds = new Set(running.map((s) => s.catalogue));
-  // ONE RULE FOR ALL THREE, the store's own ([searched]).
+  // ONE RULE FOR ALL THREE, the Hub's own ([searched]).
   const added = running.filter((s) => says(s.title, asked));
   const offered = searched(
     curated.filter((e) => !addedIds.has(e.id)).map((e) => ({ ...e, summary: e.description })),
@@ -303,11 +303,11 @@ function Curated({
           />
         </section>
       ) : null}
-      <InTheStore found={integrations} />
+      <InTheHub found={integrations} />
       {asked.trim() && added.length + offered.length + integrations.length === 0 ? (
         <Text as="p" tone="secondary">
-          Nothing in the catalogue or the store matches {asked.trim()}. Add the server by its
-          address or as JSON.
+          Nothing in the catalogue or the Hub matches {asked.trim()}. Add the server by its address
+          or as JSON.
         </Text>
       ) : null}
     </div>

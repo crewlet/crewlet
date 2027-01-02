@@ -2054,7 +2054,7 @@ Adding a server starts from the **curated catalogue**: the MCP servers this buil
 | `tavily` | `tavily-mcp` 0.2.22 | its API key variable |
 | `postgres` | Postgres MCP Pro (`postgres-mcp` 0.3.0), restricted to reads | its connection string variable |
 
-**An app with an integration has no entry**: connect it on **Company › Integrations** instead, and each agent gets its tools under its own account. Expo is the exception, since its server signs in as a person: its module gives the agent's box the EAS CLI, and the server stays yours to add. A search of the catalogue names the store's integrations too.
+**An app with an integration has no entry**: connect it on **Company › Integrations** instead, and each agent gets its tools under its own account. Expo is the exception, since its server signs in as a person: its module gives the agent's box the EAS CLI, and the server stays yours to add. A search of the catalogue names the Hub's integrations too.
 
 A server the catalogue doesn't hold is added by its address or launch line, as any other. Google's own Google Cloud servers (`https://monitoring.googleapis.com/mcp` and its siblings) take an `Authorization: Bearer` header with a token of yours.
 

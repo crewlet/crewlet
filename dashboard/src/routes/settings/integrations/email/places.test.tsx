@@ -62,12 +62,12 @@ const refused = () => Promise.reject(new QueryError("query_failed"));
 const line = () => screen.getByRole("navigation", { name: "Integrations" });
 const inList = (name: RegExp) => within(line()).queryByRole("link", { name });
 
-test("a company without a domain for email finds it in the store and nowhere else", async () => {
+test("a company without a domain for email finds it in the Hub and nowhere else", async () => {
   await at("", UNSET);
   expect(await screen.findByText("Nothing is in use yet")).toBeTruthy();
   expect(document.body.textContent).not.toMatch(/email/i);
   cleanup();
-  await at("store", UNSET);
+  await at("catalog", UNSET);
   const tile = (await screen.findByRole("link", { name: "Email" })).closest("li")!;
   expect(tile.textContent).toContain("An address of its own for every agent");
   expect(tile.textContent).not.toMatch(/Off|In use/);
@@ -102,7 +102,7 @@ test.each<[string, EmailStatusAnswer, string]>([
   expect(inList(/^Email/)!.textContent).toContain(word);
   expect(screen.queryByText("Needs a look")).toBeNull();
   cleanup();
-  await at("store", status);
+  await at("catalog", status);
   const tile = (await screen.findByRole("link", { name: "Email" })).closest("li")!;
   expect(tile.textContent).not.toContain(word);
 });

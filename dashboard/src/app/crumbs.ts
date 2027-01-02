@@ -554,8 +554,8 @@ function ownCrumbs(path: string[], labels: Labels): Crumb[] {
       if (where.module) {
         return [
           root(row, true),
-          { label: "Store", path: ["company", "integrations", "store"] },
-          { label: labels[`store/${where.module}`] ?? toolName(where.module) },
+          { label: "Hub", path: ["company", "integrations", "catalog"] },
+          { label: labels[`catalog/${where.module}`] ?? toolName(where.module) },
         ];
       }
       return where.kind

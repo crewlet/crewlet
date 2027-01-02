@@ -1,5 +1,5 @@
 /**
- * What the store calls each category, on its chip and over its lines in the
+ * What the Hub calls each category, on its chip and over its lines in the
  * list beside it. A category the list had before modules keeps the list's
  * heading (`categories.test.ts`).
  */

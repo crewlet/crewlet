@@ -72,7 +72,7 @@ export interface Entry {
    * This tool's page on docs.crewlet.com, `docs/integrations/<doc>.md` in the
    * engine's tree, for the one tile that has nothing a person can do from
    * here: Learn more. A module has none: what it says of itself is on its own
-   * page in the store.
+   * page in the Hub.
    */
   doc?: string;
 }

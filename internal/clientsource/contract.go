@@ -389,12 +389,12 @@ var contract = []Entry{
 	{"ModuleRewording", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
 	{"ModuleAnswer", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
 	{"ModuleOffer", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
-	{"StoreVersion", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
-	{"StoreModule", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
-	{"StoreProduct", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
-	{"StoreModulePage", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
-	{"StoreLogo", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
-	{"StoreAnswer", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
+	{"CatalogVersion", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
+	{"CatalogModule", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
+	{"CatalogProduct", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
+	{"CatalogModulePage", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
+	{"CatalogLogo", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
+	{"CatalogAnswer", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
 
 	// moduleAsks.ts
 	{"ASK_LINES", ReadLiteral, "internal/module/asks.TestTheDashboardAsksInTheSameWords"},

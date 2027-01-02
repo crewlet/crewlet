@@ -118,7 +118,7 @@ func TestASetupIsAskedForByANameAnIntegrationCanHave(t *testing.T) {
 			t.Errorf("%q is %q (%v), want %s", named, got, err, want)
 		}
 	}
-	for _, named := range []string{"store", "../secrets", "stripe/eu", ""} {
+	for _, named := range []string{"catalog", "../secrets", "stripe/eu", ""} {
 		got, err := catalog.SetupKind(named)
 		if !errors.Is(err, catalog.ErrInvalidArguments) || !strings.Contains(err.Error(), ", or an installed module's name") {
 			t.Errorf("%q is %q (%v), want it refused with what would do", named, got, err)
