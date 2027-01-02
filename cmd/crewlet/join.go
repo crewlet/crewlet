@@ -168,9 +168,9 @@ func joinKey(path string) (nodejoin.Key, error) {
 	case err != nil:
 		return nodejoin.Key{}, fmt.Errorf("read this machine's key: %w", err)
 	default:
-		key, err := nodejoin.ParseKey(raw)
-		if err != nil {
-			return nodejoin.Key{}, fmt.Errorf("%w\n\nRemove %s, and run this line again", err, path)
+		key, broken := nodejoin.ParseKey(raw)
+		if broken != nil {
+			return nodejoin.Key{}, fmt.Errorf("%w\n\nRemove %s, and run this line again", broken, path)
 		}
 		return key, nil
 	}

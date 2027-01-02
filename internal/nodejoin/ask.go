@@ -119,8 +119,9 @@ const (
 	MaxNameBytes = 253
 	// MaxWordBytes is the longest word for its system, its architecture or its version of Crewlet.
 	MaxWordBytes = 64
-	// MaxDirBytes and MaxAddressBytes are the longest [Wants.Dir] and [Wants.Address].
-	MaxDirBytes     = 1 << 10
+	// MaxDirBytes is the longest [Wants.Dir].
+	MaxDirBytes = 1 << 10
+	// MaxAddressBytes is the longest [Wants.Address].
 	MaxAddressBytes = 1 << 10
 )
 
