@@ -22,5 +22,5 @@ func TestNoRouteIsNamedWithAnOldWord(t *testing.T) {
 		}
 		names = append(names, wordstest.Name{Kind: wordstest.Route, At: method, Text: path, In: "the API's routes"})
 	}
-	wordstest.Hold(t, names, map[wordstest.Kind]int{wordstest.Route: 600})
+	wordstest.Hold(t, names, map[wordstest.Kind]int{wordstest.Route: 485})
 }

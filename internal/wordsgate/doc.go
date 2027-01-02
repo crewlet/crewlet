@@ -39,6 +39,9 @@
 // names_test.go hands every setting, flag, command, question and question's
 // parameter to internal/words/wordstest, which has the page's words and the
 // names that are excepted. A name is read by its type where it is declared, and
-// followed through the helpers and the tables that carry it there. Routes,
-// tools and arguments are read by the tests of the packages that build them.
+// followed through the helpers and the tables that carry it there. A flag
+// stands for the function that declares it, so commands that share a set of
+// flags share its entry. A parameter stands for each question that takes it.
+// Routes, tools and arguments are read by the tests of the packages that build
+// them.
 package wordsgate

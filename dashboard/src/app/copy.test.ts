@@ -24,7 +24,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { modules, shippedText } from "~/test/source.ts";
+import { modules, shippedText, type ShippedText } from "~/test/source.ts";
 
 /** Spelled by its code point, so this file holds no em dash of its own. */
 const EM_DASH = String.fromCodePoint(0x2014);
@@ -111,9 +111,11 @@ test("Chatlet's shipped prose never calls Crewlet the engine", () => {
 /*
  * THE DASHBOARD SAYS WHAT `docs/reference/words.md` SAYS. Its table names the
  * word for each thing and, under "Held", the older ones a machine can judge
- * (a seat, a unit, a box, the company), each also in the plural. Only prose is
- * judged, as above, and an identifier in it is none: a path, a file, a flag, a
- * class, a stylesheet's property.
+ * (a seat, a unit, a box, the company), each also in the plural. What stands in
+ * an element is always read by somebody. Any other text is judged where it is
+ * prose, with a space (" seats" after a number has one) or a capital, and not a
+ * class name. An identifier in it is none: a path, a file, a flag, a
+ * stylesheet's property.
  *
  * WHAT THERE WAS IS COUNTED, AND THE COUNT ONLY SHRINKS: `copy.words.txt` beside
  * this has a line for each file with such a word, and how many it has. More is
@@ -134,6 +136,10 @@ const KEPT: readonly { said: RegExp; why: string }[] = [
   {
     said: /\boutside (?:of )?(?:the|your|this) company\b/gi,
     why: "a real company, and who is not in it",
+  },
+  {
+    said: /\bcompany['’]s own domain\b/gi,
+    why: "a real company's, which its people have their addresses at",
   },
   {
     said: /\b(?:border|content|padding)-box\b|\bbox-(?:shadow|sizing)\b/g,
@@ -160,23 +166,32 @@ function heldWords(): Map<string, string[]> {
 const plural = (word: string) =>
   word.endsWith("y") ? `${word.slice(0, -1)}ies` : /[xs]$/.test(word) ? `${word}es` : `${word}s`;
 
+/**
+ * Whether a run of characters without a space is a name and no words: a path
+ * (`/seats`, `~/lib/seat.ts`, `config/seats/new`), a file (`company.yaml`), an
+ * address or a flag (`-seat`). "Seat/agent" is two words.
+ */
+const isName = (run: string) =>
+  /^[("'`]*(?:[~.]*\/|-)/.test(run) || /\w\.\w/.test(run) || run.split("/").length > 2;
+
 /** Every older word a text says, each as what to say instead. */
-function oldWords(text: string, held: Map<string, string[]>): string[] {
-  let prose = text.trim();
-  if (!/\s/.test(prose) && !/^[A-Z]/.test(prose)) return [];
+function oldWords(
+  text: string,
+  held: Map<string, string[]>,
+  place: ShippedText["place"] = "other",
+): string[] {
+  if (place === "class") return [];
+  if (place !== "page" && !/\s/.test(text) && !/^[A-Z]/.test(text)) return [];
+  let prose = text;
   for (const { said } of KEPT) prose = prose.replace(said, "");
-  const classes = /^[a-z][\w-]*(?:\s+[a-z][\w-]*)*$/.test(prose);
+  prose = prose
+    .split(/(\s+)/)
+    .filter((run) => !isName(run))
+    .join("");
   const found: string[] = [];
   for (const [old, now] of held) {
-    // A path's or a file's part is a name, and so is a flag (`-seat`).
-    const word = new RegExp(
-      `(?<![\\w/.]|(?<!\\w)-)(?:${old}|${plural(old)})(?![\\w/]|\\.\\w)`,
-      "gi",
-    );
-    for (const hit of prose.matchAll(word)) {
-      const joined = prose[hit.index - 1] === "-" || prose[hit.index + hit[0].length] === "-";
-      if (!(classes && joined)) found.push(`say ${now.join(" or ")}, not ${hit[0]}`);
-    }
+    for (const [hit] of prose.matchAll(new RegExp(`\\b(?:${old}|${plural(old)})\\b`, "gi")))
+      found.push(`say ${now.join(" or ")}, not ${hit}`);
   }
   return found;
 }
@@ -188,6 +203,10 @@ test("the dashboard's prose says what the page of words says", () => {
     .split("\n")
     .filter((line) => line !== "" && !line.startsWith("#"));
   expect(lines, `${COUNTS} is in order, a file a line`).toEqual([...new Set(lines)].sort());
+  expect(
+    lines.filter((line) => !/^\S+ [1-9]\d*$/.test(line)),
+    `a line of ${COUNTS} is a file and how many older words it has`,
+  ).toEqual([]);
   const allowed = new Map(
     lines.map((line) => [line.split(" ")[0] ?? "", Number(line.split(" ")[1])]),
   );
@@ -195,8 +214,8 @@ test("the dashboard's prose says what the page of words says", () => {
   let read = 0;
   for (const module of modules().filter((m) => !m.path.startsWith("test/"))) {
     read++;
-    const found = shippedText(module).flatMap(({ text, line }) =>
-      oldWords(text, held).map(
+    const found = shippedText(module).flatMap(({ text, line, place }) =>
+      oldWords(text, held, place).map(
         (say) =>
           `  ${module.path}:${line} ${say}: ${text.trim().replace(/\s+/g, " ").slice(0, 120)}`,
       ),
@@ -232,15 +251,23 @@ test("an older word counts in prose, and in no identifier", () => {
     ["No per-seat credentials in the box", 2],
     ["Company-wide", 1],
     ["seat", 0],
-    ["row seat-chip", 0],
     ["Your inbox, and the community", 0],
     ["See /config/seats/ and company.yaml", 0],
     ["Run crewlet iam create -seat", 0],
     ["a { box-sizing: border-box; }", 0],
     ["Type in the search box", 0],
     ["Somebody outside the company", 0],
+    ["an address at the company's own domain", 0],
+    [" seats", 1],
+    ["the per-seat limit", 1],
+    ["the company-wide default", 1],
+    ["open the seat/agent page", 1],
+    ["Edit /config/company, then ~/lib/seat.ts", 0],
+    ["Write it to config/seats/new", 0],
   ] as const) {
     expect(oldWords(text, held).length, text).toBe(want);
   }
+  expect(oldWords("boxes", held, "page"), "a word alone in an element").toHaveLength(1);
+  expect(oldWords("row seat-chip", held, "class"), "a class name").toHaveLength(0);
   expect(oldWords("Pause this seat", held)).toEqual(["say agent or person, not seat"]);
 });

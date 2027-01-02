@@ -2,14 +2,18 @@ package wordsgate
 
 import (
 	"encoding/json"
+	"flag"
 	"fmt"
 	"go/ast"
+	"go/constant"
 	"go/parser"
 	"go/token"
 	"go/types"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -38,7 +42,7 @@ func TestNoSettingIsNamedWithAnOldWord(t *testing.T) {
 		}
 		names = append(names, settings(schema, file, in)...)
 	}
-	wordstest.Hold(t, names, map[wordstest.Kind]int{wordstest.Key: 500, wordstest.Value: 180})
+	wordstest.Hold(t, names, map[wordstest.Kind]int{wordstest.Key: 610, wordstest.Value: 228})
 }
 
 // settings is every key and fixed value below node, whose own place is at: the
@@ -84,10 +88,12 @@ func settings(node any, at, in string) []wordstest.Name {
 
 // A NEW FLAG, COMMAND, QUESTION OR PARAMETER HAS THE WORD THE PAGE HAS. Each is
 // read off the module's types where it is declared: the name a flag.FlagSet of
-// cmd/crewlet is given, the cases of a command's switch, the name a question is
+// cmd/crewlet is given, what a command is told apart by, the name a question is
 // registered under, and every name a question's parameters are read by, also
-// where a helper or a table of names stands between. Mutation: give any of them
-// an older word, or read a parameter by a name this cannot trace.
+// where a helper or a table of names stands between. A parameter counts for each
+// question that takes it, and a flag where it is declared: commands that share a
+// set of flags share its names. Mutation: give any of them an older word, or
+// read a parameter by a name this cannot trace.
 func TestNoFlagCommandOrQuestionIsNamedWithAnOldWord(t *testing.T) {
 	t.Parallel()
 	w := walkModule(t)
@@ -95,20 +101,27 @@ func TestNoFlagCommandOrQuestionIsNamedWithAnOldWord(t *testing.T) {
 		t.Errorf("%s: write the name as a constant, or as an element of a literal the loop ranges over, "+
 			"so that this gate can read it", place)
 	}
-	wordstest.Hold(t, w.names, map[wordstest.Kind]int{wordstest.Flag: 180, wordstest.Command: 120,
-		wordstest.Question: 150, wordstest.Parameter: 450})
+	wordstest.Hold(t, w.names, map[wordstest.Kind]int{wordstest.Flag: 224, wordstest.Command: 204,
+		wordstest.Question: 177, wordstest.Parameter: 1220})
 }
 
 // nameReaders are the methods that are given a name people write, by their full
 // name: the kind of it, and which argument it is.
+//
+// A FLAG SET'S ARE ITS OWN TYPE'S TO SAY: each method that is given a name and
+// what the flag is for, and no list of them here that the next Go outgrows.
 var nameReaders = func() map[string]named {
 	out := map[string]named{"(*" + module + "/internal/api/queries.Registry).Register": {wordstest.Question, 0}}
-	for _, method := range []string{"Bool", "BoolFunc", "Duration", "Float64", "Func", "Int", "Int64", "String", "Uint", "Uint64"} {
-		out["(*flag.FlagSet)."+method] = named{wordstest.Flag, 0}
-	}
-	for _, method := range []string{"BoolVar", "DurationVar", "Float64Var", "Int64Var", "IntVar", "StringVar", "TextVar",
-		"Uint64Var", "UintVar", "Var"} {
-		out["(*flag.FlagSet)."+method] = named{wordstest.Flag, 1}
+	for method := range reflect.TypeFor[*flag.FlagSet]().Methods() {
+		var texts []int
+		for i := 1; i < method.Type.NumIn(); i++ {
+			if method.Type.In(i) == reflect.TypeFor[string]() {
+				texts = append(texts, i-1)
+			}
+		}
+		if fails := method.Type.NumOut() == 1 && method.Type.Out(0) == reflect.TypeFor[error](); len(texts) > 1 && !fails {
+			out["(*flag.FlagSet)."+method.Name] = named{wordstest.Flag, texts[0]}
+		}
 	}
 	for _, params := range []string{"/internal/api/queries.Params", "/internal/worklet.Params"} {
 		for _, method := range []string{"Bool", "Has", "Int", "List", "String", "WholeInt"} {
@@ -124,10 +137,11 @@ type named struct {
 	arg  int
 }
 
-// computed are the names no constant says, by the expression that makes them,
-// each held somewhere else.
+// computed are the calls that make a name out of a constant of a closed set,
+// each with why its set may stand for it: every constant of the argument's type
+// is read as the name.
 var computed = map[string]string{
-	"lossFlag(loss)": "a flag for each loss a node's removal may cause, which coord.RemovalLoss names",
+	"lossFlag": "a flag for each loss a node's removal may cause, which coord.RemovalLoss names",
 }
 
 // nameWalk reads names off one package after another, each after all it
@@ -135,8 +149,58 @@ var computed = map[string]string{
 // reader, so its callers are where the name is written.
 type nameWalk struct {
 	through  map[string][]named
-	names    []wordstest.Name
+	found    []foundName
 	untraced []string
+	uses     map[string]map[string]bool // the functions each one names, of the packages that read parameters
+	answers  map[string]map[string]bool // the functions each question is answered with
+	made     map[string]bool            // the entries of computed a name was made by
+}
+
+// foundName is a name and the function it was read in.
+type foundName struct {
+	wordstest.Name
+	fn string
+}
+
+func newNameWalk() *nameWalk {
+	return &nameWalk{through: map[string][]named{}, uses: map[string]map[string]bool{},
+		answers: map[string]map[string]bool{}, made: map[string]bool{}}
+}
+
+// names are the names read, a parameter once for each question whose answer
+// reads it: a helper that many questions share would otherwise pass its older
+// word on to the next one unseen. One that no question reaches keeps the
+// function's name.
+func (n *nameWalk) names() []wordstest.Name {
+	askedBy := map[string][]string{}
+	for question, answers := range n.answers {
+		reached := map[string]bool{}
+		var reach func(map[string]bool)
+		reach = func(functions map[string]bool) {
+			for fn := range functions {
+				if !reached[fn] {
+					reached[fn] = true
+					reach(n.uses[fn])
+				}
+			}
+		}
+		reach(answers)
+		for fn := range reached {
+			askedBy[fn] = append(askedBy[fn], question)
+		}
+	}
+	var out []wordstest.Name
+	for _, name := range n.found {
+		if questions := askedBy[name.fn]; name.Kind == wordstest.Parameter && len(questions) > 0 {
+			for _, question := range questions {
+				name.At = question
+				out = append(out, name.Name)
+			}
+			continue
+		}
+		out = append(out, name.Name)
+	}
+	return out
 }
 
 // read adds the names one package's calls are given. A COMMAND'S FLAGS ALONE:
@@ -144,7 +208,8 @@ type nameWalk struct {
 func (n *nameWalk) read(u *sourcetree.Unit, at func(ast.Expr) string) {
 	pkg := strings.TrimPrefix(u.Package.ImportPath, module+"/")
 	r := packageNames{nameWalk: n, info: u.Info, at: at, pkg: path.Base(pkg), command: pkg == "cmd/crewlet",
-		params: map[types.Object]owned{}, values: map[types.Object]ast.Expr{}, ranges: map[types.Object]ranged{}}
+		params: map[types.Object]owned{}, values: map[types.Object]ast.Expr{}, ranges: map[types.Object]ranged{},
+		words: map[types.Object]bool{}, tables: map[string][]*ast.CompositeLit{}, called: map[*ast.Ident]bool{}}
 	for _, file := range u.Files {
 		r.declared(file)
 	}
@@ -157,7 +222,7 @@ func (n *nameWalk) read(u *sourcetree.Unit, at func(ast.Expr) string) {
 			r.calls(file)
 		}
 	}
-	n.names, n.untraced = append(n.names, r.found...), append(n.untraced, r.lost...)
+	n.found, n.untraced = append(n.found, r.found...), append(n.untraced, r.lost...)
 }
 
 // packageNames is one package being read.
@@ -167,10 +232,13 @@ type packageNames struct {
 	at      func(ast.Expr) string
 	pkg     string
 	command bool
-	params  map[types.Object]owned    // a parameter's function, and its place in it
-	values  map[types.Object]ast.Expr // what a variable was declared with
-	ranges  map[types.Object]ranged   // the loop a variable is of
-	found   []wordstest.Name
+	params  map[types.Object]owned         // a parameter's function, and its place in it
+	values  map[types.Object]ast.Expr      // what a variable was declared with
+	ranges  map[types.Object]ranged        // the loop a variable is of
+	words   map[types.Object]bool          // the variables that hold a word of the command line
+	tables  map[string][]*ast.CompositeLit // the values of each map type that has a name
+	called  map[*ast.Ident]bool            // the functions that a call names
+	found   []foundName
 	lost    []string
 }
 
@@ -229,6 +297,13 @@ func (r *packageNames) declared(file *ast.File) {
 		switch node := node.(type) {
 		case *ast.FuncDecl:
 			params(key(r.info.Defs[node.Name]), node.Type.Params)
+		case *ast.CompositeLit:
+			if named, ok := types.Unalias(r.info.TypeOf(node)).(*types.Named); ok {
+				if _, ok := named.Underlying().(*types.Map); ok {
+					of := types.TypeString(named, nil)
+					r.tables[of] = append(r.tables[of], node)
+				}
+			}
 		case *ast.ValueSpec:
 			for i, name := range node.Names {
 				if i < len(node.Values) {
@@ -236,6 +311,11 @@ func (r *packageNames) declared(file *ast.File) {
 				}
 			}
 		case *ast.AssignStmt:
+			if call, ok := node.Rhs[0].(*ast.CallExpr); ok && r.command && calls(call, "splitSubject") {
+				if id, ok := node.Lhs[0].(*ast.Ident); ok && r.info.Defs[id] != nil {
+					r.words[r.info.Defs[id]] = true
+				}
+			}
 			for i, name := range node.Lhs {
 				if len(node.Lhs) == len(node.Rhs) {
 					variable(name, node.Rhs[i])
@@ -252,30 +332,76 @@ func (r *packageNames) declared(file *ast.File) {
 	})
 }
 
-// calls reads every call of the file, and the switch of every command.
+// place is where a name was read: its function as names.txt writes it, and by
+// its whole name.
+type place struct{ at, fn string }
+
+// calls reads every call of the file, and all that a command is told apart by.
 func (r *packageNames) calls(file *ast.File) {
 	for _, decl := range file.Decls {
-		where := "init"
+		where := place{at: r.pkg + ".init"}
 		if fn, ok := decl.(*ast.FuncDecl); ok {
-			where = fn.Name.Name
+			where = place{r.pkg + "." + fn.Name.Name, key(r.info.Defs[fn.Name])}
 		}
-		where = r.pkg + "." + where
+		if readsParameters[r.pkg] && where.fn != "" {
+			r.uses[where.fn] = r.named(decl)
+			if method := shape(r.info.Defs[decl.(*ast.FuncDecl).Name]); method != "" {
+				if r.uses[method] == nil {
+					r.uses[method] = map[string]bool{}
+				}
+				r.uses[method][where.fn] = true
+			}
+		}
 		ast.Inspect(decl, func(node ast.Node) bool {
 			switch node := node.(type) {
 			case *ast.SwitchStmt:
-				if tag, ok := node.Tag.(*ast.Ident); ok && r.command && (tag.Name == "cmd" || tag.Name == "sub") {
-					for _, clause := range node.Body.List {
-						for _, text := range clause.(*ast.CaseClause).List {
-							r.take(wordstest.Command, where, text)
-						}
+				if node.Tag == nil || !r.isWord(node.Tag) {
+					break
+				}
+				for _, clause := range node.Body.List {
+					for _, text := range clause.(*ast.CaseClause).List {
+						r.take(wordstest.Command, where, text)
 					}
 				}
+			case *ast.BinaryExpr:
+				if node.Op != token.EQL && node.Op != token.NEQ {
+					break
+				}
+				for _, pair := range [][2]ast.Expr{{node.X, node.Y}, {node.Y, node.X}} {
+					// Against what somebody typed (`-confirm`) it is no command's name.
+					if r.isWord(pair[0]) && r.info.Types[pair[1]].Value != nil {
+						r.take(wordstest.Command, where, pair[1])
+					}
+				}
+			case *ast.IndexExpr:
+				if r.isWord(node.Index) {
+					r.takeKeys(where, node.X)
+				}
 			case *ast.CallExpr:
-				for _, reads := range r.readers(node) {
+				callee := calleeOf(node)
+				r.called[callee] = true
+				for _, reads := range r.readers(callee) {
 					if reads.kind == wordstest.Flag && !r.command || reads.arg >= len(node.Args) {
 						continue
 					}
+					before := len(r.found)
 					r.take(reads.kind, where, node.Args[reads.arg])
+					if reads.kind == wordstest.Question {
+						for _, question := range r.found[before:] {
+							r.answers[question.Text] = map[string]bool{}
+							for _, arg := range node.Args {
+								maps.Copy(r.answers[question.Text], r.named(arg))
+							}
+						}
+					}
+				}
+			case *ast.Ident:
+				// A READER THAT IS HANDED ON is called where nobody sees its name. Its
+				// call comes first in this walk, so what is left here is a value.
+				for _, reads := range r.readers(node) {
+					if !r.called[node] && (reads.kind != wordstest.Flag || r.command) {
+						r.lost = append(r.lost, fmt.Sprintf("%s hands on %s, which reads a %s", r.at(node), node.Name, reads.kind))
+					}
 				}
 			}
 			return true
@@ -283,14 +409,104 @@ func (r *packageNames) calls(file *ast.File) {
 	}
 }
 
-// readers is the names a call is given: none for most.
-func (r *packageNames) readers(call *ast.CallExpr) []named {
+// readsParameters are the packages whose functions read a question's parameters
+// for one another.
+var readsParameters = map[string]bool{"queries": true, "worklet": true}
+
+// shape is a method by its name and what it takes and returns, "" for a
+// function: how a method called on an interface is found in the types that have
+// it, for the questions read the tracker through one.
+func shape(o types.Object) string {
+	signature, ok := o.Type().(*types.Signature)
+	if !ok || signature.Recv() == nil {
+		return ""
+	}
+	out := "method " + o.Name()
+	for _, tuple := range []*types.Tuple{signature.Params(), signature.Results()} {
+		for v := range tuple.Variables() {
+			out += " " + types.TypeString(v.Type(), nil)
+		}
+		out += ";"
+	}
+	return out
+}
+
+// named is every function that node names.
+func (r *packageNames) named(node ast.Node) map[string]bool {
+	out := map[string]bool{}
+	ast.Inspect(node, func(node ast.Node) bool {
+		if id, ok := node.(*ast.Ident); ok {
+			if fn, ok := r.info.Uses[id].(*types.Func); ok {
+				out[key(fn)] = true
+				if recv := fn.Signature().Recv(); recv != nil && types.IsInterface(recv.Type()) {
+					out[shape(fn)] = true
+				}
+			}
+		}
+		return true
+	})
+	return out
+}
+
+// isWord reports whether expr is the word of the command line that says which
+// command to run: one splitSubject took off it, args[0], or what a command
+// calls cmd or sub.
+func (r *packageNames) isWord(expr ast.Expr) bool {
+	if !r.command {
+		return false
+	}
+	switch expr := ast.Unparen(expr).(type) {
+	case *ast.Ident:
+		return expr.Name == "cmd" || expr.Name == "sub" || r.words[r.info.Uses[expr]]
+	case *ast.IndexExpr:
+		list, ok := expr.X.(*ast.Ident)
+		at, constant := expr.Index.(*ast.BasicLit)
+		return ok && constant && list.Name == "args" && at.Value == "0"
+	}
+	return false
+}
+
+// takeKeys records the keys of the map that commands are looked up in.
+func (r *packageNames) takeKeys(where place, in ast.Expr) {
+	over := ast.Unparen(in)
+	if id, ok := over.(*ast.Ident); ok && r.values[r.info.Uses[id]] != nil {
+		over = r.values[r.info.Uses[id]]
+	}
+	tables := r.tables[types.TypeString(r.info.TypeOf(in), nil)]
+	if table, ok := over.(*ast.CompositeLit); ok {
+		tables = []*ast.CompositeLit{table}
+	}
+	if len(tables) == 0 {
+		r.lost = append(r.lost, fmt.Sprintf("%s looks a command up in %s", r.at(in), types.ExprString(in)))
+	}
+	for _, table := range tables {
+		for _, element := range table.Elts {
+			if pair, ok := element.(*ast.KeyValueExpr); ok {
+				r.take(wordstest.Command, where, pair.Key)
+			}
+		}
+	}
+}
+
+// calleeOf is the name of the function a call names, or nil.
+func calleeOf(call *ast.CallExpr) *ast.Ident {
 	fun := ast.Unparen(call.Fun)
 	if sel, ok := fun.(*ast.SelectorExpr); ok {
 		fun = sel.Sel
 	}
-	id, ok := fun.(*ast.Ident)
-	if !ok || r.info.Uses[id] == nil {
+	id, _ := fun.(*ast.Ident)
+	return id
+}
+
+// calls reports whether a call is of the function with this name.
+func calls(call *ast.CallExpr, name string) bool {
+	id := calleeOf(call)
+	return id != nil && id.Name == name
+}
+
+// readers is the names the function id names is given: none for most.
+func (r *packageNames) readers(id *ast.Ident) []named {
+	if id == nil || r.info.Uses[id] == nil {
 		return nil
 	}
 	callee := key(r.info.Uses[id])
@@ -303,11 +519,14 @@ func (r *packageNames) readers(call *ast.CallExpr) []named {
 // take records the name expr is: itself where it is a constant, each element of
 // the literal a loop takes it from, and where the function is handed it, that
 // its callers write it.
-func (r *packageNames) take(kind wordstest.Kind, where string, expr ast.Expr) {
+func (r *packageNames) take(kind wordstest.Kind, where place, expr ast.Expr) {
+	found := func(text string, at ast.Expr) {
+		r.found = append(r.found, foundName{wordstest.Name{Kind: kind, At: where.at, Text: text, In: r.at(at)}, where.fn})
+	}
 	add := func(e ast.Expr) bool {
 		text, ok := constantText(r.info, e)
 		if ok && text != "" {
-			r.found = append(r.found, wordstest.Name{Kind: kind, At: where, Text: text, In: r.at(e)})
+			found(text, e)
 		}
 		return ok
 	}
@@ -330,9 +549,33 @@ func (r *packageNames) take(kind wordstest.Kind, where string, expr ast.Expr) {
 			return
 		}
 	}
-	if _, ok := computed[types.ExprString(expr)]; !ok {
-		r.lost = append(r.lost, fmt.Sprintf("%s reads the %s %s", r.at(expr), kind, types.ExprString(expr)))
+	if call, ok := ast.Unparen(expr).(*ast.CallExpr); ok && len(call.Args) == 1 {
+		if id := calleeOf(call); id != nil && computed[id.Name] != "" {
+			for _, text := range constantsOf(r.info.TypeOf(call.Args[0])) {
+				r.made[id.Name] = true
+				found(text, expr)
+			}
+			return
+		}
 	}
+	r.lost = append(r.lost, fmt.Sprintf("%s reads the %s %s", r.at(expr), kind, types.ExprString(expr)))
+}
+
+// constantsOf is every constant of a named type of text.
+func constantsOf(of types.Type) []string {
+	typ, ok := types.Unalias(of).(*types.Named)
+	if !ok {
+		return nil
+	}
+	var out []string
+	scope := typ.Obj().Pkg().Scope()
+	for _, name := range scope.Names() {
+		if value, ok := scope.Lookup(name).(*types.Const); ok && types.Identical(value.Type(), typ) &&
+			value.Val().Kind() == constant.String {
+			out = append(out, constant.StringVal(value.Val()))
+		}
+	}
+	return out
 }
 
 // fromLoop hands add each name a loop takes from the literal it ranges over, and
@@ -415,12 +658,14 @@ func (Params) Keys() []string { return nil }
 		"from a field of a table":  {`func f(p Params) { for _, n := range []struct{ at int; key string }{{1, "a"}, {key: "b"}} { p.String(n.key) } }`, []string{"a", "b"}, 0},
 		"one the caller sent":      {`func f(p Params) { for _, key := range p.Keys() { p.String(key) } }`, nil, 0},
 		"one made as it is needed": {`func f(p Params, n int) { p.String("a" + string(rune(n))) }`, nil, 1},
+		"by a reader handed on":    {`func f(p Params) { read := p.String; read("a") }`, nil, 1},
+		"by a reader given away":   {`func f(p Params) { g(p.String) }; func g(func(string) string) {}`, nil, 1},
 	} {
-		fset := token.NewFileSet()
-		n := nameWalk{through: map[string][]named{"(p.Params).String": {{wordstest.Parameter, 0}}}}
-		n.read(checked(t, fset, head+tc.body), func(ast.Expr) string { return "here" })
+		n := newNameWalk()
+		n.through["(p.Params).String"] = []named{{wordstest.Parameter, 0}}
+		n.read(checked(t, "p", head+tc.body), func(ast.Expr) string { return "here" })
 		var got []string
-		for _, found := range n.names {
+		for _, found := range n.names() {
 			got = append(got, found.Text)
 		}
 		if !slices.Equal(got, tc.want) || len(n.untraced) != tc.untraced {
@@ -429,18 +674,149 @@ func (Params) Keys() []string { return nil }
 	}
 }
 
-// checked is one package p of src alone, type-checked.
-func checked(t *testing.T, fset *token.FileSet, src string) *sourcetree.Unit {
+// A PARAMETER IS EACH QUESTION'S THAT TAKES IT, however many helpers it goes
+// through, and the reading function's own where no question reaches it.
+// Mutation: answer [nameWalk.names] with what was found as it was.
+func TestAParameterIsNamedForEachQuestionThatTakesIt(t *testing.T) {
+	t.Parallel()
+	n := newNameWalk()
+	n.through["(queries.Params).String"] = []named{{wordstest.Parameter, 0}}
+	n.through["(*queries.Registry).Register"] = []named{{wordstest.Question, 0}}
+	n.read(checked(t, module+"/internal/api/queries", `package queries
+type Params struct{}
+func (Params) String(key string) string { return "" }
+type Registry struct{}
+func (*Registry) Register(name string, answer func(Params)) {}
+type S struct{}
+func (s S) items(p Params) { s.helper(p); p.String("limit") }
+func (s S) agents(p Params) { s.helper(p) }
+func (s S) within(answer func(Params)) func(Params) { return answer }
+func (s S) helper(p Params) { deeper(p) }
+type reader interface{ Expanded(p Params) error }
+type tracker struct{}
+func (tracker) Expanded(p Params) error { p.String("routing_unit"); return nil }
+func (tracker) Other(p Params) error { p.String("box"); return nil }
+func (s S) tasks(p Params) { var r reader = tracker{}; r.Expanded(p) }
+func deeper(p Params) { p.String("seat") }
+func alone(p Params) { p.String("unit") }
+func register(r *Registry, s S) {
+	r.Register("items", s.items)
+	r.Register("tasks", s.tasks)
+	r.Register("agents", s.within(s.agents))
+	r.Register("lit", func(p Params) { deeper(p) })
+}`), func(ast.Expr) string { return "here" })
+	var got []string
+	for _, name := range n.names() {
+		if name.Kind == wordstest.Parameter {
+			got = append(got, name.At+" "+name.Text)
+		}
+	}
+	slices.Sort(got)
+	want := []string{"agents seat", "items limit", "items seat", "lit seat", "queries.Other box",
+		"queries.alone unit", "tasks routing_unit"}
+	if !slices.Equal(got, want) || len(n.untraced) != 0 {
+		t.Errorf("read %q with %q untraced, want %q", got, n.untraced, want)
+	}
+}
+
+// EVERY WAY A COMMAND IS TOLD APART IS READ: a switch, a comparison, and a map
+// it is looked up in. Mutation: drop any arm of [packageNames.calls].
+func TestACommandIsReadHoweverItIsToldApart(t *testing.T) {
+	t.Parallel()
+	const head = `package main
+func splitSubject(args []string) (string, []string) { return args[0], args[1:] }
+`
+	for name, tc := range map[string]struct {
+		body     string
+		want     []string
+		untraced int
+	}{
+		"a switch":                     {`func f(cmd string) { switch cmd { case "a", "b": case "c": } }`, []string{"a", "b", "c"}, 0},
+		"a switch on a word taken off": {`func f(args []string) { verb, _ := splitSubject(args); switch verb { case "a": } }`, []string{"a"}, 0},
+		"a switch over conditions":     {`func f(sub string, n int) { switch { case sub == "a" || n > 1: } }`, []string{"a"}, 0},
+		"a comparison":                 {`func f(args []string) bool { return args[0] != "a" }`, []string{"a"}, 0},
+		"one the other way round":      {`func f(sub string) bool { return "a" == sub }`, []string{"a"}, 0},
+		"a map":                        {`func f(sub string) int { return map[string]int{"a": 1, "b": 2}[sub] }`, []string{"a", "b"}, 0},
+		"a map with a name":            {`func f(args []string) int { verb, _ := splitSubject(args); run := map[string]int{"a": 1}; return run[verb] }`, []string{"a"}, 0},
+		"a map of the package":         {`var run = map[string]int{"a": 1}; func f(sub string) int { return run[sub] }`, []string{"a"}, 0},
+		"a map of a type with a name":  {`type table map[string]int; var run = table{"a": 1}; func (t table) f(sub string) int { return t[sub] }`, []string{"a"}, 0},
+		"what somebody typed":          {`func f(args []string, confirm string) bool { return args[0] == confirm }`, nil, 0},
+		"a map from elsewhere":         {`func f(sub string, run map[string]int) int { return run[sub] }`, nil, 1},
+		"no word at all":               {`func f(sub string) bool { return sub == "" }`, nil, 0},
+		"something else":               {`func f(name string) bool { switch name { case "a": }; return name == "b" }`, nil, 0},
+	} {
+		n := newNameWalk()
+		n.read(checked(t, module+"/cmd/crewlet", head+tc.body), func(ast.Expr) string { return "here" })
+		var got []string
+		for _, found := range n.names() {
+			got = append(got, found.Text)
+			if found.Kind != wordstest.Command {
+				t.Errorf("%s: %q is a %s", name, found.Text, found.Kind)
+			}
+		}
+		if !slices.Equal(got, tc.want) || len(n.untraced) != tc.untraced {
+			t.Errorf("%s: read %q with %q untraced, want %q with %d", name, got, n.untraced, tc.want, tc.untraced)
+		}
+	}
+}
+
+// A FLAG'S NAME IS WHERE ITS METHOD TAKES IT, the methods that fill a variable
+// too, and those that read or set a flag are no declaration of one. Mutation:
+// drop a method, or take the first text of a method that fails.
+func TestAFlagsNameIsFoundInEveryMethodThatDeclaresOne(t *testing.T) {
+	t.Parallel()
+	for method, at := range map[string]int{"Bool": 0, "Func": 0, "String": 0, "StringVar": 1, "DurationVar": 1,
+		"TextVar": 1, "Var": 1} {
+		if got, ok := nameReaders["(*flag.FlagSet)."+method]; !ok || got != (named{wordstest.Flag, at}) {
+			t.Errorf("%s: %+v, %v; want its name as argument %d", method, got, ok, at)
+		}
+	}
+	for _, method := range []string{"Set", "Lookup", "Init", "Parse", "Arg"} {
+		if got, ok := nameReaders["(*flag.FlagSet)."+method]; ok {
+			t.Errorf("%s declares no flag, and is read as %+v", method, got)
+		}
+	}
+}
+
+// EVERY KEY AND FIXED VALUE OF A SCHEMA IS READ, wherever it stands, and a word
+// of the schema's own is none. Mutation: drop "const", "$defs" or the walk into
+// a list.
+func TestEveryKeyAndFixedValueOfASchemaIsRead(t *testing.T) {
+	t.Parallel()
+	var schema map[string]any
+	if err := json.Unmarshal([]byte(`{
+		"description": "a seat",
+		"properties": {"a": {"type": "object", "properties": {"b": {"enum": ["one", 2, "two"]}}},
+			"c": {"type": "array", "items": {"properties": {"d": {"const": "three"}}}},
+			"enum": {"anyOf": [{"const": "four"}, {"$ref": "#/$defs/Shared"}]}},
+		"$defs": {"Shared": {"properties": {"e": {"additionalProperties": {"enum": ["five"]}}}}}}`), &schema); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, name := range settings(schema, "file", "file.json") {
+		got = append(got, string(name.Kind)+" "+name.At+" "+name.Text)
+	}
+	slices.Sort(got)
+	want := []string{"key file a", "key file c", "key file enum", "key file.Shared e", "key file.a b", "key file.c d",
+		"value file.Shared.e five", "value file.a.b one", "value file.a.b two", "value file.c.d three", "value file.enum four"}
+	if !slices.Equal(got, want) {
+		t.Errorf("read %q\nwant %q", got, want)
+	}
+}
+
+// checked is one package of src alone, type-checked.
+func checked(t *testing.T, importPath, src string) *sourcetree.Unit {
 	t.Helper()
+	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, "p.go", src, parser.SkipObjectResolution)
 	if err != nil {
 		t.Fatal(err)
 	}
 	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{},
 		Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}}
-	pkg, err := new(types.Config).Check("p", fset, []*ast.File{file}, info)
+	pkg, err := new(types.Config).Check(file.Name.Name, fset, []*ast.File{file}, info)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &sourcetree.Unit{Package: &sourcetree.Listed{ImportPath: "p"}, Files: []*ast.File{file}, Types: pkg, Info: info}
+	return &sourcetree.Unit{Package: &sourcetree.Listed{ImportPath: importPath}, Files: []*ast.File{file}, Types: pkg, Info: info}
 }

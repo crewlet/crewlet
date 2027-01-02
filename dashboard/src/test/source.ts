@@ -275,6 +275,19 @@ export interface ShippedText {
    * whole one.
    */
   whole: boolean;
+  /**
+   * What the text is for, where its place says so: `page` is JSX text, which a
+   * person always reads, and `class` is a class name, which nobody does (in a
+   * `className`, a prop that ends so, or a call of `cx`).
+   */
+  place: "page" | "class" | "other";
+}
+
+/** Whether what stands inside a node is class names. */
+function holdsClasses(node: Node): boolean {
+  if (node.type === "JSXAttribute")
+    return /^(?:class|className|\w+ClassName)$/.test(String((node.name as Node).name));
+  return node.type === "CallExpression" && (node.callee as Node).name === "cx";
 }
 
 /**
@@ -291,7 +304,9 @@ export interface ShippedText {
 export function shippedText(module: Module): ShippedText[] {
   const line = lineOf(module.text);
   const out: ShippedText[] = [];
+  const classes: Node[] = [];
   walk(parse(module.text, module.lang), (node: Node, parent: Node | null) => {
+    if (holdsClasses(node)) classes.push(node);
     const text =
       node.type === "Literal"
         ? typeof node.value === "string"
@@ -302,7 +317,10 @@ export function shippedText(module: Module): ShippedText[] {
           : node.type === "JSXText"
             ? String(node.value)
             : "";
-    if (text !== "") out.push({ text, line: line(node.start), whole: isWhole(node, parent) });
+    if (text === "") return;
+    const inClasses = classes.some((held) => held.start <= node.start && node.end <= held.end);
+    const place = node.type === "JSXText" ? "page" : inClasses ? "class" : "other";
+    out.push({ text, line: line(node.start), whole: isWhole(node, parent), place });
   });
   return out;
 }

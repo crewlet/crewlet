@@ -127,7 +127,7 @@ func walkFrom(root string) walked {
 	// loader hands a package over after every package it imports, so a
 	// function that returns a join is known before any package that can
 	// call it is judged.
-	joiners, names := commaJoiners{}, nameWalk{through: map[string][]named{}}
+	joiners, names := commaJoiners{}, newNameWalk()
 	err := sourcetree.TypeCheck{
 		Fset: fset,
 		// A test-support package's text is a failing test's, read by
@@ -145,7 +145,12 @@ func walkFrom(root string) walked {
 	if err != nil {
 		return walked{err: err}
 	}
-	w.names, w.untraced = names.names, names.untraced
+	w.names, w.untraced = names.names(), names.untraced
+	for call, why := range computed {
+		if !names.made[call] {
+			w.untraced = append(w.untraced, fmt.Sprintf("computed says %s makes %s, and no name is made so", call, why))
+		}
+	}
 	return w
 }
 

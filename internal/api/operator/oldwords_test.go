@@ -43,5 +43,5 @@ func TestNoToolOfAPersonsAssistantIsNamedWithAnOldWord(t *testing.T) {
 				In: "the tool " + tool.Name + " of a person's own assistant"})
 		}
 	}
-	wordstest.Hold(t, names, map[wordstest.Kind]int{wordstest.OwnTool: 100, wordstest.OwnArgument: 700})
+	wordstest.Hold(t, names, map[wordstest.Kind]int{wordstest.OwnTool: 125, wordstest.OwnArgument: 840})
 }

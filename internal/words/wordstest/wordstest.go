@@ -25,8 +25,8 @@
 // names.txt holds every name that had an older word when the gate arrived. It
 // is not a place to add to: no test can tell a name that was always there from
 // one just written, so a reviewer refuses the second. A name that is gone has
-// to be taken out, and one whose place is renamed takes its line along. [kept] is the other list, of names that are right as they
-// are, each with its reason.
+// to be taken out, and one whose place is renamed takes its line along. [kept]
+// is the other list, of names that are right as they are, each with its reason.
 package wordstest
 
 import (
@@ -104,15 +104,20 @@ var kept = []keptName{
 // exception, and for every exception of the kinds in least that names no longer
 // has.
 //
-// LEAST IS HOW MANY NAMES OF EACH KIND A READER FINDS AT LEAST, and it says
-// which kinds this call answers for: a reader that stopped reading finds no
-// fault, and would report each exception as gone.
+// LEAST IS HOW MANY NAMES OF EACH KIND A READER FINDS AT LEAST, each counted
+// once, and it says which kinds this call answers for: a reader that stopped
+// reading finds no fault, and would report each exception as gone. It stands
+// about a twentieth below what there is, room for names that go, and too little
+// for a reader that lost one of its ways to read.
 func Hold(t testing.TB, names []Name, least map[Kind]int) {
 	t.Helper()
 	held := Held(t)
-	read := map[Kind]int{}
+	read, seen := map[Kind]int{}, map[string]bool{}
 	for _, n := range names {
-		read[n.Kind]++
+		if !seen[n.entry()] {
+			seen[n.entry()] = true
+			read[n.Kind]++
+		}
 	}
 	for _, kind := range slices.Sorted(maps.Keys(least)) {
 		if read[kind] < least[kind] {

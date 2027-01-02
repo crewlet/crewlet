@@ -210,7 +210,7 @@ routes/live/browser/control/Holding.tsx 1
 routes/live/browser/control/pageWords.ts 3
 routes/live/browser/control/testkit.tsx 5
 routes/live/browser/control/words.ts 5
-routes/live/browser/words.ts 38
+routes/live/browser/words.ts 36
 routes/live/home.widgets.tsx 1
 routes/live/trace/BrowserHolds.tsx 4
 routes/live/trace/Waterfall.tsx 4
@@ -222,7 +222,7 @@ routes/org/builder/AfterSaveStrip.tsx 3
 routes/org/builder/Builder.tsx 14
 routes/org/builder/CanvasView.tsx 8
 routes/org/builder/CreateCompany.tsx 38
-routes/org/builder/DeleteDialog.tsx 19
+routes/org/builder/DeleteDialog.tsx 20
 routes/org/builder/MoveDialog.tsx 7
 routes/org/builder/NodeEditor.tsx 56
 routes/org/builder/ReviewSaveDialog.tsx 12
@@ -234,7 +234,7 @@ routes/org/builder/dialogScenes.tsx 1
 routes/org/builder/model/changes.ts 1
 routes/org/builder/model/draft.ts 1
 routes/org/builder/model/identity.ts 6
-routes/org/builder/model/operations.ts 40
+routes/org/builder/model/operations.ts 41
 routes/org/builder/model/reducer.ts 6
 routes/org/builder/model/scope.ts 5
 routes/org/builder/model/templates.ts 10

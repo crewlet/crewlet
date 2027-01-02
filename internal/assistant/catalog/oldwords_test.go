@@ -20,5 +20,5 @@ func TestNoToolOfAskCrewletIsNamedWithAnOldWord(t *testing.T) {
 			names = append(names, wordstest.Name{Kind: wordstest.AskArgument, At: tool.Name, Text: arg, In: "Ask Crewlet's tool " + tool.Name})
 		}
 	}
-	wordstest.Hold(t, names, map[wordstest.Kind]int{wordstest.AskTool: 45, wordstest.AskArgument: 180})
+	wordstest.Hold(t, names, map[wordstest.Kind]int{wordstest.AskTool: 52, wordstest.AskArgument: 215})
 }

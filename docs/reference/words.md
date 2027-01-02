@@ -17,15 +17,15 @@ What Crewlet calls its things, for whoever runs it and whoever writes it: pages,
 | tool server | What gives agents tools over MCP | | |
 | workflow | What runs by itself, at a time or after an event | schedule | |
 
-**Held** is what a check of every pull request refuses, in the singular and the plural: in a new setting, flag, command, route, API question, tool or argument, and in a sentence of the dashboard. The other words can be right in one sentence and wrong in the next, so a reviewer judges them by this page.
+**Held** is what a check of every pull request refuses, in the singular and the plural: in a new setting, flag, command, route, API question, tool or argument, and in a sentence of the dashboard. No check reads the fields of an answer, an error's code, or a parameter of a route that is no question: a new one follows this page all the same. The other words can be right in one sentence and wrong in the next, so a reviewer judges them by this page.
 
 ## Where an older word stays
 
-In names nobody writes or presses: in the source, database tables, records, events, metrics, the variables inside a sandbox, and the log lines that hold them. So the table is also how to read a log: a `seat` there is an agent or a person's place in a team, a `unit` a team, and a `box` a sandbox.
+In names nobody writes or presses: in the source, database tables, records, events, metrics, the variables inside a sandbox, and the log lines that hold them. So the table is also how to read a log: a `seat` there is an agent or a person's place in a team, a `unit` a team, a `box` a sandbox, and the `company` the platform.
 
 ## "Company" for a real one
 
-"Company" is right where a real company is meant: "somebody outside the company", "the company's own domain".
+"Company" is right where a real company is meant: "somebody outside the company", "the company's own domain". The check of the dashboard knows these two. Where it refuses another that is right, add the phrase to `KEPT` in `dashboard/src/app/copy.test.ts`, with why.
 
 ## How a name is made
 
