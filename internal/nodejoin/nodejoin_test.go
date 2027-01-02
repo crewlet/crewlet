@@ -64,6 +64,7 @@ func TestACodeIsReadAsItWasWritten(t *testing.T) {
 	for what, text := range map[string]string{
 		"nothing": "", "an id alone": id, "a secret alone": "-" + secret, "no id": secret,
 		"a character less": made.Text()[:len(made.Text())-1], "one more": made.Text() + "0",
+		"a whole byte less":     made.Text()[:len(made.Text())-2], // 24 characters are 15 bytes, with no bit to spare
 		"an id too short":       id[1:] + "-" + secret,
 		"an o for a 0":          "ooog40r4" + fixed[8:],
 		"an l for a 1":          strings.Replace(fixed, "1", "l", 1),

@@ -87,14 +87,16 @@ func TestANodesIDIsMadeOfItsMachinesName(t *testing.T) {
 	t.Parallel()
 	ids := regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 	for name, want := range map[string]string{
-		"build-box":              "build-box",
-		"Build-Box.example.com":  "build-box",
-		"Ada’s box":              "ada-s-box",
-		"_hidden_":               "hidden",
-		"箱":                      "node",
-		"":                       "node",
-		"-.-":                    "node",
-		strings.Repeat("n", 300): strings.Repeat("n", 56),
+		"build-box":                      "build-box",
+		"Build-Box.example.com":          "build-box",
+		"Ada’s box":                      "ada-s-box",
+		"Ada's (old) box":                "ada-s-old-box",
+		"_hidden_":                       "hidden",
+		"箱":                              "node",
+		"":                               "node",
+		"-.-":                            "node",
+		strings.Repeat("n", 300):         strings.Repeat("n", 56),
+		strings.Repeat("n", 55) + "-box": strings.Repeat("n", 55),
 	} {
 		got := nodejoin.IDFor(name)
 		if got != want || !ids.MatchString(got+"-1234567") {
