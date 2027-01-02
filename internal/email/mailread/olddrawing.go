@@ -25,7 +25,10 @@ type oldLook struct {
 	between           *color // what a run of colors goes through between its ends, where it says more of that
 	picture           bool   // whether its fill names a picture that is in the file,
 	covered           bool   // and whether it shows one itself, which then lies behind its words
-	words             string // that it shows itself, which no other drawing has from it
+
+	// These no other drawing has from it:
+	words string // that it shows itself
+	title string // of its picture
 }
 
 // plainOld is how one looks that says nothing.
@@ -110,6 +113,8 @@ func (l *oldLook) read(r *reader, in string, e *officeTag) {
 			l.isBody = isOn
 		case "o:extrusion backdepth":
 			l.isDeep = isLong(a.Value)
+		case "v:imagedata o:title":
+			l.title = a.Value
 		case "path", "v:path v":
 			if a.Value != "" {
 				l.path = someArea
@@ -261,12 +266,19 @@ func (w *officeText) oldShape(e *officeTag, l *officeLook) {
 				w.forms = map[string]oldLook{}
 			}
 			form := look
-			form.words = ""
+			form.words, form.title = "", ""
 			w.forms[id] = form
 		}
+	} else {
+		l.alt = cmp.Or(e.attr("alt"), e.attr("title"), look.title)
+		if address := e.attr("href"); address != "" {
+			l.link = w.r.linkTo(targetOf(origin{}, address))
+		}
 	}
-	w.oldWords(&look, officeLook{way: l.way, behind: was})
-	w.inside(l)
+	w.linkedBy(l, l.alt != "" || l.link != nil, func() {
+		w.oldWords(&look, officeLook{way: l.way, behind: was})
+		w.inside(l)
+	})
 }
 
 // oldWords writes the words that a drawing shows itself, as WordArt does. They stand on what is behind it, and its

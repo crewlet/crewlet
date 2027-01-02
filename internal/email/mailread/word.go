@@ -353,9 +353,14 @@ func noteID(e *officeTag) string {
 // linked writes what stands in an element that can be a link, and behind it where that leads.
 // picture is whether it shows a picture, if it has no words.
 func (w *officeText) linked(l *officeLook, picture bool) {
+	w.linkedBy(l, picture, func() { w.inside(l) })
+}
+
+// linkedBy does that where write writes what stands there.
+func (w *officeText) linkedBy(l *officeLook, picture bool, write func()) {
 	said, seen, line := w.said, w.seen, len(w.lines)
 	w.said = nil
-	w.inside(l)
+	write()
 	if picture && w.seen == seen {
 		alt := w.r.name(l.alt, maxAlt)
 		switch {

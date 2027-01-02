@@ -336,6 +336,36 @@ func TestOldWordArtIsReadAsItLooks(t *testing.T) {
 	}
 }
 
+// TestOldPicturesAreReadAsNewOnesAre holds what the copy has for a drawing of before 2010: the words that it shows
+// itself, and those that it has for what it shows and for where it leads.
+func TestOldPicturesAreReadAsNewOnesAre(t *testing.T) {
+	t.Parallel()
+	const lamp = `<v:imagedata r:id="rId1" o:title="lamp.png"/>`
+	words := strings.ReplaceAll(oldDrawing("rect", `href="https://example.com/a" alt="a box"`, "", ""), "INK", blue)
+	for name, c := range map[string]struct{ drawing, text string }{
+		"one that says what it shows":       {`<v:shape alt="a red lamp" title="a lamp">` + lamp + `</v:shape>`, "\u27e6picture: a red lamp\u27e7"},
+		"one that has a title":              {`<v:shape alt="" title="a lamp">` + lamp + `</v:shape>`, "\u27e6picture: a lamp\u27e7"},
+		"one whose picture has one":         {`<v:shape>` + lamp + `</v:shape>`, "\u27e6picture: lamp.png\u27e7"},
+		"a title of somebody else":          {`<v:shape><v:imagedata r:id="rId1" title="lamp.png"/></v:shape>`, "\u27e6picture\u27e7"},
+		"one that says nothing":             {`<v:rect/>`, "\u27e6picture\u27e7"},
+		"one that is not shown":             {`<v:shape alt="a red lamp" style="visibility:hidden"/>`, "\u27e6hidden, not shown: a red lamp\u27e7\n\u27e6picture\u27e7"},
+		"one that leads somewhere":          {`<v:shape alt="a red lamp" href="https://example.com/a"/>`, "\u27e6picture: a red lamp\u27e7 \u27e6link 1: https://example.com/a\u27e7"},
+		"one that leads there without this": {`<v:oval href="https://example.com/a"/>`, "\u27e6picture\u27e7 \u27e6link 1: https://example.com/a\u27e7"},
+		"one with words":                    {words, "SECRET \u27e6link 1: https://example.com/a\u27e7"},
+		"a group of two":                    {`<v:group alt="lights"><v:rect alt="a red lamp"/><v:rect alt="a green one"/></v:group>`, "\u27e6picture: a red lamp\u27e7 \u27e6picture: a green one\u27e7"},
+		"a group of what says nothing":      {`<v:group alt="lights"><v:rect/></v:group>`, "\u27e6picture: lights\u27e7"},
+		"the form of one":                   {`<v:shapetype id="form" alt="a red lamp" href="https://example.com/a">` + lamp + `</v:shapetype><v:shape type="#form"/>`, "\u27e6picture\u27e7"},
+		"WordArt": {`<v:shape o:spt="136" href="https://example.com/a" alt="a sale"><v:textpath string="a&#xD;big&#10;&#xD;&#xA;sale"/></v:shape>`,
+			"a\nbig\nsale \u27e6link 1: https://example.com/a\u27e7"},
+		"WordArt behind a picture": {`<v:shape>` + lamp + `</v:shape><v:shape o:spt="136"><v:textpath string="sale"/></v:shape>`, "\u27e6picture: lamp.png\u27e7\nsale"},
+		"the words of a form":      {`<v:shapetype id="form" o:spt="136"><v:textpath string="your text"/></v:shapetype><v:shape type="#form"><v:textpath on="t"/></v:shape>`, "\u27e6hidden, not shown: your text\u27e7\n\u27e6picture\u27e7"},
+	} {
+		if got, _ := textOfFile(t, "a.docx", wordOf(t, inLetter(c.drawing), drawnParts)); got != c.text {
+			t.Errorf("%s: it reads as\n%s\nnot as\n%s", name, got, c.text)
+		}
+	}
+}
+
 // TestAnOldDrawingIsReadOnceMoreBehindALookAhead holds that no words are lost or said twice because all that stands in
 // a drawing is looked at before its words are read, also where another one stands in it, and whatever is passed over there.
 func TestAnOldDrawingIsReadOnceMoreBehindALookAhead(t *testing.T) {
