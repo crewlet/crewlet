@@ -1217,6 +1217,12 @@ type Coordinator struct {
 	// runs here ([Coordinator.framing]). Under mu.
 	finishing map[string]bool
 	frames    map[string]int
+	// endWaits are the turns whose attempt in finishing came to a wait that holds the run's slot
+	// and conversation alone ([Coordinator.waitBegins]). Under mu.
+	endWaits map[string]bool
+	// onlySaves are the turns whose attempt in finishing waits for nothing but the turn's
+	// session ([Coordinator.OnlySaves]). Under mu.
+	onlySaves map[string]bool
 
 	// passesCollecting are the turns an attempt here is collecting the passes
 	// of ([Coordinator.collectPasses]), and unreadPasses how long each turn's
@@ -1455,6 +1461,8 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		boxesLeft:    map[string]bool{},
 		unfit:        map[string]bool{},
 		finishing:    map[string]bool{},
+		endWaits:     map[string]bool{},
+		onlySaves:    map[string]bool{},
 		frames:       map[string]int{},
 		recovering:   map[string]*seatRecovery{},
 		live:         map[string]*liveAttempt{},
@@ -4626,8 +4634,9 @@ func (c *Coordinator) resumeAndSettle(adm admitted, run PendingRun,
 	// TURN'S END, the ending is decided here and finished by this node's retry,
 	// armed at once on its own goroutine ([errAskAway]): a capture still being kept
 	// and the log's write after it are not this frame's to wait on. The record
-	// outlives the resume, its ending keeping the inbox held
-	// ([Coordinator.oweEndingAfter]), until the retry has deleted it, recounted and
+	// outlives the resume, holding the run's slot and its conversation while a
+	// capture is saved ([Coordinator.finishWaiting]) and the inbox for any other
+	// step ([Coordinator.oweEndingAfter]), until the retry has deleted it, recounted and
 	// settled ([Coordinator.retryOwed]). That retry may be under way or done as
 	// this recount reads: a delete and every recount written move the seat
 	// ([Coordinator.moved]), so an older listing is read again.
@@ -5332,8 +5341,8 @@ type ending struct {
 	// (countwrite.go): a run this node launched or claimed and settles itself
 	// ([Coordinator.settleNoted], [Coordinator.StopSeat], [Coordinator.abandon]).
 	// Kept with the ending so the retry moves the count as its own delete lands.
-	// Every other ending moves nothing at its delete: its run is one this node does
-	// not count yet (a recovery's) or its caller recounts afterwards.
+	// Every other ending moves nothing at its delete: the retry that finishes it, or
+	// its caller, recounts afterwards.
 	counted bool
 }
 
@@ -5445,19 +5454,28 @@ func (c *Coordinator) endRun(ctx context.Context, run PendingRun, e ending, mayA
 		// and job: the retry finishes the decision recorded.
 		kept := e
 		kept.whileIn, kept.launch = Active, EveryLaunch
-		if c.keepAhead(decided) {
-			c.finishKeeping(decided, kept, answerRetryCeiling, false) // A KEEP OF MINUTES, maybe
+		if c.waitsApart(decided) {
+			c.finishWaiting(decided, kept, answerRetryCeiling, false) // A WAIT OF MINUTES, maybe
 			return &ending, nil
 		}
 		c.oweEndingAfter(ctx, decided, kept, answerRetryCeiling)
 		return &ending, nil
-	case !finished && c.keepAhead(decided):
-		// THE OTHER ATTEMPT MAY BE KEEPING ITS BOX, minutes of reading that hold the run's
-		// slot and conversation alone, whichever attempt meets it.
-		c.finishKeeping(decided, e, answerRetryCeiling, false)
+	case !finished && c.waitsApart(decided):
+		// THE OTHER ATTEMPT MAY BE KEEPING ITS BOX OR WAITING FOR ITS CAPTURE, minutes that
+		// hold the run's slot and conversation alone, whichever attempt meets it.
+		c.finishWaiting(decided, e, answerRetryCeiling, false)
 		return &ending, nil
 	case !finished:
 		return &ending, c.keepEnding(ctx, decided, e, errEndingBusy)
+	case errors.Is(err, errCaptureAhead) && c.holdsItsOwn(decided):
+		// ITS TURN'S CAPTURE IS STILL BEING SAVED, which this node's retry waits for now.
+		c.finishWaiting(decided, e, 0, false)
+		return &ending, nil
+	case errors.Is(err, errUnmarked) && c.holdsItsOwn(decided):
+		// EVERYTHING BUT ITS MESSAGES' MARKS IS DONE: a failure, tried again as any, and no
+		// more of the seat's waits for it than while the run worked.
+		c.finishWaiting(decided, e, answerRetryCeiling, false)
+		return &ending, fmt.Errorf("%w: %w", errEndingOwed, err)
 	case errors.Is(err, errAskAway):
 		// DECIDED, its session closed, FINISHED BY THIS NODE'S OWN RETRY now: not a
 		// failure.
@@ -5466,11 +5484,11 @@ func (c *Coordinator) endRun(ctx context.Context, run PendingRun, e ending, mayA
 	case errors.Is(err, errKeepUnlooked), errors.Is(err, errKeepUndecided), errors.Is(err, errKeepWaits):
 		// ITS BOX IS STILL TO KEEP: tried again as a recovered one is, holding the run's
 		// slot and conversation alone.
-		c.finishKeeping(decided, e, answerRetryCeiling, errors.Is(err, errKeepUnlooked))
+		c.finishWaiting(decided, e, answerRetryCeiling, errors.Is(err, errKeepUnlooked))
 		return &ending, nil
 	case errors.Is(err, errHostKeeps):
 		// AND SO WHERE ANOTHER NODE KEEPS IT, looked at more often: a look is a few reads.
-		c.finishKeeping(decided, e, boxHostLook, false)
+		c.finishWaiting(decided, e, boxHostLook, false)
 		return &ending, nil
 	case errors.Is(err, errPassesRunning):
 		// THE ENDING WAITS IN FINISHING for its job's passes, holding no slot
@@ -5541,6 +5559,8 @@ func (c *Coordinator) endFinishing(turnID string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.finishing, turnID)
+	delete(c.endWaits, turnID)
+	delete(c.onlySaves, turnID)
 	c.endingTryEndsLocked(turnID)
 	if r := c.retries[turnID]; r != nil && r.ending != nil && r.stop != nil {
 		c.scheduleOwedLocked(turnID, 0)
@@ -5590,6 +5610,13 @@ func (c *Coordinator) framing(turnID string) bool {
 // something not this frame's to wait on. Handed to this node's retry, which runs
 // on the coordinator's own lifetime and may.
 var errAskAway = errors.New("sandbox: the ending's next step is made off this frame, by its retry")
+
+// errCaptureAhead is [errAskAway] where that step waits for a capture of the turn still in flight.
+var errCaptureAhead = fmt.Errorf("%w, once the turn's session is saved", errAskAway)
+
+// errUnmarked is an ending that could not mark the messages that started its turn as worked
+// ([Coordinator.markSettling]), everything before it done.
+var errUnmarked = errors.New("sandbox: the turn's messages could not be marked as worked")
 
 // finishEnding does what a decided ending ([PendingRun.Ending]) still has to do,
 // in a fixed order, deleting the record last: let a held reply go, publish owed
@@ -5717,7 +5744,7 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, fence Fe
 			c.recordStarted(startCtx, run)
 			started()
 			if c.keepAhead(run) {
-				c.keepBegins(ctx, run)
+				c.waitBegins(ctx, run)
 			}
 			if c.waitsForHost(run) {
 				if err := c.awaitHost(ctx, run); err != nil {
@@ -5817,6 +5844,9 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, fence Fe
 		}
 		if len(run.OwedEnd) > 0 {
 			if !mayAsk && c.keepsSessions() {
+				if captureInFlight(run, c.now()) {
+					return errCaptureAhead
+				}
 				return errAskAway
 			}
 			waited, found, err := c.awaitEndCaptures(ctx, run)
@@ -5843,8 +5873,8 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, fence Fe
 			named = true
 		}
 		if err := c.markSettling(ctx, run); err != nil {
-			return fmt.Errorf("sandbox: ending run %s, whose turn's messages could not be marked as "+
-				"worked: %w", run.TurnID, err)
+			c.waitBegins(ctx, run)
+			return fmt.Errorf("sandbox: ending run %s: %w: %w", run.TurnID, errUnmarked, err)
 		}
 		settled, deleted, err := c.deleteRecord(ctx, run, counted)
 		switch {
@@ -6337,14 +6367,42 @@ func (c *Coordinator) RecoverSeat(ctx context.Context, handle, owner string, epo
 	if len(active) == 0 {
 		return nil
 	}
+	stands := false
 	for i, run := range active {
-		c.takeoverAnswered(takeovers[i], c.recoverRun(ctx, run, owner, epoch, &tally, true))
+		counted := c.recoverRun(ctx, run, owner, epoch, &tally, true)
+		if counted == "" {
+			counted = c.endedStands(ctx, run)
+			stands = stands || counted != ""
+		}
+		c.takeoverAnswered(takeovers[i], counted)
+	}
+	if stands {
+		// THE RECORD MAY NOT HAVE BEEN READ, or an attempt of this node's deleted it since:
+		// a run that is gone, counted here, would keep its slot.
+		c.syncSeat(ctx, handle)
 	}
 	log.InfoContext(ctx, "sandbox_seat_recovered",
 		"seat", handle, "epoch", epoch, "running", tally.running,
 		"parked", tally.parked, "abandoned", tally.abandoned, "finished", tally.finished,
 		"finishing", tally.finishing, "keeping", tally.keeping, "revived", tally.revived, "owed", len(tally.owed), "held", len(tally.held), "active", len(active))
 	return nil
+}
+
+// endedStands is the status a takeover counts run in though its end is decided: its record's,
+// while that stands. ITS END MAY WAIT FOR HOURS, for its session to be
+// saved, and holds then only the slot and the conversation it is counted for
+// ([Coordinator.finishWaiting]): counted nowhere, its conversation's next message would start a
+// turn beside it. Where the record can't be read the run counts as listed: the recount after the
+// takeovers reads it, or is owed.
+func (c *Coordinator) endedStands(ctx context.Context, run PendingRun) string {
+	latest, _, err := c.pending.Get(ctx, run.TurnID)
+	switch {
+	case err != nil:
+		return run.Status
+	case latest.Ending == nil: // a record gone holds none
+		return ""
+	}
+	return latest.Status
 }
 
 // markWakes has the messages that started each parked turn among runs marked worked
@@ -6457,7 +6515,7 @@ func (c *Coordinator) marksWait(handle string) string {
 // recovery counts what a seat's recovery pass found, for its one log line:
 // finished is the endings the last holder decided and this one finished,
 // finishing the endings waiting on their job's passes ([StatusFinishing]), keeping those
-// whose box is still to be kept, revived
+// whose box is still to be kept or whose turn's session is still being saved, revived
 // the dead claims whose answer went back to its run, owed the running jobs whose
 // record owes a refused completion its re-fire ([LaunchRecord.RefusalOwed]), and
 // held the running jobs whose resume their row holds ([PendingRun.HeldFor]); the
@@ -6588,7 +6646,7 @@ func (c *Coordinator) recoverRun(ctx context.Context, run PendingRun, owner stri
 			// ITS BOX IS STILL TO KEEP, minutes of reading a seat's recovery does not
 			// wait for: this node's retry makes it, the run holding its slot and its
 			// conversation until then as it did before the engine stopped.
-			c.finishKeeping(run, kept, 0, false)
+			c.finishWaiting(run, kept, 0, false)
 			tally.keeping++
 			return run.Status
 		}
