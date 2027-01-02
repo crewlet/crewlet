@@ -158,8 +158,8 @@ func TestAnEvictionThatAsksFirstGivesUpOnlyWhatItTakes(t *testing.T) {
 		t.Fatalf("no snapshot is to bring the records %d through %d, which node-b has applied", at.Seq+1, last-1)
 	}
 	gate, held := e.NodeGate(), statelog.HeldRecord{Seq: last + 3}
-	gate.lostWith = func(context.Context, string) (map[string][]statelog.GoesToo, map[string]error) {
-		return map[string][]statelog.GoesToo{running.domain.Name(): {{LostRecord: statelog.LostRecord{Held: held}}}}, nil
+	gate.goesWith = func(context.Context, string) map[string]goesWithNode {
+		return map[string]goesWithNode{running.domain.Name(): {Lost: []statelog.GoesToo{{LostRecord: statelog.LostRecord{Held: held}}}}}
 	}
 	req := GateRequest{Node: "node-b", OpID: statelog.NewOpID(time.Now(), "gone"), By: gateOperator}
 	evict := func() (on DomainGate) {
