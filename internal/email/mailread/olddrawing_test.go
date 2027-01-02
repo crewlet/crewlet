@@ -68,6 +68,9 @@ func TestAnOldDrawingIsFilledAsItSays(t *testing.T) {
 	group := func(about, before, after string) string { // one without a fill among others
 		return `<v:group ` + about + `>` + before + rect(`filled="f"`) + after + `</v:group>`
 	}
+	art := func(about, words string) string {
+		return `<v:shape o:spt="136" ` + about + `><v:textpath string="` + words + `"/></v:shape>`
+	}
 
 	type row struct{ on, drawing string }
 	rows := map[string]row{
@@ -182,6 +185,10 @@ func TestAnOldDrawingIsFilledAsItSays(t *testing.T) {
 		"one after a group with a fill":      {unknown, group("", `<v:group><v:rect fillcolor="blue"/></v:group>`, "")},
 		"one after a group that says one":    {behindIt, group("", `<v:group fillcolor="blue"/>`, "")},
 		"one of a group after one":           {unknown, `<v:group><v:rect fillcolor="blue"/>` + group("", "", "") + `</v:group>`},
+		"one after WordArt":                  {unknown, group("", art("", "sale"), "")},
+		"one before WordArt":                 {behindIt, group("", "", art("", "sale"))},
+		"one after some that is not shown":   {behindIt, group("", art(`style="visibility:hidden"`, "sale"), "")},
+		"one after some without a word":      {behindIt, group("", art("", " "), "")},
 
 		// What is behind one that floats is not its paragraph. Of each thing that a style says the last counts.
 		"one that floats":                   {unknown, rect(`filled="f" style="width:9pt; position : absolute"`)},
@@ -344,6 +351,7 @@ func TestOldWordArtIsReadAsItLooks(t *testing.T) {
 		"one that its form switches off":     {formed(`o:spt="136"><v:textpath on="f"/>`, says), formed(`o:spt="136">`, says), none},
 		"one by the number of its form":      {formed(`o:spt="32">`, says), formed(`o:spt="31">`, says), none},
 		"one that is not shown":              {art(`style="visibility:hidden"`, ""), art(`style="visibility:visible"`, ""), none},
+		"one of a group":                     {`<v:group>` + art(bare, "") + `</v:group>`, `<v:group><v:rect fillcolor="blue"/>` + art(bare, "") + `</v:group>`, same},
 
 		// Of each thing that a style says the last counts.
 		"one that is shown, and then not":   {art(`style="visibility:visible;visibility:hidden"`, ""), art(`style="visibility:hidden; visibility : visible"`, ""), none},

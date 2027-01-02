@@ -322,7 +322,7 @@ func (w *officeText) oldWords(look *oldLook, l officeLook) {
 	if !look.written || !look.mayWrite {
 		l.way = cmp.Or(l.way, SignNotShown)
 	}
-	way := l.hides()
+	way, spoken := l.hides(), w.spoken
 	w.newline()
 	for line := range strings.FieldsFuncSeq(look.words, func(c rune) bool { return c == '\n' || c == '\r' }) {
 		if w.isFull() || !w.r.spend(workKept) {
@@ -330,5 +330,8 @@ func (w *officeText) oldWords(look *oldLook, l officeLook) {
 		}
 		w.say(line, way)
 		w.newline()
+	}
+	if w.spoken > spoken { // where one sees them they can lie behind what stands after them
+		w.painted++
 	}
 }
