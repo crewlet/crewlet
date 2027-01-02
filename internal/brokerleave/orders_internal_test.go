@@ -14,7 +14,7 @@ import (
 // not at all, when each decides, and whether it asks again after it stayed. And as many can go as
 // can be spared. The package doc has the proof. OF THOSE THAT GO ALONE, for which no majority is asked,
 // never two are gone, and one always can go, though another member is down. One that went so may ask for a
-// majority too, and take the first leave back at any time: it is counted as gone throughout.
+// majority too, and take the first leave back at any time: while it leaves or asks, nobody counts it as staying.
 //
 // Mutations, each of which turns it red: a member that asks counted as staying, always or where it
 // comes later in the order; an answer that says "here" while asking; a bare half taken for a majority;

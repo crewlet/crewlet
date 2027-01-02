@@ -422,7 +422,7 @@ func TestAMemberSaysThatItAsksBeforeItDoes(t *testing.T) {
 // on whichever terms it was let go, as is one that asks again after it stayed. That leave stands, and the
 // question that came to nothing leaves nothing behind once it is taken back.
 //
-// Mutation: a member that leaves already is let go unasked.
+// Mutations: a member that leaves already is let go unasked; a question that came to nothing ends the leave.
 func TestALeaveIsNoAnswerToAnotherQuestion(t *testing.T) {
 	asks := func(t *testing.T, f *fleet, need brokerleave.Need) *brokerleave.Leave {
 		t.Helper()
@@ -439,22 +439,23 @@ func TestALeaveIsNoAnswerToAnotherQuestion(t *testing.T) {
 		first  func(*testing.T, *fleet) *brokerleave.Leave
 		need   func(*fleet) brokerleave.Need
 		by     brokerleave.NotSpared
+		back   bool // whether that leave was taken back before the second question
 	}{
 		"told to go in any case": {"ab", func(_ *testing.T, f *fleet) *brokerleave.Leave { return f.members["a"].Goes() },
-			func(f *fleet) brokerleave.Need { return f.need("a", true) }, brokerleave.NotSpared{Stopped: []string{"b"}}},
+			func(f *fleet) brokerleave.Need { return f.need("a", true) }, brokerleave.NotSpared{Stopped: []string{"b"}}, false},
 		"let go for its own start": {"ab", func(t *testing.T, f *fleet) *brokerleave.Leave {
 			alone := f.need("a", true)
 			alone.Alone = true
 			return asks(t, f, alone)
-		}, func(f *fleet) brokerleave.Need { return f.need("a", true) }, brokerleave.NotSpared{Stopped: []string{"b"}}},
+		}, func(f *fleet) brokerleave.Need { return f.need("a", true) }, brokerleave.NotSpared{Stopped: []string{"b"}}, false},
 		"let go with a stream left out": {"a", func(t *testing.T, f *fleet) *brokerleave.Leave { return asks(t, f, f.need("a", true)) },
-			func(f *fleet) brokerleave.Need { return withStreams(f.need("a", true), two) }, brokerleave.NotSpared{Streams: []string{"TWO"}}},
+			func(f *fleet) brokerleave.Need { return withStreams(f.need("a", true), two) }, brokerleave.NotSpared{Streams: []string{"TWO"}}, false},
 		"let go, and another goes since it stayed": {"a", func(t *testing.T, f *fleet) *brokerleave.Leave {
 			first := asks(t, f, f.need("a", true))
 			first.Back()
 			f.members["b"].Goes()
 			return first
-		}, func(f *fleet) brokerleave.Need { return f.need("a", true) }, brokerleave.NotSpared{Leaving: []string{"b"}}},
+		}, func(f *fleet) brokerleave.Need { return f.need("a", true) }, brokerleave.NotSpared{Leaving: []string{"b"}}, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFleet(t, "abc").up(tc.broken)
@@ -464,10 +465,16 @@ func TestALeaveIsNoAnswerToAnotherQuestion(t *testing.T) {
 			if !slices.Equal(no.Stopped, tc.by.Stopped) || !slices.Equal(no.Streams, tc.by.Streams) || !slices.Equal(no.Leaving, tc.by.Leaving) {
 				t.Errorf("kept by %+v, want %+v", no, tc.by)
 			}
+			leaves := func() bool { // as the next one that asks hears it
+				_, err := f.members["c"].Ask(t.Context(), withStreams(f.need("c", false), brokerleave.Stream{Name: "S", Copies: 9}))
+				return slices.Contains(kept(t, err).Leaving, "a")
+			}
+			if got := leaves(); got != !tc.back {
+				t.Errorf("after the question that came to nothing, a leaves: %v, want %v", got, !tc.back)
+			}
 			first.Back()
-			_, err = f.members["c"].Ask(t.Context(), withStreams(f.need("c", false), brokerleave.Stream{Name: "S", Copies: 9}))
-			if no := kept(t, err); slices.Contains(no.Leaving, "a") {
-				t.Errorf("the next one hears that a leaves, though it stays: %+v", no)
+			if leaves() {
+				t.Error("the next one hears that a leaves, though it stays")
 			}
 		})
 	}

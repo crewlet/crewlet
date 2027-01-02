@@ -19,15 +19,15 @@
 //
 // A LEAVE IS NO ANSWER TO ANOTHER QUESTION, so a member that leaves already asks too: what it was let go
 // on may be less ([Alone]), and its node may stay after all. It never says that it stays meanwhile, but
-// that it leaves, or that it asks where the first leave was taken back. So nobody counts it.
+// that it leaves, or that it asks where the first leave was taken back. So nobody counts it as staying.
 //
 // # Several at once
 //
 // Each says that it is [Asking] BEFORE it asks, counts everybody who isn't [Here] as gone, and
-// takes only answers to the asking it is in. So of all that leave, take the one whose asking
-// began last. Each of the others was asking or had left by the time it was asked, or gave no
-// answer, so none of them was counted. What was counted stays, and that is a majority. The same
-// goes for a stream, among those that hold a copy of it.
+// takes only answers to the asking it is in. So of the askings that let those go that leave, take
+// the one that began last. Each of the others was asking or had left by the time it was asked, or
+// gave no answer, so none of them was counted. What was counted stays, and that is a majority. The
+// same goes for a stream, among those that hold a copy of it.
 //
 // Two that ask at once would keep each other so. There is one order that everybody knows: a
 // broken member goes before a healthy one, which would otherwise keep it in, refusing everybody's
