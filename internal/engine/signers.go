@@ -126,6 +126,10 @@ func (e *Engine) buildSigners(keys fleetKeys, opts Options, boxes BoxURLs, clock
 	if e.checkTokens, err = host.NewCheckTokens(tokens, clock); err != nil {
 		return fmt.Errorf("engine: check tokens: %w", err)
 	}
+	// Not under those that let a person in: a code lets a machine ask, and a person lets it in.
+	if e.joinCodes, err = codesOf(tokens); err != nil {
+		return err
+	}
 	return nil
 }
 

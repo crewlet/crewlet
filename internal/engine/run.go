@@ -61,6 +61,7 @@ import (
 	"github.com/crewlet/crewlet/internal/issuercheck"
 	"github.com/crewlet/crewlet/internal/issuereport"
 	"github.com/crewlet/crewlet/internal/keylock"
+	"github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/maintenance"
 	"github.com/crewlet/crewlet/internal/mcp"
@@ -1336,6 +1337,9 @@ type Engine struct {
 	// codeRepairWire is this node's envelopes of the ask that has the fleet's
 	// Gitlet nodes repair their damaged copies, both halves (coderepair.go).
 	codeRepairWire *codeRepairWireT
+
+	// joinCodes is the keys that the codes are made of with which servers join (nodejoin.go).
+	joinCodes *keyring.Derived[runtoken.Material, runtoken.DomainKeys]
 
 	// presenceWire seals this node's presence frames and opens its peers', and
 	// presence is the hub holding its rooms; peopleWire and people are the same

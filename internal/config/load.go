@@ -421,6 +421,19 @@ func EncodeCompanyYAML(c *Company) ([]byte, error) {
 	if c == nil {
 		return nil, fmt.Errorf("config: nothing to encode")
 	}
+	return encodeYAML(c)
+}
+
+// EncodeBootstrapYAML renders a node's settings as a file that it starts with. IT HOLDS WHAT b HOLDS, the
+// keys and every other credential as they are, so it is for that node alone.
+func EncodeBootstrapYAML(b *Bootstrap) ([]byte, error) {
+	if b == nil {
+		return nil, fmt.Errorf("config: nothing to encode")
+	}
+	return encodeYAML(b)
+}
+
+func encodeYAML(v any) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := yaml.NewEncoder(&buf)
 	// TWO SPACES, matching every shipped example and the modeline they
@@ -428,7 +441,7 @@ func EncodeCompanyYAML(c *Company) ([]byte, error) {
 	// makes a `diff` against that file unreadable, which is exactly when
 	// somebody reaches for one.
 	enc.SetIndent(2)
-	if err := enc.Encode(c); err != nil {
+	if err := enc.Encode(v); err != nil {
 		return nil, fmt.Errorf("config: encode: %w", err)
 	}
 	if err := enc.Close(); err != nil {

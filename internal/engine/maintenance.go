@@ -120,6 +120,9 @@ func (e *Engine) maintenanceJobs() []maintenance.Job {
 		// says: no outbox drops what a fleet that removed `platform_mail`
 		// left queued. See [maintenance.PlatformMailJobs].
 		jobs = append(jobs, maintenance.PlatformMailJobs(fleet)...)
+		// AND THE SERVERS' JOINS THAT ARE OVER: their records have no age
+		// either. See [maintenance.NodeJoinJobs].
+		jobs = append(jobs, maintenance.NodeJoinJobs(fleet, e.FleetTime())...)
 		// AND WHY EACH KEPT KUBERNETES HOME WENT, whatever cells this node
 		// runs: the records outlive a storage class or a cell the company
 		// dropped. See [maintenance.KeptHomeJobs].

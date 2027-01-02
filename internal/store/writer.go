@@ -151,8 +151,9 @@ var tagKeys = map[string]string{
 	// server it was made on, under a key of its own because `server` means
 	// other things on other types.
 	"mcp_server": "mcp_server",
-	// And an order to a node (types.NodeOrdered): the node that was told, under a key
-	// of its own because `node` is the one that took the request.
+	// And an order to a node (types.NodeOrdered) or a server that joins as one
+	// (types.NodeJoinActed): the node that it is about, under a key of its own
+	// because `node` is the one that took the request.
 	"ordered_node": "ordered_node",
 	// The Dashboard Assistant's CONVERSATION a runtime audit row belongs to
 	// (types.AssistantTurnCompleted, and an approved write the act route
