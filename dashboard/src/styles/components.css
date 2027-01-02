@@ -284,7 +284,6 @@
 a.seat-card,
 a.list-row,
 a.feed-row,
-a.org-node,
 a.seat-chip {
   color: inherit;
 }
@@ -512,4 +511,53 @@ a.list-row:focus-visible,
   align-items: center;
   gap: var(--spacing-1);
   font-size: var(--font-size-xs);
+}
+
+/* A TEAM'S TILE (`ui/TeamTile.tsx`), in the sizes of the kit's avatars. */
+.team-tile {
+  --tile: 26px;
+
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--tile);
+  height: var(--tile);
+  border-radius: 30%;
+  font-size: calc(var(--tile) * 0.54);
+  font-weight: var(--font-weight-semibold);
+  line-height: 1;
+}
+.team-tile[data-size="xs"] {
+  --tile: 20px;
+}
+.team-tile[data-size="md"] {
+  --tile: 32px;
+}
+.team-tile[data-size="lg"] {
+  --tile: 40px;
+}
+.team-tile[data-tint="blue"] {
+  background: var(--color-node-blue-fill);
+  color: var(--color-node-blue-ink);
+}
+.team-tile[data-tint="green"] {
+  background: var(--color-node-green-fill);
+  color: var(--color-node-green-ink);
+}
+.team-tile[data-tint="purple"] {
+  background: var(--color-node-purple-fill);
+  color: var(--color-node-purple-ink);
+}
+.team-tile[data-tint="cyan"] {
+  background: var(--color-node-cyan-fill);
+  color: var(--color-node-cyan-ink);
+}
+
+/* A SETTING'S ROW WITH A SECOND LINE (`SetRow`, ui/surface.tsx), where it is narrow. The kit gives
+   the controls' column the width of the source under it, so a long source leaves the reason a few
+   words to a line. It gets a third of the row at most, and wraps. */
+@container crewlet-settings-table (width < 32rem) {
+  .crewlet-settings-table .crewlet-settings-table__row:has(.surface-set) {
+    grid-template-columns: minmax(0, 1fr) fit-content(33%);
+  }
 }

@@ -77,6 +77,7 @@ import { fmtCount, plural, relTime } from "~/lib/format.ts";
 import { workloadWords } from "~/lib/flow.ts";
 import { SeatAvatar } from "~/ui/SeatAvatar.tsx";
 import type { CompanyDocument } from "~/protocol/types.ts";
+import { SetRow } from "~/ui/surface.tsx";
 import { FeedRow, ServiceMark, ServiceState } from "./parts.tsx";
 import type { BuiltInService } from "./model.ts";
 
@@ -566,20 +567,23 @@ function WorkletPane({ service, head }: { service: BuiltInService; head: Head })
                   {viewer.admin ? <EmptyValue /> : <EmptyValue label="Admins see this" />}
                 </UnreadSetting>
               )}
-              <SettingsTable.Row label="Projects the chart declares">
-                {viewer.admin ? (
-                  // ONE PROJECT ONCE, however many units file under it.
-                  [
-                    ...new Set(
-                      documentUnits(config.data)
-                        .map((u) => u.project)
-                        .filter(Boolean),
-                    ),
-                  ].join(", ") || <EmptyValue label="None" />
-                ) : (
-                  <EmptyValue label="Admins see this" />
-                )}
-              </SettingsTable.Row>
+              <SetRow
+                label="Projects the chart declares"
+                value={
+                  viewer.admin ? (
+                    // ONE PROJECT ONCE, however many units file under it.
+                    [
+                      ...new Set(
+                        documentUnits(config.data)
+                          .map((u) => u.project)
+                          .filter(Boolean),
+                      ),
+                    ].join(", ") || <EmptyValue label="None" />
+                  ) : (
+                    <EmptyValue label="Admins see this" />
+                  )
+                }
+              />
             </SettingsTable>
             <p className="t-caption">
               These live in the company document: the tracker under tracker, the inbox under inbox,

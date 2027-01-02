@@ -699,6 +699,16 @@ const ALLOWED: Allowed[] = [
     pkg: "@crewlethq/ui/styles.css",
   },
   {
+    name: "crewlet-settings-table",
+    why: "uilet's SettingsTable writes it on its root. styles/components.css names it with the row (`crewlet-settings-table__row`), whose columns it outranks there on a narrow table.",
+    pkg: "@crewlethq/ui/styles.css",
+  },
+  {
+    name: "crewlet-settings-table__row",
+    why: "uilet's SettingsTable writes it on a setting's row. styles/components.css caps the source's column where OUR second line stands under the name, or a long source leaves a held setting's reason a few words to a line on a phone.",
+    pkg: "@crewlethq/ui/styles.css",
+  },
+  {
     name: "crewlet-data-grid",
     why: "uilet's DataGrid writes it on every list's root. styles/screens.css composes Spend's two phone tables inside it (`.spend-tasks`, `.spend-agents`): a task's compact row reads along its title's baseline and its key is a column, and a seat's day bar steps aside on the compact row. Rules about OUR composition of the package's component; the grid itself is untouched.",
     pkg: "@crewlethq/ui/styles.css",
@@ -1117,6 +1127,10 @@ const LAZY_SHEETS: Readonly<Record<string, { importer: string; owns: RegExp }>> 
   "mcp.css": {
     importer: "routes/settings/mcp-tools/McpTools.tsx",
     owns: /\.mcp-[a-z_-]+\b/,
+  },
+  "surface.css": {
+    importer: "ui/surface.tsx",
+    owns: /\.surface-[a-z-]+\b/,
   },
   "comments.css": {
     importer: "routes/artifacts/comments/state.tsx",

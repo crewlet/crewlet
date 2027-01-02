@@ -996,7 +996,7 @@
   min-height: 1.2em;
 }
 
-/* ---- The unit panel ---------------------------------------------------- */
+/* ---- A team's panel ---------------------------------------------------- */
 
 /* A UNIT'S PROJECT KEY, as the sidebar's project rows draw one. */
 .unit-key {
@@ -1013,6 +1013,53 @@
 }
 a.unit-key:hover {
   border-color: var(--color-border-hover);
+}
+.team-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-5);
+  padding-top: var(--spacing-2);
+}
+.team-head {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+  padding-top: var(--spacing-3);
+}
+.team-head p {
+  margin: 0;
+}
+.team-name {
+  margin: 0;
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-primary);
+  overflow-wrap: anywhere;
+}
+/* A LINE UNDER EACH FACT, across both of its columns. */
+dl.team-facts {
+  align-items: stretch;
+  gap: 0;
+}
+.team-facts :is(dt, dd) {
+  display: flex;
+  align-items: center;
+  min-height: var(--size-row-md);
+  border-bottom: 1px solid var(--color-border-default);
+}
+.team-facts dt {
+  padding-inline-end: var(--spacing-5);
+}
+.team-projects {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-1);
+}
+.team-lead {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-1);
 }
 
 /* ---- Structure: finding a seat ------------------------------------------ */
@@ -1734,29 +1781,6 @@ a.prof-row:hover {
   .prof-name {
     font-size: 20px;
   }
-}
-
-/* ---- A unit's seats, in its panel -------------------------------------- */
-
-.org-seats {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--spacing-2);
-}
-.org-node {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2);
-  padding: var(--spacing-2);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface-subtle);
-  min-width: 190px;
-  text-align: left;
-}
-.org-node:hover {
-  border-color: var(--color-border-strong);
-  background: var(--color-surface-hover);
 }
 
 /* ---- Org builder --------------------------------------------------------
@@ -4820,6 +4844,64 @@ span.list-position-step {
 .work-meter {
   display: block;
   width: 6rem;
+}
+/* A PROJECT AS A CARD (ProjectCards.tsx): its progress in the face's place, and at its foot how
+   many of its tasks are done, its target day and who works on one of them now. */
+.project-ring {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+}
+.project-ring > svg:first-child {
+  position: absolute;
+  inset: 0;
+  fill: none;
+  stroke: var(--color-border-strong);
+  stroke-width: 3;
+  stroke-linecap: round;
+  rotate: 150deg;
+}
+.project-ring-done {
+  stroke: var(--color-brand-accent);
+}
+.project-ring.is-all .project-ring-done {
+  stroke: var(--color-feedback-success);
+}
+.project-sign {
+  width: 17px;
+  height: 17px;
+  margin-bottom: 3px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.project-ring-share {
+  position: absolute;
+  bottom: 0;
+  font-size: var(--font-size-badge);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-primary);
+}
+.project-ring.is-all > .project-ring-share {
+  color: var(--color-feedback-success-ink);
+}
+.project-card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-1) var(--spacing-3);
+  min-height: var(--size-control-sm);
+  margin-top: auto;
+  font-size: var(--font-size-compact);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-secondary);
+}
+.project-card-agents {
+  margin-inline-start: auto;
 }
 /* WHEN, AND WHO, ON ONE LINE. Stacked, this one cell made every row in the
    directory a line and a half tall while its other eight columns held single

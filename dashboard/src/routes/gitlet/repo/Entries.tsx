@@ -7,7 +7,7 @@ import { Button, Skeleton, VisuallyHidden } from "@crewlethq/ui";
 import { baseName, shortOID } from "~/lib/code.ts";
 import { fmtCount, fmtDateTime, plural, relTime } from "~/lib/format.ts";
 import type { CodeLogCommit, CodeRepoDetail, CodeTreeEntry } from "~/protocol/index.ts";
-import { useListKeys } from "../CodeList.tsx";
+import { useListKeys } from "~/app/frame/listKeys.ts";
 import { commitHref, repoHref } from "../paths.ts";
 import { useWhoName } from "../ui.tsx";
 import { EntryGlyph, entryKind } from "../pageMarks.tsx";

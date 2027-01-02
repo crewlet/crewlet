@@ -23,20 +23,14 @@
  * change it ([SettingPencil]), also where the engine's row is not served ([UnreadSetting]).
  */
 
-import {
-  IconButton,
-  Popover,
-  returnFocus,
-  SettingForm,
-  SettingsTable,
-  type IconButtonProps,
-} from "@crewlethq/ui";
+import { IconButton, Popover, returnFocus, SettingForm, type IconButtonProps } from "@crewlethq/ui";
 import { PencilGlyph } from "@crewlethq/icons/glyphs";
 import { forwardRef, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { REFUSED_HERE, SettingWriteStatus } from "~/components/SettingWriteStatus.tsx";
 import type { ConfigProblem } from "~/protocol/types.ts";
 import { useSettingWrite, type SettingPlan } from "~/lib/useSettingWrite.ts";
 import { useConfigWriteAccess } from "~/lib/useWriteAccess.ts";
+import { SetRow, useHeld } from "~/ui/surface.tsx";
 
 /** What a field holds, read: a value to save, or why it is not one. */
 export type Typed<V> =
@@ -238,15 +232,15 @@ export function SettingEditor<S, V>({
   const shown = draw(drawsSaved ? expected : null);
   const mark = saved?.standing === "refused" ? REFUSED_HERE : "";
   return (
-    <SettingsTable.Row
+    <SetRow
       label={label}
       settingKey={settingKey}
-      source={shown.source}
+      from={shown.source}
       changed={shown.changed}
       defaultLabel={edit.defaultWords}
       onReset={settable && !write.busy && !drawsSaved ? resetToDefault : undefined}
-      resetHeld={access.can ? undefined : access.reason}
-      actions={
+      held={settable && !access.can ? access.reason : undefined}
+      control={
         settable && (
           // A PANEL ANCHORED TO THE PENCIL, not a field in the cell: the
           // engine's refusal of a value is a sentence, and the value column
@@ -258,13 +252,7 @@ export function SettingEditor<S, V>({
             open={editing}
             onOpenChange={(next) => (next ? open() : close())}
             trigger={(isOpen, toggle) => (
-              <SettingPencil
-                ref={pencil}
-                label={label}
-                held={access.can ? undefined : access.reason}
-                aria-expanded={isOpen}
-                onClick={toggle}
-              />
+              <SettingPencil ref={pencil} label={label} aria-expanded={isOpen} onClick={toggle} />
             )}
           >
             <SettingForm
@@ -306,16 +294,17 @@ export function SettingEditor<S, V>({
           </Popover>
         )
       }
-    >
-      <span className="setting-value">
-        <span>{shown.value}</span>
-        {mark && (
-          <span className="setting-value-refused t-caption" role="status">
-            {mark}
-          </span>
-        )}
-      </span>
-    </SettingsTable.Row>
+      value={
+        <span className="setting-value">
+          <span>{shown.value}</span>
+          {mark && (
+            <span className="setting-value-refused t-caption" role="status">
+              {mark}
+            </span>
+          )}
+        </span>
+      }
+    />
   );
 }
 
@@ -329,11 +318,10 @@ export const SettingPencil = forwardRef<
   Omit<IconButtonProps, "label" | "icon" | "tooltip" | "disabledReason"> & {
     /** What the setting is called; the pencil is "Change" it. */
     label: string;
-    /** Why this reader may not change it, or undefined where they may. */
-    held: string | undefined;
   }
   // The rest is the button's: a popover hands its trigger aria state.
->(function SettingPencil({ label, held, ...rest }, ref) {
+>(function SettingPencil({ label, ...rest }, ref) {
+  const held = useHeld();
   return (
     <IconButton
       {...rest}
@@ -365,12 +353,12 @@ export function UnreadSetting({
 }) {
   const access = useConfigWriteAccess();
   return (
-    <SettingsTable.Row
+    <SetRow
       label={label}
       settingKey={settingKey}
-      actions={!access.can && <SettingPencil label={label} held={access.reason} />}
-    >
-      {children}
-    </SettingsTable.Row>
+      value={children}
+      held={access.can ? undefined : access.reason}
+      control={!access.can && <SettingPencil label={label} />}
+    />
   );
 }

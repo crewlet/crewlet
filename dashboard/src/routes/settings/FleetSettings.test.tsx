@@ -374,11 +374,14 @@ describe("what can't be read just now", () => {
       await goesBy(FLEET_POLL_MS);
       expect(screen.getByText(/These are the settings as they were last read/)).toBeDefined();
       expect(within(row("Copies of every stream")).getByText("3")).toBeDefined();
-      expect(held(pencil("Copies of every stream"))).toBe(true);
+      for (const label of ["Copies of every stream", "Where files are kept"]) {
+        expect(held(pencil(label))).toBe(true);
+      }
       says = allNodes();
       await goesBy(FLEET_POLL_MS);
       expect(screen.queryByText(/last read/)).toBeNull();
       expect(held(pencil("Copies of every stream"))).toBe(false);
+      expect(held(pencil("Where files are kept"))).toBe(false);
     }
   });
 

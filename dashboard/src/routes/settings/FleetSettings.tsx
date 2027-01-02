@@ -34,6 +34,7 @@ import { FLEET_SETTING_AT } from "~/lib/fleetSettingsLink.ts";
 import { settingKind } from "~/lib/nodeSettingChange.ts";
 import { settingCards, settingLabel } from "~/lib/nodeSettings.ts";
 import { reveal } from "~/lib/scroller.ts";
+import { HeldAll, SetRow } from "~/ui/surface.tsx";
 import { FilesRow } from "./FilesRow.tsx";
 import { FleetSettingReview } from "./FleetSettingReview.tsx";
 import { FleetSettingAlarms } from "./NodeAlarms.tsx";
@@ -123,36 +124,37 @@ function Cards({
   const settings = new Map(said.settings.map((s) => [s.path, s]));
   const { by, at } = said.fleet;
   const rows = [...settings.keys()].filter((path) => path === FILES_AT || !ofFiles(path));
-  const held = unread ? UNREAD : undefined;
   return (
     <>
-      {settingCards(rows).map((card) => (
-        <Card key={card.key} padding="none">
-          <Card.Header count={card.paths.length}>
-            <Card.Title id={`fleet-settings-${card.key}`}>{card.title}</Card.Title>
-          </Card.Header>
-          <SettingsTable aria-labelledby={`fleet-settings-${card.key}`}>
-            {card.paths.map((path) =>
-              path === FILES_AT ? (
-                <FilesRow
-                  key={path}
-                  label={settingLabel(path)}
-                  said={said}
-                  unread={unread}
-                  reread={reread}
-                />
-              ) : (
-                <Row
-                  key={path}
-                  setting={settings.get(path)!}
-                  held={held}
-                  onChange={(value) => onChange(path, value)}
-                />
-              ),
-            )}
-          </SettingsTable>
-        </Card>
-      ))}
+      {/* THE PAGE SAYS WHY in the notice over them. */}
+      <HeldAll why={unread ? UNREAD : undefined}>
+        {settingCards(rows).map((card) => (
+          <Card key={card.key} padding="none">
+            <Card.Header count={card.paths.length}>
+              <Card.Title id={`fleet-settings-${card.key}`}>{card.title}</Card.Title>
+            </Card.Header>
+            <SettingsTable aria-labelledby={`fleet-settings-${card.key}`}>
+              {card.paths.map((path) =>
+                path === FILES_AT ? (
+                  <FilesRow
+                    key={path}
+                    label={settingLabel(path)}
+                    said={said}
+                    unread={unread}
+                    reread={reread}
+                  />
+                ) : (
+                  <Row
+                    key={path}
+                    setting={settings.get(path)!}
+                    onChange={(value) => onChange(path, value)}
+                  />
+                ),
+              )}
+            </SettingsTable>
+          </Card>
+        ))}
+      </HeldAll>
       {at && (
         <p className="t-caption muted">
           {calledAuthor(by)} last changed these <AgoTime value={at} />. The{" "}
@@ -167,16 +169,7 @@ function Cards({
 }
 
 /** One of them: what it is to be, how far the fleet is from that, and its editor. */
-function Row({
-  setting,
-  held,
-  onChange,
-}: {
-  setting: FleetSetting;
-  /** Why it can't be changed just now, undefined where it can. */
-  held: string | undefined;
-  onChange: (value: unknown) => void;
-}) {
+function Row({ setting, onChange }: { setting: FleetSetting; onChange: (value: unknown) => void }) {
   const { path, fleet } = setting;
   const pencil = useRef<HTMLButtonElement>(null);
   const [editing, setEditing] = useState(false);
@@ -191,12 +184,13 @@ function Row({
   }
 
   return (
-    <SettingsTable.Row
+    <SetRow
       label={label}
       settingKey={path}
-      source={set === undefined ? "Not set" : "Set for all nodes"}
+      value={<Standing stands={stands} />}
+      from={set === undefined ? "Not set" : "Set for all nodes"}
       changed={set !== undefined}
-      actions={
+      control={
         <Popover
           label={label}
           align="end"
@@ -208,7 +202,6 @@ function Row({
               ref={pencil}
               id={pencilID(path)}
               label={label}
-              held={held}
               aria-expanded={isOpen}
               onClick={toggle}
             />
@@ -231,8 +224,6 @@ function Row({
           )}
         </Popover>
       }
-    >
-      <Standing stands={stands} />
-    </SettingsTable.Row>
+    />
   );
 }

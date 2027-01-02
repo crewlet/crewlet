@@ -22,6 +22,9 @@
    inside a figure, where a series is named by its legend. Everything else —
    a seat, a unit, a phase, an event category, an integration, a node — is
    neutral, and its identity is carried by its NAME, its mark and its position.
+   A TEAM'S TILE is the one exception drawn from a hash (`ui/TeamTile.tsx`): of its
+   key, which a rename keeps, because two teams that start with one letter stand side
+   by side. The design reference lists every exception under "The one rule".
 
    DENSITY is the package's too: `@crewlethq/tokens/css/density` sets
    `--density` from `data-density` on the root, and every spacing and size
@@ -37,6 +40,11 @@
      again. It scales with density because `--spacing-4` does, so the inset
      follows the header at every setting. */
   --row-inline: var(--spacing-4);
+
+  /* THE WIDTH OF A PAGE THAT IS READ DOWN (`Column`, ui/surface.tsx): three cards of a subject
+     side by side, or a row whose name and end are still one glance apart. A page that is compared
+     across (a table, a board, a chart) takes the window instead. */
+  --page-column: 1168px;
 
   /* THE STEP BETWEEN A TAB BAR AND ITS PANEL, wherever a detail draws one:
      an integration's page, a seat's profile, a turn, the org builder's node

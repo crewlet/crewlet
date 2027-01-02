@@ -20,8 +20,8 @@ import { afterEach, expect, test, vi } from "vitest";
 
 import { Projects } from "./Projects.tsx";
 import { Router, href } from "~/app/router.tsx";
-import { useClient, useConnection, useOrg } from "~/lib/store-hooks.ts";
-import type { QueryName, WorkProjectRow } from "~/protocol/index.ts";
+import { useAgents, useClient, useConnection, useOrg } from "~/lib/store-hooks.ts";
+import type { AgentRow, QueryName, WorkProjectRow } from "~/protocol/index.ts";
 import { projectPath, targetLabel } from "~/lib/work.ts";
 import { withDerived } from "~/test/org.ts";
 import { ViewerProvider } from "~/lib/viewer.ts";
@@ -29,7 +29,13 @@ import { ViewerProvider } from "~/lib/viewer.ts";
 vi.mock("~/lib/store-hooks.ts", async () => {
   const actual =
     await vi.importActual<typeof import("~/lib/store-hooks.ts")>("~/lib/store-hooks.ts");
-  return { ...actual, useClient: vi.fn(), useConnection: vi.fn(), useOrg: vi.fn() };
+  return {
+    ...actual,
+    useAgents: vi.fn(() => []),
+    useClient: vi.fn(),
+    useConnection: vi.fn(),
+    useOrg: vi.fn(),
+  };
 });
 
 afterEach(() => {
@@ -891,4 +897,113 @@ test("a project's target day is a column, and its absence is said", async () => 
   await waitFor(() => expect(screen.getByText("Engineering")).toBeTruthy());
   expect(within(rowFor("ENG")).getByText(targetLabel("2026-12-18"))).toBeTruthy();
   expect(within(rowFor("PROD")).getByText("No target set")).toBeTruthy();
+});
+
+/** The cards drawn, each as the project's name and key. */
+const cards = (container: HTMLElement) =>
+  [...container.querySelectorAll(".surface-card .surface-link")].map((a) => a.textContent);
+
+// THE TWO FORMS ARE ONE ANSWER: the same rows in the engine's order, under one address.
+// Mutation: sort the cards here, or ask again for them.
+test("as cards, the page draws the same answer, and the address keeps the form", async () => {
+  const query = serving({
+    work_projects: {
+      projects: [project({ key: "WEB", name: "Website" }), project()],
+      total: 2,
+      complete: true,
+    },
+  });
+  const { container } = mount();
+  await waitFor(() => expect(screen.getByText("Engineering")).toBeTruthy());
+  expect(cards(container)).toEqual([]);
+  const askedOnce = query.mock.calls.length;
+
+  fireEvent.click(screen.getByRole("radio", { name: "Grid" }));
+  await waitFor(() => expect(cards(container)).toEqual(["Website WEB", "Engineering ENG"]));
+  expect(location.hash).toContain("as=cards");
+  expect(query.mock.calls.length).toBe(askedOnce);
+  expect(container.querySelector(".crewlet-data-grid")).toBeNull();
+  // COLUMNS ARE THE TABLE'S.
+  expect(screen.queryByRole("button", { name: "Columns" })).toBeNull();
+
+  fireEvent.click(screen.getByRole("radio", { name: "List" }));
+  await waitFor(() => expect(container.querySelector(".crewlet-data-grid")).toBeTruthy());
+});
+
+test("a card says what the project is for, how far it is and its target day", async () => {
+  location.hash = "#/worklet?as=cards";
+  serving({
+    work_projects: {
+      projects: [
+        project({
+          purpose: "Ships the product",
+          target_date: "2027-02-27",
+          task_counts: { todo: 2, active: 1, done: 6, closed: 4 },
+        }),
+        project({
+          key: "NEW",
+          name: "New",
+          task_counts: { todo: 0, active: 0, done: 0, closed: 0 },
+        }),
+        project({
+          key: "OLD",
+          name: "Old",
+          task_counts: { todo: 0, active: 0, done: 7, closed: 1 },
+        }),
+        project({
+          key: "GONE",
+          name: "Gone",
+          task_counts: { todo: 0, active: 0, done: 0, closed: 3 },
+        }),
+      ],
+      total: 4,
+      complete: true,
+    },
+  });
+  const { container } = mount();
+  await waitFor(() => expect(cards(container)).toHaveLength(4));
+  const [eng, fresh, old, gone] = container.querySelectorAll<HTMLElement>(".surface-card");
+  expect(eng!.querySelector("a")!.getAttribute("href")).toBe(href(projectPath("ENG")));
+  expect(within(eng!).getByText("Ships the product")).toBeTruthy();
+  // CLOSED WORK IS NOT PART OF THE WHOLE, as in the table's bar.
+  expect(within(eng!).getByText("6/9 tasks")).toBeTruthy();
+  expect(within(eng!).getByText("66%")).toBeTruthy();
+  expect(eng!.querySelector(".project-ring.is-all")).toBeNull();
+  expect(within(eng!).getByText(targetLabel("2027-02-27"))).toBeTruthy();
+  expect(within(fresh!).getByText("Nothing filed yet")).toBeTruthy();
+  expect(fresh!.textContent).not.toContain("%");
+  expect(fresh!.querySelector(".project-ring.is-all")).toBeNull();
+  expect(within(gone!).getByText("Only closed work")).toBeTruthy();
+  // DONE IS A STATE, and only then does the ring take its tone.
+  expect(within(old!).getByText("100%")).toBeTruthy();
+  expect(old!.querySelector(".project-ring.is-all")).toBeTruthy();
+});
+
+// WHO WORKS ON IT NOW is who has a turn on one of ITS tasks, never who leads it.
+test("a card shows the agents with a turn on one of its tasks, and nobody else", async () => {
+  location.hash = "#/worklet?as=cards";
+  const turn = { turn_id: "t1", stage: "execute", started_at: "2027-01-02T10:00:00Z" };
+  vi.mocked(useAgents).mockReturnValue([
+    {
+      id: "ada",
+      role: "Ada Okonkwo",
+      handle: "ada",
+      activity: "working",
+      turns: [
+        { ...turn, work_item: { backend: "worklet", id: "1", key: "WEB-1", project: "WEB" } },
+      ],
+    },
+  ] as unknown as AgentRow[]);
+  serving({
+    work_projects: {
+      projects: [project(), project({ key: "WEB", name: "Website" })],
+      total: 2,
+      complete: true,
+    },
+  });
+  const { container } = mount();
+  await waitFor(() => expect(cards(container)).toHaveLength(2));
+  const [eng, web] = container.querySelectorAll<HTMLElement>(".surface-card");
+  expect(within(web!).getByLabelText("Working on it: Ada Okonkwo")).toBeTruthy();
+  expect(within(eng!).queryByLabelText(/Working on it/)).toBeNull();
 });

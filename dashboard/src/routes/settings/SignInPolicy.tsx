@@ -15,6 +15,7 @@ import type { LimitRow } from "~/lib/limits.ts";
 import { FROM_NODE_FILE } from "~/lib/nodeFile.ts";
 import { settingLabel } from "~/lib/nodeSettings.ts";
 import { useQuery } from "~/lib/useQuery.ts";
+import { SetRow } from "~/ui/surface.tsx";
 
 const AREA = "Sign-in policy";
 const REREAD = "Reload to see the sign-in policy as it is now.";
@@ -131,50 +132,46 @@ function Policy({ answer, onApplied }: { answer: SignInPolicyAnswer; onApplied: 
           <Card.Title id="sign-in-limits">This node&rsquo;s limits</Card.Title>
         </Card.Header>
         <SettingsTable aria-labelledby="sign-in-limits">
-          <SettingsTable.Row
+          <SetRow
             label={settingLabel("api.auth.limits.second_factor")}
             settingKey="api.auth.limits.second_factor"
-            source={FROM_NODE_FILE}
-          >
-            {answer.limits.second_factor === "required"
-              ? "Always required"
-              : "The company may make it optional"}
-          </SettingsTable.Row>
-          <SettingsTable.Row
+            from={FROM_NODE_FILE}
+            value={
+              answer.limits.second_factor === "required"
+                ? "Always required"
+                : "The company may make it optional"
+            }
+          />
+          <SetRow
             label={settingLabel("api.auth.limits.min_password_length")}
             settingKey="api.auth.limits.min_password_length"
-            source={FROM_NODE_FILE}
-          >
-            {characters(answer.limits.min_password_length)}
-          </SettingsTable.Row>
-          <SettingsTable.Row
+            from={FROM_NODE_FILE}
+            value={characters(answer.limits.min_password_length)}
+          />
+          <SetRow
             label={settingLabel("api.auth.limits.max_session_lifetime")}
             settingKey="api.auth.limits.max_session_lifetime"
-            source={FROM_NODE_FILE}
-          >
-            {fmtSetting(answer.limits.max_session_lifetime_seconds)}
-          </SettingsTable.Row>
-          <SettingsTable.Row
+            from={FROM_NODE_FILE}
+            value={fmtSetting(answer.limits.max_session_lifetime_seconds)}
+          />
+          <SetRow
             label={settingLabel("api.auth.limits.max_idle_timeout")}
             settingKey="api.auth.limits.max_idle_timeout"
-            source={FROM_NODE_FILE}
-          >
-            {fmtSetting(answer.limits.max_idle_timeout_seconds)}
-          </SettingsTable.Row>
-          <SettingsTable.Row
+            from={FROM_NODE_FILE}
+            value={fmtSetting(answer.limits.max_idle_timeout_seconds)}
+          />
+          <SetRow
             label={settingLabel("api.auth.limits.max_step_up")}
             settingKey="api.auth.limits.max_step_up"
-            source={FROM_NODE_FILE}
-          >
-            {fmtSetting(answer.limits.max_step_up_seconds)}
-          </SettingsTable.Row>
-          <SettingsTable.Row
+            from={FROM_NODE_FILE}
+            value={fmtSetting(answer.limits.max_step_up_seconds)}
+          />
+          <SetRow
             label={settingLabel("api.auth.limits.max_issuer_grace")}
             settingKey="api.auth.limits.max_issuer_grace"
-            source={FROM_NODE_FILE}
-          >
-            {fmtSetting(answer.limits.max_issuer_grace_seconds)}
-          </SettingsTable.Row>
+            from={FROM_NODE_FILE}
+            value={fmtSetting(answer.limits.max_issuer_grace_seconds)}
+          />
         </SettingsTable>
       </Card>
     </>

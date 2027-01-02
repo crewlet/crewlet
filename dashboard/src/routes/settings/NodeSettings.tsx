@@ -82,6 +82,7 @@ import { refusalText } from "~/lib/refusal.ts";
 import { useRest } from "~/lib/useRest.ts";
 import { andList } from "~/lib/words.ts";
 import { pathSegment, rest, type FleetAnswer } from "~/protocol/index.ts";
+import { HeldAll, SetRow } from "~/ui/surface.tsx";
 import { AwayNote, OrderRefusal, refusedBy, type Refused } from "./NodeOrders.tsx";
 import { NodeSettingEditor } from "./NodeSettingEditor.tsx";
 import { nodeSettingsDraft } from "./nodeSettingsDraft.ts";
@@ -230,6 +231,7 @@ function Settings({
   // WHAT LETS NOBODY CHANGE ANYTHING, where what is asked for isn't even written out.
   const closed = refusal && !refusal.by_hand ? refusal.detail : "";
   const held = closed || notNow("restart", away) || undefined;
+  const noted = refusal && !isTried(says.change) && !(closed && away) ? refusal : undefined;
   const wentBack = says.change?.state === ("put_back" satisfies ChangeState);
   useBecameKept(says);
   useAssistantDraft(
@@ -258,7 +260,7 @@ function Settings({
           </span>
         </Callout>
       )}
-      {refusal && !isTried(says.change) && !(closed && away) && <CantNote refusal={refusal} />}
+      {noted && <CantNote refusal={noted} />}
       {unread && !away && (
         <Callout variant="warning" role="status">
           <span>{unread} These are the settings as the node last gave them.</span>
@@ -291,27 +293,30 @@ function Settings({
         />
       </PageToolbar>
 
-      {drawn.map((card) => (
-        <Card key={card.key} padding="none">
-          <Card.Header count={card.paths.length}>
-            <Card.Title id={`node-settings-${card.key}`}>{card.title}</Card.Title>
-          </Card.Header>
-          <SettingsTable aria-labelledby={`node-settings-${card.key}`}>
-            {card.paths.map((path) => (
-              <SettingRow
-                key={path}
-                path={path}
-                setting={settings.get(path)}
-                inForce={inForce.get(path)}
-                file={fileGives(says.settings, path)}
-                staged={staged}
-                closed={closed}
-                onStage={setStaged}
-              />
-            ))}
-          </SettingsTable>
-        </Card>
-      ))}
+      {/* SAID ONCE: by the note above, and in each row where that note isn't drawn. */}
+      <HeldAll why={noted && closed ? closed : undefined}>
+        {drawn.map((card) => (
+          <Card key={card.key} padding="none">
+            <Card.Header count={card.paths.length}>
+              <Card.Title id={`node-settings-${card.key}`}>{card.title}</Card.Title>
+            </Card.Header>
+            <SettingsTable aria-labelledby={`node-settings-${card.key}`}>
+              {card.paths.map((path) => (
+                <SettingRow
+                  key={path}
+                  path={path}
+                  setting={settings.get(path)}
+                  inForce={inForce.get(path)}
+                  file={fileGives(says.settings, path)}
+                  staged={staged}
+                  closed={closed}
+                  onStage={setStaged}
+                />
+              ))}
+            </SettingsTable>
+          </Card>
+        ))}
+      </HeldAll>
       {drawn.length === 0 && (
         <EmptyState
           size="compact"
@@ -569,6 +574,7 @@ function SettingRow({
   }
 
   let actions: ReactNode = null;
+  let why: string | undefined;
   if (setting?.class === FLEET) {
     const to = fleetSettingsLink(path);
     actions = (
@@ -594,7 +600,7 @@ function SettingRow({
       />
     );
   } else if (setting) {
-    const why = closed || heldBy(inForce, kind);
+    why = closed || heldBy(inForce, kind);
     actions = (
       <>
         {changes && (
@@ -613,13 +619,7 @@ function SettingRow({
           open={editing}
           onOpenChange={(next) => (next ? setEditing(true) : close())}
           trigger={(isOpen, toggle) => (
-            <SettingPencil
-              ref={pencil}
-              label={label}
-              held={why}
-              aria-expanded={isOpen}
-              onClick={toggle}
-            />
+            <SettingPencil ref={pencil} label={label} aria-expanded={isOpen} onClick={toggle} />
           )}
         >
           {editing && kind && (
@@ -641,22 +641,24 @@ function SettingRow({
   }
   const now = <InForce path={path} inForce={inForce} file={file} />;
   return (
-    <SettingsTable.Row
+    <SetRow
       label={label}
       settingKey={path}
-      source={changes ? "Not made yet" : sourceWords(inForce)}
+      value={
+        changes ? (
+          <span className="setting-value">
+            <span>{held === null ? "Default" : settingWords(path, held)}</span>
+            <span className="t-caption">was {now}</span>
+          </span>
+        ) : (
+          now
+        )
+      }
+      from={changes ? "Not made yet" : sourceWords(inForce)}
       changed={changes}
-      actions={actions}
-    >
-      {changes ? (
-        <span className="setting-value">
-          <span>{held === null ? "Default" : settingWords(path, held)}</span>
-          <span className="t-caption">was {now}</span>
-        </span>
-      ) : (
-        now
-      )}
-    </SettingsTable.Row>
+      held={why}
+      control={actions}
+    />
   );
 }
 

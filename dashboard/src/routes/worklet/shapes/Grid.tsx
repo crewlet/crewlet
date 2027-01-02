@@ -16,7 +16,7 @@
  *
  * So there is one renderer and the shape picks a column SET. That is the whole
  * of the difference, which is what `docs/reference/dashboard-design.md` means
- * by "Every list is one grid": a shape decides how a row is DRAWN and never
+ * by "Every table is one grid": a shape decides how a row is DRAWN and never
  * what was asked for.
  *
  * # The two sets share a vocabulary and differ in default, order and rendering
