@@ -165,6 +165,35 @@ func (m *Mirrors) Remembered() int {
 	return len(m.known) + len(m.memory) + len(m.health) + len(m.levels) + len(m.queued)
 }
 
+// FailingUnplaced is what [Mirrors.AlarmReading] counts of one pull mirror a
+// turn asked for at at, after passes a minute apart that could not tell whose
+// it is: then, a promise and a second later where elsewhere is false, and
+// where it is true after a pass that found it another node's and as many more
+// that could not tell.
+func FailingUnplaced(at time.Time, passes int, elsewhere bool) (unknown, after int) {
+	now := at
+	m := &Mirrors{now: func() time.Time { return now }, health: map[mirrorKey]health{}}
+	m.claim(mirrorKey{repo: "late"}, listed{kind: kindSync, name: "late"}, now)
+	untold := func() (failing int) {
+		for range passes {
+			now = now.Add(time.Minute)
+			m.Unplaced()
+		}
+		var r statelog.Reading
+		m.AlarmReading(&r)
+		return r.CodeMirrorFailing
+	}
+	unknown = untold()
+	if elsewhere {
+		m.Elsewhere([]string{"late"})
+		return unknown, untold()
+	}
+	now = now.Add(failingPromise + time.Second)
+	var r statelog.Reading
+	m.AlarmReading(&r)
+	return unknown, r.CodeMirrorFailing
+}
+
 // FailingWhileQueued is what [Mirrors.AlarmReading] counts a second after the
 // last of turns, where a pull mirror is listed and worked at each of them
 // while MaxAttempts other attempts hold every slot, so that it is queued at
