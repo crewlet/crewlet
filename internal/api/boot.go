@@ -75,6 +75,8 @@ type Boot struct {
 	node      string
 	recovered atomic.Bool
 	stopping  atomic.Bool
+	// moving is how far the company's data is on its way to this node or from it, nil where it isn't ([Boot.Moves]).
+	moving atomic.Pointer[string]
 	// links takes other nodes' links, nil until this one's broker runs ([Boot.TakesLinks]).
 	links   atomic.Pointer[fleetlink.Server]
 	clients *auth.Clients
@@ -84,6 +86,16 @@ type Boot struct {
 	api       http.Handler
 	public    http.Handler
 	artifacts http.Handler
+}
+
+// Moves has every answer say how far the company's data is on its way, where the node starts in the middle of that, "" once it isn't. ANYBODY
+// READS IT, signed in or not.
+func (b *Boot) Moves(how string) {
+	if how == "" {
+		b.moving.Store(nil)
+		return
+	}
+	b.moving.Store(&how)
 }
 
 // NewBoot is the boot surface of the node bootstrap describes, answering as
@@ -301,6 +313,8 @@ func (b *Boot) refusal(r *http.Request) (httpjson.Code, httpjson.Detail) {
 	case down != nil:
 		_, admin := b.standIn.admins.Caller(r)
 		return down.code(), down.refusal(b.node, admin)
+	case b.moving.Load() != nil:
+		detail = "the company's data moves onto three servers, and the company stands still until it has: " + *b.moving.Load()
 	case b.recovered.Load():
 		detail = "this node has recovered what it holds and is bringing up what " +
 			"its company configures; it serves nothing until it has started"

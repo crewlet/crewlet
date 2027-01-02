@@ -435,8 +435,8 @@ func openRestoreWait(ctx context.Context, b *config.Bootstrap) (*jetstream.Coord
 
 // meetForRestore waits until every other server of b's cluster is there and can take part, over a broker without streams that whoever
 // asked closes, with an error too: [errRestoreOver] once the one called began is.
-func meetForRestore(ctx context.Context, b *config.Bootstrap, began string, progress backup.Progress) (_ *restoreCluster, _ map[string]restoreServer,
-	meets *jetstream.Coordination, err error) {
+func meetForRestore(ctx context.Context, b *config.Bootstrap, began string, within time.Duration, progress backup.Progress) (_ *restoreCluster,
+	_ map[string]restoreServer, meets *jetstream.Coordination, err error) {
 	node, err := config.ResolveNodeID(b, nil)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("engine: %w", err)
@@ -450,6 +450,11 @@ func meetForRestore(ctx context.Context, b *config.Bootstrap, began string, prog
 	defer stop()
 	if began != "" {
 		progress.Say(stoppedInside)
+	}
+	if within > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeoutCause(ctx, within, fmt.Errorf("%w: not all of the others were there within %s", ErrRestoreServer, within))
+		defer cancel()
 	}
 	have, err := r.gather(ctx, meets.Conn(), progress)
 	return r, have, meets, err

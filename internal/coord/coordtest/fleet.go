@@ -101,6 +101,7 @@ func RunFleet(t *testing.T, newFleet func(t *testing.T) (node func() coord.Fleet
 		{"email_stop", emailStopCases},
 		{"nodes_away", nodesAwayCases},
 		{"fleet_settings", fleetSettingsCases},
+		{"fleet_growth", fleetGrowthCases},
 		{"usage_totals", usageTotalsCases},
 		{"restore_over", restoreOverCases},
 		{"mcp_accepted", mcpAcceptedCases},

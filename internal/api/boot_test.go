@@ -119,6 +119,44 @@ func TestAStartingNodeIsNotReadyAndServesNothingElse(t *testing.T) {
 	}
 }
 
+// A NODE THAT STARTS IN THE MIDDLE OF THE COMPANY'S MOVE ONTO THREE SAYS HOW FAR THAT IS, to whoever asks for anything: it is the only one that can,
+// for nothing of the company runs. Once that is over it is a start like any other.
+//
+// Mutations: say what it says of any start; say it after the move; leave out how far it is, in an answer or on the page.
+func TestAStartingNodeSaysHowFarTheCompanysDataIs(t *testing.T) {
+	t.Parallel()
+	boot := bootFor(t, closedPosture())
+	detail := func() string {
+		_, body := askBoot(t, boot.Handler(), http.MethodGet, "/fleet")
+		said, _ := body["detail"].(string)
+		return said
+	}
+	was := detail()
+	page := func() string {
+		w, r := httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil)
+		r.Header.Set("Accept", "text/html")
+		boot.Handler().ServeHTTP(w, r)
+		return w.Body.String()
+	}
+	opened := page()
+	boot.Moves("a last backup of it is taken")
+	if said := detail(); said == was || !strings.Contains(said, "moves onto three servers") || !strings.HasSuffix(said, ": a last backup of it is taken.") {
+		t.Errorf("in the middle of it the node says %q", said)
+	}
+	for _, want := range []string{"The company’s data is moving", "a last backup of it is taken."} {
+		if got := page(); !strings.Contains(got, want) {
+			t.Errorf("whoever opens the dashboard meanwhile doesn't see %q:\n%s", want, got)
+		}
+	}
+	boot.Moves("")
+	if said := detail(); said != was {
+		t.Errorf("once that is over the node says %q, want %q", said, was)
+	}
+	if got := page(); got != opened {
+		t.Errorf("and the page is\n%s\nwant it as at any start", got)
+	}
+}
+
 // A NODE TOLD TO STOP BEFORE IT SERVED ANSWERS A DRAIN'S ANSWERS, as far as a
 // starting node can: shutting down outranks starting on /health as it outranks
 // every status, /ready names the drain, and a route is refused as the drain

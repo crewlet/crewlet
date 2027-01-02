@@ -843,6 +843,31 @@ func WidestPositionsRecords() []PositionsWidest {
 			return err
 		},
 	})
+	growth := coord.FleetGrowth{ID: plain(coord.MaxFleetGrowthIDBytes), Keeper: plain(coord.MaxNodeIDBytes), Port: 65535, Now: true, By: actor,
+		ByKind: iam.ActorOperator, OperatorID: credential, At: widestAt, Since: fleettime.New(func() time.Time { return widestAt }, nil).Started(),
+		Waits: escaped(coord.MaxFleetGrowthSaysBytes/6) + plain(coord.MaxFleetGrowthSaysBytes%6),
+		Why:   escaped(coord.MaxFleetGrowthSaysBytes/6) + plain(coord.MaxFleetGrowthSaysBytes%6)}
+	for i := range coord.FleetGrowthServers {
+		node := plain(coord.MaxNodeIDBytes)
+		growth.Servers = append(growth.Servers, coord.FleetGrowthServer{Node: node[:len(node)-i], Address: plain(coord.MaxFleetGrowthAddressBytes)})
+	}
+	for _, step := range coord.FleetGrowthSteps {
+		if len(step) > len(growth.Step) {
+			growth.Step = step
+		}
+	}
+	add(PositionsWidest{Class: coord.FleetGrowthClass, Key: coord.FleetGrowthKey(), Bound: coord.SmallValueBytes, Record: growth,
+		Write: func(ctx context.Context, f coord.Fleet) error {
+			_, _, err := f.SetFleetGrowth(ctx, growth)
+			return err
+		},
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := growth
+			past.Waits += "a"
+			_, _, err := f.SetFleetGrowth(ctx, past)
+			return err
+		}})
+
 	come := coord.FleetSettingsState{Of: math.MaxUint64, Settings: map[string]coord.FleetSettingState{},
 		Node: plain(coord.MaxNodeIDBytes), At: widestAt}
 	widestSetting := coord.FleetSettingState{Is: json.RawMessage(`"` + plain(coord.MaxFleetSettingIsBytes-2) + `"`),

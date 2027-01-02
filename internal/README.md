@@ -369,6 +369,7 @@ Read these first, in this order: `org`, `config`, `events`, `queue`, `coord`, `s
 | `pushdevice` | The browsers a person is told on: who turned each on, on which proof, and when it is over with the session it was added from. |
 | `pushduty` | The duty that tells people on their devices what has come to wait on them: what is news, what is held back, and how much at once. |
 | `raftpeer` | How nats-server's raft groups count a member: the peer id, derived from the server's name. |
+| `reach` | Whether servers that are to keep a company's data together reach one another: each listens and dials the others at once, and proves which server it is. |
 | `recordseal` | A record's seal under the fleet's keyring (ADR-0031): the frame, `Signer`, `Verifier` and three verdicts (`Verified`, `KeyUnknown`, `Tampered`). A leaf that links only `keyring`, so every sealing channel can use it. |
 | `redeliver` | Webhook catch-up: has each vendor that can redeliver what failed while the edge was away, and the edge serving record of apps that gave up (ADR-0193) |
 | `redeliver/redelivertest` | TEST-ONLY: what every vendor that keeps missed deliveries is held to, a hook the engine registers and a module's address alike, at a made-up vendor each stands up its own way. |

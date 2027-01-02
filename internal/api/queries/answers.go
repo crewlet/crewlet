@@ -359,6 +359,9 @@ type Sources struct {
 	// NodeLooks is what goes on inside each node. Nil leaves `node_log`, `node_programs` and `node_profile` unregistered.
 	NodeLooks NodeLooks
 
+	// FleetGrowth is what it takes for three nodes to keep the company's data. Nil leaves `fleet_growth` unregistered.
+	FleetGrowth FleetGrowthLook
+
 	// Meets is the fleet's meet record ([MeetRecords]). Nil leaves `meets`
 	// and `meet` unregistered.
 	Meets MeetRecords
@@ -1356,6 +1359,9 @@ func Register(r *Registry, s Sources) {
 		r.Register("node_log", Requires(iam.GrantAdmin), s.nodeLog)
 		r.Register("node_programs", Requires(iam.GrantAdmin), s.nodePrograms)
 		r.Register("node_profile", Requires(iam.GrantAdmin), s.nodeProfile)
+	}
+	if s.FleetGrowth != nil {
+		r.Register("fleet_growth", Requires(iam.GrantAdmin), s.fleetGrowth)
 	}
 	if s.Config != nil {
 		// ADMIN'S, all four. Reading the config document exposes the

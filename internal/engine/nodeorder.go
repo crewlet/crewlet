@@ -81,6 +81,10 @@ type NodeOrder struct {
 	// does without from then on is on its record ([coord.NodeRemoval.WithoutRoles]).
 	Removes bool
 
+	// Grows is a restart in which the company's data moves ([Engine.takesFleetGrowth]). WHETHER THE OTHERS CAN DO WITHOUT THE NODE ISN'T ASKED:
+	// they can't, which whoever wanted the company to grow was told of.
+	Grows bool
+
 	// By is who asked.
 	By iam.Actor
 }
@@ -400,7 +404,7 @@ func (e *Engine) takes(order NodeOrder) (taken, error) {
 // only then can fail, and where it does nothing was ordered. Under taking.
 func (e *Engine) carryOut(ctx context.Context, t taken, from string, last func() error) (coord.NodeAway, error) {
 	o, order, entry := e.orders, t.order, t.entry
-	if t.again || order.Force {
+	if t.again || order.Force || order.Grows {
 		e.away.put(entry)
 	} else if err := undecided(e.away.claim(ctx, entry, t.holds)); err != nil {
 		if order.Op.goesDown() {
@@ -416,8 +420,11 @@ func (e *Engine) carryOut(ctx context.Context, t taken, from string, last func()
 		return coord.NodeAway{}, err
 	}
 	op := order.Op
-	if len(t.settings) > 0 {
+	switch {
+	case len(t.settings) > 0:
 		op = nodeChangesSettings
+	case order.Grows:
+		op = nodeGrows
 	}
 	log.WarnContext(ctx, "node_ordered", "node", e.id, "op", string(op), "now", order.Now, "force", order.Force,
 		"removes", order.Removes, "settings", t.settings, "by", order.By.Name, "by_kind", string(order.By.Kind),
@@ -430,7 +437,7 @@ func (e *Engine) carryOut(ctx context.Context, t taken, from string, last func()
 	if order.Now {
 		o.hurry.say()
 	}
-	o.carriesOut(goesFor{reason: entry.Reason, unjudged: order.Force || order.Now && !order.Removes, endsWork: order.Now,
+	o.carriesOut(goesFor{reason: entry.Reason, unjudged: order.Force || order.Grows || order.Now && !order.Removes, endsWork: order.Now,
 		removes: order.Removes, past: t.past}, t.again)
 	if order.Op.goesDown() {
 		e.goDown(entry)

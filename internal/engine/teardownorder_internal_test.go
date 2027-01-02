@@ -131,7 +131,7 @@ func TestTheDutiesStopBeforeTheirLeasesAndTheLogs(t *testing.T) {
 	// tracker's rows reference: still ticking past the release, it runs beside
 	// the peer that has just taken its lease; past the core, it judges an
 	// orphan against rows that are closing.
-	for _, duty := range []string{"stopEmail", "stopUsage", "stopMachineHistory", "stopFleetSettings", "stopNodeRemovals", "stopKeysRenewal",
+	for _, duty := range []string{"stopEmail", "stopUsage", "stopMachineHistory", "stopFleetSettings", "stopNodeRemovals", "stopFleetGrowth", "stopKeysRenewal",
 		"stopRetention", "stopIdentityDuties", "stopObjectCollector"} {
 		for _, later := range []string{"releaseDuties", "stopNative", "stopCore"} {
 			if at(duty) > at(later) {
