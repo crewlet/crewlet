@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -1154,5 +1155,94 @@ func TestSizeGivesEverySuiteShardsOfOneLength(t *testing.T) {
 	got, _ = size(halves, measurement{})
 	if want := map[string]int{"parallel": 10, "solo": 2, "dashboard": maxShards}; !maps.Equal(got, want) {
 		t.Errorf("size of an empty measurement = %v, want %v", got, want)
+	}
+}
+
+// THE PLAN IS WHAT EACH SHARD DEALS FOR ITSELF: a shard runs its own deal of
+// the weights the plan hands on, and the aggregates hold what it ran against
+// the plan's units, so the two may not differ by a unit. Both halves, each over
+// the shards it was sized to, and the parallel one with the slots it runs at.
+func TestThePlanHoldsWhatEachShardDeals(t *testing.T) {
+	t.Parallel()
+
+	halves := map[string][]string{"solo": {"x/s", "x/t", "x/u"}}
+	var weights strings.Builder
+	for i := range 40 {
+		p := fmt.Sprintf("x/p%02d", i*7%40)
+		halves["parallel"] = append(halves["parallel"], p)
+		fmt.Fprintf(&weights, "%s\t%d\t%d\n", p, 50+i*i, 40+i*i*2)
+		for j := range 6 {
+			fmt.Fprintf(&weights, "%s\tTest%d\t%d\n", p, j, 5+i*i/8)
+		}
+	}
+	weights.WriteString("x/s\t700\t70\nx/s\tTestOne\t300\nx/s\tTestTwo\t300\nx/t\t400\t40\nx/gone\t3\t3\n-parallel\t1000\t3200\n-dashboard\t900\t900\n")
+	dir := t.TempDir()
+	from := writeTree(t, t.TempDir(), map[string]string{"w.tsv": weights.String()}) + "/w.tsv"
+
+	var log strings.Builder
+	counts, err := planTo(dir, from, halves, 4, &log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := loadWeights(from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want, _ := size(halves, m); !maps.Equal(counts, want) || counts["parallel"] < 3 || counts["solo"] < 2 {
+		t.Fatalf("the plan gives %v shards, want what size does, %v, several of each half", counts, want)
+	}
+	d, err := readPlan(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for half, at := range map[string]int{"parallel": 4, "solo": 1} {
+		shards, err := dealHalf(half, halves[half], m, counts[half], at, io.Discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(d.shards[half]) != len(shards) {
+			t.Fatalf("the plan holds %d shards of the %s half, want %d", len(d.shards[half]), half, len(shards))
+		}
+		for i, units := range shards {
+			var want, got strings.Builder
+			if err := errors.Join(printUnits(&want, units), printUnits(&got, d.shards[half][i])); err != nil {
+				t.Fatal(err)
+			}
+			if got.String() != want.String() {
+				t.Errorf("shard %d of the %s half: the plan holds\n%s\nand the shard deals itself\n%s", i+1, half, got.String(), want.String())
+			}
+			if says := fmt.Sprintf("shard %d/%d of the %s half: %d units", i+1, len(shards), half, len(units)); !strings.Contains(log.String(), says) {
+				t.Errorf("the log does not say %q:\n%s", says, log.String())
+			}
+		}
+		if want := slices.Sorted(slices.Values(halves[half])); !slices.Equal(d.halves[half], want) {
+			t.Errorf("the plan lists %v as the %s half, want %v", d.halves[half], half, want)
+		}
+	}
+	if handed, err := os.ReadFile(dir + "/test-weights.tsv"); err != nil || string(handed) != weights.String() {
+		t.Errorf("the plan hands on other weights than it was dealt from (%v):\n%s", err, handed)
+	}
+}
+
+// A PLAN WITH NO MEASUREMENT IS STILL WHOLE: an empty file, which ci.yml hands
+// on where main published none, deals by package count.
+func TestAPlanWithoutAMeasurementDealsByPackageCount(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	halves := map[string][]string{"parallel": {"x/c", "x/a", "x/b"}, "solo": {"x/s"}}
+	counts, err := planTo(dir, writeTree(t, t.TempDir(), map[string]string{"w.tsv": ""})+"/w.tsv", halves, 4, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]int{"parallel": 3, "solo": 1, "dashboard": maxShards}; !maps.Equal(counts, want) {
+		t.Errorf("the plan gives %v shards, want %v", counts, want)
+	}
+	d, err := readPlan(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := packagesOf(d.shards["parallel"]), [][]string{{"x/c"}, {"x/a"}, {"x/b"}}; !slices.EqualFunc(got, want, slices.Equal) {
+		t.Errorf("the plan deals %v, want a package each in go list's order, %v", got, want)
 	}
 }

@@ -384,7 +384,7 @@ where the suite's timing bounds are measured.
 **In CI each half runs on several runners at once.** A `test plan` job sizes
 each half, and the dashboard's unit suite, from the measurement: every suite
 gets the shards it needs to end near the longest unit the measurement names,
-which no shard can end before (`go run ./internal/solo/partition size`). It
+which no shard can end before (`go doc ./internal/solo/partition`, Plan). It
 deals each half into its shards by measured weight (the race half by each package's CPU, since
 its runners are CPU-bound, and the solo half by wall time): every package whole
 in one shard or, when heavier or longer than a shard, dealt by top-level test

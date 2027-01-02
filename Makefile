@@ -268,7 +268,7 @@ COMPOSE ?= docker compose
 
 .PHONY: help build crewlet install fmt tidy image schema derived gate-answer ssh-held-words objects-answer broker-answer assistant-fixtures retention-alarms browser-stream browser-holds \
         dashboard dashboard-check dashboard-dev dashboard-test dashboard-lint notehelper \
-        check fmt-check tidy-check signoff-check signoff-test adr-number-check adr-number-test release-commit-test git-test chromium-test node-test playwright-tree-test listed-modules vet lint test test-norace test-cross cross-targets test-solo test-gates test-units test-solo-units test-prebuild \
+        check fmt-check tidy-check signoff-check signoff-test adr-number-check adr-number-test release-commit-test git-test chromium-test node-test playwright-tree-test listed-modules vet lint test test-norace test-cross cross-targets test-solo test-gates test-plan test-prebuild \
         require-npm bench git test-gitproc test-capture test-speech speech-pin-test docs-changed-test keep-issue-test chromium node playwright-tree \
         snapshot clean require-node
 
@@ -1178,14 +1178,14 @@ test-gates: chromium ## the gates over the source tree, without -race (ci: build
 	$(call PREBUILD,$(GATES_RACE),$(GATES_PKGS))
 	$(CHROMIUM_ENV) $(REQUIRED) $(GO) run ./internal/solo/partition -p $(GATES_AT_ONCE) -units gates | $(SKIPGATE) -p $(GATES_AT_ONCE) -every-package -units - -- $(GO) test $(GATES_RACE) $(GOTESTRUN) -json
 
-# The units `make test` and `make test-solo` run for TEST_SHARD and
-# TEST_WEIGHTS, one `go test`'s trailing arguments a line: ci.yml's plan
-# writes every shard's and holds what each shard ran against them.
-test-units: ## print the units `make test` runs, one go test each (ci: test plan)
-	@$(PARALLEL_DEAL) -units parallel
-
-test-solo-units: ## print the units `make test-solo` runs, one go test each (ci: test plan)
-	@$(SOLO_DEAL) -units solo
+# What `make test` and `make test-solo` run for each TEST_SHARD of TEST_WEIGHTS,
+# all shards at once: how many each suite gets, and their units in the directory
+# TEST_PLAN (`go doc ./internal/solo/partition`, Plan). ci.yml's plan hands the
+# directory on, and holds what each shard ran against it.
+TEST_PLAN ?=
+test-plan: ## deal the suite into CI's shards, each one's units into TEST_PLAN (ci: test plan)
+	@test -n "$(TEST_PLAN)" || { echo "make test-plan: set TEST_PLAN to the directory it writes" >&2; exit 1; }
+	@$(PARALLEL_DEAL) plan $(TEST_PLAN)
 
 # Every test package of both halves compiled as `test` and `test-solo` compile
 # them, and nothing run: the one build cache ci.yml's shards all restore.
