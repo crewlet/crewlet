@@ -42,7 +42,7 @@ type joinedCompany struct {
 	mu      sync.Mutex
 	began   time.Time
 	heard   []nodejoin.Ask
-	at      []time.Duration
+	at      []time.Time
 	refused error // the first request that no node would hear
 }
 
@@ -72,13 +72,13 @@ func (c *joinedCompany) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		c.refused = err
 	}
 	answers := c.replies[min(len(c.heard), len(c.replies)-1)]
-	c.heard, c.at = append(c.heard, is), append(c.at, time.Since(c.began)) //fixedwait:simulated each case's bubble has its own clock
+	c.heard, c.at = append(c.heard, is), append(c.at, time.Now())
 	c.mu.Unlock()
 	answers(w, is, func(status int, body []byte) string { return c.code.Answers(signature, status, body) })
 }
 
 // asked is every request so far, and when each came.
-func (c *joinedCompany) asked(t *testing.T) ([]nodejoin.Ask, []time.Duration) {
+func (c *joinedCompany) asked(t *testing.T) ([]nodejoin.Ask, []time.Time) {
 	t.Helper()
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -204,8 +204,13 @@ func TestAMachineAsksUntilItIsLetIn(t *testing.T) {
 			t.Fatalf("join: %v\n%s", err, said)
 		}
 		asks, at := c.asked(t)
-		if want := []time.Duration{0, 5 * time.Second, 10 * time.Second, 15 * time.Second}; !slices.Equal(at, want) {
-			t.Errorf("it asked at %v, want %v", at, want)
+		if len(asks) != 4 {
+			t.Fatalf("it asked %d times, want once for each answer", len(asks))
+		}
+		for i, when := range at {
+			if got, want := when.Sub(c.began), time.Duration(i)*5*time.Second; got != want {
+				t.Errorf("request %d came after %v, want %v", i+1, got, want)
+			}
 		}
 		nonces := map[string]bool{}
 		for _, is := range asks {
