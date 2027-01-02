@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/nodejoin"
 	"github.com/crewlet/crewlet/internal/runtoken"
+	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/shellword"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -254,7 +255,7 @@ func (j *NodeJoins) Start(ctx context.Context, by iam.Actor) (NodeJoinStarted, e
 				kept.OperatorID)
 			return NodeJoinStarted{Join: viewOfJoin(kept), Code: code.Text(), Address: boot.API.ExternalURL,
 				Command:  "crewlet join " + shellword.Word(boot.API.ExternalURL) + " " + code.Text(),
-				Warnings: joinWarnings(j.e.backends.Over(boot), here)}, nil
+				Warnings: joinWarnings(j.e.backends.Over(boot), here, j.e.everyAgentPinned())}, nil
 		}
 	}
 	return NodeJoinStarted{}, fmt.Errorf("%w: no id was free for the code", ErrJoinUnanswered)
@@ -282,9 +283,19 @@ func (e *Engine) onlyHere() ([]string, error) {
 	}), nil
 }
 
+// everyAgentPinned is whether the company has agents and each goes only to a node with a name or labels that its role asks for.
+func (e *Engine) everyAgentPinned() bool {
+	c := e.Company()
+	if c == nil {
+		return false
+	}
+	seats := c.Seats()
+	return len(seats) > 0 && !slices.ContainsFunc(seats, func(s placement.Seat) bool { return s.Placement.IsAnywhere() })
+}
+
 // joinWarnings is what of b keeps a machine from joining, or the node that it becomes from its work, and that nobody sees there; here
-// are the variables that it won't have ([Engine.onlyHere]).
-func joinWarnings(b *config.Bootstrap, here []string) []string {
+// are the variables that it won't have ([Engine.onlyHere]), and pinned is whether no agent may go to just any node.
+func joinWarnings(b *config.Bootstrap, here []string, pinned bool) []string {
 	out := []string{}
 	if httpx.LoopbackURL(b.API.ExternalURL) {
 		out = append(out, fmt.Sprintf("No other machine reaches %s, which api.external_url names. Set it to the address that others open "+
@@ -297,6 +308,10 @@ func joinWarnings(b *config.Bootstrap, here []string) []string {
 	if len(here) > 0 {
 		out = append(out, fmt.Sprintf("The company's settings read %s from this server's own environment, which the new one doesn't have. "+
 			"Store them under Settings › Secrets, where every server finds them.", words.And(here)))
+	}
+	if pinned {
+		out = append(out, "Every agent is pinned to a node or to labels, so none goes to the new server until it has that name, or those labels "+
+			"in its settings.")
 	}
 	return out
 }

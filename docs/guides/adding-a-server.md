@@ -4,6 +4,8 @@ Another server gives your agents more room, or a place that has what they need: 
 
 **Such a server runs agents and nothing else.** It keeps no copy of the company's data, so it can go at any time. To keep the data on several servers, see [Running a Fleet](fleet.md#from-one-node-to-several).
 
+**Where crewlet-operator runs the company on Kubernetes, add a [seat pool](https://github.com/crewlet/crewlet-operator/blob/main/docs/guides/topology.md) instead.** It pins every agent to a pool of its own pods, so none would go to a server that you add here.
+
 ## What you need
 
 **You have to be an administrator.** Who gets the company's keys is for a person to decide: no agent can let a server in, nor can Ask Crewlet.
