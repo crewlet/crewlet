@@ -55,7 +55,7 @@ func TestARunInABoxHasTheBoxsToolsAlone(t *testing.T) {
 		if !boxed.Requests.ReadsAnswers() || p.Requests.ReadsAnswers() {
 			t.Errorf("%s reads what its tools answered: in a box %v, elsewhere %v", name, boxed.Requests.ReadsAnswers(), p.Requests.ReadsAnswers())
 		}
-		if boxed.ToolsOffProblem() == "" || boxed.LocalTools != "" || boxed.Boxed != nil {
+		if boxed.ToolsOffProblem(nil) == "" || boxed.LocalTools != "" || boxed.Boxed != nil {
 			t.Errorf("%s in a box still says that it has no tools of its own", name)
 		}
 	}

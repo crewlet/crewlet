@@ -1908,12 +1908,6 @@ opencode:
   # for a summary kept for later, whose tokens no usage read counts
   # (measured: with it, none goes out).
   #
-  # NO tools_off, so no helper runs on this harness. The seats'
-  # policy was measured to decide what a call is offered (the web tools and
-  # nothing else, above) and the denial's deny-all to leave a call offered
-  # nothing (on 2.3.2), but the construction lives in a seeded file
-  # rather than on the argv tools_off is checked against, so a release that
-  # read the policy format differently (as 2.0 read v1's) would go unseen.
   local_tools: denied
   host_tools:
     web: [websearch]
@@ -1929,14 +1923,9 @@ opencode:
       content: '{"$schema":"https://opencode.ai/config.json","update":"disable","share":"disabled","snapshots":false,"compaction":{"background":false},"plugins":["-opencode.tools","-opencode.tool.skill"],"permissions":[{"action":"*","resource":"*","effect":"deny"},{"action":"websearch","resource":"*","effect":"allow"}]}'
   # WEB OFF is the same policy without its allow rule: every action
   # denied, the web tools with them. The policy is a file, so the denial
-  # replaces the seeded file and leaves complete_args alone. Against a stub
-  # provider on 2.3.2 it offered nothing (measured); NOT MEASURED on a host
-  # with OpenCode signed in, where it follows from the format's own rule (the
-  # last matching rule wins, and a deny-all with nothing after it matches
-  # every tool).
-  # `crewlet llm doctor` runs the web probe on a denied entry, and that is
-  # the measurement to take before an assistant runs on it.
-  web_tools_note: "every action denied in the seeded policy, web included; derived from the 2.0 permissions format, prove it with crewlet llm doctor"
+  # replaces the seeded file and leaves complete_args alone (measured, at
+  # tools_off below).
+  web_tools_note: "every action denied in the seeded policy, web included: no tool offered on 2.3.2 and 2.7.0 (measured)"
   web_denial:
     seed_files:
       - path: .crewlet-config/opencode.json
@@ -1950,6 +1939,39 @@ opencode:
         - path: .crewlet-config/opencode.jsonc
           in: work
           content: '{"mcp":{"servers":{"crewlet":{"type":"local","command":{relay_argv_json},"codemode":false,"timeout":{"execution":{tool_timeout_ms}}}}},"permissions":[{"action":"*","resource":"*","effect":"deny"},{"action":"crewlet_*","resource":"*","effect":"allow"}]}'
+  # NO TOOL OF ITS OWN, BY THE FILES ABOVE: the denial's two documents, and a run that
+  # reads no other. Measured on 2.3.2 and 2.7.0 against a stand-in for the model, on
+  # both prompt channels: a call without tools was offered none and a run with tools the
+  # engine's alone, where no policy offered thirteen and eleven. A call the model made
+  # all the same, of each of those, was answered "No tool named … is currently
+  # available" and did nothing. Each of these brought tools back, so each is refused:
+  #
+  #   permissions       an allow or an ask after the last deny-all, in either document
+  #   plugins           without `-opencode.tool.skill` 2.3.2 offers `skill`; a plugin file
+  #                     in the configuration directory runs
+  #   agents, tools,    permissions of an agent's own, and 1.x's spellings of them: they
+  #   permission, mode  stand over the documents'. So does an agent file's front matter
+  #   refuses_env       each names a document that OpenCode lays over these
+  #   switches          off, every directory above the call configures it (measured on
+  #                     2.3.2, above)
+  #
+  # The home's own configuration and plugins are read by no call (measured on both).
+  # /etc/opencode's permissions come after these, as its code says: the administrator of
+  # the machine decides over every harness on it.
+  tools_off:
+    args: [["--server", "{url}"]]
+    text_args: [["--standalone"]]
+    # Another agent has permissions of its own over these.
+    refuses: ["--agent"]
+    refuses_env: [OPENCODE_CONFIG, OPENCODE_CONFIG_CONTENT]
+    policy:
+      files: [.crewlet-config/opencode.json, .crewlet-config/opencode.jsonc]
+      plugins: ["-opencode.tools", "-opencode.tool.skill"]
+      # `providers` is how an entry declares a server of its own.
+      settings: ["$schema", update, share, snapshots, compaction, providers]
+      agent_fields: [description, mode]
+      switches: {OPENCODE_CONFIG_PROJECT_DISABLE: "1"}
+    note: "the seeded policy denied every action but the engine's tools, and the request offered those alone, none without them; measured on OpenCode 2.3.2 and 2.7.0"
   model_args: ["--model", "{model}"]
   # The variant rides the model, `provider/model#variant` (OpenCode 2 has
   # no --variant). Variants are per model from models.dev, and one the model lacks

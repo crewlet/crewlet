@@ -214,15 +214,14 @@ func TestEveryShippedProfileDeclaresItsLocalToolsStance(t *testing.T) {
 
 // THE ASSISTANT'S HARNESS HAS NO TOOL OF ITS OWN, BY CONSTRUCTION. Every profile
 // the Dashboard Assistant may run on leaves its model no shell, file tool or
-// tool server in the exact argv the assistant runs (web denied, as written and
-// streamed): checked off the argv, never taken from the profile's claim. The
-// set is pinned: Claude Code's empty allow list and pi's --no-tools were
-// measured; Codex keeps apply_patch, which has no switch, and OpenCode's
-// deny-all policy has never been measured to leave a call offered no tool, so
-// both are refused. A seat's argv is untouched by any of it.
+// tool server in exactly what the assistant's run is given (web denied, as written
+// and streamed): checked off that, never taken from the profile's claim. The
+// set is pinned: Claude Code's empty allow list, pi's --no-tools and OpenCode's
+// deny-all policy were measured; Codex keeps apply_patch, which has no switch, so it
+// is refused. A seat's argv is untouched by any of it.
 func TestTheAssistantArgvLeavesTheHarnessWithNoToolOfItsOwn(t *testing.T) {
 	t.Parallel()
-	if got, want := harnessprofile.HelperEligible(), []string{"claude-code", "pi"}; !slices.Equal(got, want) {
+	if got, want := harnessprofile.HelperEligible(), []string{"claude-code", "opencode", "pi"}; !slices.Equal(got, want) {
 		t.Errorf("assistant-eligible profiles = %v, want %v", got, want)
 	}
 	for _, name := range harnessprofile.HelperEligible() {
@@ -230,7 +229,7 @@ func TestTheAssistantArgvLeavesTheHarnessWithNoToolOfItsOwn(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if problem := p.ToolsOffProblem(); problem != "" {
+		if problem := p.ToolsOffProblem(nil); problem != "" {
 			t.Errorf("%s: %s", name, problem)
 		}
 	}
@@ -248,17 +247,15 @@ func TestTheAssistantArgvLeavesTheHarnessWithNoToolOfItsOwn(t *testing.T) {
 	}
 	builtin, _ := harnessprofile.Builtin("claude-code")
 	if i := slices.Index(seat.CompleteArgs, "--tools"); !slices.Equal(seat.CompleteArgs, builtin.CompleteArgs) ||
-		i < 0 || seat.CompleteArgs[i+1] != "WebFetch,WebSearch" || seat.ToolsOffProblem() == "" {
+		i < 0 || seat.CompleteArgs[i+1] != "WebFetch,WebSearch" || seat.ToolsOffProblem(nil) == "" {
 		t.Errorf("the seats' claude-code argv changed, or lost its web tools: %q", seat.CompleteArgs)
 	}
-	for _, name := range []string{"codex", "opencode"} {
-		p, err := harnessprofile.Load(name, map[string]any{"web_tools": "denied"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if p.ToolsOffProblem() == "" {
-			t.Errorf("%s: its run is judged to have no tool of its own, which was never measured", name)
-		}
+	codex, err := harnessprofile.Load("codex", map[string]any{"web_tools": "denied"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if codex.ToolsOffProblem(nil) == "" {
+		t.Error("codex: its run, which keeps apply_patch, is judged to have no tool of its own")
 	}
 	// AN OVERRIDE THAT BRINGS A TOOL BACK IS CAUGHT ON THE ARGV: a second
 	// --tools (the harness takes the last) and a tool server's config.
@@ -269,7 +266,7 @@ func TestTheAssistantArgvLeavesTheHarnessWithNoToolOfItsOwn(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if p.ToolsOffProblem() == "" {
+		if p.ToolsOffProblem(nil) == "" {
 			t.Errorf("an argv ending %q is judged to have no tool", extra)
 		}
 	}
@@ -834,7 +831,7 @@ func TestTheAssistantsQuickModeArgvIsUnchanged(t *testing.T) {
 	if want := []string{"--allowedTools", "mcp__crewlet__*"}; !slices.Equal(m.AllowArgs, want) {
 		t.Errorf("the run's allow list changed:\n got %q\nwant %q", m.AllowArgs, want)
 	}
-	if problem := claude.ToolsOffProblem(); problem != "" {
+	if problem := claude.ToolsOffProblem(nil); problem != "" {
 		t.Errorf("the pinned argv leaves the harness a tool of its own: %s", problem)
 	}
 }

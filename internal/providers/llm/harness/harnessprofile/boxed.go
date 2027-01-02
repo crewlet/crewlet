@@ -51,10 +51,7 @@ func (b *Boxed) clone() *Boxed {
 	out := *b
 	out.CompleteArgs, out.MCPArgs = slices.Clone(b.CompleteArgs), slices.Clone(b.MCPArgs)
 	out.Refuses, out.Env = slices.Clone(b.Refuses), maps.Clone(b.Env)
-	out.Args = slices.Clone(b.Args)
-	for i, run := range out.Args {
-		out.Args[i] = slices.Clone(run)
-	}
+	out.Args = cloneRuns(b.Args)
 	out.Answers = slices.Clone(b.Answers)
 	for i, e := range out.Answers {
 		out.Answers[i] = e.clone()

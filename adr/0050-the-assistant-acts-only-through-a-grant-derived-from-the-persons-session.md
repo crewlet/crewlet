@@ -73,11 +73,12 @@ the MCP bridge, the agent turn context or the credential owner.
 **Its model has no tool of its own.** A coding CLI's own shell or file reader
 runs on the engine host as the engine user, so it would read the engine's data
 directory and keys, a read no request of the person's made. The assistant's
-chain therefore admits only an entry whose argv (web denied) leaves the CLI with
+chain therefore admits only an entry whose run (web denied) leaves the CLI with
 no built-in tool at all and no tool server but the engine's own, checked off
-that argv by `harnessprofile.Profile.ToolsOffProblem` rather than taken from the
-profile's `local_tools` claim, since a deny list is always a release behind the
-tools a vendor adds. Codex keeps `apply_patch`, which has no switch and whose
+that run's arguments, or the policy files the engine writes for it where the CLI
+takes no such argument (OpenCode), by `harnessprofile.Profile.ToolsOffProblem`
+rather than taken from the profile's `local_tools` claim, since a deny list is
+always a release behind the tools a vendor adds. Codex keeps `apply_patch`, which has no switch and whose
 patch check answers whether a host file holds given lines, so Codex is refused.
 
 **Its tools reach it as the engine's one MCP server** (ADR-0049, which the

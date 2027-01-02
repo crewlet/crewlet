@@ -65,10 +65,12 @@
 // applies it so every reader sees the argv that runs.
 // `host_tools` states every tool of its own a harness may offer a call on the
 // engine host ([HostTools]), which the daily check holds its newest release to.
-// `tools_off` is the argv runs that leave a harness no tool of its own, which
-// [Profile.ToolsOffProblem] checks against the argv and the `mcp` allow list (the
-// Dashboard Assistant's gate): a deny list is always a release behind, and Codex
-// keeps apply_patch, which has no switch.
+// `tools_off` is what leaves a harness no tool of its own, which
+// [Profile.ToolsOffProblem] checks against what a call is given (the Dashboard
+// Assistant's gate): its argv, its `mcp` allow list and, for a harness that no
+// argument does that to, the files the engine writes for the call ([ToolPolicy]).
+// A deny list is always a release behind, and Codex keeps apply_patch, which has no
+// switch.
 //
 // # Binary
 //

@@ -21,7 +21,7 @@ func TestAnImageInputIsJudgedWithTheArgvItJoins(t *testing.T) {
 	if claude.ImageInput == nil || claude.ImageInput.Format != harnessprofile.ImageClaudeStreamJSON {
 		t.Fatalf("claude-code's image input = %+v", claude.ImageInput)
 	}
-	if problem := claude.ToolsOffProblem(); problem != "" {
+	if problem := claude.ToolsOffProblem(nil); problem != "" {
 		t.Errorf("claude-code's helper run with images has a tool of its own: %s", problem)
 	}
 	reopened, err := harnessprofile.Load("claude-code", map[string]any{"web_tools": "denied",
@@ -30,7 +30,7 @@ func TestAnImageInputIsJudgedWithTheArgvItJoins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if problem := reopened.ToolsOffProblem(); !strings.Contains(problem, "with images") {
+	if problem := reopened.ToolsOffProblem(nil); !strings.Contains(problem, "with images") {
 		t.Errorf("an image input that loads a tool server passed: %q", problem)
 	}
 	for name, input := range map[string]map[string]any{

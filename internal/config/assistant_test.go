@@ -83,16 +83,17 @@ func TestAskCrewletIsConfiguredByOneModel(t *testing.T) {
 	rejects(t, assistantCompany(assistantEntry, "  token_budget: {day: 0}\n"), "assistant.token_budget.day")
 }
 
-// A HELPER RUNS ON AN ENTRY THE COMPANY ALREADY HAS: an ordinary Claude Code
-// or Pi entry, its web tools on for the seats, is assigned as it is, and the
+// A HELPER RUNS ON AN ENTRY THE COMPANY ALREADY HAS: an ordinary Claude Code,
+// OpenCode or Pi entry, its web tools on for the seats, is assigned as it is, and the
 // run a helper makes of it has its web tools off and no tool of its own,
-// judged on that run's argv, while the entry's own run keeps its web. So a
+// judged on what that run is given, while the entry's own run keeps its web. So a
 // person assigns a model and makes no entry for it. Mutation: drop the forced
 // web_tools from HelperOverrides and the helper's argv keeps WebFetch.
 func TestAHelperRunsOnAnOrdinaryEntry(t *testing.T) {
 	t.Parallel()
 	for name, entry := range map[string]string{
 		"claude-code": assistantEntry,
+		"opencode":    "    assistant:\n      harness: opencode\n      model: openrouter/qwen\n",
 		"pi":          "    assistant:\n      harness: pi\n      model: sonnet\n",
 		"claude-code that allows the web by name": "    assistant:\n      harness: claude-code\n" +
 			"      model: sonnet\n      overrides: {web_tools: allowed}\n",
@@ -121,7 +122,7 @@ func TestAHelperRunsOnAnOrdinaryEntry(t *testing.T) {
 			if helper.EffectiveWebTools() != harnessprofile.WebToolsDenied {
 				t.Errorf("the helper's run keeps its web tools: %s", helper.EffectiveWebTools())
 			}
-			if problem := helper.ToolsOffProblem(); problem != "" {
+			if problem := helper.ToolsOffProblem(nil); problem != "" {
 				t.Errorf("the helper's run has a tool of its own: %s", problem)
 			}
 			for _, arg := range helper.CompleteArgs {
@@ -133,13 +134,18 @@ func TestAHelperRunsOnAnOrdinaryEntry(t *testing.T) {
 	}
 }
 
+// openCodeDenial is a policy that leaves OpenCode with no tool.
+const openCodeDenial = `{"plugins":["-opencode.tools","-opencode.tool.skill"],` +
+	`"permissions":[{"action":"*","resource":"*","effect":"deny"}]}`
+
 // A HELPER REFUSES ONLY A HARNESS IT CANNOT RUN WITH NO TOOL OF ITS OWN, never
 // an entry's settings: Codex keeps apply_patch, which has no switch;
-// OpenCode's deny-all policy has never been measured to leave a call offered
-// no tool; Qwen Code has no measured web denial; a harness that keeps its local
-// tools is refused; and a Claude Code entry whose override drops the empty
+// Qwen Code has no measured web denial; a harness that keeps its local
+// tools is refused; a Claude Code entry whose override drops the empty
 // allow list, or adds a tool server, claims a denial its argv no longer
-// carries. Each is refused at `assistant.model` in a person's words, naming the
+// carries; an OpenCode entry whose environment lays another configuration over
+// the policy has none; and a denial made in the home, which the entry's other runs
+// share, holds for no run alone. Each is refused at `assistant.model` in a person's words, naming the
 // harnesses that qualify, and AssistantModel and HelperModelProblem refuse the
 // same entry, so the three can never disagree.
 //
@@ -165,9 +171,21 @@ func TestAHelperRefusesOnlyAHarnessItCannotRunWithNoToolOfItsOwn(t *testing.T) {
 			entry: "    assistant:\n      harness: codex\n      model: gpt-5\n",
 			want:  "no measured way to run the harness with no tool of its own",
 		},
-		"opencode is unmeasured": {
-			entry: "    assistant:\n      harness: opencode\n      model: openrouter/qwen\n",
-			want:  "no measured way to run the harness with no tool of its own",
+		"opencode configured by its environment": {
+			entry: "    assistant:\n      harness: opencode\n      model: openrouter/qwen\n" +
+				"      env: {OPENCODE_CONFIG_CONTENT: '{}'}\n",
+			want: "its environment holds OPENCODE_CONFIG_CONTENT",
+		},
+		"opencode's server declared for the seats alone": {
+			entry: "    assistant:\n      harness: opencode\n      model: local/qwen\n      overrides:\n" +
+				"        seed_files: [{path: .crewlet-config/opencode.json, in: work, content: '{}'}]\n",
+			want: "override web_denial.seed_files instead",
+		},
+		"a denial in the home": {
+			entry: "    assistant:\n      harness: opencode\n      model: openrouter/qwen\n      overrides:\n" +
+				"        web_denial: {seed_files: [{path: .config/own.json, in: home, content: '{}'}, " +
+				"{path: .crewlet-config/opencode.json, in: work, content: '" + openCodeDenial + "'}]}\n",
+			want: "only through settings files of its own in the home",
 		},
 		"qwen code cannot deny the web": {
 			entry: "    assistant:\n      harness: qwen-code\n      model: qwen3-coder-plus\n",
@@ -197,7 +215,7 @@ func TestAHelperRefusesOnlyAHarnessItCannotRunWithNoToolOfItsOwn(t *testing.T) {
 			if !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("the refusal does not say %q:\n%v", tc.want, err)
 			}
-			if !strings.Contains(err.Error(), "claude-code, pi") {
+			if !strings.Contains(err.Error(), "claude-code, opencode, pi") {
 				t.Errorf("the refusal does not name the harnesses that qualify:\n%v", err)
 			}
 			if said := Problems(err); len(said) == 0 || said[0].Said != helperRefusal {
