@@ -222,8 +222,8 @@ func (s *readsThen) Get(ctx context.Context, turn string) (PendingRun, bool, err
 // back to this node beside an attempt at the log or not yet at its wait. Once the record goes, nothing is
 // counted for it, whichever of the delete and the takeover's read came first.
 //
-// Mutations: count the run nowhere; leave out the recount after the takeovers; or look only as the wait
-// begins whether the run is counted.
+// Mutations: count the run nowhere; leave out the recount after the takeovers; look only as the wait begins
+// whether the run is counted; or owe the end of a run the takeover has yet to count.
 func TestASeatsNextHolderCountsAnEndedRunWhileItsRecordStands(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"ended by the holder beside a save", "its capture begun after the listing",
@@ -268,6 +268,14 @@ func TestASeatsNextHolderCountsAnEndedRunWhileItsRecordStands(t *testing.T) {
 					}
 				}
 
+				// open says that the takeover held no mail for an end that waits for its session already.
+				open := func() {
+					t.Helper()
+					if holds.holding("swe") {
+						t.Error("the takeover left the seat's inbox held for an end that only waits")
+					}
+				}
+
 				saved := func() { close(keep.gate) }
 				switch name {
 				case "ended by the holder beside a save":
@@ -279,6 +287,7 @@ func TestASeatsNextHolderCountsAnEndedRunWhileItsRecordStands(t *testing.T) {
 					}
 					recovers()
 					counted()
+					open()
 					retry()
 				case "its capture begun after the listing":
 					owingEnd(t, rig, "t1")
@@ -301,6 +310,7 @@ func TestASeatsNextHolderCountsAnEndedRunWhileItsRecordStands(t *testing.T) {
 					})
 					recovers()
 					counted()
+					open()
 					retry()
 				case "a stop nobody had begun to finish":
 					stops()
@@ -324,15 +334,15 @@ func TestASeatsNextHolderCountsAnEndedRunWhileItsRecordStands(t *testing.T) {
 					rig.fireRetries()
 				default: // an attempt past its wait, at a log that doesn't answer
 					c.recordBudget = sessionRecordBudget
-					open := make(chan struct{})
-					c.sessions = endsOnceOpen{writes, open}
+					answers := make(chan struct{})
+					c.sessions = endsOnceOpen{writes, answers}
 					stops()
 					retry()
 					close(keep.gate)
 					rig.awaitKeeps()
 					time.Sleep(2 * captureWaitTick)
 					synctest.Wait()
-					goes := func() { close(open); <-tried }
+					goes := func() { close(answers); <-tried }
 					saved = func() {}
 					switch name {
 					case "its record gone before the takeover reads it":
