@@ -175,7 +175,7 @@ func TestAPackageNobodyVouchesForSaysSo(t *testing.T) {
 	t.Parallel()
 	unlisted := ""
 	for want, by := range map[string]*string{
-		"It isn't in the store, so nobody says who made it.":                    &unlisted,
+		"It isn't in the store, so nobody says who made it.":             &unlisted,
 		"The node can't read the store now, so nobody says who made it.": nil,
 	} {
 		var out bytes.Buffer
