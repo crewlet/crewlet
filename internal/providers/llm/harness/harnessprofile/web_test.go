@@ -432,7 +432,7 @@ func TestToolsOffAdmitsTheEnginesToolsAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if problem := claude.ToolsOffProblem(); problem != "" {
+	if problem := claude.ToolsOffProblem(nil); problem != "" {
 		t.Fatalf("the built-in denied argv is not off: %s", problem)
 	}
 	widened, err := Load("claude-code", map[string]any{"web_tools": "denied",
@@ -440,12 +440,12 @@ func TestToolsOffAdmitsTheEnginesToolsAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if problem := widened.ToolsOffProblem(); !strings.Contains(problem, `"Bash"`) {
+	if problem := widened.ToolsOffProblem(nil); !strings.Contains(problem, `"Bash"`) {
 		t.Errorf("an allow list naming Bash passed as off: %q", problem)
 	}
 	noMCP := claude.Clone()
 	noMCP.MCP = nil
-	if problem := noMCP.ToolsOffProblem(); !strings.Contains(problem, "no mcp block") {
+	if problem := noMCP.ToolsOffProblem(nil); !strings.Contains(problem, "no mcp block") {
 		t.Errorf("a profile the engine's tools cannot reach passed as off: %q", problem)
 	}
 }

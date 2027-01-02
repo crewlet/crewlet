@@ -381,9 +381,9 @@ providers:
 # Ask Crewlet: a chat in the dashboard that answers questions and
 # prepares changes for approval, acting only as the signed-in person.
 # Off until it is assigned a model: any providers.llm entry on a harness a
-# helper can run (claude-code or pi), here the seats' default.  It runs the
-# entry with the harness's own web tools off and no tool of its own, while
-# the seats keep theirs.  token_budget caps each person on top of the
+# helper can run (claude-code, opencode or pi), here the seats' default.  It
+# runs the entry with the harness's own web tools off and no tool of its own,
+# while the seats keep theirs.  token_budget caps each person on top of the
 # company's own budget; instructions shape how it writes for everybody.
 # See docs/getting-started/configuration.md#ask-crewlet.
 # assistant:

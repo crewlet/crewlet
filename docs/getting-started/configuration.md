@@ -322,7 +322,7 @@ across the fleet.
 
 **The model reaches nothing the person's requests did not return.** Ask Crewlet
 runs the entry as a helper's run, not as a seat does: the engine turns the
-harness's own web tools off whatever the entry says, and the argv leaves the harness no tool of its own, so its one tool source is the
+harness's own web tools off whatever the entry says, and what the run is given leaves the harness no tool of its own, so its one tool source is the
 engine's `crewlet` server serving the person's own requests. A harness shell or file reader on the engine host could read whatever the engine user
 can (the engine's data and keys), and a page the model fetched itself
 is text no authority decision saw and a way out for the person's data. A seat on the same entry keeps its web tools.
@@ -330,14 +330,13 @@ Where the entry's runs are made in containers, the harness has its shell and fil
 [a box of the answer's own](../guides/assistant.md#its-box), which holds nothing of the engine's and has no network.
 
 So the model must be an entry whose **harness** can run that way, judged on
-the argv, not the profile's claim: its profile declares
-`local_tools: denied`, a measured web denial and a measured `tools_off`, with
-an `mcp` allow list naming the engine's tools alone. Today that is
-`claude-code` and `pi`; `codex` keeps `apply_patch`, which has no switch,
-`opencode`'s policy is not measured to remove its tools, and a harness
-with no measured web denial cannot run without its web tools
-([Tool calls on this host](../concepts/llm-backends.md#tool-calls-on-this-host)).
-An entry whose own `overrides` bring a tool back on that argv is refused too.
+the arguments, files and environment of the run, not the profile's claim: its
+profile declares `local_tools: denied`, a measured web denial and a measured
+`tools_off`, and its `mcp` block allows the engine's tools alone. Today that is
+`claude-code`, `opencode` and `pi`; `codex` keeps `apply_patch`, which has no
+switch, and a harness with no measured web denial cannot run without its web
+tools ([Tool calls on this host](../concepts/llm-backends.md#tool-calls-on-this-host)).
+An entry whose own `overrides` or `env` bring a tool back is refused too.
 
 A document whose model breaks this is refused by `crewlet validate` and by
 every `/config` write, naming `assistant.model` and why. A stored revision

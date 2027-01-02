@@ -1824,8 +1824,8 @@ func TestTheChecksHaveRunsOfTheirOwn(t *testing.T) {
 		if helper == check {
 			t.Errorf("a check and a person's question share the slots of %s", key)
 		}
-		if profile := check.Profile(); profile.ToolsOffProblem() != "" {
-			t.Errorf("a check on %s has a tool of its own: %s", key, profile.ToolsOffProblem())
+		if profile := check.Profile(); profile.ToolsOffProblem(nil) != "" {
+			t.Errorf("a check on %s has a tool of its own: %s", key, profile.ToolsOffProblem(nil))
 		}
 	}
 	off := companyWith(t, strings.Replace(doc, "enabled: true", "enabled: false", 1))

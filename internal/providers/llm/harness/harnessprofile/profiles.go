@@ -80,7 +80,7 @@ func HelperEligible() []string {
 	var out []string
 	for _, name := range WebDeniable() {
 		p, err := Load(name, map[string]any{"web_tools": string(WebToolsDenied)})
-		if err == nil && p.ToolsOffProblem() == "" {
+		if err == nil && p.ToolsOffProblem(nil) == "" {
 			out = append(out, name)
 		}
 	}
@@ -269,12 +269,11 @@ func (p Profile) Clone() Profile {
 	out.HostTools = p.HostTools.clone()
 	out.HostSettings = p.HostSettings.clone()
 	if p.ToolsOff != nil {
-		args := make([][]string, len(p.ToolsOff.Args))
-		for i, run := range p.ToolsOff.Args {
-			args[i] = slices.Clone(run)
-		}
-		out.ToolsOff = &ToolsOff{Args: args, Refuses: slices.Clone(p.ToolsOff.Refuses),
-			Note: p.ToolsOff.Note}
+		off := *p.ToolsOff
+		off.Args, off.TextArgs = cloneRuns(off.Args), cloneRuns(off.TextArgs)
+		off.Refuses, off.RefusesEnv = slices.Clone(off.Refuses), slices.Clone(off.RefusesEnv)
+		off.Policy = off.Policy.clone()
+		out.ToolsOff = &off
 	}
 	out.Boxed = p.Boxed.clone()
 	if p.HomeDaemon != nil {
@@ -303,6 +302,15 @@ func clonePaths(in []Path) []Path {
 	out := make([]Path, len(in))
 	for i, p := range in {
 		out[i] = slices.Clone(p)
+	}
+	return out
+}
+
+// cloneRuns deep-copies argument runs; nil stays nil.
+func cloneRuns(in [][]string) [][]string {
+	out := slices.Clone(in)
+	for i, run := range out {
+		out[i] = slices.Clone(run)
 	}
 	return out
 }

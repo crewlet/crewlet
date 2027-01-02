@@ -1558,8 +1558,8 @@ type Profile struct {
 	FailureMarkers []string `yaml:"failure_markers,omitempty"`
 }
 
-// ToolsOff is the proof, IN THE ARGV, that a run offers its model no tool of
-// its OWN (no shell, file tool, web, or server but the engine's).
+// ToolsOff is the proof, IN WHAT A CALL IS GIVEN, that a run offers its model no
+// tool of its OWN (no shell, file tool, web, or server but the engine's).
 // [LocalToolsDenied] is a claim about a profile; a caller that must not be
 // reached around (the Dashboard Assistant) checks this against each call's argv
 // (ADR-0049): the call's arguments turn every built-in off and load no server,
@@ -1572,17 +1572,25 @@ type ToolsOff struct {
 	// elements adjacent and in order, and its flag exactly once: a harness takes
 	// the last value of a repeated flag, so a second `--tools default` undoes it.
 	Args [][]string `yaml:"args,omitempty"`
+	// TextArgs are Args of a call without tools, where the two differ.
+	TextArgs [][]string `yaml:"text_args,omitempty"`
 	// Refuses are flags whose presence in the call's own arguments brings a
 	// tool back (a server's config, an allow list, a plugin). The mcp block's
 	// arguments are judged apart: they may allow only the engine's tools.
 	Refuses []string `yaml:"refuses,omitempty"`
+	// RefusesEnv are variables that bring one back, whoever sets them.
+	RefusesEnv []string `yaml:"refuses_env,omitempty"`
+	// Policy is the files that leave the harness with none, for one that no
+	// argument does that to ([ToolPolicy]).
+	Policy *ToolPolicy `yaml:"policy,omitempty"`
 	// Note says how the construction was measured.
 	Note string `yaml:"note,omitempty"`
 }
 
-// ToolsOffProblem says why the argv this profile runs with tools is NOT left
-// with no tool of its own, or "" when it is.
-func (p *Profile) ToolsOffProblem() string {
+// ToolsOffProblem says why a call this profile makes is NOT left with no tool of
+// its own, or "" when it is. env is what its entry sets over the profile's
+// environment, nil for the profile alone.
+func (p *Profile) ToolsOffProblem(env map[string]string) string {
 	if p.ToolsOff == nil {
 		return "the profile has no measured way to run the harness with no tool of its own"
 	}
@@ -1596,12 +1604,39 @@ func (p *Profile) ToolsOffProblem() string {
 	if problem := p.ToolsOff.problemIn(complete); problem != "" {
 		return problem
 	}
+	text := &ToolsOff{Args: p.ToolsOff.TextArgs, Refuses: p.ToolsOff.Refuses}
+	if len(text.Args) == 0 {
+		text.Args = p.ToolsOff.Args
+	}
+	if problem := text.problemIn(p.CompleteArgs); problem != "" {
+		return "without tools: " + problem
+	}
+	if problem := p.toolsOffEnvProblem(env); problem != "" {
+		return problem
+	}
+	if policy := p.ToolsOff.Policy; policy != nil {
+		if problem := p.toolPolicyProblem(policy); problem != "" {
+			return problem
+		}
+	}
 	if in := p.ImageInput; in != nil {
 		if problem := p.ToolsOff.problemIn(append(slices.Clone(complete), in.Args...)); problem != "" {
 			return "with images: " + problem
 		}
 	}
 	return p.mcpAllowProblem()
+}
+
+// toolsOffEnvProblem names a variable of a call's that brings a tool back: one the
+// profile sets or forwards, or one of env, its entry's.
+func (p *Profile) toolsOffEnvProblem(env map[string]string) string {
+	for _, name := range p.ToolsOff.RefusesEnv {
+		if hasKey(env, name) || hasKey(p.Env, name) || hasKey(p.MCP.Env, name) ||
+			hasKey(p.SubscriptionEnv, name) || slices.Contains(p.PassthroughEnv, name) {
+			return fmt.Sprintf("its environment holds %s, which brings a tool back", name)
+		}
+	}
+	return ""
 }
 
 // mcpAllowProblem says why the mcp block's allow list admits a tool that is
@@ -2429,9 +2464,9 @@ func (p *Profile) validateHostTools(add func(string, ...any)) {
 	}
 }
 
-// validateToolsOff holds a tools_off block to its shape. Whether the argv
+// validateToolsOff holds a tools_off block to its shape. Whether a call
 // carries it is [Profile.ToolsOffProblem]'s question, asked only by the caller
-// that requires it: a seat's argv deliberately keeps the web.
+// that requires it: a seat's call deliberately keeps the web.
 func (p *Profile) validateToolsOff(add func(string, ...any)) {
 	t := p.ToolsOff
 	if t == nil {
@@ -2444,6 +2479,14 @@ func (p *Profile) validateToolsOff(add func(string, ...any)) {
 		if len(run) == 0 {
 			add("tools_off.args[%d] is empty", i)
 		}
+	}
+	for i, run := range t.TextArgs {
+		if len(run) == 0 {
+			add("tools_off.text_args[%d] is empty", i)
+		}
+	}
+	if t.Policy != nil {
+		t.Policy.validate(add)
 	}
 	if p.LocalTools != LocalToolsDenied {
 		add("tools_off is set but local_tools is %q: a harness run with no tool denies its local tools", p.LocalTools)

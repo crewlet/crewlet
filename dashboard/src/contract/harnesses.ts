@@ -54,6 +54,7 @@ export const HARNESS_FACTS: Readonly<Record<string, HarnessFacts>> = {
   opencode: {
     binary: "opencode",
     webDeniable: true,
+    assistant: true,
     signIns: ["api-key", "host-login"],
     providerKeys: true,
     login: "command",
