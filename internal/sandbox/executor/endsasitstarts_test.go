@@ -110,12 +110,14 @@ func TestAHarnessIsEndedOnceWhereverInItsLaunch(t *testing.T) {
 // A CHILD THAT LOST THE SIGNAL STARTS NOTHING, a harness, a step before it or a harness that
 // is a function of its script: it finds the job was asked to end. The loss is made, by a
 // child that ignores SIGTERM until it looks, where nothing can tell the script to wait: a box
-// with no cmp, as one with no /proc.
+// with no cmp, as one with no /proc. And a step whose child is gone and reaped before the
+// script first looks at it ends the run as asked all the same.
 //
-// Mutation: drop the look from any one of them, or leave the file after the signal → red.
+// Mutation: drop the look from any one of them, leave the file after the signal, or ask for
+// the request only while a step's child is there → red.
 func TestAChildThatLostTheSignalStartsNothing(t *testing.T) {
 	t.Parallel()
-	for _, what := range []string{"harness", "step", "codexrun", "hermesrun"} {
+	for _, what := range []string{"harness", "step", "step gone first", "codexrun", "hermesrun"} {
 		t.Run(what, func(t *testing.T) {
 			t.Parallel()
 			forEachShell(t, func(t *testing.T, sh boxShell) {
@@ -133,6 +135,10 @@ func TestAChildThatLostTheSignalStartsNothing(t *testing.T) {
 					piece = cutInto(t, executor.StepBefore(p, harnessThatRan(t, ran)),
 						cut{"( [ ! -e ", "( " + deaf + "[ ! -e "}, cut{"execs=$!\n", "execs=$!\n" + asked})
 					want = ""
+				case "step gone first":
+					piece = cutInto(t, executor.StepBefore(p, harnessThatRan(t, ran)),
+						cut{"( [ ! -e ", "kill -USR1 $$\n( [ ! -e "}, cut{"execs=$!\n", "execs=$!\nwait \"$cpid\"\n"})
+					want = ""
 				default:
 					piece = executor.HeldRuns(p, ": > "+q("ran"))[what]
 					_, launch, _ := strings.Cut(piece, "if [ -n \"$endasked\" ]")
@@ -145,7 +151,7 @@ func TestAChildThatLostTheSignalStartsNothing(t *testing.T) {
 				if job.stdout != want {
 					t.Errorf("it ended %q, want %q\n%s", job.stdout, want, job.stderr)
 				}
-				if got := strings.TrimSpace(readIn(t, p.Home, ".crewlet/job-ended")); got != map[bool]string{true: "before", false: "asked"}[what == "step"] {
+				if got := strings.TrimSpace(readIn(t, p.Home, ".crewlet/job-ended")); got != map[bool]string{true: "before", false: "asked"}[strings.HasPrefix(what, "step")] {
 					t.Errorf("the job's end is recorded as %q", got)
 				}
 				notHeld(t, ran, "it ran all the same")

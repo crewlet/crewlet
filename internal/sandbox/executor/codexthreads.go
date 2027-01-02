@@ -518,13 +518,13 @@ func codexAskOwnThread(paths Paths) string {
 	return `if [ -n "$cm" ] && [ -n "$tid" ] && [ -z "$endasked" ] && ` +
 		`grep -q '"answered":0,"refused":[1-9][0-9]*,"placed":0,.*"whole":false' ` + shellword.Quote(paths.codexRememberedAnswer()) + `; then
 printf '%s\n' "$tid" > ` + shellword.Quote(paths.codexRememberIDs()) + `
-` + codexRememberAsk(paths, paths.codexRememberedControl(), "break") + `fi
+` + codexRememberAsk(paths, paths.codexRememberedControl(), "") + `fi
 `
 }
 
 // codexRememberAsk runs codex-remember over the threads the script named, its
 // report at answer, in the background, so an end request is taken while it
-// waits; then runs ended.
+// waits; ended is the script's word on that ([awaited]).
 func codexRememberAsk(paths Paths, answer, ended string) string {
 	raw, _ := json.Marshal(map[string]any{"socket": paths.CodexSocket(),
 		"wait_seconds": waitSeconds(codexRememberWait), "threads": paths.codexRememberIDs()}) // strings and ints cannot fail to encode

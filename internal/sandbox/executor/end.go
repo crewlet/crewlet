@@ -201,11 +201,19 @@ func endBefore(paths Paths) string {
 }
 
 // awaited is the shell that runs command, a simple one with its redirections, in the
-// background (cpid, [asCommand]) and waits for it, an end request meanwhile ending it and
-// then running ended, the script's word on that end.
+// background (cpid, [asCommand]) and waits for it, an end request meanwhile ending it;
+// then, where the job was asked to end, ended, the script's word on that, if any.
+//
+// ASKED ONCE THE WAIT IS OVER: a child that found the job asked to end is gone at once, and
+// a shell reaps it unasked, so that the wait may never see it. Its 143 would then read as a
+// step that failed.
 func awaited(command, ended string, paths Paths) string {
-	return asCommand(command, paths) + " &\ncpid=$! execs=$!\n" +
-		`while kill -0 "$cpid" 2> /dev/null; do [ -z "$endasked" ] || { end "$cpid"; ` + ended + `; }; sleep 0.1; done` + "\n"
+	script := asCommand(command, paths) + " &\ncpid=$! execs=$!\n" +
+		`while kill -0 "$cpid" 2> /dev/null; do [ -z "$endasked" ] || { end "$cpid"; break; }; sleep 0.1; done` + "\n"
+	if ended != "" {
+		script += `[ -z "$endasked" ] || ` + ended + "\n"
+	}
+	return script
 }
 
 // launchHarness runs harness (its command line) under the end protocol, leaving
