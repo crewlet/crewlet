@@ -314,8 +314,8 @@ A harness whose vendor keeps its memory off the box (GitHub Copilot CLI's, on
 GitHub) runs with it on, as a person's session has it: nothing of it rests on
 the box, so the rule that such a store stays off does not reach it, and
 switching it off would lose what the seat is given its harness for. It is
-never carried (a `vendor` row: no root, scope or format), and no Crewlet
-surface lists or deletes it. The seat is told instead: the row's note says
+never carried (the row's `Vendor`, beside what the box keeps), and no Crewlet
+surface lists or deletes it. The seat is told instead: its note says
 where the store lives, who reads, deletes and administers what is saved
 there, and who wrote what it recalls, so the seat judges what to save. It is
 named last in `## Your memory`, keepers or none, for a member whose run is
