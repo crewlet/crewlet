@@ -27,8 +27,8 @@
 ## The decision
 
 A server that runs agents and keeps no data reaches its company by one thing, a leaf link to a
-member's broker. That took a port on a member: named in its file, opened by a restart, let
-through whatever stands between the two, and in clear.
+member's broker. That took a port on a member: named in its file, opened by a restart, and let
+through whatever stands between the two.
 
 Now `stream.leaf.urls` also takes the address that the dashboard is opened at. The server asks
 for a WebSocket at `/fleet/link` there, and whichever node answers hands what comes in to the

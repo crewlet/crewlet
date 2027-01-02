@@ -284,9 +284,9 @@ func TestAFleetStaysWholeThroughAKeyRotation(t *testing.T) {
 //
 // A member on a keyring sharing no key with its peers has every dialled route
 // refused, and each peer counts each as `route/unknown`. DECIDED ON EVERY DIAL,
-// NEVER ON A ROUTE LIST (#803): a route is listed before the peer judges it
-// (nats-server v2.15.2 route.go createRoute registers on the INFO, preceding
-// the CONNECT), so only the refusal decides; the case counts on forwarders.
+// NEVER ON A ROUTE LIST (#803): the link ends in its handshake, so none of these
+// routes is ever listed, and neither is one that nobody dialled yet. Only the
+// refusal decides; the case counts on forwarders.
 // NOT PARALLEL, for TestAFleetStaysWholeThroughAKeyRotation's reason.
 // Mutations (each red): count nothing, admit an unknown key, count it as
 // invalid, admit a counted route, or double or limiter-filter the refusals.
