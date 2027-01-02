@@ -324,7 +324,7 @@ func (s *stateLog) remembersAsking(ctx context.Context, domain, stream string, o
 
 // gaveUpByEviction is whether somebody evicted this node from domain's log, on, after it had read what lost names: that
 // gives its rows up, and so what they had read. ALSO ONCE IT IS READMITTED, since it comes
-// back with another node's rows.
+// back with another node's rows, and whether those or only the log hold either record yet.
 //
 // BY THE BROKER'S INSTANTS, which grow along one log ([statelog.LostRead.GivenUpBy]). So an eviction that is here and
 // later than a record that isn't was written after the log lost that. What the node read after an eviction nobody gave up.
@@ -349,7 +349,7 @@ func (s *stateLog) gaveUpByEviction(ctx context.Context, domain statelog.Domain,
 	if err != nil {
 		return false, false, err
 	}
-	at, err := standings.EvictedAt(ctx, s.nodeID)
+	at, err := standings.LastEvictedAt(ctx, s.nodeID)
 	if err != nil {
 		return false, false, err
 	}
