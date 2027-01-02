@@ -143,7 +143,8 @@ func (in ReanchorInputs) ReanchorOnce(node string) *ReanchorThen {
 // SayGoesToo is what goes, as it reads after who or what gives it up: "gives up", "may give up", or both. "" for nothing.
 func SayGoesToo(goes []GoesToo) string { return givingUp(VoidedBy{Lost: goes}.costs()) }
 
-// costs is what goes with v, each part as it reads after "gives up" and after "may give up", "" for none of it.
+// costs is what goes with v, each part as it reads after "gives up" and after "may give up", "" for none of it. A SEMICOLON BETWEEN TWO LOSSES,
+// since each is a clause with commas and an "and" of its own: in a list, one would read on into the next.
 func (v VoidedBy) costs() (gives, may string) {
 	var sure, unsure []string
 	if n, _ := v.all(); n > 0 || v.Uncounted {
@@ -156,7 +157,7 @@ func (v VoidedBy) costs() (gives, may string) {
 			unsure = append(unsure, l.String())
 		}
 	}
-	return strings.Join(sure, ", and "), strings.Join(unsure, ", and ")
+	return strings.Join(sure, "; "), strings.Join(unsure, "; ")
 }
 
 // evictionCosts is [VoidedBy.costs] of the eviction that the refusal sends to. NOT WITHOUT A WORD of what the log lost where nobody read that.
@@ -179,5 +180,5 @@ func givingUp(gives, may string) string {
 	case gives == "":
 		return "may give up " + may
 	}
-	return fmt.Sprintf("gives up %s. It may give up %s too", gives, may)
+	return fmt.Sprintf("gives up %s. It may also give up %s", gives, may)
 }

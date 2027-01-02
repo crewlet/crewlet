@@ -56,6 +56,8 @@ type fleetOfStreams struct {
 	records *coordmemory.Fleet
 	now     time.Time
 	held    bool
+
+	unclaimed error // why nobody can tell whose the duty is
 }
 
 // servers are those that the broker counts.
@@ -326,7 +328,7 @@ func (w *fleetOfStreams) wants(settings string) {
 
 // holder is a node over the fleet.
 func (w *fleetOfStreams) holder(node string) *fleetSettingsDuty {
-	return &fleetSettingsDuty{claimedDuty: claimedDuty{every: fleetSettingsLook, claim: func(context.Context) (bool, error) { return w.held, nil }},
+	return &fleetSettingsDuty{claimedDuty: claimedDuty{every: fleetSettingsLook, claim: func(context.Context) (bool, error) { return w.held, w.unclaimed }},
 		records: w.records, streams: w, ask: w.members,
 		rests: func(_ context.Context, copies int) (*CopiesRestedOn, []string, error) {
 			who, unsaid := w.needs.over(copies, nil)
@@ -1343,6 +1345,37 @@ func TestWhatANodeRaisesOfTheFleetsSettings(t *testing.T) {
 	e.ownMeasures().read(t.Context(), &out, now, nil)
 	if len(out.FleetSettingsNotSet) != 1 {
 		t.Errorf("a node without data raises %+v of its own file", out.FleetSettingsNotSet)
+	}
+}
+
+// A SETTING STILL WAITS WHILE NOBODY CAN TELL WHOSE THE DUTY IS: its holder raises it until it hears that the duty is another's.
+//
+// Mutation: take a claim that failed for one that somebody else has.
+func TestASettingWaitsWhileTheDutyCannotBeClaimed(t *testing.T) {
+	t.Parallel()
+	w := streamsOf(t, map[string]uint64{"A": 10})
+	w.wants(`{"stream":{"replicas":3}}`)
+	f := w.holder("node-a")
+	for _, step := range []struct {
+		name      string
+		held      bool
+		unclaimed error
+		waits     bool
+	}{
+		{"its holder", true, nil, true},
+		{"the leases are silent", false, errStoreDown, true},
+		{"another has it", false, nil, false},
+		{"another had it, and the leases are silent", false, errStoreDown, false},
+	} {
+		w.held, w.unclaimed, f.claimed = step.held, step.unclaimed, time.Time{}
+		if _, err := f.look(t.Context()); !errors.Is(err, step.unclaimed) {
+			t.Fatalf("%s: the look answers %v, want %v", step.name, err, step.unclaimed)
+		}
+		var out statelog.Reading
+		f.raises.read(&config.Bootstrap{}, nil, w.now, fixedAt(w.now), &out)
+		if got := len(out.FleetSettingsWaiting) > 0; got != step.waits {
+			t.Errorf("%s: a setting waits %v, want %v", step.name, got, step.waits)
+		}
 	}
 }
 

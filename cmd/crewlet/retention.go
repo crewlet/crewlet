@@ -105,6 +105,9 @@ type retentionReport struct {
 	Replica   retentionReplicaRow `json:"replica"`
 	Alarms    []retentionAlarm    `json:"alarms"`
 
+	// Unread is what alarms are judged by and didn't answer the node.
+	Unread []retentionUnread `json:"unread"`
+
 	// SetAside is the old blocks of stream copies that the node took anew, and
 	// Uncompared its copies that nobody could compare for ten minutes.
 	SetAside   []statelog.SetAsideReport   `json:"set_aside"`
@@ -289,6 +292,15 @@ type retentionReplicaRow struct {
 	StoreBytes           int64   `json:"store_bytes"`
 	ProjectedJoinSeconds float64 `json:"projected_join_seconds"`
 	RejoinWindowSeconds  float64 `json:"rejoin_window_seconds"`
+	StoreUnmeasured      string  `json:"store_unmeasured"`
+}
+
+// retentionUnread is one thing that the node had no answer from, and the alarms judged by it.
+type retentionUnread struct {
+	Source string    `json:"source"`
+	Since  time.Time `json:"since"`
+	Kept   bool      `json:"kept"`
+	Alarms []string  `json:"alarms"`
 }
 
 type retentionAlarm struct {
@@ -420,7 +432,28 @@ func retentionStatus(environ config.Source, args []string, stdout, stderr io.Wri
 	if report.BackupOwner != "" {
 		fmt.Fprintf(stdout, "\nBACKUP OWNER  %s\n", report.BackupOwner)
 	}
+	retentionNotRead(stdout, report)
 	return retentionAlarms(stderr, report)
+}
+
+// retentionNotRead names what didn't answer the node and which alarms can't be judged for it: one of those that isn't listed
+// isn't known to be over, or not there.
+func retentionNotRead(w io.Writer, report retentionReport) {
+	for i, u := range report.Unread {
+		if i == 0 {
+			fmt.Fprintln(w)
+		}
+		since := ""
+		if !u.Since.IsZero() {
+			since = " since " + u.Since.UTC().Format(time.RFC3339)
+		}
+		judged := "stand as they stood"
+		if u.Kept {
+			judged = "are judged on what it last said"
+		}
+		fmt.Fprintf(w, "NOT READ%s: %s. Its alarms %s: %s.\n", since, strings.ReplaceAll(u.Source, "_", " "), judged,
+			strings.Join(u.Alarms, ", "))
+	}
 }
 
 // retentionDomains prints one row per registered domain.
@@ -626,6 +659,10 @@ func refusalCode(r retentionRefusal) string {
 
 // retentionReplica prints what THIS node costs to replace.
 func retentionReplica(w io.Writer, report retentionReport) {
+	if why := report.Replica.StoreUnmeasured; why != "" {
+		fmt.Fprintf(w, "\nREPLICA (%s)\tstore couldn't be measured: %s\n", report.NodeID, why)
+		return
+	}
 	fmt.Fprintf(w, "\nREPLICA (%s)\tstore %s\tprojected join %s\trejoin window %s\n",
 		report.NodeID, humanBytes(report.Replica.StoreBytes),
 		roundSeconds(report.Replica.ProjectedJoinSeconds),

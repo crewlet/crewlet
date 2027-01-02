@@ -3,7 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
-	"os"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -85,7 +85,8 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 	// reads of the floors a round trip apart could disagree about the floor
 	// a row prints and the floor its refusal was judged by.
 	read := readFloorsOf(ctx, r.fleet, registeredNames())
-	backups, _ := r.fleet.BackupPoints(ctx)
+	// NO ANSWER IS NO WORD OF "NONE": each log would be one that nobody ever backed up.
+	backups, backupsErr := r.fleet.BackupPoints(ctx)
 	// THE BACKUP POLICY IS AGED PER LOG, against the point each log's trim
 	// counts — see [retention.newestCounted] and the `BackupAt` filled per
 	// domain below.
@@ -99,7 +100,8 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 	// reads a round trip apart could put one figure on the row and judge another.
 	held := r.state.running()
 	var applyLag time.Duration
-	lagUnread := false
+	// asked holds what hasn't answered by the time the reading below is made.
+	var asked statelog.Reading
 	// EACH LOG'S CENSUS, read off the recorder once for every log, as the
 	// reading's other windowed figures are ([retention.census]) — and sized,
 	// for a log whose census counts readers of its own, by the ceiling the
@@ -111,7 +113,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 	// as the wake it lost (feeddeadletters.go): one count of every feed's
 	// entries from the broker, and a listing of a feed's only when that count
 	// moved. A read that failed carries the last listing that answered.
-	feedLetters := r.feedLetters.read(ctx, r.feedSources, now)
+	feedLetters := r.feedLetters.read(ctx, r.feedSources, now, &asked)
 	// ONE LOOK FOR THE WHOLE REPORT, after the register's rows ([stateLog.publishPositions]).
 	looks := looksAt(ctx, held, r.logClockOf)
 	present, upTo, evicted := r.askedAgain(ctx, held, looks, r.state.asRegister(in.Register, in.Unread), read)
@@ -228,7 +230,9 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 		if !judged {
 			applyLag = max(applyLag, applyLagOf(health,
 				running.runner.Drain(), running.progress.frozenFor(now)))
-			lagUnread = lagUnread || healthErr != nil
+			if healthErr != nil || !d.StreamReadable {
+				asked.Misses(statelog.SourceLogStreams, false)
+			}
 		}
 		r.remembered(&d, running, now)
 		// THE HEARTBEAT'S OBSERVATION OF THIS LOG'S FLOOR, read back rather
@@ -274,8 +278,22 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 	}
 	in.Tombstones = fleetTombstones(perLog)
 
-	in.Reading = r.reading(ctx, now, applyLag, lagUnread, nodes)
-	return statelog.NewReport(in)
+	in.Reading = r.reading(ctx, now, applyLag, asked.Unread, nodes)
+	if backupsErr != nil {
+		in.Reading.Misses(statelog.SourceBackups, false)
+	}
+	if slices.ContainsFunc(in.Domains, func(d statelog.DomainInputs) bool { return d.FloorState == statelog.TrimFloorUnreadable }) {
+		in.Reading.Misses(statelog.SourceFloors, false)
+	}
+	if in.Replica.StoreUnmeasured != "" {
+		in.Reading.Misses(statelog.SourceStoreFile, false)
+	}
+	r.unread.Date(&in.Reading)
+	rep := statelog.NewReport(in)
+	if r.alarms != nil {
+		rep.Alarms = r.alarms.Hold(ctx, rep.Alarms, rep.Unjudged)
+	}
+	return rep
 }
 
 // LogGenerations is the generation each log that claims identity is at now, by stream, the
@@ -470,9 +488,12 @@ func (r *retention) replica() statelog.ReplicaReport {
 	// an adoption holding it closed is replacing it, and the file the node
 	// would have to be given again is still the one at that name.
 	if path := r.db.ReplicatedFile(); path != "" {
-		if info, err := os.Stat(path); err == nil {
-			out.StoreBytes += info.Size()
+		size, err := fileBytes(path)
+		if err != nil {
+			out.StoreUnmeasured = err.Error()
+			return out
 		}
+		out.StoreBytes = size
 	}
 	out.ProjectedJoinSeconds = statelog.ProjectJoinSeconds(out.StoreBytes)
 	return out
@@ -489,9 +510,9 @@ func (r *retention) replica() statelog.ReplicaReport {
 // [statelog.Reading]. That is what lets a node with no recorder and no search
 // backend evaluate the same table as one with both.
 func (r *retention) reading(ctx context.Context, now time.Time,
-	applyLag time.Duration, lagUnread bool, nodes nodesRead) statelog.Reading {
+	applyLag time.Duration, unread map[statelog.Source]statelog.Unread, nodes nodesRead) statelog.Reading {
 
-	out := statelog.Reading{ApplyLag: applyLag, ApplyLagUnread: lagUnread}
+	out := statelog.Reading{At: now, ApplyLag: applyLag, Unread: unread}
 	// WHAT IS UP NOW, so an alarm that clears past its raise is judged against
 	// the wider bound while it stands ([statelog.Reading.Up]).
 	if r.alarms != nil {
@@ -500,7 +521,7 @@ func (r *retention) reading(ctx context.Context, now time.Time,
 	// THE INBOUND GROUP'S UNHANDLED DELIVERIES, beside the feeds' dead
 	// letters the domains' rows read (feeddeadletters.go): node-wide, since
 	// the group is the fleet's one.
-	out.InboundDeadLetters = r.feedLetters.readInbound(ctx, now)
+	out.InboundDeadLetters = r.feedLetters.readInbound(ctx, now, &out)
 	if r.objects != nil {
 		r.objects(now, &out)
 	}

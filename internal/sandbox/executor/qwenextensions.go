@@ -87,8 +87,8 @@ const qwenExtensionsUnbrought = "crewlet: the extensions this run's box lacks we
 // not come is a line of the run's stream ([qwenExtensionNotes]), and the seat's next run tries again.
 func qwenExtensionsBring(paths Paths) string {
 	q := shellword.Quote
-	return "node " + q(paths.QwenHelper()) + " extensions " + q(paths.QwenHelperConfig()) + " < /dev/null &\n" +
-		awaited("endbefore") + `wait "$cpid" || echo ` + q(qwenExtensionsUnbrought) + " >&2\n"
+	return awaited("node "+q(paths.QwenHelper())+" extensions "+q(paths.QwenHelperConfig())+" < /dev/null", "endbefore", paths) +
+		`wait "$cpid" || echo ` + q(qwenExtensionsUnbrought) + " >&2\n"
 }
 
 // qwenExtensionNotes are what the run's transcript says of the extensions that did not come, the helper's list.

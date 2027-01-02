@@ -384,7 +384,7 @@ func TestAClaudeRunRecordsItsRelease(t *testing.T) {
 				t.Errorf("the run does not ask its harness's release once, first after its end protocol:\n%s", script)
 			}
 			record := strings.Index(script, `"$s" "$k" "$w" "$unc" "$v" > '`+p.SessionRecord()+"'")
-			start := strings.Index(script, "\nclaude -p ")
+			start := strings.Index(script, "; exec claude -p ")
 			if record < 0 || start < 0 || record > start {
 				t.Errorf("the run does not record its session and release before its harness starts:\n%s", script)
 			}

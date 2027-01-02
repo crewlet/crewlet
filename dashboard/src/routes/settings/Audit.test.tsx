@@ -833,6 +833,51 @@ test("a node told to restart is a row about that node", async () => {
   expect(within(row).getByText("Nodes")).toBeTruthy();
 });
 
+// WHAT WAS DONE ABOUT A SERVER THAT JOINS IS A ROW ABOUT THE NODE THAT IT BECAME, once it is one, and
+// never about the one that took the request, which is the row's own node.
+//
+// Mutation: read the row's node for its subject, or leave the type out of what is read.
+test("a server that joins is a row about the node that it becomes", async () => {
+  serving({
+    events: {
+      events: [
+        runtimeEvent({
+          id: "ev-let-in",
+          type: "node_join_acted",
+          actor: "ada",
+          failed: false,
+          summary: "ada let a server join as node-d",
+          tags: { node: "node-a", action: "approve", ordered_node: "node-d" },
+        }),
+        runtimeEvent({
+          id: "ev-code",
+          type: "node_join_acted",
+          actor: "ada",
+          failed: false,
+          summary: "ada made a code for a server to join with",
+          tags: { node: "node-a", action: "make" },
+        }),
+      ],
+      next: null,
+      exhausted: true,
+    },
+  });
+  mount();
+  const rowOf = async (said: string) =>
+    (await screen.findByText(said)).closest(".crewlet-data-grid__row") as HTMLElement;
+  const letIn = await rowOf("Let a server join as node-d.");
+  expect(within(letIn).getByRole("link", { name: "node-d" }).getAttribute("href")).toBe(
+    "#/settings/nodes/node-d",
+  );
+  const made = await rowOf("Made a code for a server to join with.");
+  expect(within(made).getByText("No node yet")).toBeTruthy();
+  for (const row of [letIn, made]) {
+    expect(within(row).getByText("server joining")).toBeTruthy();
+    expect(within(row).getByText("Nodes")).toBeTruthy();
+    expect(within(row).queryByText("node-a")).toBeNull();
+  }
+});
+
 // A CHANGE OF WHAT THE WHOLE FLEET HAS ONE VALUE OF IS A ROW ABOUT EVERY NODE, and not about the
 // one that took the request, which is the row's own node.
 //

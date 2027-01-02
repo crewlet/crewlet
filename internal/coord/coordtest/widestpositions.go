@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/nodejoin"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/repoconfig"
 )
@@ -195,6 +196,26 @@ func WidestPositionsRecords() []PositionsWidest {
 			past := removal
 			past.Waits += "a"
 			_, _, err := f.SetNodeRemoval(ctx, past)
+			return err
+		}})
+
+	widest := fleettime.New(func() time.Time { return widestAt }, nil)
+	join := coord.NodeJoin{ID: "zzzzzzzz", By: actor, ByKind: iam.ActorOperator,
+		OperatorID: credential, At: widestAt, Step: nodejoin.Approved, Until: widest.DeadlineIn(0), AskedAt: widest.Started(),
+		Key: make([]byte, nodejoin.PublicKeyBytes), From: plain(coord.MaxJoinFromBytes), Node: plain(coord.MaxNodeIDBytes),
+		// A machine's words are checked for what they show, and JSON escapes some of that too.
+		Machine: &nodejoin.Machine{Name: strings.Repeat("<", nodejoin.MaxNameBytes), System: strings.Repeat("<", nodejoin.MaxWordBytes),
+			Arch: strings.Repeat("<", nodejoin.MaxWordBytes), Version: strings.Repeat("<", nodejoin.MaxWordBytes), Cores: math.MaxInt64,
+			Memory: math.MaxUint64}}
+	add(PositionsWidest{Class: coord.NodeJoinClass, Key: coord.NodeJoinKey(join.ID), Bound: coord.SmallValueBytes, Record: join,
+		Write: func(ctx context.Context, f coord.Fleet) error {
+			_, _, err := f.SetNodeJoin(ctx, join)
+			return err
+		},
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := join.Clone()
+			past.Machine.Name += "<"
+			_, _, err := f.SetNodeJoin(ctx, past)
 			return err
 		}})
 

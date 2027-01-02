@@ -38,7 +38,7 @@ type blockedSaid struct {
 // raises the same alarm whichever node holds the seat. A fleet with no such run
 // leaves the fields zero, which the table reads as nothing wrong.
 func (e *Engine) executorReading(ctx context.Context, now time.Time, out *statelog.Reading) {
-	records := e.executorRecords(ctx)
+	records := e.executorRecords(ctx, out)
 	endingsReading(e.endingsByNode(records), now, out)
 	said := make(map[string]*coord.ResumesBlocked, len(records)+1)
 	for node, r := range records {
@@ -71,7 +71,7 @@ func (e *Engine) executorReading(ctx context.Context, now time.Time, out *statel
 // status records, joined by epoch ([coord.LiveNodeStatusesKept]): a live node
 // whose record is not counted keeps its last word at the same epoch, and the
 // last listings that answered stand for a pair that failed.
-func (e *Engine) executorRecords(ctx context.Context) map[string]coord.NodeStatusRecord {
+func (e *Engine) executorRecords(ctx context.Context, out *statelog.Reading) map[string]coord.NodeStatusRecord {
 	in := &e.blockedSaid
 	leases, records, err := e.statusListings(ctx, coord.NodeStatusRead{Endings: true})
 	in.mu.Lock()
@@ -80,6 +80,7 @@ func (e *Engine) executorRecords(ctx context.Context) map[string]coord.NodeStatu
 		log.WarnContext(ctx, "executor_alarm_records_unread", "error", err.Error(),
 			"detail", "the runs of seats waiting for an operator or for their ending are judged on the "+
 				"status records this node last read")
+		out.Misses(statelog.SourceStatuses, in.records != nil)
 	} else {
 		in.records = coord.LiveNodeStatusesKept(records, leases, in.records)
 	}

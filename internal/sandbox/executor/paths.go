@@ -1619,6 +1619,11 @@ func (p Paths) JobScript() string { return p.WorkDir() + "/job-script" }
 // removed by the clear before every run.
 func (p Paths) JobEnded() string { return p.WorkDir() + "/job-ended" }
 
+// EndAsked is left by a run's script once its job was asked to end, before it signals
+// its harness, so that a child which lost the signal becomes no harness ([asCommand]).
+// Removed by the clear before every run.
+func (p Paths) EndAsked() string { return p.WorkDir() + "/end-asked" }
+
 // BinDir is the box's own bin directory, first on the run's PATH
 // ([withBoxBin]): where a setup step installs an executable for the run, a
 // harness among them, without root.

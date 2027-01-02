@@ -192,6 +192,9 @@ type App struct {
 	// nodeRemovals removes nodes for good and has them back. See fleetremovals.go.
 	nodeRemovals NodeRemovalControl
 
+	// nodeJoins is how servers join the fleet. See fleetjoins.go.
+	nodeJoins NodeJoinControl
+
 	// fleetSettings is what the whole fleet has one value of. See fleetsettings.go.
 	fleetSettings FleetSettingsControl
 
@@ -333,8 +336,8 @@ type guardedMounter interface {
 // Runtime, Inbox, Credentials, Sources.Company, Sources.Chart, Sources.Holders,
 // Sources.WithheldContacts, Sources.Events, Sources.NodeID, Sources.Coord, the
 // Inbound edge's Publisher, Claims and Secrets, Config, Secrets, Setup, Retention,
-// StateLogs, Code, FleetBroker, FleetNodes, NodeRemovals, FleetSettings, DeadLetters,
-// Backup, Nodes, AuthEvents and Audit are REQUIRED; [New] refuses a missing one by name. The
+// StateLogs, Code, FleetBroker, FleetNodes, NodeRemovals, NodeJoins, FleetSettings,
+// DeadLetters, Backup, Nodes, AuthEvents and Audit are REQUIRED; [New] refuses a missing one by name. The
 // engine beside the API holds each, so a nil is a wiring mistake a narrower
 // answer (a 503, an unregistered /config) would hide. What a node can lack is
 // the Gitlet BACKEND ([CodeSurface] answers per request), Worklet, an operator
@@ -726,6 +729,9 @@ type Options struct {
 	// NodeRemovals removes nodes for good and has them back — see [NodeRemovalControl].
 	NodeRemovals NodeRemovalControl
 
+	// NodeJoins is how servers join the fleet — see [NodeJoinControl].
+	NodeJoins NodeJoinControl
+
 	// FleetSettings is what the whole fleet has one value of — see [FleetSettingsControl].
 	FleetSettings FleetSettingsControl
 
@@ -938,12 +944,15 @@ func New(opts Options) (*App, error) {
 	if sources.FleetBroker == nil {
 		sources.FleetBroker = opts.FleetBroker
 	}
-	// WHO IS AWAY, likewise, through the seam a node is told to go through, who was removed, and what goes on inside each.
+	// WHO IS AWAY, likewise, through the seam a node is told to go through, who was removed, who joins, and what goes on inside each.
 	if sources.FleetNodes == nil {
 		sources.FleetNodes = opts.FleetNodes
 	}
 	if sources.NodeRemovals == nil {
 		sources.NodeRemovals = opts.NodeRemovals
+	}
+	if sources.NodeJoins == nil {
+		sources.NodeJoins = opts.NodeJoins
 	}
 	if sources.NodeLooks == nil && opts.FleetNodes != nil {
 		sources.NodeLooks = nodeLooks{opts.FleetNodes}
@@ -1229,6 +1238,7 @@ func New(opts Options) (*App, error) {
 	a.fleetBroker = opts.FleetBroker
 	a.fleetNodes = opts.FleetNodes
 	a.nodeRemovals = opts.NodeRemovals
+	a.nodeJoins = opts.NodeJoins
 	a.fleetSettings = opts.FleetSettings
 	a.deadLetters = opts.DeadLetters
 
@@ -1335,6 +1345,7 @@ func New(opts Options) (*App, error) {
 	mountOTLP(mux, opts.OtelReceiver)
 	mountBridge(mux, opts.Bridge)
 	mountFleetLink(mux, opts.FleetLinks)
+	a.mountNodeJoin(mux)
 	// The config surface, every route on a grant, reads included:
 	// reading it exposes the whole company document and writing it
 	// changes the company.
@@ -1627,6 +1638,7 @@ func (o Options) missing() error {
 		{"FleetBroker", o.FleetBroker == nil},
 		{"FleetNodes", o.FleetNodes == nil},
 		{"NodeRemovals", o.NodeRemovals == nil},
+		{"NodeJoins", o.NodeJoins == nil},
 		{"FleetSettings", o.FleetSettings == nil},
 		{"DeadLetters", o.DeadLetters == nil},
 		{"Backup", o.Backup == nil},
@@ -1697,6 +1709,8 @@ func (a *App) deploymentRoutes(mount func(string, authz.Effect, http.HandlerFunc
 	a.mountFleetNodes(mount)
 	// A node removed for good, and one had back. See fleetremovals.go.
 	a.mountNodeRemovals(mount)
+	// A code for a server to join with, and who is let in. See fleetjoins.go.
+	a.mountNodeJoins(mount)
 	// The wake feeds' dead letters: the listing, and an operator's discard
 	// of an entry whose wake they have decided to lose. See
 	// feeddeadletters.go.
@@ -1709,12 +1723,16 @@ func (a *App) deploymentRoutes(mount func(string, authz.Effect, http.HandlerFunc
 }
 
 // deploymentPolicy is the verb one deployment route is decided under: a read
-// is [authz.ActionFleetRead] and everything else [authz.ActionFleetOperate].
-// See [App.mountDeployment] for why the method is what picks it.
+// is [authz.ActionFleetRead], who joins the fleet [authz.ActionFleetTrust],
+// since whoever is let in has the company's keys, and everything else
+// [authz.ActionFleetOperate]. See [App.mountDeployment] for why the method is
+// what picks it.
 func deploymentPolicy(pattern string) authz.Policy {
 	switch method, _, _ := strings.Cut(pattern, " "); {
 	case method == http.MethodGet:
 		return authz.Policy{Action: authz.ActionFleetRead}
+	case pattern == startJoin, pattern == approveJoin, pattern == endJoin:
+		return authz.Policy{Action: authz.ActionFleetTrust}
 	case method == http.MethodPatch, pattern == removeNode, pattern == evictNode, pattern == giveUpStore: // Each answers `dry_run=true` as a check.
 		return authz.Policy{Action: authz.ActionFleetOperate}.Checked()
 	}

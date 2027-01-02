@@ -1148,6 +1148,32 @@ func TestTheLiveColumnReadsNoOnlyOfANodeThatIsGone(t *testing.T) {
 	}
 }
 
+// WHAT THE NODE COULDN'T READ IS NAMED WITH THE ALARMS JUDGED BY IT, so that one that isn't listed isn't taken for over; and a
+// store nobody could measure is no empty one.
+//
+// Mutation: print the alarms alone.
+func TestStatusNamesWhatTheNodeCouldNotRead(t *testing.T) {
+	t.Parallel()
+	node := newFakeRetentionNode(t)
+	base := bootstrapForURL(t, node.server.URL)
+	report := blockedReport()
+	report.Unread = []statelog.UnreadReport{
+		{Source: statelog.SourceBackups, Since: report.At, Alarms: []statelog.Kind{statelog.KindBackupAge}},
+		{Source: statelog.SourceRuns, Kept: true, Alarms: []statelog.Kind{statelog.KindMCPApprovalWaiting}}}
+	report.Replica = statelog.ReplicaReport{StoreUnmeasured: "stat crewlet-replicated.db: input/output error"}
+	node.report = report
+	stdout, _, _ := cli(t, "retention", "status", base)
+	for _, want := range []string{
+		"NOT READ since 2031-04-02T03:14:00Z: backup points. Its alarms stand as they stood: backup_age.",
+		"NOT READ: waiting runs. Its alarms are judged on what it last said: mcp_approval_waiting.",
+		"store couldn't be measured: stat crewlet-replicated.db: input/output error",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("the status doesn't say %q:\n%s", want, stdout)
+		}
+	}
+}
+
 // A REFUSAL'S `wait` SAYS WHAT THAT REFUSAL WAITS ON, NOT WHAT ITS VERB USUALLY
 // DOES.
 //

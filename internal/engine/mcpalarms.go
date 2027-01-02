@@ -108,7 +108,7 @@ func signInCondition(grants map[string]coord.OAuthGrant, server string, now time
 // reading: read afresh where a person signs c in to any server, and the last
 // good reading carried across a store that cannot answer, as the status records
 // are. Nil where no server is signed in to by a person's grant.
-func (e *Engine) grantsReading(ctx context.Context, c *Company) map[string]coord.OAuthGrant {
+func (e *Engine) grantsReading(ctx context.Context, c *Company, out *statelog.Reading) map[string]coord.OAuthGrant {
 	if !slices.ContainsFunc(c.Config.MCPServers, func(s config.MCPServer) bool { return s.PersonSignIn() }) ||
 		e.backends == nil || e.backends.Fleet == nil {
 		return nil
@@ -120,6 +120,7 @@ func (e *Engine) grantsReading(ctx context.Context, c *Company) map[string]coord
 	if err != nil {
 		log.WarnContext(ctx, "mcp_alarms_grants_unread", "error", err,
 			"detail", "the MCP sign-in alarms are judged on the last grants this node read")
+		out.Misses(statelog.SourceGrants, in.grants != nil)
 		return in.grants
 	}
 	in.grants = make(map[string]coord.OAuthGrant, len(grants))

@@ -481,6 +481,12 @@ export function RetentionPanels({
           Couldn’t tell which nodes still run, so none is marked live below.
         </Callout>
       )}
+      {(data.unread ?? []).length > 0 && (
+        <Callout variant="warning">
+          Couldn’t read {data.unread?.map((u) => u.source.replaceAll("_", " ")).join(", ")}, so the
+          alarms judged by that may be out of date.
+        </Callout>
+      )}
 
       {domains
         .filter((d) => d.evictions_unreadable)
@@ -791,12 +797,16 @@ export function SnapshotsCard({
           <StatGroup>
             <StatCard
               label="Replicated store"
-              value={fmtBytes(replica.store_bytes)}
-              sub="what a joining peer has to receive"
+              value={replica.store_unmeasured ? "Unknown" : fmtBytes(replica.store_bytes)}
+              sub={replica.store_unmeasured ?? "what a joining peer has to receive"}
             />
             <StatCard
               label="Projected join"
-              value={fmtDuration(replica.projected_join_seconds * 1000)}
+              value={
+                replica.store_unmeasured
+                  ? "Unknown"
+                  : fmtDuration(replica.projected_join_seconds * 1000)
+              }
               sub={
                 replica.rejoin_window_seconds > 0 &&
                 replica.projected_join_seconds > replica.rejoin_window_seconds

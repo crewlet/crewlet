@@ -208,6 +208,30 @@ func RelayStep(paths Paths) (start, stop string) { return relayStep(paths) }
 // case that runs a piece of a script that ends what it started.
 func EndFunction(stop time.Duration) string { return endFunction(stop) }
 
+// EndsAsItStarts are the pieces of a run's script that run harness under the end protocol,
+// ended within stop after the step first: what opens it, and the launch, which leaves code
+// and endedas.
+func EndsAsItStarts(p Paths, harness, first string, stop time.Duration) (open, launch string) {
+	return endPrologue(p, stop) + endHarness(first) + "k=no\n", launchHarness(harness, p)
+}
+
+// StepBefore is a step a script takes in the background before its harness, ended there on
+// request.
+func StepBefore(p Paths, command string) string {
+	return endBefore(p) + awaited(command, "endbefore", p)
+}
+
+// HeldRuns is the launch of each harness that is a function of its script, by the
+// function's name, running harness as its client.
+func HeldRuns(p Paths, harness string) map[string]string {
+	return map[string]string{
+		"codexrun": "codex() { " + harness + "; }\n" + codexRun(p, 0, false, codexMemoryWait{}) +
+			launchFunction(`codexrun "$@"`, "", p),
+		"hermesrun": hermesHeldRun(sandbox.RunRequest{Hold: "http://127.0.0.1:1/hold"}, p, harness) +
+			launchFunction(`hermesrun "$@"`, "", p),
+	}
+}
+
 // RelayPrologue is the relay's variables and the functions that tell whether
 // $relay is still the relay ([relayPrologue]), which a relay step's piece of
 // a script runs behind.

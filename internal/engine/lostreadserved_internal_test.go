@@ -164,7 +164,7 @@ func servesEveryLog(t *testing.T, who string, e *Engine) {
 	var last map[string]statelog.ReadRefusal
 	defer func() {
 		if t.Failed() {
-			t.Logf("%s refuses %v", who, last)
+			t.Logf("%s refuses %q", who, refusals(e, last))
 		}
 	}()
 	waitUntil(t, 30*time.Second, who+" to serve every log", func() bool {
@@ -2147,38 +2147,61 @@ func TestARowIsEvidenceOnlyOfANodeThatRunsAndSaysSo(t *testing.T) {
 	}
 }
 
-// AN EVICTION THAT ONLY THE LOG HOLDS gives up what the node had read as one in its rows does: a node judges that as it
-// starts, before its loop has come to the eviction. Asked until then, its operator is told to re-anchor for nothing.
+// AN EVICTION THAT ONLY THE LOG HOLDS gives up what the node had read as one in its rows does, ALSO ONCE IT IS TAKEN BACK: a node
+// judges that as it starts or takes a snapshot, before its loop has come to either record. Asked until then, its operator is told to
+// re-anchor for nothing. What the rows will never hold, or what the node read since, is still asked about.
 //
-// Mutation: go by the evictions that the rows hold alone.
+// Mutations: go by the evictions that the rows hold alone; by the log's last word alone; by its newest eviction whatever became of it.
 func TestAnEvictionTheRowsHaveNotReadAsksNothing(t *testing.T) {
 	t.Parallel()
-	n := beforeACopy(t)
-	e, _ := bootNode(t, &n.node, n.cfg)
-	s, tracker := e.core.Load().log, e.core.Load().log.Domain(worklet.Domain{}.Name())
-	waitApplied(t, tracker)
-	s.haltAppliers()
-	at := tracker.runner.Committed().Seq
-	had := statelog.KnownRead{By: statelog.WitnessSnapshot, Stood: coord.StoodIn{StreamCreatedAt: tracker.runner.KeyedTo(),
-		Seq: at + 9, StoredAt: time.Now().Add(-time.Hour)}}
-	asks := func() *statelog.LostRead {
-		t.Helper()
-		s.publishing.Lock() // as a beat does, which judges too
-		defer s.publishing.Unlock()
-		if err := s.judgeRead(t.Context(), tracker.domain, tracker.runner, tracker.log, []statelog.KnownRead{had}); err != nil {
-			t.Fatal(err)
-		}
-		return tracker.runner.LostRead()
-	}
-	if asks() == nil {
-		t.Fatal("it asks nothing about a record that neither its rows nor the log hold, so nothing was staged")
-	}
-	evicted := appendEviction(t, tracker, "op-evict", n.node.Node.ID)
-	if lost := asks(); lost != nil {
-		t.Errorf("evicted since, it asks %+v", lost)
-	}
-	if now := tracker.runner.Committed().Seq; now >= evicted {
-		t.Fatalf("its rows reach %d and hold the eviction at %d, which isn't this case", now, evicted)
+	evicted := func(t *testing.T, tracker *runningLog, node string) { appendEviction(t, tracker, "op-evict", node) }
+	for name, tc := range map[string]struct {
+		since time.Duration // when the record that is gone was written
+		gates func(t *testing.T, tracker *runningLog, node string)
+		back  bool
+		asks  bool
+	}{
+		"evicted":                           {since: -time.Hour, gates: evicted},
+		"evicted and taken back":            {since: -time.Hour, gates: evicted, back: true},
+		"what it read since it was evicted": {since: time.Hour, gates: evicted, back: true, asks: true},
+		"evicted by a node that was out": {since: -time.Hour, back: true, asks: true, gates: func(t *testing.T, tracker *runningLog, node string) {
+			appendEviction(t, tracker, "op-evict-writer", "node-out")
+			appendEvictionAs(t, tracker, "op-evict", node, 0, "node-out")
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			n := beforeACopy(t)
+			e, _ := bootNode(t, &n.node, n.cfg)
+			s, tracker := e.core.Load().log, e.core.Load().log.Domain(worklet.Domain{}.Name())
+			waitApplied(t, tracker)
+			s.haltAppliers()
+			at := tracker.runner.Committed().Seq
+			had := statelog.KnownRead{By: statelog.WitnessSnapshot, Stood: coord.StoodIn{StreamCreatedAt: tracker.runner.KeyedTo(),
+				Seq: at + 9, StoredAt: time.Now().Add(tc.since)}}
+			asks := func() *statelog.LostRead {
+				t.Helper()
+				s.publishing.Lock() // as a beat does, which judges too
+				defer s.publishing.Unlock()
+				if err := s.judgeRead(t.Context(), tracker.domain, tracker.runner, tracker.log, []statelog.KnownRead{had}); err != nil {
+					t.Fatal(err)
+				}
+				return tracker.runner.LostRead()
+			}
+			if asks() == nil {
+				t.Fatal("it asks nothing about a record that neither its rows nor the log hold, so nothing was staged")
+			}
+			tc.gates(t, tracker, n.node.Node.ID)
+			if tc.back {
+				appendReadmission(t, tracker, "op-back", n.node.Node.ID)
+			}
+			if lost := asks(); (lost != nil) != tc.asks {
+				t.Errorf("it asks %+v, want a question: %v", lost, tc.asks)
+			}
+			if now := tracker.runner.Committed().Seq; now != at {
+				t.Fatalf("its rows went from %d to %d and can hold what the log says of it, which isn't this case", at, now)
+			}
+		})
 	}
 }
 

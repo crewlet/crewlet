@@ -454,8 +454,8 @@ func TestADiscardIsAccountedSoNoNodeCountsItAsAWakeTheRetentionLost(t *testing.T
 	watchHere := newDeadLetterWatch(here, claims, recHere)
 	watchPeer := newDeadLetterWatch(newDeadLetterLedger(box, claims), claims, recPeer)
 	feeds := map[string]changefeed.Source{"tracker": workFeed}
-	watchHere.read(t.Context(), feeds, now)
-	watchPeer.read(t.Context(), feeds, now)
+	watchHere.read(t.Context(), feeds, now, new(statelog.Reading))
+	watchPeer.read(t.Context(), feeds, now, new(statelog.Reading))
 
 	// AN OPERATOR DISCARDS ONE, AND THE RETENTION TAKES THE OTHER.
 	if _, err := ops.Discard(t.Context(), FeedDeadLetterDiscard{ID: discardedSeq}); err != nil {
@@ -465,8 +465,8 @@ func TestADiscardIsAccountedSoNoNodeCountsItAsAWakeTheRetentionLost(t *testing.T
 		t.Fatal(err)
 	}
 	beat := now.Add(statelog.AlarmInterval)
-	watchHere.read(t.Context(), feeds, beat)
-	watchPeer.read(t.Context(), feeds, beat)
+	watchHere.read(t.Context(), feeds, beat, new(statelog.Reading))
+	watchPeer.read(t.Context(), feeds, beat, new(statelog.Reading))
 
 	if got := expired(recHere) + expired(recPeer); got != 1 {
 		t.Errorf("the fleet counted %d lost wake(s) as expired, want the one the retention "+

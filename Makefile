@@ -601,7 +601,8 @@ test-gitproc: git ## build the pinned gits and run gitproc's own suite on them (
 # the S3 backend's stall watch and a node's data-link meter both read;
 # internal/machine's, whose figures of a Mac (its CPU time, memory, interfaces
 # and volumes) come from sysctls and a statfs of its own;
-# REBUILD_CASES, a session store's rebuild held to its limits (below); and
+# REBUILD_CASES, a session store's rebuild held to its limits, and END_CASES, a
+# run's end as its harness starts (both below); and
 # internal/module/host's, whose worker runs a module's program there with neither
 # of its Linux walls, compiled for a Mac's processor, and says that they are
 # missing, with internal/walled's, which starts no process there that cannot do
@@ -626,16 +627,20 @@ SUPERVISOR_CASES := ^(TestAJobsOwnTeardownRunsToItsEnd|TestWhatAJobDetached.*|Te
 # as Linux does, which a rebuild past its room is told by.
 REBUILD_CASES := ^(TestABombInAStoresSchemaEndsTheChildNotTheEngine|TestARebuildPastItsCPUTimeDiesByKillAndIsRefusedForIt|TestARebuildKillsItselfOnItsCPULimitsSignal|TestAWritePastTheFileSizeLimitLeavesItsFileAtTheLimit)$$
 
+# A RUN'S END AS ITS HARNESS STARTS, under macOS's own sh, where no /proc says when a
+# child has become the harness (internal/sandbox/executor's end.go).
+END_CASES := ^(TestAChildThatLostTheSignalStartsNothing|TestAHarnessIsEndedOnceWhereverInItsLaunch|TestAnEndsWaitIsWithinItsGrace|TestAnEarlierJobsEndStopsNoRun)$$
+
 # THE NOTE HELPER'S RENAMES ON MACOS (internal/notehelper's rename_darwin.go): the move
 # that replaces nothing, by which a checkout's skills land, and the exchange of two
 # files, by which Copilot's trusted folders are set. Each is a call of darwin's own.
 RENAME_CASES := ^(TestAMoveThatReplacesNothing|TestTwoNamesChangePlaces|TestACopyNeverReplacesWhatCameToItsPlace)$$
 
-test-capture: ## run the cases that are macOS's own: flock's pins, the harness capture, socket counts, a node's machine, a direct job's supervisor, a store's rebuild, the note helper's renames, a module's program in its worker, the walls that are Linux's alone (ci: macOS)
+test-capture: ## run the cases that are macOS's own: flock's pins, the harness capture, socket counts, a node's machine, a direct job's supervisor, a store's rebuild, a run's end as its harness starts, the note helper's renames, a module's program in its worker, the walls that are Linux's alone (ci: macOS)
 	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json -run '$(CAPTURE_CASES)' ./internal/flock/ ./internal/providers/llm/harness/ ./internal/providers/llm/harness/childrun/
 	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json ./internal/sockcount/ ./internal/machine/ ./internal/procgroup/ ./internal/jobsupervisor/
 	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json -run '$(SUPERVISOR_CASES)' ./internal/sandbox/
-	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json -run '$(REBUILD_CASES)' ./internal/sandbox/executor/
+	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json -run '$(REBUILD_CASES)|$(END_CASES)' ./internal/sandbox/executor/
 	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json -run '$(RENAME_CASES)' ./internal/notehelper/
 	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json ./internal/module/host/ ./internal/walled/ ./internal/email/mailserver/
 
