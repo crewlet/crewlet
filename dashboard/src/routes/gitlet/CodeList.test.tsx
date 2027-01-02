@@ -12,16 +12,11 @@ import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
 import { PeekHost, PeekNeighbours } from "~/app/frame/PeekHost.tsx";
+import { useListKeys } from "~/app/frame/listKeys.ts";
 import type { ObjectRef } from "~/app/frame/objects.ts";
 import { Router } from "~/app/router.tsx";
 import { pinZoneForTest } from "~/lib/prefs.ts";
-import {
-  CodeList,
-  useDayGroups,
-  useListKeys,
-  type CodeListProps,
-  type ListDay,
-} from "./CodeList.tsx";
+import { CodeList, useDayGroups, type CodeListProps, type ListDay } from "./CodeList.tsx";
 
 beforeAll(() => {
   // jsdom implements no scrolling, and a step scrolls its row into view.
