@@ -60,13 +60,16 @@ type BoxHost struct {
 }
 
 // hostWait is a holder's wait for a box's host: since when, and why as last looked, "" until it was
-// said; and the count of a living process that says nothing of the keep, from the first answered look
-// that found it so to the last (heard).
+// said; the count of a living process that says nothing of the keep, from the first answered look
+// that found it so to the last (heard); and since when no look was answered in a row (unread), the
+// row naming keeper each time.
 type hostWait struct {
 	handle, process string
 	since, heard    time.Time
 	began           time.Time
 	why             string
+	unread          time.Time
+	keeper          BoxKeeper
 }
 
 // HostWaits is the boxes of this node's seats whose hosts still have to keep them: how many, the
@@ -114,7 +117,8 @@ func (c *Coordinator) waitsForHost(run PendingRun) bool {
 }
 
 // awaitHost is one look at what run's host makes of its box: nil lets the box go, [errHostKeeps]
-// waits. run is the row as just read. NO ANSWER DECIDES NOTHING, nor counts ([Coordinator.hostWaited]).
+// waits. run is the row as just read. A LOOK WITHOUT AN ANSWER counts as no silence of the host's
+// ([Coordinator.hostWaited]), and is made again for as long as a keep's own tries ([Coordinator.hostUnread]).
 func (c *Coordinator) awaitHost(ctx context.Context, run PendingRun) error {
 	// THE SESSION FIRST, as a keep's: nothing in the box acts as the seat meanwhile.
 	if c.ended != nil {
@@ -124,12 +128,13 @@ func (c *Coordinator) awaitHost(ctx context.Context, run PendingRun) error {
 	defer done()
 	now, err := c.pending.RunsNow(readCtx)
 	if err != nil {
-		return c.hostStill(ctx, run, fmt.Errorf("the runs bucket's clock: %w", err))
+		return c.hostUnread(ctx, run, fmt.Errorf("the runs bucket's clock: %w", err))
 	}
 	host, err := c.boxHost(readCtx, run.LaunchNode)
 	if err != nil {
-		return c.hostStill(ctx, run, fmt.Errorf("where node %s is: %w", run.LaunchNode, err))
+		return c.hostUnread(ctx, run, fmt.Errorf("where node %s is: %w", run.LaunchNode, err))
 	}
+	c.hostRead(run.TurnID)
 	var why string
 	keeper := run.BoxKeeper
 	switch {
@@ -166,6 +171,44 @@ func (c *Coordinator) awaitHost(ctx context.Context, run PendingRun) error {
 		"node", run.LaunchNode, "detail", why+"; its conversation's next turn starts in a new one, without "+
 			"what the turn left uncommitted")
 	return nil
+}
+
+// hostUnread is a look that got no answer, for why: one more to wait for, or nil, which lets the box
+// go, once none came for [keepUnlookedFor]. FOR [boxKeeperSilent] WHERE THE ROW NAMES A KEEPER, each
+// time anew as that one says again that it is at it, since the row is read and no clock says how old
+// its word is. The wait is forgotten once the row takes that the box went, not here: until then the
+// next look decides the same.
+func (c *Coordinator) hostUnread(ctx context.Context, run PendingRun, why error) error {
+	var keeper BoxKeeper
+	within := keepUnlookedFor
+	if run.BoxKeeper != nil {
+		keeper, within = *run.BoxKeeper, boxKeeperSilent
+	}
+	c.mu.Lock()
+	w, now := c.hostWaits[run.TurnID], c.now()
+	if w.unread.IsZero() || w.keeper.Boot != keeper.Boot || w.keeper.At.Before(keeper.At) {
+		w.unread, w.keeper = now, keeper
+	}
+	c.hostWaits[run.TurnID] = w
+	c.mu.Unlock()
+	if now.Sub(w.unread) < within {
+		return c.hostStill(ctx, run, why)
+	}
+	log.WarnContext(ctx, "sandbox_box_not_kept", "turn_id", run.TurnID, "sandbox_id", run.SandboxID,
+		"node", run.LaunchNode, "error", why.Error(), "detail", fmt.Sprintf("the coordination store has not said "+
+			"for %s whether the box's node still keeps it; its conversation's next turn starts in a new one, "+
+			"without what the turn left uncommitted", within))
+	return nil
+}
+
+// hostRead is a look that was answered, which ends the count of those that weren't.
+func (c *Coordinator) hostRead(turnID string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if w, waits := c.hostWaits[turnID]; waits {
+		w.unread = time.Time{}
+		c.hostWaits[turnID] = w
+	}
 }
 
 // hostWaited is how long run's holder has found the given process of its host saying nothing of the
@@ -303,7 +346,7 @@ func (c *Coordinator) keepForHolder(ctx context.Context, run PendingRun) {
 	if err != nil {
 		c.mu.Lock()
 		if h := c.hosted[run.TurnID]; h != nil {
-			h.silent.began(err, c.now())
+			h.silent.tried(err, c.now())
 		}
 		c.mu.Unlock()
 		return // SAID by the keep itself ([Coordinator.notKept])

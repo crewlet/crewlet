@@ -1011,8 +1011,10 @@ func nonNilStrings(xs []string) []string {
 
 // endingOf is a run's decided ending as the board carries it — when it was
 // decided, the reason it announces ("" for a run whose turn came back, which
-// announces nothing), who stopped it, for a person's stop, and whether its box
-// is still being kept for the conversation's next turn — or an untyped nil, sent as null, for a run whose ending nobody has decided.
+// announces nothing), who stopped it, for a person's stop, whether its box is
+// still being kept for the conversation's next turn, and whether only the record
+// of its turn's end is left — or an untyped nil, sent as null, for a run whose
+// ending nobody has decided.
 func endingOf(run sandbox.PendingRun) any {
 	if run.Ending == nil {
 		return nil
@@ -1023,7 +1025,7 @@ func endingOf(run sandbox.PendingRun) any {
 	}
 	return map[string]any{
 		"at": isoOrEmpty(run.Ending.At), "reason": run.Ending.Reason, "stopped_by": stoppedBy,
-		"keeping_box": run.KeepingBox(),
+		"keeping_box": run.KeepingBox(), "recording_end": run.OnlyEndLeft(),
 	}
 }
 

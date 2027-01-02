@@ -10751,20 +10751,22 @@ instant never reached its row still reads as held: that box still holds its host
 and a board drawing the stamp alone showed it as a live one. Both read as no
 box, and `paused_at` empty, once the run's ending is decided to reclaim it.
 
-`ending` is `null` on a run nobody has ended, and `{at, reason, stopped_by, keeping_box}`
+`ending` is `null` on a run nobody has ended, and `{at, reason, stopped_by, keeping_box, recording_end}`
 on one whose ending is decided and not yet finished: when it was decided, the
 reason it announces (empty for a run whose turn came back, which announces
 nothing; `executor_failed` carries why a lost run was lost), who stopped
-it, for a person's stop, and whether the engine is still deciding on the run's
+it, for a person's stop, whether the engine is still deciding on the run's
 box, [keeping its files](../concepts/code-sandbox.md#a-conversations-next-turn-continues-in-the-box-its-last-turn-left)
-for the conversation's next message, which waits for that. Such a run is over, and its `status` is the one it
-was ended in: its record waits only for the ending's last steps, which on an
+for the conversation's next message, which waits for that, and whether nothing is
+left but the record of its turn's end on the executor log. Such a run is over, and its `status` is the one it
+was ended in, or `finishing` while it waits for its harness's own passes or for an
+executor log that did not take its turn's end: its record waits only for the ending's last steps, which on an
 engine that records every turn's end include [recording that
 end](../concepts/turn-engine.md#how-a-turn-ends-on-the-executor-log) once the
 turn's captures have settled, and can take minutes, and up to about five
 hours and seventeen and a half minutes from the moment the end first sees a read standing
 by for one of them, where a store answers each change and read of a run's record at
-the slowest pace a link is allowed. The seat's next work
+the slowest pace a link is allowed. Its conversation's next message
 waits behind it. `answerable_in_chat` is `false`
 for a run whose turn was triggered by something other than an inbound
 message — a schedule's fire, a task assignment — because the

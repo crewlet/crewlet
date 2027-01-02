@@ -170,6 +170,135 @@ func TestAStoresSilenceAfterTheRecordsLeavesTheBox(t *testing.T) {
 	})
 }
 
+// TWO SHORT SILENCES ARE NOT A LONG ONE, whatever the keep waited for between them: each counts from
+// its own start, so the box stays and is kept.
+//
+// Mutations: leave a count standing once its question is answered, or while nobody is asked.
+func TestTwoShortSilencesCostNoBox(t *testing.T) {
+	t.Parallel()
+	silence := errors.New("no answer")
+	for name, between := range map[string]func(*coordRig, *keptStore) (end func()){
+		"the records silent between": func(_ *coordRig, records *keptStore) func() {
+			records.listErr = silence
+			return func() { records.listErr = nil }
+		},
+		"the log silent between": func(rig *coordRig, _ *keptStore) func() {
+			rig.coordinator.kept.heads = headsSpy{err: silence}
+			return func() { rig.coordinator.kept.heads = headsSpy{} }
+		},
+		"a read of the job at work between": func(rig *coordRig, _ *keptStore) func() {
+			end, begun := rig.coordinator.readUnlessRead(rig.get("t2"))
+			if !begun {
+				rig.t.Fatal("the premise: the job is read already")
+			}
+			return end
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, logbook, provider, records, _, m := keepingNode(t, 32<<30)
+				launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
+				run := decideSettled(t, rig, "t2", CaptureLanded)
+				silent := func(on bool) {
+					rig.coordinator.pending = rig.pending
+					if on {
+						rig.coordinator.pending = &refusingStore{inner: rig.pending, refuse: []string{"RunsNow"}}
+					}
+				}
+				silent(true)
+				endUnanswered(t, rig, run)
+				silent(false)
+				end := between(rig, records)
+				for range 3 {
+					rig.now = rig.now.Add(keepUnlookedFor / 4)
+					rig.fireRetries()
+				}
+				end()
+				silent(true)
+				rig.now = rig.now.Add(keepUnlookedFor)
+				rig.fireRetries()
+				if slices.Contains(provider.KilledIDs(), run.SandboxID) || rig.gone("t2") {
+					t.Fatal("the box went on two short silences")
+				}
+				silent(false)
+				rig.fireRetries()
+				if _, kept := records.record(run.SandboxID); !kept || !rig.gone("t2") {
+					t.Errorf("once all answered the box is recorded %v, its ending finished %v; want it kept", kept, rig.gone("t2"))
+				}
+			})
+		})
+	}
+}
+
+// A LOG THAT TAKES NO END COSTS THE SEAT NO SLOT, however long: the box is decided on without it, and
+// then the run waits with its conversation alone, on this node and on the seat's next holder. Its
+// end is recorded, and the conversation goes on, once the log takes it.
+//
+// Mutations: owe the ending to the seat, and its mail waits; leave the run its slot; count the kept box
+// twice in the node's budget, by its record and as one the run still holds; have a holder that
+// takes the seat over count it in one, or start its conversation's next turn.
+func TestALogThatTakesNoEndCostsNoSlot(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, provider, records, _, m := keepingNode(t, 32<<30)
+		provider.live = boxUnit
+		launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
+		run := decideSettled(t, rig, "t2", CaptureLanded)
+		owesEnd(t, rig, "t2")
+		first := rig.coordinator
+		first.seatCap = func(string) int { return 2 }
+		log := first.sessions
+		first.kept.heads, first.sessions = headsSpy{err: errors.New("no answer")}, failingEnds{log}
+		endUnanswered(t, rig, run)
+		rig.fireRetries()
+		rig.now = rig.now.Add(keepUnlookedFor)
+		rig.fireRetries()
+		alone := func(who string) {
+			t.Helper()
+			slots, conversation, seat := keepHolds(rig, run)
+			if rig.gone("t2") || slots != 0 || !conversation || seat {
+				t.Fatalf("with the end untaken %s has the ending finished %v, %d slots, the conversation %v and the "+
+					"seat %v held; want its conversation alone waiting", who, rig.gone("t2"), slots, conversation, seat)
+			}
+		}
+		if _, kept := records.record(run.SandboxID); !kept {
+			t.Fatal("the premise: the box was not kept without the log")
+		}
+		if held, err := first.parkedBytes(t.Context(), nil); err != nil || held != 0 {
+			t.Errorf("its kept box counts %d bytes beside its record (%v), want none", held, err)
+		}
+		alone("the node")
+		rig.now = rig.now.Add(24 * time.Hour)
+		rig.fireRetries()
+		alone("the node a day later")
+		first.Stop()
+
+		opts, lease := rig.opts, Fence{Owner: "node-a:2", Epoch: rigLease.Epoch + 1}
+		opts.Lease = leased(lease)
+		next, err := NewCoordinator(opts)
+		if err != nil {
+			t.Fatalf("NewCoordinator: %v", err)
+		}
+		t.Cleanup(next.Stop)
+		next.SetManager(m)
+		next.node, next.keep, next.sessions, next.restore = first.node, first.keep, first.sessions, first.restore
+		next.kept.heads, next.kept.meter, next.seatCap = first.kept.heads, first.kept.meter, first.seatCap
+		rig.coordinator = next
+		if err := next.RecoverSeat(t.Context(), "swe", lease.Owner, lease.Epoch, rigInbox, nil); err != nil {
+			t.Fatalf("RecoverSeat: %v", err)
+		}
+		rig.fireRetries()
+		alone("the next holder")
+		next.sessions = log
+		rig.fireRetries()
+		if _, conversation, seat := keepHolds(rig, run); !rig.gone("t2") || conversation || seat {
+			t.Errorf("once the log takes the end the ending is finished %v, the conversation %v and the seat %v held; "+
+				"want nothing held", rig.gone("t2"), conversation, seat)
+		}
+	})
+}
+
 // A STORE THAT TAKES NO WORD THAT THE BOX WENT COSTS NO BOX, however long it is silent: the run's end
 // couldn't be recorded either, so its slot would stay held and the work be gone. The box is kept once
 // the store answers.

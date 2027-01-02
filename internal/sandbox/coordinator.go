@@ -5487,10 +5487,13 @@ func (c *Coordinator) endRun(ctx context.Context, run PendingRun, e ending, mayA
 		// ITS TURN'S CAPTURE IS STILL BEING SAVED, which this node's retry waits for now.
 		c.finishWaiting(decided, e, 0, nil)
 		return &ending, nil
-	case errors.Is(err, errUnmarked) && c.holdsItsOwn(decided):
-		// EVERYTHING BUT ITS MESSAGES' MARKS IS DONE: a failure, tried again as any, and no
-		// more of the seat's waits for it than while the run worked.
-		c.finishWaiting(decided, e, answerRetryCeiling, nil)
+	case (errors.Is(err, errEndUntaken) || errors.Is(err, errUnmarked)) && c.holdsItsOwn(decided):
+		// EVERYTHING BUT ITS END'S RECORD, OR ITS MESSAGES' MARKS, IS DONE: a failure, tried
+		// again as any, and no more of the seat's waits for it than while the run worked. For
+		// every status, as the decision recorded has it: the run may have moved since.
+		kept := e
+		kept.whileIn, kept.launch = Active, EveryLaunch
+		c.finishWaiting(decided, kept, answerRetryCeiling, nil)
 		return &ending, fmt.Errorf("%w: %w", errEndingOwed, err)
 	case errors.Is(err, errAskAway):
 		// DECIDED, its session closed, FINISHED BY THIS NODE'S OWN RETRY now: not a
@@ -5634,6 +5637,10 @@ var errCaptureAhead = fmt.Errorf("%w, once the turn's session is saved", errAskA
 // ([Coordinator.markSettling]), everything before it done.
 var errUnmarked = errors.New("sandbox: the turn's messages could not be marked as worked")
 
+// errEndUntaken is an ending that has nothing left but its turn's end, which the executor log has
+// not taken ([Coordinator.leaveEnd]).
+var errEndUntaken = errors.New("sandbox: the executor log has not taken the turn's end yet")
+
 // finishEnding does what a decided ending ([PendingRun.Ending]) still has to do,
 // in a fixed order, deleting the record last: let a held reply go, publish owed
 // copies, end and read a stopped or lost job before its box goes (a lost one's
@@ -5774,9 +5781,12 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, fence Fe
 			if !kept && run.KeepingBox() && !c.hosts(run) {
 				// SAID BEFORE ITS HOST IS TOLD, which may have kept it meanwhile.
 				if run, err = c.sayBoxDone(ctx, run, false); err != nil {
+					// A WAIT FOR THE STORE, as the one that found no answer before: the run's
+					// slot and its conversation hold for it, never the seat.
 					return fmt.Errorf("sandbox: ending run %s, whose row does not say yet that its box "+
-						"is let go: %w", run.TurnID, err)
+						"is let go: %w: %w", run.TurnID, errKeepUndecided, err)
 				}
+				c.forgetHostWait(run.TurnID)
 				kept = run.BoxKeptOn != ""
 			}
 			if !kept {
@@ -5875,10 +5885,11 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, fence Fe
 				// deleted the record.
 				return nil
 			}
+			c.waitBegins(ctx, waited) // A SILENT LOG IS ASKED FOR AS LONG AS IT MAY HANG, with the seat at work
 			published, err := c.publishEnd(ctx, waited)
 			if err != nil {
-				return fmt.Errorf("sandbox: ending run %s, whose turn's end the executor log has not "+
-					"taken yet: %w", run.TurnID, err)
+				c.leaveEnd(ctx, waited)
+				return fmt.Errorf("sandbox: ending run %s: %w: %w", run.TurnID, errEndUntaken, err)
 			}
 			run = published
 		}
@@ -5911,6 +5922,21 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, fence Fe
 	}
 	return fmt.Errorf("sandbox: ending run %s: it kept owing its seat a reply, or the log its turn's "+
 		"end, after recording one", run.TurnID)
+}
+
+// leaveEnd lets run's slot go where only its turn's end is left to record: its job is over and its
+// box decided on, so an executor log that is silent for days costs the seat no slot. THE CONVERSATION
+// WAITS, in [StatusFinishing], whoever holds the seat meanwhile: its next turn is told how this one
+// ended. A move the store doesn't take leaves the run its slot until a later try.
+func (c *Coordinator) leaveEnd(ctx context.Context, run PendingRun) {
+	if run.Status == StatusFinishing || !c.holdsItsOwn(run) {
+		return
+	}
+	if err := c.moveToFinishing(ctx, run, "only its turn's end is left, which the executor log has not taken; "+
+		"its conversation's next message waits until it has"); err != nil {
+		log.WarnContext(ctx, "sandbox_run_finishing_unrecorded", "turn_id", run.TurnID, "agent", run.AgentHandle,
+			"error", err.Error(), "detail", "the run keeps its slot until its turn's end is recorded, or this is")
+	}
 }
 
 // deleteRecord is an ending's delete of run's record ([PendingStore.Finish]) as
@@ -6669,7 +6695,7 @@ func (c *Coordinator) recoverRun(ctx context.Context, run PendingRun, owner stri
 		if decided, err := c.endRecord(ctx, run, kept); err != nil {
 			log.WarnContext(ctx, "sandbox_ending_kept", "turn_id", run.TurnID, "error", err.Error(),
 				"detail", "the ending the seat's last holder decided could not be finished yet; "+
-					"this node finishes it, and the seat's mail waits behind it")
+					"this node finishes it, and its conversation's next message waits behind it")
 		} else if decided != nil {
 			tally.finished++
 		}

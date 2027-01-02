@@ -90,9 +90,10 @@ const (
 	StatusReseed = "reseed"
 
 	// StatusFinishing — the run's turn has ended and its ending waits on the
-	// harness's own passes, which its box runs on ([RunPasses]). The seat is
-	// FREE: the passes are the harness's, never the agent's, and only the
-	// run's own conversation waits on them, bounded.
+	// harness's own passes, which its box runs on ([RunPasses]), or on the
+	// executor log alone, which has not taken the turn's end
+	// ([PendingRun.OnlyEndLeft]). The seat is FREE: neither is the agent's
+	// work, and only the run's own conversation waits on them.
 	StatusFinishing = "finishing"
 )
 
@@ -2082,6 +2083,12 @@ type PendingRun struct {
 // reached the row, or the box refused the pause.
 func (r PendingRun) Paused() bool { return !r.PausedAt.IsZero() }
 
+// OnlyEndLeft reports whether the run's ending has nothing left to do but what follows the record
+// of its turn's end: that end is owed, and nobody decides on its box any more.
+func (r PendingRun) OnlyEndLeft() bool {
+	return r.Ending != nil && len(r.OwedEnd) > 0 && !r.KeepingBox() && !r.passesRunning()
+}
+
 // HasBox reports whether a box exists for this run at all.
 func (r PendingRun) HasBox() bool { return r.SandboxID != "" }
 
@@ -2775,10 +2782,10 @@ type PendingStore interface {
 	RecordAnswerRead(ctx context.Context, turnID, launch string, fence Fence, read AnswerRead) (bool, error)
 
 	// MoveToFinishing moves a run whose decided ending is the one named, and
-	// whose job's passes still run, to [StatusFinishing]: a STEP of that ending,
-	// which then waits on the passes before it keeps or reclaims the box. FALSE
-	// IS NOT AN ERROR: moved already, the passes collected, the run gone, or its
-	// ending another.
+	// whose job's passes still run or that has only its turn's end left to
+	// record, to [StatusFinishing]: a STEP of that ending, which then waits for
+	// either with no slot. FALSE IS NOT AN ERROR: moved already, neither of the
+	// two, the run gone, or its ending another.
 	MoveToFinishing(ctx context.Context, turnID, ending string) (bool, error)
 
 	// HastenPasses brings the bound of job launch's passes forward to within

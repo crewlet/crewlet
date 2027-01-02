@@ -277,6 +277,23 @@ test("a finishing run reads as finishing, in the tone of a run at work", () => {
 });
 
 /**
+ * ONE THAT WAITS FOR THE RECORD OF ITS TURN'S END ALONE has no harness at work,
+ * though it waits in the same status: it reads as ending, and says for what.
+ *
+ * Mutation: go by the status alone, in the tag or in the line.
+ */
+test("a finishing run with only its end to record reads as ending", () => {
+  const recording = run({
+    status: "finishing",
+    ending: { at: "2026-12-19T10:00:00Z", reason: "", stopped_by: "", recording_end: true },
+  });
+  render(<RunStatus status={recording.status} ending={recording.ending} hold={recording.hold} />);
+  expect(screen.queryByText("finishing")).toBeNull();
+  expect(screen.getByText("ending")).toBeTruthy();
+  expect(doingLine(recording)).toContain("recording how it ended");
+});
+
+/**
  * A HELD RUN THAT PARKS SHOWS NO HOLD SUMMARY: it waits on the question its
  * status names, and "next asked at" under it would say otherwise. A running
  * held run still shows it.

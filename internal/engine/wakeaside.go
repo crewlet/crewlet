@@ -45,8 +45,11 @@ type besideAnswer struct {
 	// Finishing is the job whose harness still runs its own passes, which Run
 	// waits on and which keep the conversation busy; empty where none does.
 	// TurnOver says Run's turn is over too: else they hold up its relaunch.
+	// EndLeft says that Run waits for the record of its turn's end and for nothing else
+	// ([sandbox.PendingRun.OnlyEndLeft]).
 	Finishing string
 	TurnOver  bool
+	EndLeft   bool
 	// BoxWaits says that it waits on a run whose turn is over and whose box is still to be
 	// kept ([sandbox.PendingRun.KeepingBox]).
 	BoxWaits bool
@@ -213,7 +216,7 @@ func (e *Engine) besideRuns(ctx context.Context, rt *sandboxRuntime, handle stri
 			Waits: waitingIn(listed, conversation)}
 		if run, finishing := rt.coordinator.FinishingOn(handle, conversation, listed); finishing {
 			at.Run, at.Finishing = run.TurnID, run.LaunchID
-			at.TurnOver = run.Status == sandbox.StatusFinishing
+			at.TurnOver, at.EndLeft = run.Status == sandbox.StatusFinishing, run.OnlyEndLeft()
 		}
 	}
 	work := map[string]runWork{}
@@ -437,6 +440,8 @@ func (e *Engine) setAside(ctx context.Context, handle string, at besideAnswer, e
 	case at.BoxWaits:
 		// OVER A REASON TOLD BEFORE: that the seat works is no longer so.
 		why, news = asideBoxLine, e.waitsTold.tell
+	case at.EndLeft:
+		why, news = asideEndLine, e.waitsTold.tell // OVER A REASON TOLD BEFORE, as a box's
 	case at.TurnOver:
 		why = asideFinishingLine
 	case at.Waits:
@@ -485,6 +490,11 @@ const asideWaitLine = "is waiting for its run here to finish the work it waits o
 // (ADR-2865), as its writer is told it.
 const asideFinishingLine = "has finished its turn here and its harness is still wrapping up after it; " +
 	"this runs after it"
+
+// asideEndLine is why a wake of a conversation whose last turn has nothing left but its end to record
+// waits, as its writer is told it: for as long as the executor log takes none.
+const asideEndLine = "has finished its last turn here and is still recording how it ended; this runs after that, " +
+	"and a new conversation does not wait"
 
 // asideBoxLine is why a wake of a conversation whose last turn is over, its box still to be
 // kept, waits, as its writer is told it, and the way out: the node with the box may be starting

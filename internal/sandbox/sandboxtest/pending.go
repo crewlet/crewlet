@@ -170,6 +170,7 @@ func Run(t *testing.T, newRuns func(t *testing.T) (node func() coord.SandboxRuns
 		{"OnlyARunningJobIsMarkedFinishing", testOnlyARunningJobIsMarkedFinishing},
 		{"ARelaunchAndADeleteWaitForThePassesCollected", testARelaunchAndADeleteWaitForThePassesCollected},
 		{"AnEndingWaitsForItsPassesInFinishing", testAnEndingWaitsForItsPassesInFinishing},
+		{"AnEndingWaitsForItsEndsRecordInFinishing", testAnEndingWaitsForItsEndsRecordInFinishing},
 		{"AWaitingMessageHastensPassesOnce", testAWaitingMessageHastensPassesOnce},
 		{"AWaitingLaunchHastensAnUnclaimedAnswersPasses", testAWaitingLaunchHastensAnUnclaimedAnswersPasses},
 		{"TheFirstReasonPassesAreHastenedForStands", testTheFirstReasonPassesAreHastenedForStands},

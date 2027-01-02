@@ -28,7 +28,16 @@ func (e *Engine) silentFor(ctx context.Context, node string, at whereabouts) (ti
 	if err != nil {
 		return 0, fmt.Errorf("engine: read when an engine last ran on node %s: %w", node, err)
 	}
-	return ranBefore(slices.Concat(nodes.Positions, nodes.Unread), nodes.Clocks, node), nil
+	rows := slices.Concat(nodes.Positions, nodes.Unread)
+	silent := ranBefore(rows, nodes.Clocks, node)
+	if at.away != nil && slices.ContainsFunc(nodes.Unread, func(r coord.NodePositions) bool { return r.NodeID == node }) {
+		// ITS ROW COUNTS FROM ITS LAST START where it can't be read, and its own word of the record of the
+		// nodes away from the first: how long its engine has been starting since it last ran. No longer than
+		// another was heard, as [ranBefore] has it.
+		_, listened := registerKept(rows)
+		silent = max(silent, min(at.away.Trying, listened))
+	}
+	return silent, nil
 }
 
 // ranBefore is how long before the newest of rows an engine last ran on node: by its row among them,
@@ -41,8 +50,8 @@ func (e *Engine) silentFor(ctx context.Context, node string, at whereabouts) (ti
 // A STORE'S CLOCK SET BACK BY NEARLY THE GRACE may count a node too long that died since, where the
 // newest row is another's that died before: accepted, as it takes both.
 //
-// A ROW THAT CAN'T BE READ COUNTS FROM WHEN IT WAS STORED ([coord.NodeRecords.Unread]). No engine ran there later, so its node
-// is given up late and never early: not at all while a newer build goes on failing its starts there, which writes one each time.
+// A ROW THAT CAN'T BE READ COUNTS FROM WHEN IT WAS STORED ([coord.NodeRecords.Unread]), late and never early: no engine ran
+// there later. A newer build writes one at each start that fails, which [Engine.silentFor] sees to.
 func ranBefore(rows []coord.NodePositions, clocks []coord.NodeClock, node string) time.Duration {
 	newest, listened := registerKept(rows)
 	var last coord.Stored[coord.InPositions]

@@ -2146,11 +2146,12 @@ func (s *CoordStore) RecordAnswerRead(ctx context.Context, turnID, launch string
 	return won, err
 }
 
-// MoveToFinishing moves an ending run whose passes run to finishing. See the
-// contract on [PendingStore].
+// MoveToFinishing moves an ending run that waits with no slot to finishing. See
+// the contract on [PendingStore].
 func (s *CoordStore) MoveToFinishing(ctx context.Context, turnID, ending string) (bool, error) {
 	_, won, err := s.mutateAny(ctx, turnID, func(run *PendingRun) bool {
-		if run.Ending == nil || run.Ending.ID != ending || run.Status == StatusFinishing || !run.passesRunning() {
+		if run.Ending == nil || run.Ending.ID != ending || run.Status == StatusFinishing ||
+			!run.passesRunning() && !run.OnlyEndLeft() {
 			return false
 		}
 		run.Status = StatusFinishing

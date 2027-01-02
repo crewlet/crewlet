@@ -391,15 +391,19 @@ A node that is started again, however many of its starts fail, is given up on th
 count by the holder alone: its wait takes one of the seat's slots, where a message
 that wants a kept box takes none and waits until the box's age.
 
-**A keep that gets no answer is decided without one after eight minutes**, as long as
-a take asks a cell that is away, counted for each it asks: the cell, the coordination
-store, the executor log. Waiting on costs the seat a slot for as long as the fault
-lasts; deciding costs at most what the turn left uncommitted, its session being saved
-by then. Where the cell or the coordination store is silent the box goes, for the
-store only once the run's row takes that it did: a store that takes nothing ends no
-run either, so the box would be deleted and the slot stay held. Where the log is
-silent the box is kept: the log would only say that a later turn has made the box
-useless, and a useless box goes by its age or the budget.
+**A keep that gets no answer is decided without one after eight minutes**, as long as a
+take asks a cell that is away, counted for each it asks over tries in a row without its
+answer: the cell, the coordination store, the executor log. Waiting on costs the seat a
+slot for as long as the fault lasts; deciding costs at most what the turn left
+uncommitted, its session being saved by then. Where the cell or the coordination store
+is silent the box goes, for the store only once the run's row takes that it did: a store
+that takes nothing ends no run either, so the box would be deleted and the slot stay
+held. Where the log is silent the box is kept: the log would only say that a later turn
+has made the box useless, and a useless box goes by its age or the budget. That log has
+yet to take the turn's end too, and the run waits for it without a slot, holding its
+conversation alone. A holder whose looks at another node's keep get no answer lets the
+box go after the same eight minutes, or, where the row names a keeper at work, once that
+one has said nothing readable for as long as a keeper may be silent.
 
 **The record lies beside the boxes, never in the node's database.** Only the
 host whose disk holds a box has to agree that it is kept, and the record must
@@ -411,18 +415,18 @@ is one file under `<box root>/kept/`, replaced whole, every write under a file
 lock the kernel frees with its process. Records that cannot be read stop the
 sweep rather than answer "none kept".
 
-**A record and what became of its box never part.** A write that landed is
-never answered as failed, and an ending that cannot write one removes what it
-may have left before it reclaims the box. A box a turn's job has run in is sealed
-for no asker, that turn's own later launches included. An ending that keeps its box, or lets one go it might
-have kept, marks the turn's row before the turn's end is recorded, without which
-no next turn takes the box. So an ending run again never touches a box a later
-turn took or kept, nor keeps one the end names nobody as keeping. A read or write
-that gets no answer decides nothing: the box stays and the ending is tried again,
-for eight minutes where the box's cell or its node's records are silent, and for
-as long as they are where the coordination store or the executor log is. From the
-settled decision to that mark, the row holds the box from the sweep. A box's record is closed
-before the log names its archive, so no box is both taken in place and restored.
+**A record and what became of its box never part.** A write that landed is never
+answered as failed, and an ending that cannot write one removes what it may have left
+before it reclaims the box. A box a turn's job has run in is sealed for no asker, that
+turn's own later launches included. An ending that keeps its box, or lets one go it
+might have kept, marks the turn's row before the turn's end is recorded, without which
+no next turn takes the box. So an ending run again never touches a box a later turn took
+or kept, nor keeps one the end names nobody as keeping. A read or write that gets no
+answer decides nothing: the box stays and the ending is tried again, for eight minutes
+whichever of them is silent (above), and for as long as a store is that takes no word
+that the box went. From the settled decision to that mark, the row holds the box from
+the sweep. A box's record is closed before the log names its archive, so no box is both
+taken in place and restored.
 
 **Bounded:** a node's kept boxes, with the boxes of its runs parked on a
 person's question or settled and not kept yet, hold at most `providers.sandbox.local.kept_boxes_max_bytes`

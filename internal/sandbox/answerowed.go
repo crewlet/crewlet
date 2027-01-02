@@ -1633,11 +1633,12 @@ func (c *Coordinator) oweEndingAfter(ctx context.Context, run PendingRun, e endi
 }
 
 // finishWaiting has this node's retry finish the ending e of run after delay, where what it waits
-// for may take long: its box's keep, its turn's captures, its messages' marks beside a silent ledger.
+// for may take long: its box's keep, its turn's captures, its turn's end beside a silent executor log,
+// its messages' marks beside a silent ledger.
 // NOT OWED BY THE SEAT, as [Coordinator.oweEndingAfter] has it: it holds up only what waits for this
 // run (its slot, its conversation), which the run must be counted for ([Coordinator.holdsItsOwn]).
 // A step that fails is kept, and owed, as any ending ([Coordinator.keepEnding]).
-// why is what its last try waited for, nil for none: a keep's silences count from the first ([keepSilences]).
+// why is what its last try waited for, nil for none, by which a keep's silences are counted ([keepSilences]).
 func (c *Coordinator) finishWaiting(run PendingRun, e ending, delay time.Duration, why error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -1647,7 +1648,7 @@ func (c *Coordinator) finishWaiting(run PendingRun, e ending, delay time.Duratio
 		c.retries[run.TurnID] = r
 	}
 	r.ending = &e
-	r.unkept.began(why, c.now())
+	r.unkept.tried(why, c.now())
 	c.scheduleOwedLocked(run.TurnID, delay)
 }
 

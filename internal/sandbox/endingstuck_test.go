@@ -735,8 +735,9 @@ type endingBegins struct {
 	from    func(t *testing.T) *coordRig
 	keeping func(rig *coordRig)
 	settled func(rig *coordRig, run PendingRun)
-	// ends is a wait that ends by itself within the case.
-	ends bool
+	// ends is a wait that ends by itself within the case, and apart an ending that holds its conversation
+	// alone.
+	ends, apart bool
 }
 
 //fixedwait:bubble
@@ -874,10 +875,9 @@ func TestEveryStepOfAnEndingRefusedForGoodIsSaid(t *testing.T) {
 			rig.refuses("OweEnd")
 			rig.stops()
 		}},
-		"the turn's end on the log": {keeping: func(rig *coordRig) {
-			rig.launchedBy("t1", "")
-			rig.coordinator.sessions = endsRefused{rig.coordinator.sessions.(*sessionWrites)}
-			rig.stops()
+		"the turn's end on the log": {apart: true, settled: func(rig *coordRig, run PendingRun) {
+			rig.coordinator.sessions = failingEnds{rig.coordinator.sessions}
+			rig.finishes(run, false)
 		}},
 		"the turn's messages marked worked": {keeping: func(rig *coordRig) {
 			rig.launchedBy("t1", "")
@@ -944,9 +944,10 @@ func TestEveryStepOfAnEndingRefusedForGoodIsSaid(t *testing.T) {
 				got := rig.saysStuck("ten minutes on", "t1")[0]
 				rig.fireRetries()
 				rig.saysStuck("after the try then", "t1")
-				if !got.Since.Equal(first) || got.Error == "" || !holds.holding("swe") {
-					t.Errorf("the node says %+v, its inbox held %v; want it since the first try's %s, and held",
-						got, holds.holding("swe"), first)
+				if !got.Since.Equal(first) || got.Error == "" || holds.holding("swe") == begins.apart ||
+					got.HoldsInbox == begins.apart {
+					t.Errorf("the node says %+v, its inbox held %v; want it since the first try's %s, and held: %v",
+						got, holds.holding("swe"), first, !begins.apart)
 				}
 			})
 		})

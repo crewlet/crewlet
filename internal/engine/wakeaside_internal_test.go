@@ -881,6 +881,43 @@ func TestASecondTurnNeverStartsInAFinishingRunsConversation(t *testing.T) {
 	}
 }
 
+// NOR IN ONE WHOSE TURN'S END IS STILL TO RECORD, its executor log silent: its writer is told that, and
+// not that a harness is at work, which is over.
+//
+// Mutation: tell it as any finishing run's.
+func TestASecondTurnWaitsForTheFirstOnesEndToBeRecorded(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r, coordinator := besideRig(t)
+	ran := subscribeBeside(t, r)
+	decided, ok, err := r.store.DecideEnding(ctx, "run-1", sandbox.Decision{
+		License: sandbox.License{WhileIn: sandbox.Active, Launch: sandbox.EveryLaunch}})
+	if err != nil || !ok {
+		t.Fatalf("DecideEnding = %v, %v", ok, err)
+	}
+	if _, owed, err := r.store.OweEnd(ctx, "run-1", []byte(`{"outcome":"completed"}`), sandbox.EndFacts{}); err != nil || !owed {
+		t.Fatalf("OweEnd = %v, %v", owed, err)
+	}
+	if won, err := r.store.MoveToFinishing(ctx, "run-1", decided.Ending.ID); err != nil || !won {
+		t.Fatalf("MoveToFinishing = %v, %v", won, err)
+	}
+	if err := coordinator.OnStarted(ctx, types.ExecutorLaunched{AgentHandle: "swe", TurnID: "run-1"}); err != nil {
+		t.Fatalf("OnStarted: %v", err)
+	}
+	if count := coordinator.SeatCount("swe"); count.Holding != 0 || count.Waiting != 1 {
+		t.Fatalf("the seat counts %+v, want run-1 waiting and holding no slot", count)
+	}
+	followUp := r.post(t, "lead", "chat:C1", "use staging, not production", 7)
+	if got := ran(); len(got) != 0 {
+		t.Fatalf("turns ran on %v beside the end still to record", got)
+	}
+	r.e.waitsTold.mu.Lock()
+	defer r.e.waitsTold.mu.Unlock()
+	if why := r.e.waitsTold.told["swe\x00"+followUp.ID.String()]; why != asideEndLine {
+		t.Errorf("the follow-up's writer was told %q, want %q", why, asideEndLine)
+	}
+}
+
 // A MESSAGE HASTENS THE PASSES A RELAUNCH WAITS ON, AND IS TOLD THE RUN IS STILL
 // AT WORK (ADR-2865): its turn goes on once they end, so its writer is not told it
 // is over.

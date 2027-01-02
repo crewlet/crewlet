@@ -206,14 +206,15 @@ func TestABoxIsKeptByItsHostWhenItsSeatHasMoved(t *testing.T) {
 // A HOLDER WAITS FOR AS LONG AS SOMEBODY MAY KEEP THE BOX, AND NO LONGER. Each case is a series of
 // its looks.
 //
-// ONLY TIME IN WHICH IT WAS ANSWERED COUNTS, whichever of its reads failed: a store silent for the
-// holder took no word from the host either.
+// ONLY TIME IN WHICH IT WAS ANSWERED COUNTS FOR THE HOST'S SILENCE, whichever of its reads failed: a
+// store silent for the holder took no word from the host either. That silence ends the wait on a count
+// of its own, as it ends a keep's.
 //
 // Mutations: count from the holder's first look, or go on counting over another process, a silent
 // store or a holder that stood still, and a host that lives loses the box; let the box go at a
 // keeper's old word alone, and the same; take a node that starts again, or one that can't be read,
 // for gone, and the same; take a keeper's word for ever, and a stuck one holds the conversation until
-// the box's age.
+// the box's age, as one that can't be read does where its silence has no count.
 func TestAHolderWaitsForABoxsHostAsLongAsItMayKeepIt(t *testing.T) {
 	t.Parallel()
 	const moment = time.Second
@@ -257,7 +258,15 @@ func TestAHolderWaitsForABoxsHostAsLongAsItMayKeepIt(t *testing.T) {
 			{do: runs(hostBoot), waits: true}, {after: boxKeeperWait - moment, waits: true},
 			{after: moment, do: runs("node-a:2"), waits: true}}, counted...),
 		"a host that can't be read": {
-			{do: unread, waits: true}, {after: 10 * boxKeeperWait, waits: true}, {after: moment, do: gone}},
+			{do: unread, waits: true}, {after: keepUnlookedFor - moment, waits: true}, {after: moment}},
+		"a clock that can't be read": {
+			{do: mute(3), waits: true}, {after: keepUnlookedFor - moment, waits: true}, {after: moment}},
+		"a host read in between": {
+			{do: unread, waits: true}, {after: keepUnlookedFor - moment, waits: true}, {do: starting, waits: true},
+			{do: unread, waits: true}, {after: keepUnlookedFor - moment, waits: true}, {after: moment}},
+		"a host that can't be read, its keeper at work": {
+			{do: says(hostBoot), waits: true}, {do: unread, waits: true}, {after: boxKeeperSilent - moment, waits: true},
+			{do: says(hostBoot), waits: true}, {after: boxKeeperSilent - moment, waits: true}, {after: moment}},
 		"a silence in between": append([]step{
 			{do: runs(hostBoot), waits: true}, {after: 2 * time.Minute, waits: true},
 			{after: 65 * time.Second, do: unread, waits: true}, {after: moment, do: runs(hostBoot), waits: true}}, counted...),
