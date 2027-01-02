@@ -316,7 +316,7 @@ func (a *attachment) handBackAside(ctx context.Context) {
 	a.aside, a.readmitted, a.readmits, a.behind, a.heads = nil, nil, nil, nil, nil
 	a.asideMu.Unlock()
 	if len(held) > 0 {
-		a.handBackUndispatched(ctx, held, a.blockedBy())
+		a.handBackUndispatched(ctx, held, cmp.Or(a.gate(), handBackStopping))
 	}
 }
 
