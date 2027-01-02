@@ -354,7 +354,9 @@ func refuseAdmission(w http.ResponseWriter, err *AdmissionError) {
 			"only, and can hold an MCP server back from them but never give one " +
 			"back. They can turn an integration off for an agent or lower what " +
 			"the agent may do there; turning one on or raising it is an " +
-			"administrator's, on the integration's Agents tab. Settings, " +
+			"administrator's, on the integration's Agents tab. A team's " +
+			"token_budget is set by whoever leads the team above it, or by an " +
+			"administrator. Settings, " +
 			"credentials, ${VAR} references, projects, spaces, channels, " +
 			"addresses, contact ids, a seat's health_tools grant, its email " +
 			"budget and lifting an MCP limit need admin."

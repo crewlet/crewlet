@@ -165,8 +165,9 @@ type TeamLimit struct {
 // which is the last. A team with no limit is in it with none, since its use is
 // counted all the same. Nothing where no unit has the key.
 //
-// people says how many people a team and the teams below it have: who belongs
-// to a team is no fact of the chart alone. It is asked only where an amount for
+// people says how many people a team and the teams below it have: those who
+// have JOINED, never the chart's human seats, which a lead adds to their own
+// team at will and would raise its limit with. It is asked only where an amount for
 // each person holds, and a team counts at least one, since an amount of nothing
 // would stop agents nobody is beside yet.
 func (o *Organization) LimitsOn(unit string, people func(*Unit) int) []TeamLimit {

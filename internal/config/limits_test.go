@@ -145,6 +145,11 @@ func TestATeamsLimitIsRefusedWhileNothingHoldsIt(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("refused at %q, want %q", got, want)
 	}
+	// A KEY IN THE WRONG PLACE IS TOLD TO MOVE, and not also to go.
+	misplaced := config.Problems(limited(t, "", "", "", "token_budget: {week: 2000000}").ValidateAdmission())
+	if len(misplaced) != 1 || !strings.Contains(misplaced[0].Message, "limits.differ.support.token_budget") {
+		t.Errorf("a key on a team at the top is answered %v, want the place it belongs alone", misplaced)
+	}
 	if err := limited(t, "limits: {differ: {support: {token_budget: none}}}", "", "", "").Validate(); err != nil {
 		t.Errorf("lifting a default that is not there: %v", err)
 	}
@@ -232,6 +237,47 @@ func TestADocumentsTeamLimitsReachTheOrganization(t *testing.T) {
 	}
 }
 
+// AN EMPTIED LIST OF EXCEPTIONS STORES NO BLOCK: clearing the last one leaves
+// the document as it was before the first.
+//
+// Mutation: have Limits.IsZero ask whether differ is nil.
+func TestLimitsThatSayNothingAreNotStored(t *testing.T) {
+	t.Parallel()
+	raw, err := json.Marshal(limited(t, "limits: {differ: {}}", "", "", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		t.Fatal(err)
+	}
+	if block, has := stored["limits"]; has || len(stored) == 0 {
+		t.Errorf("stored limits %s, want no such key", block)
+	}
+}
+
+// A LIMIT TWO TEAMS ABOVE LEAVE IDLE is warned of once, by the outermost.
+//
+// Mutation: drop told from idleUnderTeams.
+func TestALimitTwoTeamsLeaveIdleIsWarnedOfOnce(t *testing.T) {
+	t.Parallel()
+	c := limited(t, "limits: {teams: {token_budget: {week: 5000000}}}", "",
+		"token_budget: {week: 4000000}\n        children:\n"+
+			"          - {name: Linters, id: linters, token_budget: {week: 6000000}}", "")
+	var got []string
+	for _, w := range c.AdvisoryWarnings() {
+		if strings.Contains(w.Path, "token_budget") {
+			got = append(got, w.Path)
+			if !strings.Contains(w.Message, `team "engineering"`) {
+				t.Errorf("the warning names %q, want the outermost team", w.Message)
+			}
+		}
+	}
+	if want := []string{"units[0].children[0].children[0].token_budget.week"}; !slices.Equal(got, want) {
+		t.Errorf("warned at %q, want %q", got, want)
+	}
+}
+
 // A LIMIT THAT CAN NEVER STOP ANYTHING, and one for a team that is not there,
 // is said to whoever writes it, each at its own key.
 //
@@ -248,8 +294,8 @@ func TestATeamLimitThatHoldsNobodyBackIsWarnedOf(t *testing.T) {
 			block:   "token_budget: {week: 9000000}\nlimits: {teams: {token_budget: {week: 5000000}}}",
 			tooling: "token_budget: {week: 3000000}", engineer: ", token_budget: {week: 2000000}"},
 		"a team that is not there": {
-			block: "limits: {differ: {suport: {token_budget: {week: 5000000}}}}",
-			want:  []string{"limits.differ.suport"}},
+			block: "limits: {differ: {old-team: {token_budget: {week: 5000000}}}}",
+			want:  []string{"limits.differ.old-team"}},
 		"a team above the company": {
 			block: "token_budget: {week: 4000000}\nlimits: {teams: {token_budget: {week: 5000000}}}",
 			want:  []string{"limits.teams.token_budget.week"}},

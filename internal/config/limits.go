@@ -294,7 +294,8 @@ func (c *Company) validateTeamLimits() error {
 		here := entry(at(field("limits"), "differ"), key)
 		if top, is := inside[key]; is {
 			p.add(here, ErrConflict, "%q is a team inside %q, and only a team at the top of the org "+
-				"chart is named here. Write token_budget on the team itself, in units", key, top)
+				"chart is named here. Write token_budget on the team itself, in units, once an administrator "+
+				"has removed this key", key, top)
 		}
 		if budget := c.Limits.Differ[key].TokenBudget; budget != nil && !budget.None &&
 			budget.Budget() == (TokenBudget{}) {
@@ -315,8 +316,13 @@ func (c *Company) validateTeamLimitsHeld() error {
 		p.add(path, ErrConflict, "a team's limit isn't held by this version of Crewlet yet, so it "+
 			"would stop nothing. Remove it, and limit the company or an agent with token_budget")
 	}
+	// A key on a team at the top is refused for its place, and told to move.
+	misplaced := map[string]bool{}
+	for i := range c.Units {
+		misplaced[at(idx(field("units"), i), "token_budget").String()] = true
+	}
 	for _, team := range c.teamCeilings() {
-		if team.budget != (windowCeilings{}) {
+		if team.budget != (windowCeilings{}) && !misplaced[team.path.String()] {
 			refuse(team.path)
 		}
 	}

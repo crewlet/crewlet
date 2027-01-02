@@ -32,9 +32,6 @@ type TokenBudget struct {
 	Month *int `yaml:"month,omitempty" json:"month,omitempty" js:"min=1" desc:"Most tokens one calendar month (on the company clock) may spend. Absent = no monthly ceiling; 0 is refused."`
 }
 
-// byPeriod is the authored ceilings in [period.Periods] order.
-func (b TokenBudget) byPeriod() [len(period.Periods)]*int { return windowCeilings(b).byPeriod() }
-
 // Ceilings is the budget as the engine reads it: each capped window's
 // ceiling, keyed by period. A window the document leaves out is absent, and a
 // budget that caps nothing is nil.
