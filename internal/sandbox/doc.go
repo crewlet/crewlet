@@ -211,7 +211,7 @@
 //
 // # The seat's inbox hold
 //
-// At the cap, its aside mail full, its runs unread, or an answer or ending owed
+// At the cap, its runs unread, or an answer or ending owed
 // ([SeatHold]); parked mail would loop. An answer by turn comes on the control topic,
 // recorded on arrival. This node's alone, taken for one [queue.Attachment], so a late
 // one is refused.

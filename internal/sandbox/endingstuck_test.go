@@ -210,7 +210,7 @@ func TestAnEndingThatIsDeclinedLeavesNoCount(t *testing.T) {
 // A RUN THAT CAN'T BE CLOSED IS SAID WHATEVER IT HOLDS UP, and with it whether the inbox would be free
 // without it: where the seat owes it, or it takes the last slot. A store that leaves the keep undecided,
 // or the row unread, has the seat owe nothing, so with a slot to spare its messages are read all the
-// while. A list of mail set aside that is full, and a cap the seat's other runs fill, hold it anyway.
+// while. A cap the seat's other runs fill holds it anyway.
 //
 // Mutations: say the run only where it holds the inbox; say that the messages wait for it whatever holds
 // the inbox, or whether or not anything does; or where the seat owes it alone, or at its cap whatever
@@ -220,7 +220,6 @@ func TestAStuckRunSaysWhetherTheInboxWaitsForIt(t *testing.T) {
 	for name, tc := range map[string]struct {
 		limit  int  // the seat's cap
 		beside int  // its other runs, at work
-		full   bool // its mail set aside fills what the inbox keeps
 		taken  bool // the seat was just taken over, the row unread from the start
 		lost   bool // the run is a lost one, whose box nobody keeps
 		held   bool // the inbox is held
@@ -230,8 +229,6 @@ func TestAStuckRunSaysWhetherTheInboxWaitsForIt(t *testing.T) {
 		"its last slot":                       {limit: 1, held: true, waits: true},
 		"its last slot, another run at work":  {limit: 2, beside: 1, held: true, waits: true},
 		"a cap its other runs fill":           {limit: 1, beside: 1, held: true},
-		"its mail set aside full":             {limit: 2, full: true, held: true},
-		"its last slot too":                   {limit: 1, full: true, held: true, waits: true},
 		"just taken over, a slot to spare":    {limit: 2, taken: true},
 		"just taken over, its last slot":      {limit: 1, taken: true, held: true, waits: true},
 		"just taken over, and the run a loss": {limit: 2, taken: true, lost: true, held: true, waits: true},
@@ -267,9 +264,6 @@ func TestAStuckRunSaysWhetherTheInboxWaitsForIt(t *testing.T) {
 					rig.coordinator.syncSeat(t.Context(), "swe") // which counts its runs
 					store.refuse = []string{"RunsNow"}
 					rig.finishes(run, false)
-				}
-				if tc.full {
-					rig.coordinator.HoldForAside(t.Context(), "swe", AnyRunKey, func() bool { return true })
 				}
 				fails := func(call string, held, waits bool) {
 					t.Helper()
@@ -418,12 +412,12 @@ func TestAStuckRunStaysSaidAsItsSeatWorks(t *testing.T) {
 
 // A RUN THAT TAKES NO SLOT IS SAID WHILE MAIL WAITS FOR IT, and one that holds nothing up isn't: a
 // finishing run keeps its conversations alone, so with none it keeps nothing, and one parked on another
-// run or on its own calls keeps what is about its work too. Counted from a move of the run or from a
-// listing of its seat's alike.
+// run or on its own calls keeps what is about its work too. Counted from a move of the run, from a
+// listing of its seat's or by the seat's next holder alike.
 //
 // Mutations: say only a run that takes a slot, or every one whose tries fail; take a finishing run that
 // has no conversation for one that holds mail up, or a parked one for none; forget that it's finishing in
-// the move, or in the listing.
+// the move, in the listing, or as the run is taken over.
 func TestAStuckRunWithNoSlotIsSaidWhileMailWaitsForIt(t *testing.T) {
 	t.Parallel()
 	wait := &RunWait{Turn: "t2", Seat: "swe", Reason: "it pushes first"}
@@ -464,7 +458,16 @@ func TestAStuckRunWithNoSlotIsSaidWhileMailWaitsForIt(t *testing.T) {
 			}
 			rig.coordinator.syncSeat(t.Context(), "swe")
 		}
-		for how, counted := range map[string]func(*testing.T, *coordRig){"moved": moved, "listed": listed} {
+		taken := func(t *testing.T, rig *coordRig) {
+			t.Helper()
+			listed(t, rig)
+			rig.coordinator = rig.withResumer(t, &resumeSpy{})
+			if err := rig.recoverSeat(t.Context(), "node-b:1", rigLease.Epoch+1); err != nil {
+				t.Fatalf("the seat's takeover: %v", err)
+			}
+		}
+		for how, counted := range map[string]func(*testing.T, *coordRig){"moved": moved, "listed": listed,
+			"taken over": taken} {
 			t.Run(name+", "+how, func(t *testing.T) {
 				t.Parallel()
 				rig := newCoordRig(t)

@@ -230,13 +230,6 @@
 // every apply's re-park would restart `llm_limit_waiting` ([parkCarryWindow]);
 // a release's late settle leaves a standing park's wait ([Engine.unlessParked]).
 //
-// # A provider park's notices
-//
-// [parkNotices] keeps the newest notice per seat: repeats dropped, newer ones
-// replacing waiting ones, published in decision order ([parkNotices.note]),
-// and held and retried on a backoff while the broker refuses, logged once per
-// outage, or a hot path floods both.
-//
 // # A person's pause, carried out by whichever node holds the seat
 //
 // seatpause.go caches coord.SeatPause, keyed on the seat's id (ADR-0013), never
@@ -260,10 +253,9 @@
 //
 // # What a node lacks of what its agents need
 //
-// seatneeds.go works out from the company what each agent's work is certain to need,
-// and seatlacks.go reads which of it this machine has, in the runner probe's loop.
-// The presence row says the rest, by which [placement.NodeProfile.Fit] answers
-// everybody who asks where an agent may run.
+// seatneeds.go works out what each agent's work is certain to need, and seatlacks.go
+// reads which of it this machine has. The presence row says the rest, and
+// [placement.NodeProfile.Fit] where an agent may run.
 //
 // # Whose alarm a status record carries
 //
@@ -354,7 +346,8 @@
 // permissions the run holds ([Engine.stamped]), and the agent keeps it or hands
 // it back to its writer. Else the record's caps and a held inbox
 // ([Engine.mailHeld]) keep one from it, and the counter names which. One router
-// per busy seat ([Engine.seatRunsMoved]), nudged by each letter stored
+// per busy seat ([Engine.seatRunsMoved]), and per seat whose only runs wait in a meet,
+// for what carries those on ([Engine.carryParked]), nudged by each letter stored
 // in the inbox or its lane, an idle dispatch, a lifted pause and a backstop ([routeBackstop]);
 // each wake decided once per job, filed to one run at a time. A claimed wake's
 // delivery is skipped `joined`, naming its turn, its seen-through mark moved
@@ -363,8 +356,8 @@
 // told why once ([Engine.tellWaiting]). Runs see each other (ADR-0176).
 //
 // A seat set to `sandbox.concurrency: auto` decides, by one call on its `intake`
-// chain, whether new work starts beside its runs or is a run's ([Engine.intake]),
-// and the same of a meet's call ([Engine.saidOfCall]).
+// chain, whether new work or a meet's call ([Engine.saidOfCall]) starts beside
+// its runs or is a run's ([Engine.intake]).
 package engine
 
 import (
