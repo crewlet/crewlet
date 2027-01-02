@@ -251,7 +251,6 @@ scripts/release-commit_test.sh # the release commit's maker's and checks' own su
 scripts/git-pin_test.sh        # the git recipe's and the pin check's own suite (git-test)
 scripts/chromium-pin_test.sh   # the Chromium recipe's and the pin check's own suite (chromium-test)
 scripts/node-pin_test.sh       # the floor Node's recipe's and the pin check's own suite (node-test)
-scripts/sherpa-pin_test.sh     # the sherpa-onnx pin check's own suite (speech-pin-test)
 scripts/docs-changed_test.sh   # the docs site comparison's own suite (docs-changed-test)
 node --test scripts/keep-issue_test.mjs  # the scheduled checks' issue script's own suite (keep-issue-test)
 scripts/playwright-tree_test.sh  # the Playwright tree's recipe's own suite (playwright-tree-test)
@@ -1302,7 +1301,7 @@ the engine *does*, not merely that it parses.
 ## Dependency updates
 
 Dependabot watches every dependency manifest and opens a pull request for a
-newer release. The git, Chromium, floor Node and sherpa-onnx pins are no manifest, so a
+newer release. The git, Chromium and floor Node pins are no manifest, so a
 workflow of this repository's own watches them; the tool servers the docs and
 examples launch are held by a test (see below). The harnesses are pinned
 nowhere: a box runs the newest release, and [a check drives each one every
@@ -1319,7 +1318,7 @@ day](#every-harnesss-newest-release-is-checked-every-day).
 | `scripts/git-pin.env` | [`.github/workflows/pins.yml`](.github/workflows/pins.yml) (not Dependabot) | the gits the engine image builds and the suite runs |
 | `scripts/chromium-pin.env` | [`.github/workflows/pins.yml`](.github/workflows/pins.yml) (not Dependabot) | the Chromiums the suite drives |
 | `scripts/node-pin.env` | [`.github/workflows/pins.yml`](.github/workflows/pins.yml) (not Dependabot) | the oldest Node, with its npm, the box helper supports |
-| `internal/speech/native.go` | [`.github/workflows/pins.yml`](.github/workflows/pins.yml) (not Dependabot) | the sherpa-onnx release dictation's recognizer fetches |
+| `internal/speech/speech.go`, `packs.go` | nobody: a new pin is made by hand | dictation's recognizer and its language packs, which upstream releases under no version |
 
 **Choosing a version goes the same direction: take the newest release, and pin
 it exactly.** Find the newest in the registry, not memory, and write a literal

@@ -1,18 +1,10 @@
 /**
- * The dictation socket: the same-origin `/ws/dictation`, carrying the tab's
- * reader as `/ws/stream` does, since a handshake carries no header.
+ * What this node has of dictation's recognizer. The files themselves are the
+ * worker's to fetch (`lib/dictation/recognizer.js`).
  */
-import { readerQuery } from "./signin.ts";
+import { DICTATION_LANGUAGES_PATH, type DictationOffer } from "../contract/dictation.ts";
+import { rest } from "./rest.ts";
 
-const PATH = "/ws/dictation";
-
-/** Whether this browser can open the socket at all. */
-export function canOpenDictationSocket(): boolean {
-  return typeof WebSocket !== "undefined";
-}
-
-/** Opens one dictation's socket. */
-export function openDictationSocket(): WebSocket {
-  const proto = location.protocol === "https:" ? "wss" : "ws";
-  return new WebSocket(`${proto}://${location.host}${PATH}${readerQuery()}`);
+export async function readDictationOffer(): Promise<DictationOffer> {
+  return (await rest.get(DICTATION_LANGUAGES_PATH)) as DictationOffer;
 }

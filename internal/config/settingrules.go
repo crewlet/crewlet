@@ -72,7 +72,7 @@ var openSettings = []string{
 	"artifacts.limits.data_store_bytes", "artifacts.limits.pending_bytes",
 	"backup.enabled", "backup.dir", "backup.interval", "backup.keep_last", "backup.keep_daily",
 	"backup.offsite.keep_last", "backup.offsite.keep_daily",
-	"dictation.enabled", "dictation.max_concurrent", "dictation.session_seconds", "dictation.idle_seconds",
+	"dictation.enabled",
 	"gitlet.cache_dir", "gitlet.cache_max_bytes",
 	"gitlet.max_checks", "gitlet.max_processes", "gitlet.max_transfers",
 	"logging.level", "logging.format", "logging.stderr",
@@ -96,7 +96,7 @@ var personSettings = []string{
 	// Where a credential or the company's data goes on another machine.
 	"stream.credentials", "stream.token", "stream.tls",
 	"backup.offsite.s3", "platform_mail", "artifacts.render.browser_url", "gitlet.import_allow_private",
-	// A library the engine loads, and a file it appends to and renames, whatever that file is.
+	// A directory the engine reads files from, and a file it appends to and renames, whatever they are.
 	"dictation.recognizer_dir", "logging.file.path",
 	// Whose list of integrations people pick from, and where the node asks for it.
 	"modules.store",

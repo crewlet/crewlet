@@ -219,10 +219,6 @@ jobs:
       # schedule and releasers' keys under file://.
       - name: the floor Node's recipe's and the pin check's own suite
         run: scripts/node-pin_test.sh
-      # The own suite of the sherpa-onnx pin check (scripts/sherpa-pin-check.sh)
-      # (`make speech-pin-test`), against stand-in listings under file://.
-      - name: the sherpa-onnx pin check's own suite
-        run: scripts/sherpa-pin_test.sh
       # The own suite of the docs site comparison docs-publish.yml runs
       # (`make docs-changed-test`), in a throwaway repository with a stand-in
       # docker: no network, no container.
@@ -430,6 +426,29 @@ jobs:
           fi
           npx --no playwright install-deps --dry-run chromium
           npx --no playwright install --only-shell chromium
+      # THE RECOGNIZER THE DICTATION SUITE RUNS (`make speech-files`), under its
+      # pins: a pull request that moves them misses, and so proves the downloads
+      # too. Saved from main alone, as the other caches are.
+      - name: restore dictation's files
+        id: speech
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/speech
+          key: speech-files-${{ hashFiles('internal/speech/speech.go', 'internal/speech/packs.go') }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.speech.outputs.cache-hit != 'true'
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: fetch dictation's files
+        if: steps.speech.outputs.cache-hit != 'true'
+        run: make speech-files
+      - name: save dictation's files
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.speech.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/speech
+          key: speech-files-${{ hashFiles('internal/speech/speech.go', 'internal/speech/packs.go') }}
       - run: npm run test:layout
         working-directory: dashboard
       # The same predicates as `make dashboard-check`, whose comment carries the

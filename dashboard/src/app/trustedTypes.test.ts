@@ -1,12 +1,12 @@
 // @vitest-environment node
 /**
  * The dashboard reaches no injection sink but one, which is what lets its policy
- * enforce Trusted Types with a single policy that blesses a single address.
+ * enforce Trusted Types with a single policy that blesses two addresses.
  *
  * The engine serves the dashboard with `require-trusted-types-for 'script';
  * trusted-types crewlet-worker` (internal/api/pagepolicy `Dashboard`): every
  * string handed to a sink that parses markup or loads script throws, and the one
- * policy the origin may create answers its service worker's address whatever it is
+ * policy the origin may create answers one of its two workers' addresses whatever it is
  * asked (`lib/workerAddress.ts`, the one module that may make it). That is safe to
  * enforce only because nothing else writes to such a sink: the Markdown renderer builds
  * React elements and never parses markup (lib/markdown.ts), an artifact's page
@@ -41,7 +41,7 @@ const SINK_CALLS = new Set(["eval", "importScripts"]);
 /** JSX props that hand React markup to write, or a frame a document to parse. */
 const SINK_PROPS = new Set(["dangerouslySetInnerHTML", "srcDoc"]);
 
-/** The one module that makes a Trusted Types policy, and the one it makes. */
+/** The one module that makes a Trusted Types policy, and that starts a worker under it. */
 const POLICY_HOME = "lib/workerAddress.ts";
 
 /** Every sink a module reaches, as `line: what`. */
@@ -85,15 +85,18 @@ describe("the dashboard under Trusted Types", () => {
     }
     expect(
       found,
-      "the dashboard enforces Trusted Types, and its one policy is the worker's: build the element instead",
+      "the dashboard enforces Trusted Types, and its one policy is the workers': build the element instead",
     ).toEqual([]);
   });
 
-  // THE EXEMPTION IS ONE CALL OF ONE MODULE, never a place to put a second sink.
-  test("the module that makes the worker's policy reaches no other sink", () => {
+  // THE EXEMPTION IS TWO CALLS OF ONE MODULE, never a place to put a second sink.
+  test("the module that makes the workers' policy reaches no other sink", () => {
     const mod = modules().find((m) => m.path === POLICY_HOME);
     const sinks = mod ? sinksIn(mod.text, mod.lang) : [];
-    expect(sinks.map((sink) => sink.replace(/^\d+: /, ""))).toEqual([".createPolicy"]);
+    expect(sinks.map((sink) => sink.replace(/^\d+: /, ""))).toEqual([
+      ".createPolicy",
+      "new Worker",
+    ]);
   });
 
   // THE ASSISTANT DRAWS A MODEL'S WORDS, the one text in the product written

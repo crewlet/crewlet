@@ -135,8 +135,8 @@ func TestTheViewerSaysWhetherAPageCanBeOpenedHere(t *testing.T) {
 }
 
 // A MICROPHONE IS DRAWN FROM THE ANSWER EVERY SCREEN HOLDS: whether this
-// node's recognizer can dictate now, and the reason it cannot, and nothing
-// else (no path, model or secret). A node handed no recognizer is off.
+// node hands out the recognizer, and the reason it cannot, and nothing else
+// (no path or secret). A node handed none is off.
 func TestTheViewerSaysWhetherDictationIsAvailable(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -145,8 +145,8 @@ func TestTheViewerSaysWhetherDictationIsAvailable(t *testing.T) {
 	}{
 		"off":       {nil, speech.Availability{Reason: speech.ReasonDisabled}},
 		"available": {func() speech.Availability { return speech.Availability{Available: true} }, speech.Availability{Available: true}},
-		"failed": {func() speech.Availability { return speech.Availability{Reason: speech.ReasonModelUnavailable} },
-			speech.Availability{Reason: speech.ReasonModelUnavailable}},
+		"failed": {func() speech.Availability { return speech.Availability{Reason: speech.ReasonFilesUnavailable} },
+			speech.Availability{Reason: speech.ReasonFilesUnavailable}},
 	} {
 		sources := viewerSources(t, &stubWork{})
 		sources.Dictation = c.source

@@ -1310,10 +1310,9 @@ const (
 	// knows clears any. A condition of the node is answered as one instead
 	// (unavailable, in a person's words under its own hint).
 	CodeAssistantUnavailable Code = "assistant_unavailable"
-	// CodeDictationUnavailable is dictation this node cannot serve: switched
-	// off, a build with no recognizer, or a model or recognizer that would
-	// not start. 503 before /ws/dictation's upgrade, its `reason` the
-	// recognizer's (internal/speech.Reason); the socket's `error` frame after.
+	// CodeDictationUnavailable is a file of dictation's recognizer that this node
+	// can't hand out: dictation is switched off, or the file couldn't be read,
+	// verified or fetched. 503, its `reason` internal/speech.Reason's.
 	CodeDictationUnavailable Code = "dictation_unavailable"
 	// CodeAssistantModelNotReady is a question refused before its first round
 	// because every model in the assistant's chain is known unusable now: its

@@ -181,6 +181,16 @@ const bootScreen = () =>
     }),
   );
 
+// recognizer is the worker that turns speech into text. UNHASHED: the page's Trusted
+// Types policy names its address, and the engine serves that one file with the right
+// to compile WebAssembly (`src/contract/dictation.ts`, internal/api/pagepolicy).
+const recognizer = () =>
+  fixedFiles(
+    "crewlet:recognizer",
+    [{ from: "./src/lib/dictation/recognizer.js", to: "recognizer.js", type: "text/javascript" }],
+    () => [],
+  );
+
 // webApp is the dashboard outside its own page: the service worker that shows a
 // person's notifications, the manifest that puts the dashboard on a home screen,
 // which an iPhone gives notifications to alone, and the pictures of both.
@@ -394,6 +404,7 @@ export default defineConfig({
     brandAssets(),
     bootScreen(),
     webApp(),
+    recognizer(),
     withPackageNotices(NOTICES),
     sourceNotices(),
   ],
@@ -484,7 +495,8 @@ export default defineConfig({
       // The live socket, and the plain GET the socket makes to diagnose a
       // handshake the engine refused.
       "/ws/stream": { target: "ws://localhost:8000", ws: true },
-      "/ws/dictation": { target: "ws://localhost:8000", ws: true },
+      // The list of languages and, asked by its worker, the recognizer's files.
+      "/dictation": { target: "http://localhost:8000" },
       // The degraded-mode snapshot poll, for a browser that cannot upgrade.
       "/stream": { target: "http://localhost:8000" },
       "/config": { target: "http://localhost:8000" },

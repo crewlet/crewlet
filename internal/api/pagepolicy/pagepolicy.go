@@ -100,16 +100,24 @@ const Dashboard = "default-src 'self'; script-src 'self'; style-src 'self'; " +
 	// own (internal/api/trips), so the dashboard's never leave this origin.
 	"base-uri 'none'; frame-ancestors 'none'; form-action 'self'; " +
 	// TRUSTED TYPES ARE ENFORCED, WITH ONE POLICY: every string handed to a markup
-	// or script sink throws. The one policy that may be made blesses the address
-	// of the dashboard's own service worker, whatever it is asked, and no other
+	// or script sink throws. The one policy that may be made blesses the addresses
+	// of the dashboard's own two workers, whatever it is asked, and no other
 	// module reaches a sink: dashboard/src/app/trustedTypes.test.ts holds the
 	// source to both, so injected script finds no markup sink.
 	"require-trusted-types-for 'script'; trusted-types " + WorkerPolicy
 
 // WorkerPolicy names the one Trusted Types policy the dashboard may make
-// (dashboard/src/lib/workerAddress.ts): registering a service worker takes an
-// address no plain string is.
+// (dashboard/src/lib/workerAddress.ts): starting a worker takes an address no
+// plain string is.
 const WorkerPolicy = "crewlet-worker"
+
+// Recognizer is the policy of the worker that turns speech into text
+// (dashboard/src/lib/dictation/recognizer.js), and of no other file: a worker
+// runs under the policy its own script was served with, so compiling
+// WebAssembly is allowed in it and nowhere on the page. It imports no script and
+// asks this origin alone, for the recognizer's files.
+const Recognizer = "default-src 'none'; script-src 'wasm-unsafe-eval'; connect-src 'self'; " +
+	"base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 // API is the policy for every response that is not a page: JSON, plain text,
 // the redirect from `/`, a 404.

@@ -370,8 +370,7 @@ func Handler(guard *auth.Guard, origins CrossSite, svc *Service, query Query,
 
 // Admitted is a socket handshake every engine socket's rules let through:
 // resolved to a principal whose stage may act, from an Origin the CSRF rule
-// accepts. /ws/stream and /ws/dictation are both admitted here, so the two
-// cannot come to disagree about who may open a socket.
+// accepts.
 type Admitted struct {
 	r    *http.Request
 	cred credential

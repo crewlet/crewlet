@@ -65,7 +65,6 @@ import (
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/settingsfile"
-	"github.com/crewlet/crewlet/internal/speech"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/tracing"
 	"github.com/crewlet/crewlet/internal/version"
@@ -281,9 +280,6 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 		return jobsupervisor.Run(rest, stderr)
 	case "speech":
 		return runSpeech(rest, stdout, stderr)
-	case "speech-worker":
-		// The literal is speech.WorkerCommand, held together as mcp-relay's.
-		return speech.RunWorker(rest, os.Stdin, stdout, stderr)
 	case "module-worker":
 		// The literal is modulehost.WorkerCommand, held together as mcp-relay's.
 		return modulehost.RunWorker(rest, os.Stdin, stdout, stderr)
@@ -412,11 +408,10 @@ Usage:
   crewlet job-supervisor [--left FILE] GRACE COMMAND...
                               Not for people: what a direct box's job runs under,
                               ending with it every process it started
-  crewlet speech prepare -dir DIR
-                              Download and verify the dictation recognizer into
-                              DIR, for dictation.recognizer_dir or an image
-  crewlet speech-worker       Not for people: the dictation recognizer the engine
-                              runs as a child process
+  crewlet speech prepare -dir DIR [-languages CODE,...]
+                              Download and verify the files of dictation for the
+                              languages named (English by default) into DIR, for
+                              dictation.recognizer_dir or an image
   crewlet module-worker       Not for people: the process the engine runs a module's
                               program in
   crewlet email-worker        Not for people: the walled-off process that takes emails in
@@ -2083,9 +2078,9 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	// else reached from here creates a context.
 	opts := api.Options{
 		Bootstrap: boot,
-		// DICTATION'S RECOGNIZER, which loads nothing until the first
-		// dictation (internal/speech); nil where dictation is switched off.
-		Dictation: dictationRecognizer(boot),
+		// DICTATION'S FILES, none of them read or fetched until somebody asks
+		// (internal/speech); nil where dictation is switched off.
+		Dictation: dictationFiles(boot),
 		// The company's half of a Tier A principal: the directory's binding
 		// for a token's login, through the same seat view a signed-in
 		// person's seat uses, so a token bound to a removed seat is refused

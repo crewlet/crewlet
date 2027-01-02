@@ -125,7 +125,7 @@ func (s Sources) viewer(ctx context.Context, _ Params) (any, error) {
 		"artifact_pages": s.ArtifactPages,
 		// WHETHER A MICROPHONE IN A COMPOSER CAN DICTATE HERE, and why not
 		// (internal/speech's Reason), so a screen draws it disabled or uses
-		// the browser's own recognition. No path, model or secret.
+		// the browser's own recognition. No path or secret.
 		"dictation": speech.Availability{Reason: speech.ReasonDisabled},
 	}
 	if s.Dictation != nil {

@@ -1642,13 +1642,11 @@ retention:
 
 dictation:                # optional: voice dictation, on with no setup. See
                           #   the Voice Dictation guide
-  enabled: true           # unset = true; false serves no dictation here
-  recognizer_dir: ""      # a prepared recognizer (`crewlet speech prepare
-                          #   -dir`), read only; empty uses the image's or
-                          #   downloads it once (about 230 MB)
-  max_concurrent: 0       # live dictations at once; 0 = 4 per available core
-  session_seconds: 300    # the longest dictation, by time and audio (1..3600)
-  idle_seconds: 15        # ends one that sends no audio (1..300)
+  enabled: true           # unset = true; false offers no dictation here
+  recognizer_dir: ""      # its files as `crewlet speech prepare -dir` wrote
+                          #   them, read only; empty uses the image's and
+                          #   downloads a language (30 to 40 MB) when
+                          #   somebody first asks for it
 
 modules:                  # optional: the list of integrations to offer
   store: ghcr.io/crewlet/hublet/store   # the default. Your own copy

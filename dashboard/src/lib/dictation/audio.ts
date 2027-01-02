@@ -1,9 +1,9 @@
 /**
- * The microphone stream the kit opened, as PCM16 frames from the worklet.
+ * The microphone stream the kit opened, as the recognizer's frames, from the worklet.
  */
 import workletUrl from "./pcm.worklet.ts?worker&url";
 import { PCM_PROCESSOR } from "./pcm.ts";
-import type { PcmCapture } from "./relay.ts";
+import type { PcmCapture } from "./transport.ts";
 
 /** Starts frames from `stream`; the source node is swapped on a device change. */
 export async function pcmCapture(

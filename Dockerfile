@@ -95,9 +95,10 @@ RUN set -eu; \
 COPY scripts/git-pin.env scripts/git.sh /src/scripts/
 RUN GIT_PIN_TARGET_ARCH="$TARGETARCH" GIT_PIN_PREFIX=/usr/local DESTDIR=/out /src/scripts/git.sh node
 
-# THE DICTATION RECOGNIZER, the target's library and the model, baked in so a
-# pod needs no egress for it. The target's own binary fetches and verifies both
-# (`crewlet speech prepare`, pinned in internal/speech): a context holds no other.
+# DICTATION'S FILES: what every language needs and English, baked in so a pod needs
+# no egress for them; another language is fetched when somebody first asks for it.
+# The target's own binary fetches and verifies them (`crewlet speech prepare`,
+# pinned in internal/speech): a context holds no other.
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS speech
 ARG TARGETARCH
 RUN apt-get update \

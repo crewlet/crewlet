@@ -44,7 +44,7 @@
 // # Third-party bytes a linked package fetches or carries
 //
 // A package of this module that fetches or carries third-party bytes the Go
-// module graph does not see (internal/speech's recognizer library and model,
+// module graph does not see (internal/speech's recognizer and its language packs,
 // the copy of dotenv's parser in internal/sandbox/executor's Qwen Code helper)
 // keeps their notices beside it, unmodified, in third_party/<name>@<version>/.
 // Each such directory is one more component, carried whenever its package is
@@ -401,8 +401,8 @@ func render(w io.Writer, toolchain component, modules []component) error {
 	var missing []string
 	fmt.Fprintf(w, "Third-party notices for the crewlet binary\n\n"+
 		"The crewlet binary is built with the Go toolchain and links the Go modules\n"+
-		"listed below, with the native library and models of its dictation\n"+
-		"recognizer, which it fetches. Each section reproduces that\n"+
+		"listed below, with the recognizer that its dashboard's dictation runs in\n"+
+		"the browser, which it fetches. Each section reproduces that\n"+
 		"component's own license and notice files, unmodified, including those kept\n"+
 		"beside the packages the binary links from it. Crewlet itself is licensed under the Elastic License\n"+
 		"2.0 in LICENSE, with its copyright notice in NOTICE. The dashboard the\n"+

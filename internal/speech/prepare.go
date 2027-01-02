@@ -3,41 +3,40 @@ package speech
 import (
 	"context"
 	"fmt"
-	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
+
+	"github.com/crewlet/crewlet/internal/httpx"
+	"github.com/crewlet/crewlet/internal/nativelib"
 )
 
-// Platforms are the platforms a recognizer library is pinned for.
-func Platforms() []string {
-	out := make([]string, 0, len(natives))
-	for _, p := range natives {
-		out = append(out, p.platform)
-	}
-	sort.Strings(out)
-	return out
-}
-
-// Prepare fetches and verifies the recognizer into dir as `dictation.recognizer_dir`
-// and [BesideBinary] lay it out: platform's library and the default model, each
-// in a directory of its name. Files already there that verify are kept.
-// progress hears bytes read of everything still to fetch.
-func Prepare(ctx context.Context, dir, platform string, progress func(done, total int64)) error {
-	p, ok := nativeFor(platform)
-	if !ok {
-		return fmt.Errorf("speech: no recognizer library is pinned for %s; the platforms are %s",
-			platform, strings.Join(Platforms(), ", "))
-	}
-	m := DefaultModel
-	lib := filepath.Join(dir, p.Name())
-	total := m.Download()
-	var done int64
-	if p.Verify(lib) != nil {
-		total += p.archive.Size
-		if err := p.Fetch(ctx, lib, func(n int64) { progress(n, total) }); err != nil {
-			return err
+// Prepare writes what every language needs and the packs of codes into dir, as `dictation.recognizer_dir` and
+// [BesideBinary] are read. A file that is there and matches its pin is left as it is. progress hears the bytes
+// read of those still to fetch.
+func Prepare(ctx context.Context, dir string, codes []string, progress func(done, total int64)) error {
+	files := Pinned.Common()
+	for _, code := range codes {
+		p, ok := Pinned.PackOf(code)
+		if !ok {
+			return fmt.Errorf("speech: no pack recognises %q; the languages are %s", code, strings.Join(Pinned.Codes(), ", "))
 		}
-		done = p.archive.Size
+		if !slices.Contains(files, p.File) {
+			files = append(files, p.File)
+		}
 	}
-	return m.Fetch(ctx, filepath.Join(dir, m.Name), func(n, _ int64) { progress(done+n, total) })
+	var total int64
+	files = slices.DeleteFunc(files, func(f File) bool {
+		return nativelib.Verify(dir, []nativelib.File{{Path: f.Name, SHA256: f.SHA256}}) == nil
+	})
+	for _, f := range files {
+		total += f.Size
+	}
+	var done int64
+	client := httpx.Guarded(0)
+	for _, f := range files {
+		if _, err := fetch(ctx, client, f, dir, func(n int) { done += int64(n); progress(done, total) }); err != nil {
+			return fmt.Errorf("speech: %w", err)
+		}
+	}
+	return nil
 }

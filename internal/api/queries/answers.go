@@ -229,8 +229,8 @@ type Sources struct {
 	// from the Bootstrap it is handed.
 	ArtifactPages bool
 
-	// Dictation is whether this node's recognizer can serve /ws/dictation
-	// now, and why not: `viewer`'s `dictation`. Nil answers it switched off.
+	// Dictation is whether this node hands out the recognizer's files now,
+	// and why not: `viewer`'s `dictation`. Nil answers it switched off.
 	Dictation func() speech.Availability
 
 	// SignIn is this node's `api.auth`, whose limits the company's sign-in

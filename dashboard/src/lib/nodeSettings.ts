@@ -262,9 +262,6 @@ export const SETTING_GROUPS: readonly NodeSettingGroup[] = [
     labels: {
       "dictation.enabled": "Voice dictation",
       "dictation.recognizer_dir": "Recognizer’s folder",
-      "dictation.max_concurrent": "Dictations at once",
-      "dictation.session_seconds": "Longest dictation",
-      "dictation.idle_seconds": "Silence that ends a dictation",
     },
   },
   {

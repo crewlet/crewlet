@@ -7727,8 +7727,8 @@ export interface Viewer {
   /** Whether this deployment names an artifact origin, so a framed kind's page
    *  can be opened at all (Tier A's `api.artifacts.external_url`). */
   artifact_pages?: boolean;
-  /** Whether a composer's microphone can dictate through this node's own
-   *  recognizer, and why not (`speech.Availability`). */
+  /** Whether this node hands out the recognizer that a composer's microphone
+   *  dictates with, and why not (`speech.Availability`). */
   dictation?: ViewerDictation;
 }
 

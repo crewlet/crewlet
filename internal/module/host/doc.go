@@ -8,8 +8,7 @@
 // # A process for each program
 //
 // A program runs in a worker, a process of its own: the engine's own binary started as
-// `crewlet module-worker` ([WorkerCommand]), as dictation's recognizer is
-// (internal/speech). A worker reads one program, compiled ahead ([Host.Prepare]), and
+// `crewlet module-worker` ([WorkerCommand]). A worker reads one program, compiled ahead ([Host.Prepare]), and
 // runs it as often as it is asked, side by side. EACH RUN IS A FRESH INSTANCE: it
 // begins with its question and nothing of the run before, so two agents' runs share
 // nothing, and a program that breaks breaks one.

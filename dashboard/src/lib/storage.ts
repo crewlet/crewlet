@@ -119,6 +119,11 @@ export const STORAGE_KEYS = {
    * reader: it holds one subscription, whoever uses it.
    */
   push: "crewlet_push",
+  /**
+   * The language this browser dictates in, by the recognizer's code for it
+   * (`lib/dictation/languages.ts`). One for the browser: it is about who speaks to it.
+   */
+  dictationLanguage: "crewlet_dictation_language",
   /** The width the reader dragged the detail rail to (`app/frame/PeekHost.tsx`). */
   peekWidth: "crewlet.peek.width",
   /** The width the reader dragged the assistant to (`app/assistant/AssistantFrame.tsx`). */

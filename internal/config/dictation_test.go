@@ -3,16 +3,15 @@ package config
 import (
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
-	"time"
 )
 
-// THE ZERO BLOCK IS DICTATION ON, WITH THE DEFAULTS: no setup is the product.
-func TestAnUnsetDictationBlockIsOnWithItsDefaults(t *testing.T) {
+// THE ZERO BLOCK IS DICTATION ON, with no setup: that is the product.
+func TestAnUnsetDictationBlockIsOn(t *testing.T) {
 	var d Dictation
-	if !d.On() || d.Session() != 5*time.Minute || d.Idle() != 15*time.Second || d.RecognizerDirFor(Store{}) != "" {
-		t.Errorf("the zero block is on %v, session %s, idle %s, recognizer dir %q",
-			d.On(), d.Session(), d.Idle(), d.RecognizerDirFor(Store{}))
+	if !d.On() || d.RecognizerDirFor(Store{}) != "" {
+		t.Errorf("the zero block is on %v, recognizer dir %q", d.On(), d.RecognizerDirFor(Store{}))
 	}
 	if err := d.validate(field("dictation")); err != nil {
 		t.Errorf("the zero block is refused: %v", err)
@@ -23,33 +22,11 @@ func TestAnUnsetDictationBlockIsOnWithItsDefaults(t *testing.T) {
 	}
 }
 
-// OUT-OF-RANGE LIMITS ARE REFUSED NAMING THE FIELD, and an idle cut longer
-// than the session (which could never fire) is a conflict.
-func TestDictationLimitsAreBounded(t *testing.T) {
-	for name, c := range map[string]struct {
-		d     Dictation
-		field string
-		want  error
-	}{
-		"negative cap":     {Dictation{MaxConcurrent: -1}, "dictation.max_concurrent", ErrOutOfRange},
-		"cap too high":     {Dictation{MaxConcurrent: 1025}, "dictation.max_concurrent", ErrOutOfRange},
-		"session too long": {Dictation{SessionSeconds: 3601}, "dictation.session_seconds", ErrOutOfRange},
-		"negative idle":    {Dictation{IdleSeconds: -1}, "dictation.idle_seconds", ErrOutOfRange},
-		"idle too long":    {Dictation{IdleSeconds: 301}, "dictation.idle_seconds", ErrOutOfRange},
-		"idle past length": {Dictation{SessionSeconds: 10, IdleSeconds: 20}, "dictation.idle_seconds", ErrConflict},
-	} {
-		err := c.d.validate(field("dictation"))
-		if !errors.Is(err, c.want) {
-			t.Errorf("%s: %v, want %v", name, err, c.want)
-			continue
-		}
-		if got := Problems(err); len(got) != 1 || got[0].Path != c.field {
-			t.Errorf("%s: %v does not name %s alone", name, err, c.field)
-		}
-	}
-	ok := Dictation{MaxConcurrent: 8, SessionSeconds: 600, IdleSeconds: 30}
-	if err := ok.validate(field("dictation")); err != nil {
-		t.Errorf("valid limits refused: %v", err)
+// A DIRECTORY NO PATH CAN BE IS REFUSED, naming the field.
+func TestAnEndlessRecognizerDirIsRefused(t *testing.T) {
+	err := (&Dictation{RecognizerDir: strings.Repeat("x", 4097)}).validate(field("dictation"))
+	if got := Problems(err); !errors.Is(err, ErrOutOfRange) || len(got) != 1 || got[0].Path != "dictation.recognizer_dir" {
+		t.Errorf("%v does not refuse dictation.recognizer_dir alone", err)
 	}
 }
 

@@ -25,7 +25,6 @@ import (
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/issuercheck"
 	"github.com/crewlet/crewlet/internal/runtoken"
-	"github.com/crewlet/crewlet/internal/speech"
 )
 
 // fakeCredentials is the engine's half of the credential feed: it keeps what
@@ -177,7 +176,7 @@ func newSocketNode(t *testing.T, now func() time.Time, more ...func(*api.Options
 	// once a second — and a tab the case had not named closed between two
 	// steps of it, now and then.
 	opts := api.Options{Bootstrap: &b, Sessions: arm, Credentials: feed,
-		Now: now, Dictation: speech.NewFake("Every word stays in memory.")}
+		Now: now}
 	for _, finish := range more {
 		finish(&opts)
 	}

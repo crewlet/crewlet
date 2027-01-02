@@ -269,7 +269,7 @@ COMPOSE ?= docker compose
 .PHONY: help build crewlet install fmt tidy image schema derived gate-answer ssh-held-words objects-answer broker-answer assistant-fixtures retention-alarms browser-stream browser-holds \
         dashboard dashboard-check dashboard-dev dashboard-test dashboard-lint notehelper \
         check fmt-check tidy-check signoff-check signoff-test adr-number-check adr-number-test release-commit-test git-test chromium-test node-test playwright-tree-test listed-modules vet lint test test-norace test-cross cross-targets test-solo test-gates test-units test-solo-units test-prebuild \
-        require-npm bench git test-gitproc test-capture test-speech speech-pin-test docs-changed-test keep-issue-test chromium node playwright-tree \
+        require-npm bench git test-gitproc test-capture docs-changed-test keep-issue-test speech-files chromium node playwright-tree \
         snapshot clean require-node
 
 help: ## list every target
@@ -424,8 +424,13 @@ dashboard-dev: $(UI)/node_modules ## run the dashboard dev server against a loca
 	cd $(UI) && npm run dev
 
 # UI_BUILT, since one suite runs the page runtime the build wrote.
-dashboard-test: $(UI)/node_modules $(UI_BUILT) ## the dashboard's own suites, its layout suites in a headless browser included (ci: dashboard)
+dashboard-test: $(UI)/node_modules $(UI_BUILT) speech-files ## the dashboard's own suites, its layout suites in a headless browser included (ci: dashboard)
 	cd $(UI) && npm run typecheck && npm test && npm run test:layout
+
+# THE RECOGNIZER THE LAYOUT SUITES RUN ON A RECORDED CLIP, under its pins in
+# internal/speech: 38 MB once, and a check of their digests after that.
+speech-files: ## fetch dictation's files for the dashboard's layout suites
+	@$(GO) run ./scripts/speechfiles build/speech
 
 # A GATE, NOT A CONVENIENCE, which is why `check` depends on it. It was a
 # target nothing ran: ci.yml's dashboard job runs `npm run format:check`
@@ -644,13 +649,6 @@ test-capture: ## run the cases that are macOS's own: flock's pins, the harness c
 	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json -run '$(RENAME_CASES)' ./internal/notehelper/
 	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json ./internal/module/host/ ./internal/walled/ ./internal/email/mailserver/
 
-# THE REAL DICTATION RECOGNIZER on a fixture WAV: the pinned library and model
-# (internal/speech's known-answer test, build tag speechmodel), fetched into
-# CREWLET_SPEECH_CACHE, about 230 MB on a cold cache, so `make test` leaves it
-# to the speech workflow.
-test-speech: ## run the real recognizer on its fixture (ci: speech)
-	CGO_ENABLED=0 $(GO) test -count=1 -tags speechmodel -run '^TestTheRealRecognizerTranscribesTheFixture$$' -v ./internal/speech/
-
 ##@ The pinned Chromiums
 
 # THE CHROMIUMS THE SUITE DRIVES, fetched from the Chrome for Testing builds
@@ -807,7 +805,7 @@ SUITE_ENV = $(REQUIRED) $(GIT_ENV) $(CHROMIUM_ENV) $(NODE_FLOOR_ENV) $(PLAYWRIGH
 # environment and a sub-make inherits the parent's command line, so a value
 # exported in the shell or given to `make check` would run one shard of each
 # half and print that every gate passed.
-check: fmt-check tidy-check signoff-check signoff-test adr-number-test release-commit-test git-test chromium-test node-test speech-pin-test docs-changed-test keep-issue-test playwright-tree-test vet lint build listed-modules test-cross dashboard-lint dashboard-check ## every gate CI runs on a PR
+check: fmt-check tidy-check signoff-check signoff-test adr-number-test release-commit-test git-test chromium-test node-test docs-changed-test keep-issue-test playwright-tree-test vet lint build listed-modules test-cross dashboard-lint dashboard-check ## every gate CI runs on a PR
 	@status=0; \
 	$(MAKE) test-gates GATES_RACE= || status=1; \
 	$(MAKE) dashboard-test || status=1; \
@@ -924,11 +922,6 @@ git-test: ## run the git recipe's and the pin check's own suite (ci: build + vet
 # second run. It needs curl, zip, unzip and sha256sum (or shasum).
 chromium-test: ## run the Chromium recipe's and the pin check's own suite (ci: build + vet)
 	@scripts/chromium-pin_test.sh
-
-# The OWN SUITE of the weekly sherpa-onnx pin check (scripts/sherpa-pin-check.sh),
-# against stand-in release listings under file://: no network, under a second.
-speech-pin-test: ## run the sherpa-onnx pin check's own suite (ci: build + vet)
-	@scripts/sherpa-pin_test.sh
 
 # The OWN SUITE of scripts/docs-changed.sh, which docs-publish.yml asks whether
 # the docs site would change: shell no Go test reaches, whose wrong "no" leaves

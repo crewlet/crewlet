@@ -95,7 +95,7 @@ func TestTheRESTPathsStandInOrderOneARow(t *testing.T) {
 // besideREST is how the routes begin that are no part of the REST plane, which
 // share the rows of the page's first table.
 var besideREST = []string{
-	"", "artifact", "box", "dashboard", "favicon.ico", "git", "health", "mcp", "operator", "otlp",
+	"", "artifact", "box", "dashboard", "dictation", "favicon.ico", "git", "health", "mcp", "operator", "otlp",
 	"ready", "static", "trips", "webhooks", "ws",
 }
 

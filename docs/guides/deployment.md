@@ -1336,10 +1336,10 @@ affected.
 
 ### The engine's walled processes
 
-To [open emails](../concepts/email.md#what-opens-an-email), to run a module's program and to [hear dictation](dictation.md#how-it-works) the engine starts itself once more. On Linux such a process gives up files, connections, starting programs and any right of root's before it takes anything in. What is around the engine has to let it:
+To [open emails](../concepts/email.md#what-opens-an-email) and to run a module's program the engine starts itself once more. On Linux such a process gives up files, connections, starting programs and any right of root's before it takes anything in. What is around the engine has to let it:
 
 - **A filter of system calls has to allow the calls that put the walls up**: `seccomp`, `landlock_create_ruleset`, `landlock_add_rule` and `landlock_restrict_self`, and `capset` where the engine has a right of root's. In a systemd unit, `SystemCallFilter=@system-service` holds them all from systemd 257 on. From 254 add `@sandbox`, and before that the first four by name.
-- **Where root runs the engine, what such a process reads has to be root's own or open to everybody**, since it has none of root's rights: the engine's binary (`chmod a+x`), and a dictation recognizer that [you prepared](dictation.md#where-the-recognizer-comes-from).
+- **Where root runs the engine, what such a process reads has to be root's own or open to everybody**, since it has none of root's rights: the engine's binary (`chmod a+x`).
 
 ### Where a box writes
 
@@ -2158,12 +2158,8 @@ verification for good. Crewlet therefore extracts under a lock on
 `<cache>/turso-go/.crewlet-prepare.lock`, which the kernel frees however its
 holder ends, and clears and re-extracts an entry that will not verify.
 
-- **The same cache holds dictation's recognizer library**, downloaded on the
-  first dictation into `<cache>/sherpa-onnx/` beside `turso-go/` (31 to
-  40 MB) when no prepared copy is found, so one variable moves both. See
-  [Voice Dictation](dictation.md#where-the-recognizer-comes-from).
-- **So do the programs of the [modules](../getting-started/configuration.md#a-modules-program) you installed**, as
-  each node compiled them, in `<cache>/crewlet-modules/`.
+- **The same cache holds the programs of the [modules](../getting-started/configuration.md#a-modules-program) you
+  installed**, as each node compiled them, in `<cache>/crewlet-modules/`, so one variable moves both.
 - **Point `TURSO_GO_CACHE_DIR` at a writable, persistent path** in an ephemeral
   container, such as a folder of the data volume. A read-only or per-restart cache costs a 20 MB
   extraction on every start, and some seconds of up to four processors for each installed module's
