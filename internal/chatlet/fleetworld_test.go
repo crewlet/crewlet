@@ -409,6 +409,8 @@ type fleetUnsaid struct {
 type fleetWorld struct {
 	// letStand is whether a node whose applier only fails is left there, and the case goes on.
 	letStand bool
+	// lastSaid is when each node whose row in the register can't be read any more wrote it.
+	lastSaid map[string]time.Time
 
 	t        *testing.T
 	log      *fleetLog
@@ -685,7 +687,7 @@ func (n *fleetNode) sync() {
 			return statelog.GenerationOpeners(ctx, chatlet.Domain{}, chatlet.Domain{}.Stream(), chatlet.GenerationRecord{},
 				w.standing(), above)
 		}})
-	w.must(err)
+	w.mustJudge(err)
 	if n.runner.StopLifted() {
 		n.build()
 	}
@@ -812,8 +814,13 @@ func (n *fleetNode) gap() (gap statelog.LogGap) {
 		}
 	}
 	for id, r := range n.w.register {
-		gap.Brought = gap.Brought || gap.From > 0 && id != n.id && r.gen == at.Generation && r.seq >= gap.Through
+		if gap.From > 0 && id != n.id && r.gen == at.Generation && r.seq >= gap.Through {
+			gap.By = append(gap.By, id)
+		}
 	}
+	evicted, err := n.evictedOn(n.w.t.Context(), gap.By...)
+	n.w.must(err)
+	gap.By = slices.DeleteFunc(gap.By, func(id string) bool { return evicted[id] })
 	return gap
 }
 
@@ -951,6 +958,18 @@ func (n *fleetNode) evictedOn(ctx context.Context, nodes ...string) (map[string]
 	return out, nil
 }
 
+// uncounted is whether the trim leaves node out on n, as internal/engine's logTombstones says it.
+func (n *fleetNode) uncounted(ctx context.Context, node string) (bool, error) {
+	rows, err := chatlet.Domain{}.Evictions(ctx, n.estate.Reader())
+	if err == nil && statelog.RowsFallShort(n.runner) {
+		var s *statelog.Standings
+		if s, err = statelog.NewStandings(ctx, chatlet.Domain{}, chatlet.Domain{}.Stream(), n.standing(), n.estate.Reader()); err == nil {
+			rows, _, err = s.InForce(ctx, rows)
+		}
+	}
+	return slices.ContainsFunc(rows, func(row statelog.EvictionRow) bool { return row.NodeID == node && !row.Back }), err
+}
+
 // registerRows is internal/engine's stateLog.registerRows, over what of the model's register can be read.
 func (n *fleetNode) registerRows(ctx context.Context, register map[string]fleetStands) (out []statelog.RegisterRow, evicted map[string]bool, err error) {
 	w := n.w
@@ -997,7 +1016,7 @@ func (w *fleetWorld) standsOn(_ context.Context, node string) (statelog.PeerStan
 		return statelog.PeerStands{}, nil
 	}
 	return statelog.PeerStands{StreamCreatedAt: at.created, Generation: at.gen, Seq: at.seq, StoredAt: at.stored,
-		OpenerSeq: at.opener.Seq, OpenerStoredAt: at.opener.StoredAt, LastRead: at.unplaced}, nil
+		OpenerSeq: at.opener.Seq, OpenerStoredAt: at.opener.StoredAt, LastRead: at.unplaced, SaidAt: w.lastSaid[node]}, nil
 }
 
 // rows is who the node's rows alone hold evicted.
@@ -1271,7 +1290,8 @@ func (n *fleetNode) readsAtTheEnd() {
 // internal/engine's (statelog_generations_unread), in a world that lets one stand.
 func (w *fleetWorld) mustJudge(err error) {
 	w.t.Helper()
-	if _, unread := errors.AsType[statelog.UnreadGates](err); unread && w.letStand {
+	_, unread := errors.AsType[statelog.UnreadGates](err)
+	if _, opener := errors.AsType[*statelog.UnopenedRecord](err); w.letStand && (unread || opener) {
 		return
 	}
 	w.must(err)

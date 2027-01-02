@@ -137,6 +137,10 @@ type Snap struct {
 	// transaction.
 	Decision Decision
 
+	// stands is what a node gate was decided with of the node it is about ([Publisher.standsNow]), with what no record says of it
+	// ([PeerStands.LastRead]).
+	stands *PeerStands
+
 	// Anchor is the arbitration anchor for (stream, subject): THE
 	// EXPECTATION, and the only thing one is formed from. Zero means this
 	// node has consumed nothing on this subject in this generation, or the

@@ -267,7 +267,9 @@ func TestTheGapIsMeasuredAgainAsASnapshotIsAskedForAndInstalled(t *testing.T) {
 // A NODE THAT STANDS AT RECORDS ITS LOG LOST STILL EVICTS FROM EVERY LOG: one gesture writes the healthy logs at once and asks on that
 // one, whose register says nothing of how far the node had read. Sent again with the record named, it ends on every log.
 //
-// Mutations, each red: tell the runner nothing of the gap, or don't pass on what was named.
+// THE TRIM LEAVES THE EVICTED NODE OUT FROM THEN ON, though this node's rows never come to the eviction, and still waits for this node.
+//
+// Mutations, each red: tell the runner nothing of the gap, don't pass on what was named, or have the trim go by the rows.
 func TestANodeWhoseLogLostRecordsEvictsOnEveryLog(t *testing.T) {
 	t.Parallel()
 	e, _, q := bootRejoinNode(t)
@@ -310,9 +312,70 @@ func TestANodeWhoseLogLostRecordsEvictsOnEveryLog(t *testing.T) {
 		d.StandsAt.Through != last-1 {
 		t.Errorf("%s: %q at %+v, want it pending above the records %d through %d", d.Domain, d.Outcome, d.StandsAt, lost.Seq, last-1)
 	}
+	tombs, read := logTombstones(t.Context(), e.backends.Store, running.domain, running, at.Generation, nil)
+	clock := coord.LogAt(time.Now().Add(2 * statelog.EvictionFenceWindow))
+	counted := statelog.CountedSet(clock, []statelog.NodePosition{{NodeID: s.nodeID, Seq: at.Seq}, {NodeID: "node-x", Seq: 1}}, nil, tombs)
+	if !read || len(counted) != 1 || counted[0].NodeID != s.nodeID || counted[0].Seq != at.Seq {
+		t.Errorf("the trim of %s counts %+v (the evictions read: %v), want this node alone, at %d", running.domain.Name(), counted, read, at.Seq)
+	}
 	req.Past = []statelog.Position{{Stream: "CREWLET_NO_SUCH_LOG", Seq: 1}}
 	if _, err := gate.Evict(t.Context(), req); !errors.Is(err, ErrInvalidGate) {
 		t.Errorf("a record of a log there isn't was taken: %v", err)
+	}
+}
+
+// THE ONE NODE THAT APPLIED WHAT THE LOG LOST ISN'T EVICTED UNASKED, its row in the register at the log's end: a snapshot of it would
+// have brought that, and nobody takes one after.
+//
+// Mutation: say only that a peer has the records, and not which.
+func TestTheOnlyNodeThatHasWhatTheLogLostIsNotEvictedUnasked(t *testing.T) {
+	t.Parallel()
+	e, _, q := bootRejoinNode(t)
+	s := e.core.Load().log
+	quietHeartbeat(s)
+	running, at, last := loseRecords(t, e, q, 2)
+	holdHeartbeat(t, s)
+	row := coord.NodePositions{NodeID: "node-x", At: time.Now().UTC(), Domains: map[string]coord.DomainPosition{running.domain.Name(): {
+		Seq: last, Generation: at.Generation, StreamCreatedAt: running.runner.KeyedTo()}}}
+	if err := s.fleet.PutPositions(t.Context(), row); err != nil {
+		t.Fatal(err)
+	}
+	comes := func() bool {
+		t.Helper()
+		stats, err := running.log.Stats(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, seq := range []uint64{at.Seq - 1, at.Seq} {
+			running.progress.observe(time.Now(), coord.DomainPosition{Seq: seq}, true)
+		}
+		brings, err := s.observeGap(t.Context(), running, running.runner.Stance(), stats, []coord.NodePositions{row})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return brings
+	}
+	if !comes() {
+		t.Fatalf("no snapshot is to bring the records %d through %d, which node-x has applied", at.Seq+1, last-1)
+	}
+	req := GateRequest{Node: "node-x", OpID: statelog.NewOpID(time.Now(), "gone"), By: gateOperator}
+	evict := func() DomainGate {
+		t.Helper()
+		res, err := e.NodeGate().Evict(t.Context(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Domains[slices.IndexFunc(res.Domains, func(d DomainGate) bool { return d.Stream == running.spec.Name })]
+	}
+	var refused *statelog.Unavailable
+	if d := evict(); !errors.As(d.Err, &refused) || refused.Reason != statelog.ReasonNameRecord || len(refused.Name) != 1 ||
+		refused.Name[0].Seq != at.Seq+1 || !comes() {
+		t.Fatalf("evicting the only node that has the records ended as %q, %v, want it to ask for %d, with a snapshot still to come",
+			d.Outcome, d.Err, at.Seq+1)
+	}
+	req.Past = refused.Name
+	if d := evict(); d.Outcome != statelog.OutcomePending || d.StandsAt == nil || comes() {
+		t.Errorf("with the record named it ended as %q at %+v, %v, want it pending there, with no snapshot to come", d.Outcome, d.StandsAt, d.Err)
 	}
 }
 

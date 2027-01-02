@@ -38,6 +38,9 @@ type foldedGates struct {
 	// unread are the gates it can't read and nobody named ([foldedGates.stepsOver]).
 	unread UnreadGates
 
+	// hides is those of them that still keep f from saying where a node stands, by node ([foldedGates.hidden]).
+	hides map[string]UnreadGates
+
 	reader gateReader
 	seeds  []standingRecord
 	seeded bool
@@ -142,9 +145,26 @@ func sortCarried(evictions []CarriedEviction) {
 }
 
 // fold reads the log's gate and generation records in order and applies them as a node that
-// followed it from its beginning did ([foldedGates.replay]). seed is nil for a reader whose
-// rows are of no part of the log.
-func (g gateReader) fold(ctx context.Context, seed seedGates) (foldedGates, error) {
+// followed it from its beginning did ([foldedGates.replay]), for a reader whose rows are of no
+// part of the log. One it can't read fails it, unless it hides nobody any more.
+func (g gateReader) fold(ctx context.Context) (foldedGates, error) {
+	f, err := g.foldRead(ctx, nil)
+	if err != nil {
+		return foldedGates{}, err
+	}
+	var hide UnreadGates
+	for _, gates := range f.hides {
+		hide = append(hide, gates...)
+	}
+	if len(hide) > 0 {
+		return foldedGates{}, hide.inOrder()
+	}
+	return f, nil
+}
+
+// foldRead is [gateReader.fold] for a question about one node: of whom the gates it can't read hide, f.hides says so. seed is
+// what the reader's own rows hold of the log, nil where they are of no part of it.
+func (g gateReader) foldRead(ctx context.Context, seed seedGates) (foldedGates, error) {
 	f := foldedGates{last: map[string]uint64{}, whole: true, reader: g}
 	before, _, _, unread := g.log.Span(ctx)
 	if unread != nil {
@@ -175,9 +195,6 @@ func (g gateReader) fold(ctx context.Context, seed seedGates) (foldedGates, erro
 			return foldedGates{}, err
 		}
 	}
-	if len(f.unread) > 0 {
-		return foldedGates{}, f.unread
-	}
 	slices.SortFunc(f.events, func(a, b gateEvent) int { return cmp.Compare(a.seq, b.seq) })
 	// THE BEGINNING IS ASKED ABOUT LAST, so a trim meanwhile is seen.
 	created, first, _, err := g.log.Span(ctx)
@@ -194,7 +211,8 @@ func (g gateReader) fold(ctx context.Context, seed seedGates) (foldedGates, erro
 		}
 	}
 	f.gateView = f.replay(f.events, f.seeded)
-	return f, nil
+	f.hides, err = f.hidden()
+	return f, err
 }
 
 // each hands take where every record of kind stands on the log, in its order.

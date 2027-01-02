@@ -1,9 +1,11 @@
 package statelog
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"time"
 
@@ -107,72 +109,161 @@ func (f *foldedGates) stepsOver(err error, opens bool) bool {
 	return true
 }
 
+// hidden is the unread gates that keep f from saying where a node stands, by node. ONE IS OVER ONCE A LATER GATE SAYS WHERE ITS NODE
+// STANDS, whoever wrote it, since each says the whole of it: whoever went past it by name has then done so for everybody. Not a gate whose
+// own writer an unread one may have evicted: that may apply nowhere, so its node is as unknown as the writer. ONE THAT OPENS A GENERATION
+// can say where everybody stands, and so does one by such a writer: then nobody is known, which no gate ends.
+func (f foldedGates) hidden() (map[string]UnreadGates, error) {
+	unread, hides := f.unread.inOrder(), map[string]UnreadGates{}
+	if slices.ContainsFunc(unread, func(g UnreadGate) bool { return g.Node == "" }) {
+		return nil, unread
+	}
+	hide := func(upTo uint64) {
+		for len(unread) > 0 && unread[0].At.Seq < upTo {
+			hides[unread[0].Node] = append(hides[unread[0].Node], unread[0])
+			unread = unread[1:]
+		}
+	}
+	for _, e := range f.events {
+		hide(e.seq)
+		switch by := hides[e.writer]; {
+		case len(by) > 0 && e.opens:
+			return nil, f.unread.inOrder()
+		case len(by) > 0:
+			hides[e.node] = append(hides[e.node], by...)
+		case !e.opens && f.places(e):
+			delete(hides, e.node)
+		}
+	}
+	hide(math.MaxUint64)
+	return hides, nil
+}
+
+// inOrder is u in the log's order, each once.
+func (u UnreadGates) inOrder() UnreadGates {
+	u = slices.SortedFunc(slices.Values(u), func(a, b UnreadGate) int { return cmp.Compare(a.At.Seq, b.At.Seq) })
+	return slices.CompactFunc(u, func(a, b UnreadGate) bool { return a.At.Seq == b.At.Seq })
+}
+
+// places is whether f takes gate e for what it says of its node: it applied, or the log lost what says so and no eviction from
+// before it is taken instead.
+func (f foldedGates) places(e gateEvent) bool {
+	if f.void[e.gen] || f.ignored[e.seq] {
+		return false
+	}
+	return f.applied[e.seq] || f.unplaced[e.node].seq == e.seq && !f.standing[f.reader.subject(e.node)].evicts
+}
+
 // unreadShown is how many unread gates a refusal names. ONE NAMED BY HAND EACH, so a log with more isn't gone past by this:
 // the next answer names the rest.
 const unreadShown = 20
 
-// namesUnread refuses req over gate records nobody here can read, until somebody names them.
-func (p *Publisher) namesUnread(req Request, unread UnreadGates) error {
+// namesUnread refuses req over gate records nobody here can read, until somebody names them. mayHold is what [Publisher.mayHold]
+// says of the record this node stands at: NAMING ONE ANSWERS BOTH, so where that is a gate itself both are said.
+func (p *Publisher) namesUnread(req Request, unread UnreadGates, mayHold string) error {
 	shown := unread[:min(len(unread), unreadShown)]
 	said, name := make([]words.Said, len(shown)), make([]Position, len(shown))
+	own := false
 	for i, g := range shown {
 		g.At.Generation = p.generation() // what it was written in can't be read either, and a name goes by the sequence
 		said[i], name[i] = words.Said(g.String()), g.At
+		own = own || g.Node == p.nodeID
 	}
 	more := ""
 	if rest := len(unread) - len(shown); rest > 0 {
 		more = fmt.Sprintf(", and %d more", rest)
 	}
+	also := ""
+	if own {
+		also = fmt.Sprintf(" One is about %s, this node itself: if that evicted it, nothing it writes here counts, so run this on "+
+			"another data node", p.nodeID) + "."
+	}
+	if mayHold != "" {
+		bad, _ := p.identity.StandsAt()
+		name, also = append(name, bad.At), also+" "+p.standsSaid(req, bad, mayHold)+"."
+	}
 	return &Unavailable{
 		Reason: ReasonNameRecord,
 		Detail: fmt.Sprintf("this node can't read %s%s. Each can have evicted its node or taken it back, so without it nobody can "+
-			"say who is evicted from %s. Where a key is missing in this node's `secrets.keys`, put that back instead. Nothing was "+
-			"written: name each to decide by the ones below it", words.And(said), more, p.stream),
-		Position: name[0], Name: name, OpID: req.OpID, Cause: unread,
+			"say who is evicted from %s. Where a key is missing in this node's `secrets.keys`, put that back instead.%s Nothing was "+
+			"written: name each to decide by the ones below it", words.And(said), more, p.stream, also),
+		Position: name[0], Name: p.named(req, name...), OpID: req.OpID, Cause: unread,
 	}
 }
 
-// asksFirst refuses an eviction whose node may hold what gets this log past the record this node stands at, until somebody
-// names that record. ONCE EVICTED, NO NODE TAKES ITS COPY. One that is on the log already is not asked about again.
-func (p *Publisher) asksFirst(ctx context.Context, req Request, snap Snap, gates foldedGates) error {
-	bad, stands := p.identity.StandsAt()
-	if !stands || gates.landed(req.OpID) > 0 || slices.ContainsFunc(req.Past, func(at Position) bool {
+// named is every record that req has to name: those it does, and more. ALL OF THEM, since whoever sends just what the last
+// answer lists would be asked for the ones before it again.
+func (p *Publisher) named(req Request, more ...Position) []Position {
+	out := slices.Clone(more)
+	for _, at := range req.Past {
+		if at.Stream == p.stream {
+			out = append(out, at)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b Position) int { return cmp.Compare(a.Seq, b.Seq) })
+	return slices.CompactFunc(out, func(a, b Position) bool { return a.Seq == b.Seq })
+}
+
+// asksFirst refuses an eviction whose node may hold what gets this log past the record this node stands at ([Publisher.mayHold]),
+// until somebody names that record. One that is on the log already is not asked about again.
+func (p *Publisher) asksFirst(req Request, gates foldedGates, mayHold string) error {
+	if mayHold == "" || gates.landed(req.OpID) > 0 {
+		return nil
+	}
+	bad, _ := p.identity.StandsAt()
+	return &Unavailable{
+		Reason: ReasonNameRecord,
+		Detail: fmt.Sprintf("%s. Nothing was written: name that record to evict %s all the same, and keep its database",
+			p.standsSaid(req, bad, mayHold), p.gateReader().nodeOf(p.subjectOf(req.Subject))),
+		Position: bad.At, Name: p.named(req, bad.At), OpID: req.OpID,
+	}
+}
+
+func (p *Publisher) standsSaid(req Request, bad BadRecord, mayHold string) string {
+	return fmt.Sprintf("this node stands on %s: %s. %s. Once %s is evicted, no node takes its copy any more", p.stream, bad.said(), mayHold,
+		p.gateReader().nodeOf(p.subjectOf(req.Subject)))
+}
+
+// mayHold is why the node req evicts may be the one that gets this log past the record this node stands at, "" where it can't be or
+// req names that record. ONCE EVICTED, NO NODE TAKES ITS COPY. Of a record THE LOG LOST it is never "", however far the node's row says
+// it had read: the register is beats behind, and what was lost is nowhere else.
+func (p *Publisher) mayHold(ctx context.Context, req Request, snap Snap) (string, error) {
+	bad, _ := p.identity.StandsAt()
+	node := p.gateReader().nodeOf(p.subjectOf(req.Subject))
+	if !bad.without(node) || slices.ContainsFunc(req.Past, func(at Position) bool {
 		return at.Stream == p.stream && at.Seq == bad.At.Seq
 	}) {
-		return nil
+		return "", nil
 	}
 	gate, err := p.gateReader().probe.Evicts(snap.Decision.Payload)
 	if err != nil {
-		return fmt.Errorf("statelog: decode the gate on %s before it is written: %w", req.Subject, err)
+		return "", fmt.Errorf("statelog: decode the gate on %s before it is written: %w", req.Subject, err)
 	}
 	if !gate.Evicts {
-		return nil
+		return "", nil
 	}
-	node := p.gateReader().nodeOf(p.subjectOf(req.Subject))
 	created, _, _, err := p.standings.Span(ctx)
 	if err != nil {
-		return fmt.Errorf("statelog: read which stream %s is: %w", p.stream, err)
+		return "", fmt.Errorf("statelog: read which stream %s is: %w", p.stream, err)
 	}
-	var why string
-	switch at := gate.Stands; {
-	case at == nil || at.Same(PeerStands{}): // no row is no word of it: a register restored from a copy has none of a node it held
-		why = fmt.Sprintf("How far %s had read can't be told now. Where it was past that record, its database may be the only one that "+
-			"gets this log past it", node)
+	switch at := snap.stands; {
+	case node == p.nodeID:
+		return fmt.Sprintf("%s is this node itself, and nothing it writes counts once it is evicted, so nobody can take that back "+
+			"from here", node), nil
+	case at == nil || at.LastRead || !at.SaidAt.IsZero() || at.Same(PeerStands{}): // no row is no word of it: a register restored from a copy has none of a node it held
+		return fmt.Sprintf("How far %s had read can't be told now. Where it was past that record, its database may be the only one that "+
+			"gets this log past it", node), nil
 	case at.Generation == p.generation() && SameRecord(at.StreamCreatedAt, created) && at.Seq >= bad.At.Seq:
-		why = fmt.Sprintf("%s had read up to %d, past that record, so its database may be the only one that gets this log past it. "+
-			"Start it again if you can", node, at.Seq)
+		return fmt.Sprintf("%s had read up to %d, past that record, so its database may be the only one that gets this log past it. "+
+			"Start it again if you can", node, at.Seq), nil
+	case bad.Kind == BadMissing:
+		return fmt.Sprintf("%s said last that it had read up to %d, and may have read further since. Where it had, its database is the "+
+			"only one that holds what the log lost. Start it again if you can", node, at.Seq), nil
 	case bad.Kind == BadRowMissing:
-		why = fmt.Sprintf("Nothing here tells whether nobody ever had that row or this node's own database lost it. If it did, "+
-			"%s's database may be the last that holds it", node)
-	default:
-		return nil
+		return fmt.Sprintf("Nothing here tells whether nobody ever had that row or this node's own database lost it. If it did, "+
+			"%s's database may be the last that holds it. Where another data node is past that record, run this there instead", node), nil
 	}
-	return &Unavailable{
-		Reason: ReasonNameRecord,
-		Detail: fmt.Sprintf("this node stands on %s: %s. %s. Once %s is evicted, no node takes its copy any more. Nothing was written: "+
-			"name that record to evict %s all the same, and keep its database", p.stream, bad.said(), why, node, node),
-		Position: bad.At, Name: []Position{bad.At}, OpID: req.OpID,
-	}
+	return "", nil
 }
 
 // pastOf is what a gate of req is decided without, for its record.
@@ -181,7 +272,7 @@ func (p *Publisher) pastOf(req Request) *GatePast {
 		return nil
 	}
 	var out GatePast
-	if bad, stands := p.identity.StandsAt(); stands {
+	if bad, _ := p.identity.StandsAt(); bad.Kind != "" {
 		out.At, out.Kind = bad.At.Seq, bad.Kind
 	}
 	for _, at := range req.Past {
@@ -201,7 +292,7 @@ func (p *Publisher) waitsAtRecord(req Request, res Result) Result {
 	if !req.NodeGate || res.Outcome != OutcomePending || res.AfterReanchor {
 		return res
 	}
-	if bad, stands := p.identity.StandsAt(); stands && res.Position.Seq > bad.At.Seq {
+	if bad, _ := p.identity.StandsAt(); bad.without(p.gateReader().nodeOf(p.subjectOf(req.Subject))) && res.Position.Seq > bad.At.Seq {
 		res.StandsAt = &bad
 	}
 	return res
@@ -210,6 +301,6 @@ func (p *Publisher) waitsAtRecord(req Request, res Result) Result {
 // PendingAt says what a gate at at waits for on a node that stands at b, and what ends that.
 func (b BadRecord) PendingAt(at Position) string {
 	return fmt.Sprintf("the record is on the log at %d, and a node that reads that far applies it. This node doesn't get there: "+
-		"%s. It decided by the log's own records of who is evicted, without the %d it hasn't applied from there on. %s",
-		at.Seq, b.said(), at.Seq-b.At.Seq, b.remedy())
+		"%s. It decided by the log's own records of who is evicted, not by its rows, which end before that record. %s",
+		at.Seq, b.said(), b.remedy())
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 )
 
 // BadKind is why nobody who reads the log in order gets past a record by waiting.
@@ -37,6 +38,14 @@ type BadRecord struct {
 
 	// Row is what a [BadRowMissing] one builds on.
 	Row Subject
+
+	// By is the peers that applied a [BadMissing] one: a snapshot of any of them gets this node past it, unless it is gone for good.
+	By []string
+}
+
+// without is whether nothing gets this node past b once node is evicted, whose snapshot nobody takes then.
+func (b BadRecord) without(node string) bool {
+	return b.Kind != "" && !slices.ContainsFunc(b.By, func(peer string) bool { return peer != node })
 }
 
 // said is the record in a sentence about the node that stands at it.
@@ -70,7 +79,7 @@ const KeepAtBadRecord = "Nothing gets this log past such a record yet, so keep w
 func (b BadRecord) remedy() string {
 	switch b.Kind {
 	case BadUnknownKey:
-		return "Put the key that the record names back into `secrets.keys` of this node, which then reads on. Where that key is " +
+		return "Put the key that the record names back into `secrets.keys` of this node and restart it, and it reads on. Where that key is " +
 			"lost for good: " + KeepAtBadRecord
 	case BadMissing:
 		return "Check whether the broker still holds the record: if it does, restart this node, which reads on. Where it doesn't: " +
@@ -130,11 +139,11 @@ func missingRow(ctx context.Context, tx *sql.Tx, builder Builder, rec Record) (S
 	return Subject{}, false, nil
 }
 
-// LogGap is the records a log lost right after this node's checkpoint. Brought is that a peer applied them, so that its
-// snapshot brings them. The zero value is no gap.
+// LogGap is the records a log lost right after this node's checkpoint. By is the peers that applied them, whose snapshot
+// brings them. The zero value is no gap.
 type LogGap struct {
 	From, Through uint64
-	Brought       bool
+	By            []string
 }
 
 // ObserveGap tells the runner what the log holds after its checkpoint, as the heartbeat reads it: a log too quiet to fill
@@ -146,8 +155,9 @@ func (r *Runner) ObserveGap(gap LogGap) {
 }
 
 // StandsAt is the record this applier stands at for good, false for one that waiting, a snapshot or a verdict on the log
-// itself gets it past. THE ONE PLACE THAT SAYS SO: a node gate ([Publisher.leftBehind]), a reanchor
-// ([ReanchorInputs.StandsAt]) and the alarm's words go by it.
+// itself gets it past. A record a peer's snapshot brings is named beside that false: the gate that evicts just that peer makes
+// it one for good. THE ONE PLACE THAT SAYS SO: a node gate ([Publisher.leftBehind]), a reanchor ([ReanchorInputs.StandsAt])
+// and the alarm's words go by it.
 func (r *Runner) StandsAt() (BadRecord, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -160,19 +170,20 @@ func (r *Runner) StandsAt() (BadRecord, bool) {
 	}
 	kind := badKindOf(stopCauseOf(r.stopped))
 	gap := r.gap
-	if gap.From != r.cursor.Seq+1 {
+	found := gap.From > 0 && gap.From == r.cursor.Seq+1
+	if !found {
 		gap = LogGap{} // read before the rows went on
 	}
 	switch {
 	case kind == "" && r.stopped != nil:
 		return BadRecord{}, false
 	case kind == BadMissing || kind == "":
-		if gap.Brought || gap == (LogGap{}) && kind == "" {
+		if !found && kind == "" {
 			return BadRecord{}, false
 		}
 		at := r.cursor
 		at.Stream, at.Seq = r.spec.Name, at.Seq+1
-		return BadRecord{Kind: BadMissing, At: at, Through: max(at.Seq, gap.Through)}, true
+		return BadRecord{Kind: BadMissing, At: at, Through: max(at.Seq, gap.Through), By: gap.By}, len(gap.By) == 0
 	}
 	at := stoppedAt(r.stopped)
 	return BadRecord{Kind: kind, At: at, Through: at.Seq}, true

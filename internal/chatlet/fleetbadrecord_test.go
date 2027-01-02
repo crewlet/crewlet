@@ -94,6 +94,9 @@ func evictsPast(t *testing.T, w *fleetWorld, a *fleetNode, kind statelog.BadKind
 	if out, err := a.evictedOn(t.Context(), "c"); err != nil || !out["c"] {
 		t.Errorf("by the log c is evicted: %v, %v, want it evicted", out["c"], err)
 	}
+	if out, err := a.uncounted(t.Context(), "c"); err != nil || !out {
+		t.Errorf("the trim leaves c out: %v, %v, want it to, though a's rows never come to its eviction", out, err)
+	}
 }
 
 // named is the records err asks somebody to name, none for any other answer.
@@ -125,10 +128,10 @@ func TestANodeAtABadRecordEvictsByTheLog(t *testing.T) {
 				}
 				a.sync()
 				op, past := w.op(), []statelog.Position(nil)
-				if kind == statelog.BadRowMissing {
-					// NOTHING ON THE NODE TELLS A ROW NOBODY HAD FROM ONE ITS DATABASE LOST, so the eviction asks.
+				if kind == statelog.BadRowMissing || kind == statelog.BadMissing {
+					// NOTHING ON THE NODE TELLS whether c holds the row, or what the log lost: c's own row may be beats behind.
 					if _, err := a.gates("c", false, op); !slices.Equal(named(err), []uint64{at.Seq}) {
-						t.Fatalf("a's eviction at a record whose row is missing said %v, want it to ask for %d", err, at.Seq)
+						t.Fatalf("a's eviction at a record (%s) that c may be past said %v, want it to ask for %d", kind, err, at.Seq)
 					}
 					past = append(past, at)
 				}
@@ -162,6 +165,125 @@ func TestAPeerPastTheBadRecordIsEvictedOnlyOnceSomebodyNamesIt(t *testing.T) {
 	}
 }
 
+// A ROW THAT CAN'T BE READ SAYS ONLY WHAT IT SAID LAST, and so does one of a node that can't say where its own rows are: either may be past
+// the record by now. Mutations: take the last word of the one; take that of the other.
+func TestAPeerWhoseRowSaysOnlyItsLastWordIsEvictedOnlyOnceSomebodyNamesTheRecord(t *testing.T) {
+	for _, unread := range []bool{true, false} {
+		w, a, at := atBadRecord(t, statelog.BadForged, "")
+		a.sync()
+		if row := w.register["c"]; unread {
+			w.lastSaid = map[string]time.Time{"c": w.log.instant()}
+		} else {
+			row.unplaced = true
+			w.register["c"] = row
+		}
+		op := w.op()
+		if _, err := a.gates("c", false, op); !slices.Equal(named(err), []uint64{at.Seq}) {
+			t.Fatalf("a's eviction of c, of which only the last word is known (its row can't be read: %v), said %v, want it to ask for %d",
+				unread, err, at.Seq)
+		}
+		evictsPast(t, w, a, statelog.BadForged, at, op, at)
+	}
+}
+
+// ONE NAME ANSWERS EVERY QUESTION ABOUT ITS RECORD, so the refusal asks them all: here the record is a gate nobody reads, and the node
+// that goes is past it. WHERE THAT GATE IS ABOUT THE NODE ITSELF it says to go to another one. Mutations: ask only what the gate said; say
+// nothing of whom it is about.
+func TestARecordWithTwoQuestionsAsksBoth(t *testing.T) {
+	for about, want := range map[string]string{"c": "c had read up to 2, past that record", "a": "One is about a, this node itself"} {
+		w, a, at := atBadRecord(t, statelog.BadUnknownKey, gateSubject(about))
+		a.sync()
+		row := w.register["c"]
+		if row.seq = at.Seq; about == "c" {
+			w.register["c"] = row
+		}
+		op := w.op()
+		_, err := a.gates("c", false, op)
+		if !slices.Equal(named(err), []uint64{at.Seq}) || !strings.Contains(err.Error(), want) {
+			t.Errorf("over an unread gate of %s a's eviction of c said %v, want it to ask for %d and say %q", about, err, at.Seq, want)
+		}
+		if about == "c" {
+			evictsPast(t, w, a, statelog.BadUnknownKey, at, op, at)
+			continue
+		}
+		if res, err := a.gates("c", false, op, at); err != nil || res.Outcome != statelog.OutcomePending {
+			t.Errorf("with the record named a's eviction of c ended as %+v, %v, want it pending", res, err)
+		}
+		if got := standsBy(t, a, "c"); got != "unknown unknown in" {
+			t.Errorf("evicted by a, which may be evicted itself, c is %s, want it unknown, and counted", got)
+		}
+	}
+}
+
+// WHOEVER SENDS BACK WHAT THE LAST ANSWER LISTS GETS THERE: each answer lists what was named before too. Mutation: list only what is new.
+func TestNamingWhatEachAnswerListsEnds(t *testing.T) {
+	w, a, at := atBadRecord(t, statelog.BadForged, gateSubject("c"))
+	for range 2 * unreadAtOnce {
+		w.bad(statelog.BadForged, gateSubject("c"))
+	}
+	a.sync()
+	op, past := w.op(), []statelog.Position(nil)
+	for range 3 {
+		_, err := a.gates("c", false, op, past...)
+		var refused *statelog.Unavailable
+		if !errors.As(err, &refused) {
+			break
+		}
+		past = refused.Name
+	}
+	evictsPast(t, w, a, statelog.BadForged, at, op, past...)
+}
+
+// unreadAtOnce is how many records of who is evicted one refusal names.
+const unreadAtOnce = 20
+
+// A GESTURE SENT AGAIN FOR THE SAME OPERATION WRITES NOTHING, however long after: the log holds its gate, which this node never reads, and
+// the broker knows the operation for its duplicate window alone. ONCE ANOTHER GATE DECIDED SINCE it isn't done any more, and says so.
+// Mutations: write over its own gate; take any gate of its own for the answer.
+func TestTheSameEvictionAtABadRecordIsWrittenOnce(t *testing.T) {
+	for i, kind := range slices.Concat(badKinds, badKinds) {
+		since := "an eviction"
+		if i < len(badKinds) {
+			since = "a readmission"
+		}
+		w, a, at := atBadRecord(t, kind, "")
+		a.sync()
+		op := w.op()
+		evictsPast(t, w, a, kind, at, op, at)
+		landed := uint64(len(w.log.recs))
+		for range 3 {
+			w.log.forget()
+			res, err := a.gates("c", false, op, at)
+			if err != nil || res.Outcome != statelog.OutcomePending || res.Position.Seq != landed || !res.Collapsed || res.StandsAt == nil ||
+				uint64(len(w.log.recs)) != landed {
+				t.Fatalf("%s: sent again after the duplicate window it ends as %+v, %v, with %d records on the log, want the one at %d and no other",
+					kind, res, err, len(w.log.recs), landed)
+			}
+		}
+		if since == "an eviction" {
+			evictsPast(t, w, a, kind, at, w.op(), at)
+		} else {
+			w.log.recs = append(w.log.recs, fleetRecord{gateSubject("c"), w.op(), readmits(w, landed), w.log.instant()})
+		}
+		w.log.forget()
+		var refused *statelog.Unavailable
+		if _, err := a.gates("c", false, op, at); !errors.As(err, &refused) || refused.Reason != statelog.ReasonSuperseded ||
+			uint64(len(w.log.recs)) != landed+1 {
+			t.Errorf("%s: sent again after %s of c it said %v with %d records on the log, want superseded, and %d", kind, since, err,
+				len(w.log.recs), landed+1)
+		}
+	}
+}
+
+// readmits is the frame of a readmission of c by a node that hasn't read past the log's first record.
+func readmits(w *fleetWorld, end uint64) []byte {
+	above := slices.Clone(w.log.recs[1:end])
+	w.log.recs = w.log.recs[:1]
+	frame := w.gateOf("c", true)
+	w.log.recs = append(w.log.recs, above...)
+	return frame
+}
+
 // A GATE NOBODY CAN READ MAY HAVE TAKEN ITS NODE BACK, so somebody names it, and the eviction lands only right after what was
 // read. Mutations: step over it unasked; write without the condition.
 func TestAGateNobodyReadsIsNamedBeforeAnEvictionGoesPastIt(t *testing.T) {
@@ -180,7 +302,7 @@ func TestAGateNobodyReadsIsNamedBeforeAnEvictionGoesPastIt(t *testing.T) {
 					t.Fatalf("a's eviction over a gate it can't read said %v, want it to ask for %d", err, at.Seq)
 				}
 				other := statelog.Position{Stream: at.Stream, Seq: at.Seq + 7}
-				if _, err := a.gates("c", false, op, other); !slices.Equal(named(err), []uint64{at.Seq}) {
+				if _, err := a.gates("c", false, op, other); !slices.Contains(named(err), at.Seq) {
 					t.Errorf("a's eviction that names another record said %v, want it to ask for %d still", err, at.Seq)
 				}
 				if between > 0 {
@@ -227,6 +349,119 @@ func TestAGateWrittenAtABadRecordLeavesEveryNodeTheSameRows(t *testing.T) {
 	}
 	if got, want := a.rows(), all.rows(); !maps.Equal(got, want) || !want["c"] || !want["nobody"] {
 		t.Errorf("a's rows say who is evicted as %v, and those of a node that read all at once as %v, want the same, c and nobody in it", got, want)
+	}
+	for _, node := range []string{"c", "nobody"} {
+		if got := standsBy(t, a, node); !strings.HasPrefix(got, "out") || !strings.HasSuffix(got, "out") {
+			t.Errorf("past the record %s is %s, want it out as the rows say", node, got)
+		}
+	}
+}
+
+// standsBy is where n has node by the log, for a reanchor, and for the trim, which counts one it can't tell of: out, in, or unknown.
+func standsBy(t *testing.T, n *fleetNode, node string) string {
+	t.Helper()
+	word := func(out bool, err error) string {
+		switch {
+		case err != nil:
+			return "unknown"
+		case out:
+			return "out"
+		}
+		return "in"
+	}
+	on, err := n.evictedOn(t.Context(), node)
+	gone, goneErr := n.goneOn(t.Context(), true, node)
+	left, leftErr := n.uncounted(t.Context(), node)
+	return fmt.Sprintf("%s %s %s", word(on[node], err), word(gone[node], goneErr), word(left, leftErr))
+}
+
+// A LATER GATE OF THE SAME NODE ENDS WHAT AN UNREAD ONE HIDES, since each says the whole of where that node stands: so the record is
+// named once, by whoever evicts that node, and everybody can tell from then on. A gate of another node that was written past it ends
+// nothing of that one, and counts for its own. Mutations: leave every unread gate standing; take any later gate for an end.
+func TestALaterGateOfItsNodeEndsWhatAnUnreadOneHides(t *testing.T) {
+	for _, kind := range []statelog.BadKind{statelog.BadForged, statelog.BadUnreadable, statelog.BadUnknownKey} {
+		w := newFleetWorld(t, "a", "b", "c", "d")
+		a := w.nodes[0]
+		a.opensRoom(1)
+		at := statelog.Position{Stream: chatlet.Domain{}.Stream().Name, Seq: w.bad(kind, gateSubject("c"))}
+		a.runner.ObserveEnd(a.runner.Stance(), at.Seq)
+		a.follow(t.Context())
+		evicts := func(node string, past ...statelog.Position) {
+			t.Helper()
+			if res, err := a.gates(node, false, w.op(), past...); err != nil || res.Outcome != statelog.OutcomePending {
+				t.Fatalf("%s: a's eviction of %s ended as %+v, %v, want it pending\n%s", kind, node, res, err, strings.Join(w.said, "\n"))
+			}
+		}
+		evicts("b", at)
+		for node, want := range map[string]string{"b": "out out out", "c": "unknown unknown in", "d": "in in in"} {
+			if got := standsBy(t, a, node); got != want {
+				t.Errorf("%s: with b evicted past a gate of c that nobody reads, %s is %s, want %s", kind, node, got, want)
+			}
+		}
+		evicts("c", at)
+		for node, want := range map[string]string{"b": "out out out", "c": "out out out", "d": "in in in"} {
+			if got := standsBy(t, a, node); got != want {
+				t.Errorf("%s: with c evicted after the gate nobody reads, %s is %s, want %s", kind, node, got, want)
+			}
+		}
+		evicts("d") // with nothing to name
+	}
+}
+
+// A RECORD THAT OPENED A GENERATION CAN SAY WHERE EVERYBODY STANDS, so no gate after it ends what it hides: the eviction lands, and nobody
+// can tell who is evicted until that record is read. Mutation: take the later gate for an end of it.
+func TestNoGateEndsWhatAnUnreadGenerationRecordHides(t *testing.T) {
+	w := newFleetWorld(t, "a", "b", "c")
+	a := w.nodes[0]
+	a.opensRoom(1)
+	opens, _ := chatlet.GenerationRecord{}.GenerationSubject(1)
+	prefix := chatlet.Domain{}.Stream().SubjectPrefix + "."
+	at := statelog.Position{Stream: chatlet.Domain{}.Stream().Name, Seq: w.bad(statelog.BadForged, prefix+opens.String())}
+	a.runner.ObserveEnd(a.runner.Stance(), at.Seq)
+	a.follow(t.Context())
+	if res, err := a.gates("c", false, w.op(), at); err != nil || res.Outcome != statelog.OutcomePending {
+		t.Fatalf("a's eviction of c past a generation record nobody reads ended as %+v, %v, want it pending", res, err)
+	}
+	for _, node := range []string{"b", "c"} {
+		if got := standsBy(t, a, node); got != "unknown unknown unknown" {
+			t.Errorf("above a generation record nobody reads %s is %s, want it unknown", node, got)
+		}
+	}
+	if _, err := a.gates("b", false, w.op()); !slices.Equal(named(err), []uint64{at.Seq}) {
+		t.Errorf("the next eviction said %v, want it to ask for the generation record at %d again", err, at.Seq)
+	}
+}
+
+// WHAT A NODE WROTE THAT AN UNREAD GATE MAY HAVE EVICTED MAY APPLY NOWHERE, so it ends nothing and hides its own node as well, until a
+// node that counts says where that one stands. Mutations: take its gate for an end; leave its node known.
+func TestAGateByANodeWhoseOwnGateIsUnreadEndsNothing(t *testing.T) {
+	w := newFleetWorld(t, "a", "b", "c")
+	a, c := w.nodes[0], w.nodes[2]
+	a.opensRoom(1)
+	c.sync()
+	if _, err := c.gates("b", false, w.op()); err != nil {
+		t.Fatal(err)
+	}
+	byC := w.log.recs[len(w.log.recs)-1]
+	w.log.recs = w.log.recs[:len(w.log.recs)-1]
+	at := statelog.Position{Stream: chatlet.Domain{}.Stream().Name, Seq: w.bad(statelog.BadForged, gateSubject("c"))}
+	byC.at = w.log.instant()
+	w.log.recs = append(w.log.recs, byC)
+	a.runner.ObserveEnd(a.runner.Stance(), uint64(len(w.log.recs)))
+	a.follow(t.Context())
+	if _, err := a.gates("c", false, w.op(), at); err != nil {
+		t.Fatal(err)
+	}
+	if got := standsBy(t, a, "b"); got != "unknown unknown in" {
+		t.Errorf("b, evicted by c after a gate of c that nobody reads, is %s, want it unknown, and counted", got)
+	}
+	if _, err := a.gates("b", false, w.op(), at); err != nil {
+		t.Fatal(err)
+	}
+	for _, node := range []string{"b", "c"} {
+		if got := standsBy(t, a, node); got != "out out out" {
+			t.Errorf("with both evicted by a, %s is %s, want it out", node, got)
+		}
 	}
 }
 
@@ -298,6 +533,59 @@ func TestAHoleAPeerBringsIsNoBadRecord(t *testing.T) {
 	a.sync()
 	if bad, stands := a.runner.StandsAt(); stands {
 		t.Errorf("at a record that b applied a stands at %+v, want none: b's snapshot brings it", bad)
+	}
+}
+
+// THE ONE PEER THAT HAS WHAT THE LOG LOST MAY BE THE ONE THAT IS EVICTED. Its snapshot would have brought that, and nobody takes it after,
+// so the eviction asks, and ends, also over a newer gate of that peer: this node never reads it. With another peer that has it nothing is
+// asked. Mutations: go by who applied it whomever the gate evicts; decide by the rows while a snapshot is to come.
+func TestEvictingThePeerThatHasWhatTheLogLostAsks(t *testing.T) {
+	for _, above := range []bool{false, true} {
+		for _, other := range []bool{false, true} {
+			w, a, at := atBadRecord(t, statelog.BadMissing, "")
+			if above {
+				w.log.recs = w.log.recs[:at.Seq-1]
+				frame := w.gateOf("c", true)
+				w.bad(statelog.BadMissing, "")
+				w.log.recs = append(w.log.recs, fleetRecord{gateSubject("c"), w.op(), frame, w.log.instant()})
+			}
+			has := []string{"c"}
+			if other {
+				has = append(has, "b")
+			}
+			for _, id := range has {
+				row := w.register[id]
+				row.seq = at.Seq
+				w.register[id] = row
+			}
+			a.sync()
+			op := w.op()
+			if !other {
+				if _, err := a.gates("c", false, op); !slices.Equal(named(err), []uint64{at.Seq}) {
+					t.Errorf("a's eviction of the only peer that has the record (a newer gate above: %v) said %v, want it to ask for %d", above,
+						err, at.Seq)
+				}
+				evictsPast(t, w, a, statelog.BadMissing, at, op, at)
+				continue
+			}
+			if res, err := a.gates("c", false, op); err != nil || res.Outcome != statelog.OutcomePending || res.StandsAt != nil {
+				t.Errorf("a's eviction of one of two peers that have the record (a newer gate above: %v) ended as %+v, %v, want it pending "+
+					"until b's snapshot is in", above, res, err)
+			}
+		}
+	}
+}
+
+// A NODE THAT EVICTS ITSELF THERE LEAVES NOBODY WHO CAN TAKE THAT BACK, so that asks too, whatever the kind. Mutation: judge it by its
+// own row, which lies below the record.
+func TestANodeAtABadRecordIsAskedBeforeItEvictsItself(t *testing.T) {
+	for _, kind := range badKinds {
+		w, a, at := atBadRecord(t, kind, "")
+		a.sync()
+		before := len(w.log.recs)
+		if _, err := a.gates("a", false, w.op()); !slices.Equal(named(err), []uint64{at.Seq}) || len(w.log.recs) != before {
+			t.Errorf("%s: a's eviction of itself said %v and wrote %d records, want it to ask for %d", kind, err, len(w.log.recs)-before, at.Seq)
+		}
 	}
 }
 

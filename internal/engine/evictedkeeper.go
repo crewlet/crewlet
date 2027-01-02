@@ -67,8 +67,8 @@ func (e *Engine) evictedElsewhere(ctx context.Context) []string {
 	return h.nodes
 }
 
-// evictedHere is whom the log has evicted by this node's own rows, the last one first, and read false
-// where those couldn't be read.
+// evictedHere is whom the log has evicted as this node reads it ([logTombstones]), the last one first, and read false
+// where that couldn't be read.
 func (e *Engine) evictedHere(ctx context.Context) (nodes []string, read bool) {
 	tombs, read := logTombstones(ctx, e.backends.Store, executordomain.Domain{}, e.runningOf(executordomain.Domain{}), 0, nil)
 	slices.SortFunc(tombs, func(a, b statelog.Tombstone) int {

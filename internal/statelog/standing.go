@@ -325,7 +325,7 @@ func openedMeanwhile(ctx context.Context, d ReanchorDeps, spec StreamSpec, in Re
 	}
 	dropped := map[uint32]standingRecord{}
 	if g, gated := gateReaderOf(d.Domain, spec, log); gated {
-		gates, foldErr := g.fold(ctx, nil)
+		gates, foldErr := g.fold(ctx)
 		if foldErr != nil {
 			return nil, foldErr
 		}
