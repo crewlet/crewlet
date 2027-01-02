@@ -304,6 +304,312 @@
         }
       ]
     },
+    "gives_up_lost": {
+      "node": "node-4",
+      "evicted": true,
+      "op_id": "01a0c450-6c00-7170-b8e5-7908c2cd9718.evict-node-4",
+      "complete": true,
+      "gives_up": "What node-4 had read is known by its report of 2026-09-21T12:00:05Z. Whatever it read after that and the logs don't hold is given up too",
+      "domains": [
+        {
+          "domain": "tracker",
+          "stream": "CREWLET_TRACKER_LOG",
+          "op_id": "01a0c450-6c00-7170-b8e5-7908c2cd9718.evict-node-4.evict.tracker:node-4",
+          "outcome": "applied",
+          "position": {
+            "stream": "CREWLET_TRACKER_LOG",
+            "generation": 1,
+            "seq": 918280002
+          }
+        },
+        {
+          "domain": "pages",
+          "stream": "CREWLET_PAGES_LOG",
+          "op_id": "01a0c450-6c00-7170-b8e5-7908c2cd9718.evict-node-4.evict.pages:node-4",
+          "outcome": "applied",
+          "position": {
+            "stream": "CREWLET_PAGES_LOG",
+            "generation": 1,
+            "seq": 4410
+          },
+          "gives_up": "The eviction of node-4 gives up 2 records up to record 4630 of generation 0, stored at 2026-09-20T12:00:00Z, which the log lost and no node that stays holds"
+        },
+        {
+          "domain": "iam",
+          "stream": "CREWLET_IAM_LOG",
+          "op_id": "01a0c450-6c00-7170-b8e5-7908c2cd9718.evict-node-4.evict.iam:node-4",
+          "outcome": "applied",
+          "position": {
+            "stream": "CREWLET_IAM_LOG",
+            "generation": 1,
+            "seq": 8820
+          }
+        },
+        {
+          "domain": "artifacts",
+          "stream": "CREWLET_ARTIFACTS_LOG",
+          "op_id": "01a0c450-6c00-7170-b8e5-7908c2cd9718.evict-node-4.evict.artifacts:node-4",
+          "outcome": "applied",
+          "position": {
+            "stream": "CREWLET_ARTIFACTS_LOG",
+            "generation": 1,
+            "seq": 13230
+          }
+        },
+        {
+          "domain": "artifactdata",
+          "stream": "CREWLET_ARTIFACT_DATA_LOG",
+          "op_id": "01a0c450-6c00-7170-b8e5-7908c2cd9718.evict-node-4.evict.artifactdata:node-4",
+          "outcome": "applied",
+          "position": {
+            "stream": "CREWLET_ARTIFACT_DATA_LOG",
+            "generation": 1,
+            "seq": 17640
+          }
+        },
+        {
+          "domain": "assistant",
+          "stream": "CREWLET_ASSISTANT_LOG",
+          "op_id": "01a0c450-6c00-7170-b8e5-7908c2cd9718.evict-node-4.evict.assistant:node-4",
+          "outcome": "applied",
+          "position": {
+            "stream": "CREWLET_ASSISTANT_LOG",
+            "generation": 1,
+            "seq": 22050
+          }
+        },
+        {
+          "domain": "chat",
+          "stream": "CREWLET_CHAT_LOG",
+          "op_id": "01a0c450-6c00-7170-b8e5-7908c2cd9718.evict-node-4.evict.chat:node-4",
+          "outcome": "applied",
+          "position": {
+            "stream": "CREWLET_CHAT_LOG",
+            "generation": 1,
+            "seq": 26460
+          }
+        },
+        {
+          "domain": "executor",
+          "stream": "CREWLET_EXECUTOR_LOG",
+          "op_id": "01a0c450-6c00-7170-b8e5-7908c2cd9718.evict-node-4.evict.executor:node-4",
+          "outcome": "applied",
+          "position": {
+            "stream": "CREWLET_EXECUTOR_LOG",
+            "generation": 1,
+            "seq": 30870
+          }
+        },
+        {
+          "domain": "code",
+          "stream": "CREWLET_CODE_LOG",
+          "op_id": "01a0c450-6c00-7170-b8e5-7908c2cd9718.evict-node-4.evict.code:node-4",
+          "outcome": "applied",
+          "position": {
+            "stream": "CREWLET_CODE_LOG",
+            "generation": 1,
+            "seq": 35280
+          }
+        },
+        {
+          "domain": "access",
+          "stream": "CREWLET_ACCESS_LOG",
+          "op_id": "01a0c450-6c00-7170-b8e5-7908c2cd9718.evict-node-4.evict.access:node-4",
+          "outcome": "applied",
+          "position": {
+            "stream": "CREWLET_ACCESS_LOG",
+            "generation": 1,
+            "seq": 39690
+          }
+        },
+        {
+          "domain": "atlas",
+          "stream": "CREWLET_ATLAS_LOG",
+          "op_id": "01a0c450-6c00-7170-b8e5-7908c2cd9718.evict-node-4.evict.atlas:node-4",
+          "outcome": "applied",
+          "position": {
+            "stream": "CREWLET_ATLAS_LOG",
+            "generation": 1,
+            "seq": 44100
+          }
+        },
+        {
+          "domain": "advisor",
+          "stream": "CREWLET_ADVISOR_LOG",
+          "op_id": "01a0c450-6c00-7170-b8e5-7908c2cd9718.evict-node-4.evict.advisor:node-4",
+          "outcome": "applied",
+          "position": {
+            "stream": "CREWLET_ADVISOR_LOG",
+            "generation": 1,
+            "seq": 48510
+          }
+        },
+        {
+          "domain": "email",
+          "stream": "CREWLET_EMAIL_LOG",
+          "op_id": "01a0c450-6c00-7170-b8e5-7908c2cd9718.evict-node-4.evict.email:node-4",
+          "outcome": "applied",
+          "position": {
+            "stream": "CREWLET_EMAIL_LOG",
+            "generation": 1,
+            "seq": 52920
+          }
+        }
+      ]
+    },
+    "gives_up_unread": {
+      "node": "node-4",
+      "evicted": true,
+      "op_id": "01a0c450-6c00-7170-b8e5-7908c2cd9718.evict-node-4",
+      "complete": true,
+      "gives_up": "What node-4 had read is known by its report of 2026-09-21T12:00:05Z. Whatever it read after that and the logs don't hold is given up too",
+      "domains": [
+        {
+          "domain": "tracker",
+          "stream": "CREWLET_TRACKER_LOG",
+          "op_id": "01a0c450-6c00-7170-b8e5-7908c2cd9718.evict-node-4.evict.tracker:node-4",
+          "outcome": "applied",
+          "position": {
+            "stream": "CREWLET_TRACKER_LOG",
+            "generation": 1,
+            "seq": 918280002
+          }
+        },
+        {
+          "domain": "pages",
+          "stream": "CREWLET_PAGES_LOG",
+          "op_id": "01a0c450-6c00-7170-b8e5-7908c2cd9718.evict-node-4.evict.pages:node-4",
+          "outcome": "applied",
+          "position": {
+            "stream": "CREWLET_PAGES_LOG",
+            "generation": 1,
+            "seq": 4410
+          },
+          "gives_up": "Whether CREWLET_PAGES_LOG lost records that only the rows of node-4 hold couldn't be read. Its eviction gives those up"
+        },
+        {
+          "domain": "iam",
+          "stream": "CREWLET_IAM_LOG",
+          "op_id": "01a0c450-6c00-7170-b8e5-7908c2cd9718.evict-node-4.evict.iam:node-4",
+          "outcome": "applied",
+          "position": {
+            "stream": "CREWLET_IAM_LOG",
+            "generation": 1,
+            "seq": 8820
+          }
+        },
+        {
+          "domain": "artifacts",
+          "stream": "CREWLET_ARTIFACTS_LOG",
+          "op_id": "01a0c450-6c00-7170-b8e5-7908c2cd9718.evict-node-4.evict.artifacts:node-4",
+          "outcome": "applied",
+          "position": {
+            "stream": "CREWLET_ARTIFACTS_LOG",
+            "generation": 1,
+            "seq": 13230
+          }
+        },
+        {
+          "domain": "artifactdata",
+          "stream": "CREWLET_ARTIFACT_DATA_LOG",
+          "op_id": "01a0c450-6c00-7170-b8e5-7908c2cd9718.evict-node-4.evict.artifactdata:node-4",
+          "outcome": "applied",
+          "position": {
+            "stream": "CREWLET_ARTIFACT_DATA_LOG",
+            "generation": 1,
+            "seq": 17640
+          }
+        },
+        {
+          "domain": "assistant",
+          "stream": "CREWLET_ASSISTANT_LOG",
+          "op_id": "01a0c450-6c00-7170-b8e5-7908c2cd9718.evict-node-4.evict.assistant:node-4",
+          "outcome": "applied",
+          "position": {
+            "stream": "CREWLET_ASSISTANT_LOG",
+            "generation": 1,
+            "seq": 22050
+          }
+        },
+        {
+          "domain": "chat",
+          "stream": "CREWLET_CHAT_LOG",
+          "op_id": "01a0c450-6c00-7170-b8e5-7908c2cd9718.evict-node-4.evict.chat:node-4",
+          "outcome": "applied",
+          "position": {
+            "stream": "CREWLET_CHAT_LOG",
+            "generation": 1,
+            "seq": 26460
+          }
+        },
+        {
+          "domain": "executor",
+          "stream": "CREWLET_EXECUTOR_LOG",
+          "op_id": "01a0c450-6c00-7170-b8e5-7908c2cd9718.evict-node-4.evict.executor:node-4",
+          "outcome": "applied",
+          "position": {
+            "stream": "CREWLET_EXECUTOR_LOG",
+            "generation": 1,
+            "seq": 30870
+          }
+        },
+        {
+          "domain": "code",
+          "stream": "CREWLET_CODE_LOG",
+          "op_id": "01a0c450-6c00-7170-b8e5-7908c2cd9718.evict-node-4.evict.code:node-4",
+          "outcome": "applied",
+          "position": {
+            "stream": "CREWLET_CODE_LOG",
+            "generation": 1,
+            "seq": 35280
+          }
+        },
+        {
+          "domain": "access",
+          "stream": "CREWLET_ACCESS_LOG",
+          "op_id": "01a0c450-6c00-7170-b8e5-7908c2cd9718.evict-node-4.evict.access:node-4",
+          "outcome": "applied",
+          "position": {
+            "stream": "CREWLET_ACCESS_LOG",
+            "generation": 1,
+            "seq": 39690
+          }
+        },
+        {
+          "domain": "atlas",
+          "stream": "CREWLET_ATLAS_LOG",
+          "op_id": "01a0c450-6c00-7170-b8e5-7908c2cd9718.evict-node-4.evict.atlas:node-4",
+          "outcome": "applied",
+          "position": {
+            "stream": "CREWLET_ATLAS_LOG",
+            "generation": 1,
+            "seq": 44100
+          }
+        },
+        {
+          "domain": "advisor",
+          "stream": "CREWLET_ADVISOR_LOG",
+          "op_id": "01a0c450-6c00-7170-b8e5-7908c2cd9718.evict-node-4.evict.advisor:node-4",
+          "outcome": "applied",
+          "position": {
+            "stream": "CREWLET_ADVISOR_LOG",
+            "generation": 1,
+            "seq": 48510
+          }
+        },
+        {
+          "domain": "email",
+          "stream": "CREWLET_EMAIL_LOG",
+          "op_id": "01a0c450-6c00-7170-b8e5-7908c2cd9718.evict-node-4.evict.email:node-4",
+          "outcome": "applied",
+          "position": {
+            "stream": "CREWLET_EMAIL_LOG",
+            "generation": 1,
+            "seq": 52920
+          }
+        }
+      ]
+    },
     "gives_up_went_on": {
       "node": "node-4",
       "evicted": true,

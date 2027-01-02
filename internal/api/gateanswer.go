@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
@@ -141,15 +143,7 @@ func RenderGate(evict bool, result engine.GateResult) GateAnswer {
 				entry.Position = &position
 			}
 		}
-		if d.GivesUp != nil {
-			entry.GivesUp = fmt.Sprintf("%s had read %s up to %s, and the log doesn't hold that. What "+
-				"it alone had read there is given up with it", result.Node, d.Stream, d.GivesUp)
-		}
-		if on := d.WentOn; on != nil {
-			entry.GivesUp = fmt.Sprintf("%s had gone on in generation %d of %s after an earlier eviction, by its row of %s, "+
-				"which can't be read now. What it wrote there since is given up with it", result.Node, on.At.LastPlace().Generation, d.Stream,
-				on.Said.Format(time.RFC3339))
-		}
+		entry.GivesUp = gaveUp(result.Node, d)
 		// WHAT TO DO ABOUT A LOG THE GESTURE DID NOT FINISH, or one whose
 		// record waits on a reanchor here — the engine's one judgement, so
 		// this route and the command never advise two different things.
@@ -333,4 +327,25 @@ func logGateRefusal(by iam.Actor, node string, err error) {
 		log.Info("retention_gate_invalid", "by", by.Name,
 			"operator", by.OperatorID, "node", node, "detail", err.Error())
 	}
+}
+
+// gaveUp is [GateDomainAnswer.GivesUp] of node's eviction on d. WHAT THE LOG LOST IS NAMED ONCE: with who else may hold it where that is known.
+func gaveUp(node string, d engine.DomainGate) string {
+	var said []string
+	if read := d.GivesUp; read != nil && d.WentOn == nil && !slices.ContainsFunc(d.Lost, func(l statelog.GoesToo) bool { return l.Held == *read }) {
+		said = append(said, fmt.Sprintf("%s had read %s up to %s, and the log doesn't hold that. What "+
+			"it alone had read there is given up with it", node, d.Stream, read))
+	}
+	if on := d.WentOn; on != nil {
+		said = append(said, fmt.Sprintf("%s had gone on in generation %d of %s after an earlier eviction, by its row of %s, "+
+			"which can't be read now. What it wrote there since is given up with it", node, on.At.LastPlace().Generation, d.Stream,
+			on.Said.Format(time.RFC3339)))
+	}
+	if goes := statelog.SayGoesToo(d.Lost); goes != "" {
+		said = append(said, fmt.Sprintf("The eviction of %s %s", node, goes))
+	} else if d.LostUnread {
+		said = append(said, fmt.Sprintf("Whether %s lost records that only the rows of %s hold couldn't be read. Its eviction gives "+
+			"those up", d.Stream, node))
+	}
+	return strings.Join(said, ". ")
 }

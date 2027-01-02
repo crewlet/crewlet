@@ -378,6 +378,11 @@ type DomainGate struct {
 	// eviction gives up. Nil where the register says nothing of the kind, and on a readmission.
 	GivesUp *statelog.HeldRecord
 
+	// Lost is what the log lost and goes with that node, WHEREVER THE NODE ITSELF ENDS: one that re-anchored ends on a record that the
+	// log holds. LostUnread is that this couldn't be read. Neither on a readmission.
+	Lost       []statelog.GoesToo
+	LostUnread bool
+
 	// WentOn is what the node's row, which can't be read now, showed of this log after an earlier eviction: what the node
 	// wrote there since is given up. Nil where this node never read that, and on a readmission.
 	WentOn *statelog.PeerShown
@@ -647,6 +652,9 @@ type NodeGate struct {
 	// readPast is what a node had read of each log that the log doesn't hold ([stateLog.readPast]).
 	readPast func(ctx context.Context, nodeID string) (past map[string]statelog.HeldRecord, report time.Time, err error)
 
+	// lostWith is what each log lost and goes with a node that is evicted, and the logs of which that couldn't be read ([Engine.lostWithNode]).
+	lostWith func(ctx context.Context, nodeID string) (lost map[string][]statelog.GoesToo, unread map[string]error)
+
 	// wentOn is what a node's row showed of each log it went on in after its eviction ([stateLog.wentOn]).
 	wentOn func(nodeID string) map[string]statelog.PeerShown
 
@@ -744,11 +752,13 @@ func domainOpID(gesture string, readmit bool, domain, node string) string {
 // that one. BUILT ONCE: a data node runs every log in the register from boot,
 // and none starts or stops while it runs.
 func newNodeGate(s *stateLog, seen func(ctx context.Context, nodeID string) (statelog.NodeSeen, error),
-	staysOut func(ctx context.Context, nodeID string) error) (*NodeGate, error) {
+	staysOut func(ctx context.Context, nodeID string) error,
+	lostWith func(ctx context.Context, nodeID string) (map[string][]statelog.GoesToo, map[string]error)) (*NodeGate, error) {
 
 	g := &NodeGate{
 		seen:         seen,
 		staysOut:     staysOut,
+		lostWith:     lostWith,
 		readmissible: s.Readmissible,
 		readPast:     s.readPast,
 		wentOn:       s.wentOn,
@@ -831,6 +841,12 @@ func (g *NodeGate) Evict(ctx context.Context, req GateRequest) (GateResult, erro
 		}
 	}
 	past, known := g.givesUp(judge, req.Node)
+	var lost map[string][]statelog.GoesToo
+	var unread map[string]error
+	if g.lostWith != nil {
+		lost, unread = g.lostWith(judge, req.Node) // before the record too: from then on the verb drops them without a question
+		sayLostUnread(ctx, req.Node, unread)
+	}
 	var went map[string]statelog.PeerShown
 	if known != nil && known.Unread && g.wentOn != nil {
 		went = g.wentOn(req.Node) // before the new eviction, which it says nothing against
@@ -845,6 +861,7 @@ func (g *NodeGate) Evict(ctx context.Context, req GateRequest) (GateResult, erro
 		if read, gone := past[d.Domain]; gone {
 			d.GivesUp = &read
 		}
+		d.Lost, d.LostUnread = lost[d.Domain], unread[d.Domain] != nil
 		if shown, on := went[d.Domain]; on {
 			d.WentOn = &shown
 		}
