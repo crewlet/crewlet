@@ -24,7 +24,6 @@ import (
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/module/pack"
 	"github.com/crewlet/crewlet/internal/module/registry"
-	"github.com/crewlet/crewlet/internal/module/storeindex"
 )
 
 // moduleNode is a node that offers one module and records what it is asked.
