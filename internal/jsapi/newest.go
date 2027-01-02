@@ -61,7 +61,8 @@ type Pass struct {
 	// UpTo is the stream's last sequence as its leader stated it before the pass ([Index]).
 	// THE COPY READ ALWAYS SHOWS THAT IT REACHES IT ([ErrLedBefore]), by a delivery from there
 	// or past it, or by a heartbeat: a server that led before may still answer as the leader,
-	// from a copy that ends sooner, and nothing it says of its group tells.
+	// from a copy that ends sooner, and nothing it says of its group tells. Zero is no such word:
+	// the pass is over once it delivered what it counted, or its consumer stands still short of it.
 	UpTo uint64
 	// Mark is the subject of the stream's newest message ([Index.Newest]), or empty. It is read
 	// beside the filters, so the copy shows its end by that message and not by a beat
@@ -299,10 +300,11 @@ func (l *Leader) firstWord(ctx context.Context, term time.Duration) (*nats.Msg, 
 // deliveries hands visit the pending messages of p as next gives them, and answers
 // what cut it short. resume tells the server to go on ([beat]).
 //
-// A BEAT SHORT OF p.UpTo IS NO END, until a second one from the same place: a consumer held
-// back that goes on can beat before it delivers (nats-server consumer.go, loopAndGatherMsgs,
-// in v2.15.4), and says then what one with nothing left says. One that has looked past its
-// last message stands at the end of its copy, whatever its filters.
+// A BEAT SHORT OF p.UpTo, or any where that is zero, IS NO END until a second one from the same
+// place: a consumer held back that goes on can beat before it delivers (nats-server consumer.go,
+// loopAndGatherMsgs, in v2.15.4), and says then what one with nothing left says. ONCE, NEVER TWICE:
+// an answer to its flow control leaves it less to hear of than it may send, so it delivers next.
+// One that has looked past its last message stands at the end of its copy, whatever its filters.
 //
 // A NUMBER THAT GOES BACK IS A SECOND SERVER'S ([ErrLedBefore]): each counts from one and in
 // order, so the later one's first word, a delivery or a beat, names fewer than have arrived.
@@ -311,7 +313,7 @@ func deliveries(ctx context.Context, pending uint64, p Pass, next func(context.C
 	resume func(subject string) error, visit func(Delivery)) error {
 
 	reached := p.UpTo == 0
-	var short *uint64 // where the last beat short of p.UpTo stood, which every delivery moves
+	var short *uint64 // where the last beat that was no end stood, which every delivery moves
 	for read := uint64(0); read < pending || !reached; {
 		msg, err := next(ctx)
 		if err != nil {
@@ -324,8 +326,10 @@ func deliveries(ctx context.Context, pending uint64, p Pass, next func(context.C
 				return beatErr
 			case !ended:
 				continue
-			case end >= p.UpTo:
+			case p.UpTo > 0 && end >= p.UpTo:
 				return nil
+			case p.UpTo == 0 && short != nil && *short == end:
+				return nil // The rest was removed before its turn, or its server can't read it: nothing tells which.
 			case short != nil && *short == end:
 				return fmt.Errorf("%w: the copy read ends at %d, before %d", ErrLedBefore, end, p.UpTo)
 			}
