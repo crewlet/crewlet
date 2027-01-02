@@ -700,12 +700,12 @@ const ALLOWED: Allowed[] = [
   },
   {
     name: "crewlet-settings-table",
-    why: "uilet's SettingsTable writes it on its root. styles/surface.css names it with the row (`crewlet-settings-table__row`), whose columns it outranks there on a narrow table.",
+    why: "uilet's SettingsTable writes it on its root. styles/components.css names it with the row (`crewlet-settings-table__row`), whose columns it outranks there on a narrow table.",
     pkg: "@crewlethq/ui/styles.css",
   },
   {
     name: "crewlet-settings-table__row",
-    why: "uilet's SettingsTable writes it on a setting's row. styles/surface.css caps the source's column where OUR second line stands under the name, or a long source leaves a held setting's reason a few words to a line on a phone.",
+    why: "uilet's SettingsTable writes it on a setting's row. styles/components.css caps the source's column where OUR second line stands under the name, or a long source leaves a held setting's reason a few words to a line on a phone.",
     pkg: "@crewlethq/ui/styles.css",
   },
   {

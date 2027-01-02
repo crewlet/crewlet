@@ -901,3 +901,11 @@
   font-family: var(--font-family-mono);
   font-size: var(--font-size-2xs);
 }
+
+/* ---- A list of rows in a panel (`ui/surface.tsx`) ------------------------ */
+/* A PANEL IS THE CARD'S TONE ALREADY, so a list in one draws no surface of its own. */
+.crewlet-peek-rail__body .surface-rows {
+  margin-inline: calc(-1 * var(--spacing-2));
+  padding: 0;
+  background: none;
+}

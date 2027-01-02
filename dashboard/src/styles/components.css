@@ -552,3 +552,12 @@ a.list-row:focus-visible,
   background: var(--color-node-cyan-fill);
   color: var(--color-node-cyan-ink);
 }
+
+/* A SETTING'S ROW WITH A SECOND LINE (`SetRow`, ui/surface.tsx), where it is narrow. The kit gives
+   the controls' column the width of the source under it, so a long source leaves the reason a few
+   words to a line. It gets a third of the row at most, and wraps. */
+@container crewlet-settings-table (width < 32rem) {
+  .crewlet-settings-table .crewlet-settings-table__row:has(.surface-set) {
+    grid-template-columns: minmax(0, 1fr) fit-content(33%);
+  }
+}
