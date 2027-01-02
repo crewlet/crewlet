@@ -499,9 +499,16 @@ func TestALeadsMessageWaitsForARunUntilItsEndOnlySaves(t *testing.T) {
 	ctx := t.Context()
 	r := newChartRig(t)
 	heads := newHeadLog()
+	recovered := make(chan struct{})
+	retries := sync.OnceFunc(func() { close(recovered) })
 	coordinator := besideRigOf(t, r, 2, func(_ *routerRig, opts *sandbox.CoordinatorOptions) {
 		opts.Restore, opts.Sessions, opts.Keep = headRestore{heads}, executorRecordsOf(heads, nil), conversingKeep{}
+		// NO RETRY BEFORE THE RECOVERY IS OVER: an engine's seat takes no mail until then, and this inbox is open.
+		opts.After = func(d time.Duration, f func()) func() bool {
+			return time.AfterFunc(d, func() { <-recovered; f() }).Stop
+		}
 	})
+	t.Cleanup(retries)
 	ran := subscribeBeside(t, r)
 	var want []string
 	startedOn := func(when string, evs ...*events.Event) {
@@ -509,6 +516,8 @@ func TestALeadsMessageWaitsForARunUntilItsEndOnlySaves(t *testing.T) {
 		for _, ev := range evs {
 			want = append(want, ev.ID.String())
 		}
+		// WAITED FOR: a hand-back still going runs a message posted meanwhile itself, after the post returned.
+		waitFor(t, "the turns "+when, func() bool { return len(slices.Concat(ran()...)) >= len(want) })
 		if got := slices.Concat(ran()...); !slices.Equal(got, want) {
 			t.Fatalf("%s turns had run on %v, want %v", when, got, want)
 		}
@@ -546,7 +555,7 @@ func TestALeadsMessageWaitsForARunUntilItsEndOnlySaves(t *testing.T) {
 	if err := coordinator.RecoverSeat(ctx, "swe", "node-b:1", 2, 1, nil); err != nil {
 		t.Fatalf("RecoverSeat: %v", err)
 	}
-	waitFor(t, "the end to wait for the session alone", func() bool { return len(slices.Concat(ran()...)) == 2 })
+	retries()
 	startedOn("as the end waited for the session", plan, stop)
 	startedOn("for somebody else in that conversation", r.post(t, "ceo", "chat:C2", "and for Monday?", 10))
 	startedOn("for the lead elsewhere", r.post(t, "boss", "chat:C3", "who is on call?", 11))
@@ -557,13 +566,12 @@ func TestALeadsMessageWaitsForARunUntilItsEndOnlySaves(t *testing.T) {
 	if took, err := r.store.StampCapture(ctx, "run-1", saving); err != nil || !took {
 		t.Fatalf("StampCapture = %v, %v", took, err)
 	}
-	waitFor(t, "the run to be gone", func() bool { return len(slices.Concat(ran()...)) == len(want)+2 })
 	startedOn("once the run was gone", flag, rename)
 }
 
 // EVERY MESSAGE OF AN ENDED RUN'S CONVERSATION WAITS WITHOUT SPENDING A DELIVERY, more of them than the inbox
-// keeps aside too: the run has no slot and its end may take hours to record, where a message put back each
-// time would use up its tries. Once the run is gone they run, each once and in order.
+// keeps aside too: the run, in its harness's passes, has no slot, and a message put back each time would use
+// up its tries. Once the run is gone they run, each once and in order.
 //
 // Mutation: put back a message past the bound rather than leave it on the inbox.
 func TestEveryMessageBehindAnEndedRunWaitsPastTheBound(t *testing.T) {
