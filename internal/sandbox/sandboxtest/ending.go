@@ -197,6 +197,34 @@ func testAnEndingIsRefusedOutsideItsLicense(t *testing.T, s sandbox.PendingStore
 	}
 }
 
+// AN ENDING IS DATED AFTER THE PARK IT ENDS, whoever decides it and by whatever
+// clock: at the decision's own instant where that is later, just past the park's
+// where it is not, by a step the event store keeps apart; and as the decision says
+// where nothing on the row says the turn parked.
+func testAnEndingIsDatedAfterItsPark(t *testing.T, s sandbox.PendingStore) {
+	park := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	for turn, tc := range map[string]struct{ parked, dated, want time.Time }{
+		"behind":   {park, park.Add(-time.Minute), park.Add(time.Microsecond)},
+		"same":     {park, park, park.Add(time.Microsecond)},
+		"within":   {park, park.Add(300 * time.Nanosecond), park.Add(time.Microsecond)},
+		"later":    {park, park.Add(time.Second), park.Add(time.Second)},
+		"unstated": {time.Time{}, park, park},
+	} {
+		mustBeginLaunch(t, s, run(turn))
+		parked := suspension(t, s, turn)
+		parked.Dated = tc.parked
+		if ok, err := s.MarkSuspended(t.Context(), turn, parked); err != nil || !ok {
+			t.Fatalf("%s: MarkSuspended = %v, %v", turn, ok, err)
+		}
+		got, ok, err := s.DecideEnding(t.Context(), turn, sandbox.Decision{
+			License: everyJob(sandbox.Fence{}, sandbox.Active), Dated: tc.dated})
+		if err != nil || !ok || got.Ending == nil || !got.Ending.Dated.Equal(tc.want) {
+			t.Errorf("%s: an ending dated %s on a park dated %s = %+v, %v, %v, want it dated %s",
+				turn, tc.dated, tc.parked, got.Ending, ok, err, tc.want)
+		}
+	}
+}
+
 // AN ENDING IS DECIDED ONCE, and a second decider is handed the first: the same
 // identity and the same announcement, which is what every attempt that finishes
 // it publishes — so a run whose ending was decided by one party and finished by
@@ -209,7 +237,8 @@ func testAnEndingIsDecidedOnce(t *testing.T, s sandbox.PendingStore) {
 	first, ok, err := s.DecideEnding(ctx, "t1", sandbox.Decision{
 		License: license, Reason: "collect_unreachable", Detail: "the box died", Reclaim: true,
 	})
-	if err != nil || !ok || first.Ending == nil || first.Ending.ID == "" || first.Ending.At.IsZero() {
+	if err != nil || !ok || first.Ending == nil || first.Ending.ID == "" || first.Ending.At.IsZero() ||
+		first.Ending.Dated.IsZero() {
 		t.Fatalf("DecideEnding = %+v, %v, %v, want an ending with an identity", first.Ending, ok, err)
 	}
 	if !first.Ending.Reclaim || first.Ending.Reason != "collect_unreachable" {

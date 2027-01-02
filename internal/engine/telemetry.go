@@ -30,6 +30,7 @@ import (
 	"github.com/crewlet/crewlet/internal/providers/llm/chain"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/redact"
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tracing"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -222,11 +223,16 @@ type turnTelemetry struct {
 	// a retry after a crash republishes the same records rather than a second
 	// end. Nil for every segment that ran.
 	closing *closingIdentity
+
+	// parkDated is the instant of the record that left this turn parked
+	// ([sandbox.PendingRun.ParkDated]), which this segment's completion is dated
+	// after ([Engine.dated]): zero for a turn that never parked.
+	parkDated time.Time
 }
 
 // closingIdentity names the records that close one stopped parked turn: the
-// run's id and its ending's ([sandbox.RecordedEnding]), and the instant the
-// ending was decided.
+// run's id and its ending's, and the instant the ending's records are dated at
+// ([sandbox.RecordedEnding.Dated]).
 type closingIdentity struct {
 	turnID, ending string
 	at             time.Time
@@ -245,6 +251,20 @@ func (t turnTelemetry) stamp(ev *events.Event) *events.Event {
 	ev.ID = uuid.NewSHA1(closingNamespace,
 		[]byte(t.closing.turnID+"/"+t.closing.ending+"/"+ev.Type))
 	ev.Timestamp = t.closing.at.UTC()
+	return ev
+}
+
+// dated is ev with its instant, sealed where its turn's park can be told from it:
+// its closing's ([turnTelemetry.stamp]), or the event mint's, after the record
+// that left the turn parked ([sandbox.AfterPark]).
+func (e *Engine) dated(t turnTelemetry, ev *events.Event) *events.Event {
+	if t.stamp(ev).Timestamp.IsZero() {
+		mint := e.mint
+		if mint == nil {
+			mint = fleettime.New(nil, nil).Started
+		}
+		ev.Timestamp = sandbox.AfterPark(mint().Shown(), t.parkDated)
+	}
 	return ev
 }
 
@@ -510,10 +530,12 @@ func (e *Engine) publishTurnStarted(ctx context.Context, t turnTelemetry,
 //
 // ended is the caller's, not this function's clock: the segment's end, which
 // the task's turn row is measured to too and the publish may trail by seconds
-// ([Engine.endSegment]).
+// ([Engine.endSegment]). dated is the later of the instants its two records are
+// published under: one minted after the measure was lost can lie before one minted
+// with it ([newEventMint]), and each has readers of its own.
 func (e *Engine) publishTurnCompleted(ctx context.Context, t turnTelemetry,
 	spend runner.Spend, res turn.Result, err error, ended time.Time,
-) {
+) (dated time.Time) {
 	ended = ended.UTC()
 	// A STOPPED TURN DID NOT FAIL, though it ended on an error (how the stop
 	// reached here): read as failed, its seat would be drawn as in trouble.
@@ -594,7 +616,8 @@ func (e *Engine) publishTurnCompleted(ctx context.Context, t turnTelemetry,
 		}
 		summary.ErrorKind = string(res.Breach.Kind)
 	}
-	e.publishEvent(ctx, t.stamp(events.New(summary, t.trace)), t.role, t.emailsHeld())
+	summarized := e.dated(t, events.New(summary, t.trace))
+	e.publishEvent(ctx, summarized, t.role, t.emailsHeld())
 	e.publishFailure(ctx, t, res, err)
 
 	completed := types.TurnCompleted{
@@ -641,7 +664,12 @@ func (e *Engine) publishTurnCompleted(ctx context.Context, t turnTelemetry,
 			// gate's own reading; its ledger outcome says so (ADR-0122).
 			Outcome: types.OutcomeOfPickup(t.written.Outcome(), res.PickupAnswer)}
 	}
-	e.publishEvent(ctx, t.stamp(events.New(completed, t.trace)), t.role, t.emailsHeld())
+	end := e.dated(t, events.New(completed, t.trace))
+	e.publishEvent(ctx, end, t.role, t.emailsHeld())
+	if summarized.Timestamp.After(end.Timestamp) {
+		return summarized.Timestamp
+	}
+	return end.Timestamp
 }
 
 // measuredWhole reports whether this segment knows the whole turn before it: a
@@ -870,6 +898,7 @@ func (e *Engine) describeResume(ctx context.Context, company *Company, in resume
 		partKey:   in.Run.PartitionKey,
 		startedAt: time.Now().UTC(),
 		seatEpoch: e.seatEpochOf(in.Run.AgentHandle),
+		parkDated: in.Run.ParkDated,
 		role:      in.Run.Role,
 		agentID:   in.Run.AgentID,
 		// WHO ASKED, off the row rather than off whatever resumed it: an
