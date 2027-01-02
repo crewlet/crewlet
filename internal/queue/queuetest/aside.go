@@ -542,6 +542,56 @@ func (s *suite) runAside(t *testing.T) {
 		j.await(t, "the one that waits for nothing", func([][]string) bool { return len(j.leftOf("free")) == 1 })
 	})
 
+	t.Run("a_client_says_whether_its_mailbox_takes_new_mail", func(t *testing.T) {
+		t.Parallel()
+		// What a seat's router goes by where a slot is free: mail left to a mailbox
+		// that takes none is read by nobody. A hold is no answer to it, and a client
+		// that is not attached has none.
+		//
+		// Mutations: answer yes past the bound, or no at it; answer for a mailbox this
+		// client is not on.
+		topic := topics.AgentInbox(uuid.New())
+		q := s.start(ctx, t)
+		if takes, err := q.TakesNew(ctx, topic, "g"); err == nil {
+			t.Errorf("TakesNew of a mailbox this client is not on = %t, want an error", takes)
+		}
+		j := newAsideJournal()
+		subscribeBatch(ctx, t, q, topic, "g", j.handler(func(_ context.Context, evs []*events.Event, before int) string {
+			if before > 0 {
+				return ""
+			}
+			return labelOf(evs[0])
+		}), nil)
+		says := func(want bool, when string) {
+			t.Helper()
+			takes, err := q.TakesNew(ctx, topic, "g")
+			if err != nil {
+				t.Fatalf("TakesNew %s: %v", when, err)
+			}
+			if takes != want {
+				t.Errorf("TakesNew %s = %t, want %t", when, takes, want)
+			}
+		}
+		says(true, "with nothing aside")
+		for i := range queue.MaxAside {
+			publish(ctx, t, q, topic, newConvEvent("e"+strconv.Itoa(i), strconv.Itoa(i)))
+		}
+		becomes := func(want bool, what string) {
+			t.Helper()
+			awaitState(t, what, func() bool { takes, err := q.TakesNew(ctx, topic, "g"); return err == nil && takes == want })
+		}
+		j.awaitHanded(t, queue.MaxAside)
+		says(true, "at the bound")
+		publish(ctx, t, q, topic, newConvEvent("one more", "one more"))
+		becomes(false, "the mailbox to take no new mail past the bound")
+		if _, err := q.Readmit(ctx, topic, "g", "e0"); err != nil {
+			t.Fatalf("Readmit: %v", err)
+		}
+		becomes(true, "the mailbox to take new mail once one has run")
+		s.holdTakenIn(ctx, t, q, topic, "g", holdReason)
+		says(true, "under a hold")
+	})
+
 	t.Run("a_drain_past_the_bound_sets_all_of_it_aside_and_new_mail_waits_for_the_last_of_them", func(t *testing.T) {
 		t.Parallel()
 		// A drain in hand as the bound is passed is handed over, so the list may

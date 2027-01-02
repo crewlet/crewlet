@@ -1450,6 +1450,13 @@ type EventQueue interface {
 	// unspent, so what it hands back is the delivery the backend made.
 	Readmit(ctx context.Context, topic, group, key string, except ...uuid.UUID) (int, error)
 
+	// TakesNew reports whether this client's attachment of the pair takes new mail beside what it
+	// holds aside: false past [MaxAside] of it, until one has gone, whatever room its handler
+	// has. What it is told of a hold (PauseTopic) is not asked here. It touches no broker, so it
+	// never answers ErrUnavailable; an error where this client has no such attachment, since
+	// what would read the mail is then not its to say.
+	TakesNew(ctx context.Context, topic, group string) (bool, error)
+
 	// WaitForHandlers waits for in-flight handlers, returning how many
 	// were still running when the wait ended. Zero means a clean drain;
 	// non-zero means the timeout expired, which is not an error — the

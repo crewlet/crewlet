@@ -209,6 +209,19 @@ func (q *Queue) Readmit(_ context.Context, topic, group, key string, except ...u
 	return n, nil
 }
 
+// TakesNew reports whether an attachment of the pair takes new mail beside what it holds
+// aside ([queue.EventQueue.TakesNew]).
+func (q *Queue) TakesNew(_ context.Context, topic, group string) (bool, error) {
+	if q.isClosed() {
+		return false, ErrClosed
+	}
+	attached := q.lookup(topic, group)
+	if len(attached) == 0 {
+		return false, queue.NotAttached(topic, group)
+	}
+	return slices.ContainsFunc(attached, func(a *attachment) bool { return !a.asideFull(0) }), nil
+}
+
 // keeps is every delivery a keeps for a later drain, oldest first.
 func (a *attachment) keeps() []delivery {
 	a.asideMu.Lock()

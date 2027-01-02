@@ -1210,6 +1210,9 @@ func second(_ bool, err error) error { return err }
 // countErr is second for a count's shape.
 func countErr(_ int, err error) error { return err }
 
+// takesErr is second for a yes or no.
+func takesErr(_ bool, err error) error { return err }
+
 // listErr is second for the listing's shape.
 func listErr(_ []queue.Subscription, err error) error { return err }
 
@@ -1304,6 +1307,7 @@ func lifecycleVerbs(ctx context.Context, q queue.EventQueue, ns string) []verbRe
 		{"PauseTopic", pauseErr},
 		{"ResumeTopic", resumeErr},
 		{"Readmit", countErr(q.Readmit(ctx, topic, "g", "probe"))},
+		{"TakesNew", takesErr(q.TakesNew(ctx, topic, "g"))},
 		{"Serve", serveErr},
 		{"Ask", askErr},
 		{"Broadcast", q.Broadcast(ctx, topic, []byte("probe"))},

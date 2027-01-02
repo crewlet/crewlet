@@ -391,8 +391,8 @@ func (e *Engine) meetSeatOf(ctx context.Context, handle, key string, msg *types.
 // routeMeets decides every meet message of mail for seat handle, a run of which holds it
 // ([Engine.routeSeat]), and answers the rest: no meet message is left to routing. listed is
 // the seat's WHOLE listing. A seat at its cap has no room for a turn, so what no run takes
-// leaves the meet at capacity (rule 6); with a slot free the dispatcher starts the turn, and it
-// is undecided here. answered is false where the record of a meet, or of the run a message is
+// leaves the meet at capacity (rule 6); where the dispatcher starts the turn
+// ([Engine.startsFromInbox]), it is undecided here. answered is false where the record of a meet, or of the run a message is
 // for, did not answer: that message is undecided, and the next read decides it.
 //
 // WHERE NO RUN HOLDS THE SEAT it may well have the room, and the dispatcher reads its inbox:
@@ -436,7 +436,12 @@ func (e *Engine) routeMeets(ctx context.Context, handle string, listed []sandbox
 		s := e.meetSeatOf(ctx, handle, key, msg, listed, e.conditionsFor(nil)(handle))
 		s.hear, s.hearsOnly = e.meetHearing(ctx, handle, key, ev, msg, listed), !holdsSeat(listed)
 		v := decideMeet(m, s, msg.From, func() meetVerdict {
-			if e.startsBeside(handle) {
+			switch starts, err := e.startsFromInbox(ctx, handle); {
+			case err != nil:
+				log.DebugContext(ctx, "meet_wake_room_unknown", "seat", handle, "meet", msg.MeetID.String(),
+					"error", err.Error())
+				return meetVerdict{act: meetSilent}
+			case starts:
 				return meetVerdict{act: meetUndecided}
 			}
 			return meetVerdict{act: meetLeave, why: meet.ReasonAtCapacity}
@@ -446,6 +451,21 @@ func (e *Engine) routeMeets(ctx context.Context, handle string, listed []sandbox
 		}
 	}
 	return rest, answered
+}
+
+// startsFromInbox reports whether handle's dispatcher can start a turn on mail that waits on its
+// inbox: with a slot free, and while the inbox takes new mail. WITH MORE ASIDE THAN IT KEEPS
+// ([queue.MaxAside]) a free slot is no room: nobody reads that mail until something aside has
+// gone, which may hang on a person for days. An error is a queue that could not say.
+func (e *Engine) startsFromInbox(ctx context.Context, handle string) (bool, error) {
+	if !e.startsBeside(handle) {
+		return false, nil
+	}
+	subject, group, err := seatHold{engine: e}.inboxOf(handle)
+	if err != nil {
+		return false, err
+	}
+	return e.backends.Queue.TakesNew(ctx, subject, group)
 }
 
 // waitingMeets is [sandbox.Coordinator.WaitingMeets], through the coordinator current when asked.
