@@ -933,17 +933,60 @@ type harnessPendingSample struct {
 }
 
 // harnessPendingSampleFor is how long a sample stands: two sweeps and a drain,
-// past which this node no longer holds the duty, or cannot read the store.
+// past which nobody has said for too long how much waits.
 const harnessPendingSampleFor = 2*maintenance.Interval + harnessPendingSweep
+
+// harnessSweep is how this node's last sweep went for the harness memory that waits.
+type harnessSweep int32
+
+const (
+	// harnessUnswept is a node whose first sweep is still to come.
+	harnessUnswept harnessSweep = iota
+	harnessCounted
+	// harnessUncounted is a store that didn't say how much waits, or whose duty the sweep is.
+	harnessUncounted
+	// harnessElsewhere is another node's duty, with the alarm.
+	harnessElsewhere
+	// harnessLeftOver is the duty of this node's process before this one, which was killed: nobody sweeps until its
+	// claim lapses.
+	harnessLeftOver
+)
+
+// harnessDuty is claim, the sweep's, whose answer also says whose alarm the harness memory that waits is: a claim that
+// fails is no word that it's another node's, and no sweep then asks the store. leftOver reports whether a duty that isn't
+// this process's is no other node's either, nil where it always is.
+func (e *Engine) harnessDuty(claim maintenance.DutyFunc, leftOver func(context.Context) (bool, error)) maintenance.DutyFunc {
+	if claim == nil {
+		return nil
+	}
+	return func(ctx context.Context) (bool, error) {
+		holds, err := claim(ctx)
+		switch {
+		case err != nil:
+			e.harnessSweepWent.Store(int32(harnessUncounted))
+		case !holds:
+			went := harnessElsewhere
+			if leftOver != nil {
+				if over, unread := leftOver(ctx); unread != nil {
+					went = harnessUncounted
+				} else if over {
+					went = harnessLeftOver
+				}
+			}
+			e.harnessSweepWent.Store(int32(went))
+		}
+		return holds, err
+	}
+}
 
 // harnessPendingWaits reports whether any harness memory waits, and keeps what
 // the listing shows of it for the gauges and the alarm.
 func (e *Engine) harnessPendingWaits(ctx context.Context) (waits bool, err error) {
 	defer func() {
-		if at := time.Now(); err != nil {
-			e.harnessMissed.Store(&at)
+		if err != nil {
+			e.harnessSweepWent.Store(int32(harnessUncounted))
 		} else {
-			e.harnessMissed.Store(nil)
+			e.harnessSweepWent.Store(int32(harnessCounted))
 		}
 	}()
 	listing, err := e.backends.Fleet.ListHarnessPending(ctx, "")
@@ -996,20 +1039,25 @@ func sampleOf(listing coord.HarnessPendingListing) harnessPendingSample {
 
 // harnessPendingReading fills the alarm reading's harness memory that waits and
 // sets its gauges, from this node's last sample, and withdraws them where the
-// sample is too old to stand ([harnessPendingSampleFor]): another node then has
-// the duty and the alarm, unless it is this one that can't read the store.
+// sample is too old to stand ([harnessPendingSampleFor]), which leaves it unread,
+// or where another node has the duty, and the alarm ([harnessSweep]).
 func (e *Engine) harnessPendingReading(now time.Time, out *statelog.Reading) {
 	e.harnessAsked.CompareAndSwap(nil, &now)
-	s := e.harnessWaiting.Load()
-	if missed := e.harnessMissed.Load(); missed != nil && now.Sub(*missed) <= harnessPendingSampleFor {
-		out.Misses(statelog.SourceHarness, s != nil && now.Sub(s.read) <= harnessPendingSampleFor)
-	}
-	if s == nil {
+	s, swept := e.harnessWaiting.Load(), harnessSweep(e.harnessSweepWent.Load())
+	fresh := s != nil && now.Sub(s.read) <= harnessPendingSampleFor
+	switch {
+	case swept == harnessUncounted, swept == harnessCounted && !fresh:
+		out.Misses(statelog.SourceHarness, fresh)
+	case swept == harnessUnswept && !fresh:
 		// WHOSE DUTY IT IS shows at the first sweeps: until then what stood before a restart stands.
 		out.HarnessMemoryUnasked = now.Sub(*e.harnessAsked.Load()) <= harnessPendingSampleFor
+	case swept == harnessLeftOver:
+		out.HarnessMemoryUnasked = true
+	}
+	if s == nil {
 		return
 	}
-	if now.Sub(s.read) > harnessPendingSampleFor {
+	if !fresh || swept == harnessElsewhere {
 		e.harnessWaiting.CompareAndSwap(s, nil)
 		if e.metrics != nil {
 			e.metrics.Unset(metrics.HarnessMemoryWaiting, nil)

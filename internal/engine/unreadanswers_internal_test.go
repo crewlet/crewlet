@@ -14,9 +14,14 @@ import (
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/estate"
+	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/maintenance"
+	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/queue"
+	queuememory "github.com/crewlet/crewlet/internal/queue/memory"
+	"github.com/crewlet/crewlet/internal/schedule"
+	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
@@ -113,6 +118,10 @@ func TestWhatTheReportCouldNotReadIsNamed(t *testing.T) {
 	r := quietRetention(t, e)
 	fleet := &muteFleet{wrappedFleet: r.fleet, backups: true}
 	r.fleet = fleet
+	// A NODE MEASURES ITS CLOCK FIRST at its second heartbeat, which this case doesn't wait for.
+	e.fleetTime.mu.Lock()
+	e.fleetTime.record(clockReading{skew: &skewMeasure{nodes: 1, joined: true}}, "not measured here")
+	e.fleetTime.mu.Unlock()
 	at := time.Now().UTC()
 	r.now = func() time.Time { return at }
 	r.beat(t.Context())
@@ -260,49 +269,104 @@ func (f *pendingFleet) ListHarnessPending(context.Context, string) (coord.Harnes
 func (f *pendingFleet) HarnessPendingBytes(context.Context) (int64, error) { return 0, f.err }
 
 // HARNESS MEMORY THAT NOBODY COULD COUNT ENDS NO ALARM, and neither does a start, until the sweeps have shown whose duty the
-// count is. A node that doesn't have the duty says nothing of it after that.
+// count is. Each step is a sweep as the node makes it, whose duty is asked of the same store: one that can't say whose it is
+// leaves the alarm standing for as long as it can't. Only the word that it's another node's ends it here.
 //
-// Mutations: forget the sweep that failed; leave the alarm unjudged for good; end it at the start.
+// Mutations: take a claim that failed for another node's, or one that a killed process left; forget the count that failed;
+// leave it unjudged for good after a start; end it at the start; keep the sample once the duty is another's.
 func TestHarnessMemoryNobodyCountedIsUnread(t *testing.T) {
 	t.Parallel()
-	fleet := &pendingFleet{err: errStoreDown}
+	fleet := &pendingFleet{}
 	e := epochEngine(mcpAlarmFixture(t))
 	e.backends = &Backends{Fleet: fleet}
-	start := time.Now()
-	read := func(at time.Time) (unread, kept, unasked bool) {
-		var r statelog.Reading
-		e.harnessPendingReading(at, &r)
-		u, missed := r.Unread[statelog.SourceHarness]
-		return missed, u.Kept, r.HarnessMemoryUnasked
-	}
-	if unread, _, unasked := read(start); unread || !unasked {
-		t.Errorf("at the start it is unread %v, not asked yet %v, want the second alone", unread, unasked)
-	}
-	if unread, _, unasked := read(start.Add(harnessPendingSampleFor + time.Minute)); unread || unasked {
-		t.Errorf("on a node without the duty it is unread %v, not asked yet %v, want neither", unread, unasked)
-	}
-	if _, err := e.harnessPendingWaits(t.Context()); err == nil {
-		t.Fatal("premise: the store answers")
-	}
-	if unread, kept, _ := read(time.Now()); !unread || kept {
-		t.Errorf("after a sweep that failed it is unread %v, on a last word %v, want unread with none", unread, kept)
-	}
-	fleet.err = nil
-	if _, err := e.harnessPendingWaits(t.Context()); err != nil {
+	var holds, leftOver bool
+	var unclaimed, unnamed error
+	sweeps, err := maintenance.New(maintenance.Options{Jobs: e.harnessPendingJobs(),
+		ClaimDuty: e.harnessDuty(func(context.Context) (bool, error) { return holds && unclaimed == nil, unclaimed },
+			func(context.Context) (bool, error) { return leftOver, unnamed })})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if unread, _, _ := read(time.Now()); unread {
-		t.Error("after a sweep that read it, it is still unread")
+	start := time.Now()
+	type said struct{ unread, kept, unasked bool }
+	for _, step := range []struct {
+		name                      string
+		unswept, holds, leftOver  bool
+		unclaimed, unnamed, count error
+		after                     time.Duration
+		want                      said
+	}{
+		{name: "before any sweep", unswept: true, want: said{unasked: true}},
+		{name: "with no sweep for longer than two take", unswept: true, after: harnessPendingSampleFor + time.Minute},
+		{name: "nobody says whose duty it is", unclaimed: errStoreDown, want: said{unread: true}},
+		{name: "its own, by a process that was killed", leftOver: true, want: said{unasked: true}},
+		{name: "for as long as that one's claim runs", leftOver: true, after: maintenanceDutyTTL, want: said{unasked: true}},
+		{name: "not its own, and nobody says whose", unnamed: errStoreDown, want: said{unread: true}},
+		{name: "another node's duty"},
+		{name: "this node's, and the store silent", holds: true, count: errStoreDown, want: said{unread: true}},
+		{name: "counted", holds: true},
+		{name: "counted, then the store silent", holds: true, count: errStoreDown, want: said{unread: true, kept: true}},
+		{name: "counted again", holds: true},
+		{name: "then nobody says whose duty it is", holds: true, unclaimed: errStoreDown, want: said{unread: true, kept: true}},
+		{name: "for two hours", holds: true, unclaimed: errStoreDown, after: 2 * time.Hour, want: said{unread: true}},
+		{name: "counted once more", holds: true},
+		{name: "then no sweep for two hours", unswept: true, after: 2 * time.Hour, want: said{unread: true}},
+		{name: "counted a last time", holds: true},
+		{name: "then another node's duty"},
+	} {
+		if !step.unswept {
+			holds, leftOver, unclaimed, unnamed, fleet.err = step.holds, step.leftOver, step.unclaimed, step.unnamed, step.count
+			if _, err := sweeps.Tick(t.Context()); (err != nil) != (step.count != nil) {
+				t.Errorf("%s: the sweep ends with %v, want the count's own failure, %v", step.name, err, step.count)
+			}
+		}
+		at := time.Now()
+		if step.unswept && step.after == 0 {
+			at = start
+		}
+		var r statelog.Reading
+		e.harnessPendingReading(at.Add(step.after), &r)
+		u, missed := r.Unread[statelog.SourceHarness]
+		if got := (said{missed, u.Kept, r.HarnessMemoryUnasked}); got != step.want {
+			t.Errorf("%s: it says %+v, want %+v", step.name, got, step.want)
+		}
 	}
-	fleet.err = errStoreDown
-	if _, err := e.harnessPendingWaits(t.Context()); err == nil {
-		t.Fatal("premise: the store answers")
-	}
-	if unread, kept, _ := read(time.Now()); !unread || !kept {
-		t.Errorf("after one failed sweep it is unread %v, on a last word %v, want the sample before it to stand", unread, kept)
+	if e.harnessWaiting.Load() != nil {
+		t.Error("with the duty another node's, this one still keeps its last count, and its gauges")
 	}
 	if maintenance.Interval > statelog.TrimInterval {
 		t.Errorf("it is counted every %s, and `alarms_unjudged` waits for a second miss within %s", maintenance.Interval, statelog.TrimInterval)
+	}
+
+	// THE NODE'S OWN SWEEP ASKS THE SAME WAY: one that runs no such duty knows that it's another's.
+	seats := &Engine{profile: placement.NodeProfile{ID: "n1", Roles: placement.Roles(placement.RoleSeats)}}
+	if holds, err := seats.maintenanceDuty()(t.Context()); holds || err != nil || harnessSweep(seats.harnessSweepWent.Load()) != harnessElsewhere {
+		t.Errorf("a node without the workers role claims the sweep %v, %v, and takes the count for %d, want another node's", holds, err, seats.harnessSweepWent.Load())
+	}
+	leases := coordmemory.New()
+	n, err := node.New(node.Config{Queue: queuememory.New(), Coord: leases, NodeID: "n1", Owner: "n1:2",
+		Seats: func() []placement.Seat { return nil },
+		Turn:  func(context.Context, string, []*events.Event) queue.Result { return queue.Ack() }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := &Engine{profile: placement.NodeProfile{ID: "n1", Roles: placement.Roles(placement.RoleWorkers)}, node: n,
+		backends: &Backends{Coord: leases}}
+	for _, c := range []struct {
+		node, owner string
+		want        harnessSweep
+	}{{"n1", "n1:1", harnessLeftOver}, {"n2", "n2:1", harnessElsewhere}} {
+		before := schedule.ClaimNamedDuty(leases, maintenanceDutyName, c.owner, c.node, maintenanceDutyTTL)
+		if holds, err := before(t.Context()); !holds || err != nil {
+			t.Fatalf("premise: %s claims the sweep: %v, %v", c.owner, holds, err)
+		}
+		if holds, err := worker.maintenanceDuty()(t.Context()); holds || err != nil || harnessSweep(worker.harnessSweepWent.Load()) != c.want {
+			t.Errorf("beside %s's claim n1:2 claims the sweep %v, %v, and takes the count for %d, want %d", c.owner, holds, err,
+				worker.harnessSweepWent.Load(), c.want)
+		}
+		if _, err := releaseDuty(leases, maintenanceDutyName, c.owner)(t.Context()); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
