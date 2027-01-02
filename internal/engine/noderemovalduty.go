@@ -114,17 +114,23 @@ func (e *Engine) nodeRemovalsHere() *nodeRemovalsDuty {
 		holder: e.dutyHolder(nodeRemovalsDutyName), records: e.backends.Fleet, hands: removalByEngine{e}, node: e.id, clock: e.FleetTime}
 }
 
+// logsThatCount is the domains whose logs say whom they count and have evicted: what a node has to have all of to see to a removal. The
+// usage log counts nobody, and one that is stuck on it alone sees to them.
+func logsThatCount() (domains []string) {
+	for _, domain := range registeredDomains() {
+		if domain.ClaimsIdentity() {
+			domains = append(domains, domain.Name())
+		}
+	}
+	return domains
+}
+
 // declinesRemovals is why this node leaves the removals to another now, the zero value where it doesn't. WHOM THE STATE LOGS COUNT it reads from
 // its own copies of them (ADR-0079) and writes to them itself, so it has to have all that they say, and be counted by them. A COPY
 // THAT IS WRONG FOR ANOTHER REASON COMES FIRST, since the eviction it holds may be none. One that is out of service for its eviction alone
 // ([statelog.RefuseEvicted]) is told as that: to look after the copy helps nobody.
 func (e *Engine) declinesRemovals(ctx context.Context) declineReason {
-	var carry []string // the logs that say whom they evicted
-	for _, domain := range registeredDomains() {
-		if domain.ClaimsIdentity() {
-			carry = append(carry, domain.Name())
-		}
-	}
+	carry := logsThatCount()
 	others := slices.DeleteFunc(slices.Clone(carry), func(domain string) bool { return e.copyOutForEviction(ctx, domain) })
 	if out := copyDeclineReason(ctx, nodeRemovalsDecline, e.copyOutOfService, others); out.key != "" {
 		return out

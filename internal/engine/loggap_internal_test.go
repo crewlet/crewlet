@@ -344,6 +344,36 @@ func TestANodeWhoseLogLostRecordsEvictsOnEveryLog(t *testing.T) {
 	}
 }
 
+// haveWhatIsLost has nodes be the ones that applied what running's log lost past at, by their rows at the log's end, last, and holds the
+// heartbeat. comes is the beat's own look whether a snapshot of any of them is to bring that, which they stay known by until the next.
+func haveWhatIsLost(t *testing.T, s *stateLog, running *runningLog, at statelog.Position, last uint64, nodes ...string) (comes func() bool) {
+	t.Helper()
+	holdHeartbeat(t, s)
+	rows := make([]coord.NodePositions, len(nodes))
+	for i, node := range nodes {
+		rows[i] = coord.NodePositions{NodeID: node, At: time.Now().UTC(), Domains: map[string]coord.DomainPosition{running.domain.Name(): {
+			Seq: last, Generation: at.Generation, StreamCreatedAt: running.runner.KeyedTo()}}}
+		if err := s.fleet.PutPositions(t.Context(), rows[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return func() bool {
+		t.Helper()
+		stats, err := running.log.Stats(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, seq := range []uint64{at.Seq - 1, at.Seq} {
+			running.progress.observe(time.Now(), coord.DomainPosition{Seq: seq}, true)
+		}
+		brings, err := s.observeGap(t.Context(), running, running.runner.Stance(), stats, rows)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return brings
+	}
+}
+
 // THE ONE NODE THAT APPLIED WHAT THE LOG LOST ISN'T EVICTED UNASKED, its row in the register at the log's end: a snapshot of it would
 // have brought that, and nobody takes one after.
 //
@@ -354,27 +384,7 @@ func TestTheOnlyNodeThatHasWhatTheLogLostIsNotEvictedUnasked(t *testing.T) {
 	s := e.core.Load().log
 	quietHeartbeat(s)
 	running, at, last := loseRecords(t, e, q, 2)
-	holdHeartbeat(t, s)
-	row := coord.NodePositions{NodeID: "node-x", At: time.Now().UTC(), Domains: map[string]coord.DomainPosition{running.domain.Name(): {
-		Seq: last, Generation: at.Generation, StreamCreatedAt: running.runner.KeyedTo()}}}
-	if err := s.fleet.PutPositions(t.Context(), row); err != nil {
-		t.Fatal(err)
-	}
-	comes := func() bool {
-		t.Helper()
-		stats, err := running.log.Stats(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, seq := range []uint64{at.Seq - 1, at.Seq} {
-			running.progress.observe(time.Now(), coord.DomainPosition{Seq: seq}, true)
-		}
-		brings, err := s.observeGap(t.Context(), running, running.runner.Stance(), stats, []coord.NodePositions{row})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return brings
-	}
+	comes := haveWhatIsLost(t, s, running, at, last, "node-x")
 	if !comes() {
 		t.Fatalf("no snapshot is to bring the records %d through %d, which node-x has applied", at.Seq+1, last-1)
 	}
@@ -396,6 +406,92 @@ func TestTheOnlyNodeThatHasWhatTheLogLostIsNotEvictedUnasked(t *testing.T) {
 	req.Past = refused.Name
 	if d := evict(); d.Outcome != statelog.OutcomePending || d.StandsAt == nil || comes() {
 		t.Errorf("with the record named it ended as %q at %+v, %v, want it pending there, with no snapshot to come", d.Outcome, d.StandsAt, d.Err)
+	}
+}
+
+// OF TWO NODES THAT APPLIED WHAT THE LOG LOST THE SECOND ISN'T EVICTED UNASKED EITHER, with no beat since the first one went: whom the log
+// has evicted by then brings nothing. One that was taken back counts again, so the other one goes without a question.
+//
+// Mutations, each red: go by whom the last beat named, before the eviction is written or in what it answers; leave out one that is back.
+func TestTheLastOfTwoThatHaveWhatTheLogLostIsNotEvictedUnasked(t *testing.T) {
+	t.Parallel()
+	for name, back := range map[string]bool{"one right after the other": false, "the first one is taken back in between": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, _, q := bootRejoinNode(t)
+			s := e.core.Load().log
+			quietHeartbeat(s)
+			running, at, last := loseRecords(t, e, q, 2)
+			if comes := haveWhatIsLost(t, s, running, at, last, "node-x", "node-y"); !comes() {
+				t.Fatalf("no snapshot is to bring the records %d through %d, which both have applied", at.Seq+1, last-1)
+			}
+			gate := e.NodeGate()
+			on := func(does func(context.Context, GateRequest) (GateResult, error), node string, past ...statelog.Position) DomainGate {
+				t.Helper()
+				res, err := does(t.Context(), GateRequest{Node: node, OpID: statelog.NewOpID(time.Now(), "gate"), By: gateOperator, Past: past})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return res.Domains[slices.IndexFunc(res.Domains, func(d DomainGate) bool { return d.Stream == running.spec.Name })]
+			}
+			if d := on(gate.Evict, "node-x"); d.Outcome != statelog.OutcomePending || d.StandsAt != nil {
+				t.Fatalf("evicting the first of the two ended as %q at %+v, %v, want it without a question", d.Outcome, d.StandsAt, d.Err)
+			}
+			if back {
+				if d := on(gate.Readmit, "node-x"); d.Outcome != statelog.OutcomePending {
+					t.Fatalf("taking it back ended as %q, %v", d.Outcome, d.Err)
+				}
+				if d := on(gate.Evict, "node-y"); d.Outcome != statelog.OutcomePending || d.StandsAt != nil {
+					t.Errorf("beside the one that is back the other's eviction ended as %q at %+v, %v, want it without a question", d.Outcome,
+						d.StandsAt, d.Err)
+				}
+				return
+			}
+			var refused *statelog.Unavailable
+			d := on(gate.Evict, "node-y")
+			if !errors.As(d.Err, &refused) || refused.Reason != statelog.ReasonNameRecord || len(refused.Name) != 1 ||
+				refused.Name[0].Seq != at.Seq+1 || !strings.Contains(refused.Detail, "node-y") || !strings.Contains(refused.Detail, "may be the only one") {
+				t.Fatalf("evicting the last one that has the records ended as %q, %v, want it to ask for %d and say so", d.Outcome, d.Err, at.Seq+1)
+			}
+			if d = on(gate.Evict, "node-y", refused.Name...); d.Outcome != statelog.OutcomePending || d.StandsAt == nil || d.StandsAt.At.Seq != at.Seq+1 {
+				t.Errorf("with the record named it ended as %q at %+v, %v, want it to say that this node never gets there", d.Outcome, d.StandsAt, d.Err)
+			}
+		})
+	}
+}
+
+// A NODE THAT IS STUCK ON THE USAGE LOG ALONE SEES TO REMOVALS, which that log has no say in, so whoever asks for one is told nothing of it.
+// Stuck on one that counts nodes it leaves them to another, and says so.
+//
+// Mutation: go by every log that runs here.
+func TestOnlyALogThatCountsKeepsANodeFromARemoval(t *testing.T) {
+	t.Parallel()
+	for name, counts := range map[string]bool{usage.Domain{}.Name(): false, worklet.Domain{}.Name(): true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			const goes = "node-x"
+			e, _, q := bootRejoinNode(t)
+			s := e.core.Load().log
+			running := s.Domain(name)
+			if err := s.fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: goes, At: time.Now().UTC()}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := q.JetStream().Publish(t.Context(), running.spec.SubjectPrefix+".forged", []byte("nobody signed this")); err != nil {
+				t.Fatal(err)
+			}
+			waitUntil(t, time.Minute, "the node to stand at the record nobody signed", func() bool {
+				_, stands := running.runner.StandsAt()
+				return stands && (e.declinesRemovals(t.Context()).key != "") == counts
+			})
+			n, err := e.NodeRemovals().sees(t.Context(), goes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			warns := n.foreseen(map[string]bool{goes: true}, nil, time.Now()).Warnings
+			if says := slices.ContainsFunc(warns, func(w string) bool { return strings.Contains(w, "can't get past") }); says != counts {
+				t.Errorf("whoever asks for a removal is told %q, want a word of the record there: %t", warns, counts)
+			}
+		})
 	}
 }
 

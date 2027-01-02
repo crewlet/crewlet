@@ -41,13 +41,13 @@ func (e *evictionsSaid) says(ctx context.Context, domain string, unread statelog
 		e.failed = err.Error()
 		return
 	}
-	if e.failed != "" {
-		to.InfoContext(ctx, "retention_evictions_read_again", "domain", domain, "was", e.failed)
-		e.failed = ""
-	}
 	at := make([]uint64, len(unread))
 	for i, gate := range unread {
 		at[i] = gate.At.Seq
+	}
+	if e.failed != "" {
+		to.InfoContext(ctx, "retention_evictions_read_again", "domain", domain, "was", e.failed, "still_unreadable", at)
+		e.failed = ""
 	}
 	switch {
 	case slices.Equal(at, e.unread):

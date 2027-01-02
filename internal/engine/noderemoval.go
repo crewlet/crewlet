@@ -227,9 +227,11 @@ func (r *NodeRemovals) sees(ctx context.Context, id string) (*nodeSight, error) 
 	}
 	fleet.declines = r.e.declinesRemovals(ctx)
 	if s, none := r.e.stateLogOf(); none == nil {
-		for _, running := range s.running() {
-			if bad, stands := running.runner.StandsAt(); stands {
-				fleet.standAt = append(fleet.standAt, bad.At.String())
+		for _, domain := range logsThatCount() {
+			if running := s.Domain(domain); running != nil {
+				if bad, stands := running.runner.StandsAt(); stands {
+					fleet.standAt = append(fleet.standAt, bad.At.String())
+				}
 			}
 		}
 	}

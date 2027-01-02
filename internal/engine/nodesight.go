@@ -53,7 +53,8 @@ type fleetSight struct {
 	more map[string]readMore
 	// declines is why the node that looks leaves the removals to another ([Engine.declinesRemovals]), where whoever looks asked.
 	declines declineReason
-	// standAt is the records that this node stands at for good ([statelog.Runner.StandsAt]), where whoever looks asked.
+	// standAt is the records that this node stands at for good ([statelog.Runner.StandsAt]) on the logs that count ([logsThatCount]), where
+	// whoever looks asked.
 	standAt []string
 }
 
