@@ -212,10 +212,10 @@ type turnTelemetry struct {
 	// ([goesBack]), which its completion says ([types.AgentTurnCompleted.WillRetry]).
 	goesBack bool
 
-	// closesStop marks the segment that only CLOSES a turn a person
-	// stopped ([Engine.closeStopped]): charged as a segment of its own
-	// ([segmentStop]) and counting no turn.
-	closesStop bool
+	// closes marks the segment that only CLOSES a parked turn
+	// ([Engine.closeParked]): charged as a segment of its own
+	// ([segmentClose]) and counting no turn.
+	closes bool
 
 	// closing, where set, is the identity the records CLOSING a stopped parked
 	// turn are published under ([Engine.closeStoppedTurn]): ids derived from

@@ -632,6 +632,51 @@ func TestALaunchStoppedBeforeItsParkClosesItsOwnTurnAsStopped(t *testing.T) {
 	}
 }
 
+// stopsAsItsParkIsRefused is a run store that takes no park, and has a person's stop land as its
+// refusal is settled: once the run was read for a stop, and before it is read to be ended.
+type stopsAsItsParkIsRefused struct {
+	sandbox.PendingStore
+	refused atomic.Bool
+	stop    func()
+}
+
+func (s *stopsAsItsParkIsRefused) MarkSuspended(context.Context, string, sandbox.Suspension) (bool, error) {
+	s.refused.Store(true)
+	return false, sandbox.ErrStateTooLarge
+}
+
+func (s *stopsAsItsParkIsRefused) Get(ctx context.Context, turnID string) (sandbox.PendingRun, bool, error) {
+	run, found, err := s.PendingStore.Get(ctx, turnID)
+	if s.refused.CompareAndSwap(true, false) {
+		s.stop()
+	}
+	return run, found, err
+}
+
+// A STOP THAT LANDS WHILE A REFUSED PARK IS SETTLED ENDS THE TURN AS STOPPED TOO: it is the run's
+// ending, and nobody but the parking frame closes a turn that never parked.
+//
+// Mutation: ask for a stop only before the run is ended, and the turn reads parked for good.
+func TestAStopThatLandsAsARefusedParkIsSettledClosesTheTurn(t *testing.T) {
+	t.Parallel()
+	e, _ := spendingEngine(t)
+	store := &stopsAsItsParkIsRefused{PendingStore: sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime)}
+	store.stop = func() {
+		pause := janeStops()
+		e.applySeatPause(t.Context(), coord.SeatPauseUpdate{Seat: pause.Seat, Pause: &pause})
+	}
+	rigRunsOn(t, e, store, halfwayPlay)
+	res, err := e.runTurn(t.Context(), Request{
+		Handle: "swe", WorkKey: "wk-1", RunID: "run-1", WorkSince: time.Now().UTC(),
+		Events: []*events.Event{taskWake("task-9", "ENG-9")},
+	})
+	if !turn.Stopped(err) || res.Suspended {
+		t.Fatalf("runTurn = suspended %v, %v; want the turn stopped", res.Suspended, err)
+	}
+	stopFinished(t, e, "run-1")
+	closedAsStopped(t, e.backends.Queue.(*memory.Queue), "run-1")
+}
+
 // parkUnanswered is a run store that answers no park while silent is set.
 type parkUnanswered struct {
 	sandbox.PendingStore

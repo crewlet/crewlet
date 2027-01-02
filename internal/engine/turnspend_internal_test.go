@@ -269,8 +269,8 @@ func TestASegmentsOperationIDIsStableAcrossARetry(t *testing.T) {
 		{segmentOpID("run-1", "", segmentDispatch, never), segmentOpID("run-2", "", segmentDispatch, never)},
 		// A STOP'S CLOSE IS A SEGMENT OF ITS OWN: under the park's id the
 		// ledger would collapse it, and the task would read parked for good.
-		{segmentOpID("run-1", "", segmentDispatch, never), segmentOpID("run-1", "", segmentStop, never)},
-		{segmentOpID("run-1", "launch-1", segmentResume, never), segmentOpID("run-1", "launch-1", segmentStop, never)},
+		{segmentOpID("run-1", "", segmentDispatch, never), segmentOpID("run-1", "", segmentClose, never)},
+		{segmentOpID("run-1", "launch-1", segmentResume, never), segmentOpID("run-1", "launch-1", segmentClose, never)},
 	} {
 		if pair[0] == pair[1] {
 			t.Errorf("two segments share the operation %q", pair[0])

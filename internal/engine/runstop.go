@@ -91,23 +91,43 @@ func (e *Engine) closeStoppedAtPark(ctx context.Context, tel turnTelemetry, park
 	stop error,
 ) {
 	at := time.Now().UTC()
-	e.closeStopped(ctx, tel.closingAfter(parked, at), stop, at)
+	e.closeParked(ctx, tel.closingAfter(parked, at), stop, at)
 }
 
-// closeStopped publishes the completion that ends a turn a person stopped while
-// it was parked on its run: a segment of its own after the `suspended` one,
-// which ran no phase and ends the turn `stopped`, never `failed`
-// ([Engine.publishTurnCompleted]). It is charged to the turn's work item with
-// what tel says it pays ([turnTelemetry.chargeFor]): nothing of its own, what
-// earlier segments handed on and, for a close the run's ending made, the run's
-// collected spend. tel is the close's own, never a charged segment's
+// closeMovedAtPark closes a turn whose park was refused because its seat is
+// another node's, as failed on moved, its messages gone back where goesBack
+// says so. THIS NODE'S TO SAY: the next holder can have ended the run before
+// this park was recorded, and its loss, the older of the two, would leave the
+// turn parked for good.
+//
+// ONLY A PARK KNOWN NEVER TO HAVE LANDED, which a refused lease says and an
+// unanswered write does not: a park that did land is the next holder's to
+// resume, and the turn then ends there.
+func (e *Engine) closeMovedAtPark(ctx context.Context, tel turnTelemetry, parked segmentCharge,
+	moved error, goesBack bool,
+) {
+	if !errors.Is(moved, sandbox.ErrSeatNotHeld) {
+		return
+	}
+	at := time.Now().UTC()
+	tel.goesBack = goesBack
+	e.closeParked(ctx, tel.closingAfter(parked, at), moved, at)
+}
+
+// closeParked publishes the completion that ends a turn whose last segment
+// parked: a segment of its own after the `suspended` one, which ran no phase
+// and ends the turn as why says, `stopped` for a person's stop and `failed`
+// otherwise ([Engine.publishTurnCompleted]). It is charged to the turn's work
+// item with what tel says it pays ([turnTelemetry.chargeFor]): nothing of its
+// own, what earlier segments handed on and, for a close the run's ending made,
+// the run's collected spend. tel is the close's own, never a charged segment's
 // ([Engine.closeStoppedAtPark]).
-func (e *Engine) closeStopped(ctx context.Context, tel turnTelemetry, stop error, at time.Time) {
-	tel.closesStop = true
+func (e *Engine) closeParked(ctx context.Context, tel turnTelemetry, why error, at time.Time) {
+	tel.closes = true
 	var spend runner.Spend
 	var res turn.Result
-	charge := tel.chargeFor(spend, res, stop, at)
-	e.endSegment(ctx, tel, spend, res, stop, charge)
+	charge := tel.chargeFor(spend, res, why, at)
+	e.endSegment(ctx, tel, spend, res, why, charge)
 }
 
 // closeStoppedTurn ends the turn of a run a person stopped
@@ -191,7 +211,7 @@ func (e *Engine) closeParkedTurn(ctx context.Context, company *Company, run sand
 		}
 	}
 	tel.closing = &closingIdentity{turnID: run.TurnID, ending: run.Ending.ID, at: run.Ending.Dated.UTC()}
-	e.closeStopped(ctx, tel, stop, at)
+	e.closeParked(ctx, tel, stop, at)
 	e.observe(ctx, tel.stamp(turnStoppedEvent(run.AgentHandle, tel.role, tel.agentID,
 		run.TurnID, run.WorkKey, run.EmailsHeld(), stop.pause, tel.trace)))
 	return nil

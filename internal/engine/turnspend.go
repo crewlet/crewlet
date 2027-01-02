@@ -88,19 +88,20 @@ const (
 	// segmentResume is a segment re-entered from a collected run or a
 	// person's answer, told apart by the launch it resumed from.
 	segmentResume segmentKind = "resume"
-	// segmentStop is the segment that only CLOSES a turn a person stopped
-	// while parked on its run, or before its park landed
-	// ([Engine.closeStopped]). Its own kind: under the id of the segment
-	// that already charged, the ledger would collapse the close into the
-	// park and the task's card would go on saying the turn is parked.
-	segmentStop segmentKind = "stop"
+	// segmentClose is the segment that only CLOSES a turn: one a person
+	// stopped while parked on its run or before its park landed, or one whose
+	// seat moved as it parked ([Engine.closeParked]). Its own kind: under the
+	// id of the segment that already charged, the ledger would collapse the
+	// close into the park and the task's card would go on saying the turn is
+	// parked.
+	segmentClose segmentKind = "close"
 )
 
 // segment is which segment this telemetry describes.
 func (t turnTelemetry) segment() segmentKind {
 	switch {
-	case t.closesStop:
-		return segmentStop
+	case t.closes:
+		return segmentClose
 	case t.resumed:
 		return segmentResume
 	}
@@ -193,8 +194,8 @@ func gapped(g types.SpendGap) int {
 	return 0
 }
 
-// closingAfter is the telemetry of the segment that CLOSES a turn whose park a
-// person's stop refused ([Engine.closeStoppedAtPark]): the turn's identity and
+// closingAfter is the telemetry of the segment that CLOSES a turn whose park was
+// refused ([Engine.closeStoppedAtPark], [Engine.closeMovedAtPark]): its identity and
 // item, none of the parking segment's own spend (it already charged), a span
 // starting at the close, and what the parked segment handed on.
 func (t turnTelemetry) closingAfter(parked segmentCharge, at time.Time) turnTelemetry {
@@ -204,7 +205,7 @@ func (t turnTelemetry) closingAfter(parked segmentCharge, at time.Time) turnTele
 	t.parkDated = parked.dated
 	t.uncharged = parked.carry
 	t.soFar = parked.soFar
-	t.closesStop = true
+	t.closes = true
 	// NO PARK: it was refused, and the parking segment counted to its end.
 	t.park = nil
 	return t
