@@ -71,9 +71,11 @@ func TestAnEvictionsAnswerSaysWhatTheLogsLostAndGoesWithTheNode(t *testing.T) {
 }
 
 // WHAT A GENERATION WAS OPENED OVER AND THE LOG LOST GOES WITH WHO OPENED IT, on that log alone: its rows had read past the end of a
-// restored log, and these never did. Nothing of it goes with another node.
+// restored log, and these never did. Nothing of it goes with another node. IT IS SAID ALSO WHERE THE TIME RUNS OUT on what a re-anchor gives up
+// afterwards, which is then said as not counted.
 //
-// Mutations: build the gate without it; say it of every node; say it of every log.
+// Mutations: build the gate without it; say it of every node; say it of every log; take a log as unread once the time is up;
+// leave the re-anchor uncounted with time for it.
 func TestWhatOnlyItsOpenerHadReadGoesWithIt(t *testing.T) {
 	t.Parallel()
 	e, _ := aRunningNode(t)
@@ -113,11 +115,22 @@ func TestWhatOnlyItsOpenerHadReadGoesWithIt(t *testing.T) {
 				t.Errorf("with %s goes %+v of %s (%v), want record %d: %v", node, on.Lost, domain, on.Unread, held.Seq, goes)
 			}
 			// This node follows no generation of node-b's, so it waits for its eviction to go on with its own.
-			if waits := on.Then != nil; waits != goes || waits && (on.Then.Asks != e.id || !slices.Equal(on.Then.Evicts, []string{"node-b"}) || len(on.Then.Void.Lost) > 0) {
-				t.Errorf("once %s is evicted a re-anchor here gives up %+v of %s, want something where it waits for that, apart from what goes with the node: %v",
+			if waits := on.Then != nil; waits != goes || waits && (on.Then.Asks != e.id || !slices.Equal(on.Then.Evicts, []string{"node-b"}) ||
+				len(on.Then.Void.Lost) > 0 || on.Then.Void.Uncounted) {
+				t.Errorf("once %s is evicted a re-anchor here gives up %+v of %s, want something counted where it waits for that, apart from what goes with the node: %v",
 					node, on.Then, domain, goes)
 			}
 		}
+	}
+	over, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	late := e.goesWithOn(over, running, "node-b", time.Now().Add(time.Minute),
+		func(ctx context.Context, on *runningLog, enc statelog.GenerationEncoder, nodes []string) statelog.VoidedBy {
+			cancel()
+			return e.onceEvicted(ctx, on, enc, nodes)
+		})
+	if late.Unread != nil || len(late.Lost) != 1 || late.Lost[0].Held.Seq != held.Seq || late.Then == nil || !late.Then.Void.Uncounted {
+		t.Errorf("with the time up as it counts the re-anchor it says %+v, want record %d, and the re-anchor as not counted", late, held.Seq)
 	}
 }
 
