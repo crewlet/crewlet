@@ -269,10 +269,11 @@ A node on another keyring is refused, counted in
 `crewlet.broker.peer.refusals` and named by key in the members'
 `broker_peer_refused` lines; a leaf a member turns away fails its boot naming
 the key it presented. Changing the key moves the broker with no step of its
-own. Nothing on those two ports is encrypted: keep them on a private network
+own. Every link between two nodes is encrypted, and made only with a node that
+proves it holds the same key
 ([The fleet's broker admits only its own nodes](deployment.md#the-fleets-broker-admits-only-its-own-nodes)).
 A leaf that joins [at the dashboard's address](satellite-nodes.md#1-give-the-satellite-a-tier-a-config)
-needs neither port, and its link is encrypted.
+needs neither port.
 
 ### From one node to several
 
