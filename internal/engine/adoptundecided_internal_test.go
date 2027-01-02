@@ -704,6 +704,7 @@ func TestOneMoreEvictionCoversTheRowsOnAClockThatIsBehind(t *testing.T) {
 				_, stopped := running.runner.Halted(time.Now())
 				return stopped
 			})
+			holdHeartbeat(t, s) // which would put the place of the applier over the one that the register is given here
 			at := func(seq uint64) int64 {
 				return statelog.Position{Stream: running.spec.Name, Generation: from, Seq: seq}.Packed()
 			}
