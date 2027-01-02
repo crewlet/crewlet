@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -134,6 +135,9 @@ type gateReader struct {
 	prefix string
 	stream string
 	log    StandingLog
+
+	// past is the records [gateReader.fold] steps over where it can't read them ([gateReader.without]).
+	past map[uint64]bool
 }
 
 // gateReaderOf is domain d's, and false where d keeps no eviction gate.
@@ -190,21 +194,24 @@ func (g gateReader) last(ctx context.Context, node string) (last standingRecord,
 func (g gateReader) at(ctx context.Context, seq uint64) (rec standingRecord, subject string, found bool, err error) {
 	subject, payload, stored, ok, err := g.log.At(ctx, seq)
 	if err != nil {
-		return standingRecord{}, "", false, fmt.Errorf("statelog: read the gate record at sequence %d "+
-			"of %s: %w", seq, g.stream, err)
+		err = fmt.Errorf("statelog: read the gate record at sequence %d of %s: %w", seq, g.stream, err)
+		if errors.As(err, new(*UnopenedRecord)) {
+			err = &unreadGate{seq: seq, subject: subject, stored: stored, err: err}
+		}
+		return standingRecord{}, "", false, err
 	}
 	if !ok {
 		return standingRecord{}, "", false, nil
 	}
 	env, err := g.domain.Envelope(payload)
 	if err != nil {
-		return standingRecord{}, "", false, fmt.Errorf("statelog: decode the envelope of the gate record "+
-			"at sequence %d of %s: %w", seq, g.stream, err)
+		return standingRecord{}, "", false, &unreadGate{seq: seq, subject: subject, stored: stored,
+			err: fmt.Errorf("statelog: decode the envelope of the gate record at sequence %d of %s: %w", seq, g.stream, err)}
 	}
 	gate, err := g.probe.Evicts(payload)
 	if err != nil {
-		return standingRecord{}, "", false, fmt.Errorf("statelog: decode the gate record at sequence %d "+
-			"of %s: %w", seq, g.stream, err)
+		return standingRecord{}, "", false, &unreadGate{seq: seq, subject: subject, stored: stored,
+			err: fmt.Errorf("statelog: decode the gate record at sequence %d of %s: %w", seq, g.stream, err)}
 	}
 	return standingRecord{node: g.nodeOf(subject), by: gate.By, seq: seq, at: stored, gen: env.Gen, writer: env.Writer, opID: env.OpID,
 		evicts: gate.Evicts, names: gate.Stands}, subject, true, nil

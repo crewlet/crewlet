@@ -883,12 +883,42 @@ Where running it again **cannot** finish a log straight away, it says what has t
 - `unknown` that **this node cannot tell**: its operation ledger may have lost the row the operation needs, because the id was minted before the ledger's sweep reached it. The node published nothing and answers the same gesture the same way every time, so it is not offered as a retry: run it, under the same `-op-id`, through a node whose ledger reaches back that far (`-api`). The dashboard says the same and sends you to another node's dashboard.
 - `wrong_stream`: this node's rows are not this log's history: [re-anchor it](#re-anchoring-a-recreated-or-restored-log) first, then run the gesture again with the same `-op-id`. A log that was deleted and built again takes the gesture before that ([what it answers](#evicting-a-peer-from-a-log-that-was-built-again)), and refuses it only where its first records are gone: the hint then sends it to another node.
 
+- `name_record`: this node can't read a record that the decision needs, or stands at one it can't get past. Look at what the line says first, then run the gesture again with the same `-op-id` and `-past <record>` for each record it lists ([evicting from a node that stands at a record](#evicting-from-a-node-that-stands-at-a-record)).
+
 The two where the operation itself is over, and a new gesture is the only way on:
 
 - `superseded`: the operation's record landed and a later gate record on the same node has undone it since (an eviction retried after a readmission took the node back), or the evicted node, which stands past this one, has gone on since, so that the eviction no longer lets this one past it. Run a new gesture, without `-op-id`, if the node should change again.
 - `op_reused`: the operation id already names a record on another object: run the gesture without `-op-id`.
 
-What to do about each log comes from the node as an **action** (the same gesture again, a new one, force, another node, a reanchor, a larger ceiling, a wait or a restore; [the full set](../reference/api-endpoints.md#the-three-retention-gestures-that-write)) beside a sentence that names no flag, and the command prints each action as the flags it has. The dashboard renders the same actions as its own controls.
+What to do about each log comes from the node as an **action** (the same gesture again, a new one, force, another node, a reanchor, a larger ceiling, a wait, a restore or a record to name; [the full set](../reference/api-endpoints.md#the-three-retention-gestures-that-write)) beside a sentence that names no flag, and the command prints each action as the flags it has. The dashboard renders the same actions as its own controls.
+
+### Evicting from a node that stands at a record
+
+Some records stop every data node that reads the log in order, and `log_stopped` names them: one not signed by this fleet, one no build can read, an eviction signed under a key this node doesn't hold, one the log lost, or one that builds on a row nobody has. A node that stands at one never comes to what lies above it, so it decides an eviction or a readmission **by the log itself**: who is evicted by the log's own records, up to its end. The record lands only where nothing newer about that node is on the log.
+
+Such a gesture ends `pending` on that log, and its line says which record this node stands at. Every node that reads that far applies it in its place, and this one does once it gets past. The trim and every later decision made here count the node as evicted from the moment the record is on the log.
+
+It refuses with `name_record`, writing nothing, where a person has to look first:
+
+- **A record about who is evicted can't be read.** It may have taken its node back. Where its key is missing in `secrets.keys`, put the key back instead.
+- **The node you evict had read past the record**, or how far it had read can't be told, as of one with no row in the positions register. Its database may be the only one that gets the log past it, and no node takes the copy of an evicted one. Start that node again if you can.
+- **The record builds on a row this node doesn't hold.** Nothing on this node tells whether nobody ever had that row, or its own database lost it, so the evicted node's database may be the last that holds it.
+
+To go on all the same, run the gesture again with the same `-op-id` and name each record the line lists, as it is written there:
+
+```
+crewlet retention evict node-4 -confirm node-4 -op-id <id> -past CREWLET_CHAT_LOG@0:918
+```
+
+The eviction record keeps what was named, for whoever reads the log later. Keep the evicted node's database.
+
+A readmission is judged before it is written, by every record that opened a generation. Where one of those can't be read it stays `readmission_unjudged`, whatever you name.
+
+**No command gets a log past such a record yet.** Until then keep what there is:
+
+- Don't evict the node that stands at it: the trim waits for that node, which keeps the record and all after it on the log.
+- Don't delete the log or restore another copy over it. That loses everything written after the record.
+- Copy each data node's databases with their `-wal` files while that node is stopped.
 
 ### From the dashboard
 

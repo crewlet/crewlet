@@ -238,6 +238,7 @@ type suiteWaiter struct{ at statelog.Position }
 
 func (w suiteWaiter) Reached() statelog.Position                         { return w.at }
 func (suiteWaiter) WaitReached(context.Context, statelog.Position) error { return nil }
+func (suiteWaiter) StandsAt() (statelog.BadRecord, bool)                 { return statelog.BadRecord{}, false }
 func (suiteWaiter) StreamIdentity() error                                { return nil }
 func (suiteWaiter) Truncated() error                                     { return nil }
 

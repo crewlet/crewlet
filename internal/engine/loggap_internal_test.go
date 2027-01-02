@@ -155,6 +155,9 @@ func TestWhosePeerSnapshotBringsWhatTheLogLost(t *testing.T) {
 		if got := running.gapNow().through; got != want {
 			t.Errorf("%s: the gap a peer applied ends at %d, want %d", name, got, want)
 		}
+		if bad, stands := running.runner.StandsAt(); stands == tc.found || stands && (bad.At.Seq != at.Seq+1 || bad.Through != last-1) {
+			t.Errorf("%s: the node stands at %+v for good = %v, want %v", name, bad, stands, !tc.found)
+		}
 	}
 }
 
@@ -258,6 +261,58 @@ func TestTheGapIsMeasuredAgainAsASnapshotIsAskedForAndInstalled(t *testing.T) {
 			t.Errorf("a snapshot at %d of a gap through %d is refused before the transfer = %v, after = %v; want %v",
 				seq, last-1, before, after, want)
 		}
+	}
+}
+
+// A NODE THAT STANDS AT RECORDS ITS LOG LOST STILL EVICTS FROM EVERY LOG: one gesture writes the healthy logs at once and asks on that
+// one, whose register says nothing of how far the node had read. Sent again with the record named, it ends on every log.
+//
+// Mutations, each red: tell the runner nothing of the gap, or don't pass on what was named.
+func TestANodeWhoseLogLostRecordsEvictsOnEveryLog(t *testing.T) {
+	t.Parallel()
+	e, _, q := bootRejoinNode(t)
+	s := e.core.Load().log
+	quietHeartbeat(s)
+	running, at, last := loseRecords(t, e, q, 2)
+	for range 2 {
+		s.publishPositions(t.Context())
+	}
+	gate, req := e.NodeGate(), GateRequest{Node: "node-x", OpID: statelog.NewOpID(time.Now(), "gone"), By: gateOperator}
+	on := func(res GateResult) DomainGate {
+		t.Helper()
+		i := slices.IndexFunc(res.Domains, func(d DomainGate) bool { return d.Stream == running.spec.Name })
+		if i < 0 {
+			t.Fatalf("the gesture answers nothing for %s: %+v", running.spec.Name, res.Domains)
+		}
+		return res.Domains[i]
+	}
+	res, err := gate.Evict(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range res.Domains {
+		if d.Stream != running.spec.Name && !d.done() {
+			t.Errorf("%s: %q, %v, want it evicted there whatever the other log lost", d.Domain, d.Outcome, d.Err)
+		}
+	}
+	lost := at
+	lost.Seq++
+	var refused *statelog.Unavailable
+	if asked := on(res); !errors.As(asked.Err, &refused) || refused.Reason != statelog.ReasonNameRecord ||
+		len(refused.Name) != 1 || refused.Name[0].Seq != lost.Seq || !asked.Remedy().Offers(statelog.GateNameRecord) {
+		t.Fatalf("%s: %q, %v, want it to ask for the record at %d", running.domain.Name(), asked.Outcome, asked.Err, lost.Seq)
+	}
+	req.Past = refused.Name
+	if res, err = gate.Evict(t.Context(), req); err != nil || !res.Complete() {
+		t.Fatalf("with the record named the gesture ends as %+v, %v, want it on every log", res.Domains, err)
+	}
+	if d := on(res); d.Outcome != statelog.OutcomePending || d.StandsAt == nil || d.StandsAt.Kind != statelog.BadMissing ||
+		d.StandsAt.Through != last-1 {
+		t.Errorf("%s: %q at %+v, want it pending above the records %d through %d", d.Domain, d.Outcome, d.StandsAt, lost.Seq, last-1)
+	}
+	req.Past = []statelog.Position{{Stream: "CREWLET_NO_SUCH_LOG", Seq: 1}}
+	if _, err := gate.Evict(t.Context(), req); !errors.Is(err, ErrInvalidGate) {
+		t.Errorf("a record of a log there isn't was taken: %v", err)
 	}
 }
 

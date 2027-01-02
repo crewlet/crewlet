@@ -68,6 +68,7 @@ func (s *stateLog) observeGap(ctx context.Context, running *runningLog, stance s
 		running.gap = gap
 		sayGap(ctx, running, gap)
 	}
+	running.runner.ObserveGap(statelog.LogGap{From: gap.from, Through: gap.through, Brought: gap.peer != ""})
 	if gap.peer == "" {
 		running.brought.Store(nil)
 		return false, nil
@@ -234,7 +235,7 @@ func sayGap(ctx context.Context, running *runningLog, gap logGap) {
 	}
 	const leader = ". The log's leader answers for it: a follower of the broker's may still hold them"
 	detail := "no node's row says it applied these records, so no snapshot brings them, and this " +
-		"node's rows for this log stand here; a peer that comes back having applied them ends it"
+		"node's rows for this log stand here; a peer that comes back having applied them ends it. " + statelog.KeepAtBadRecord
 	if gap.peer != "" {
 		detail = "the peer applied these records before the log lost them, so this node adopts a " +
 			"snapshot that holds them; a peer whose newest one is older takes another"

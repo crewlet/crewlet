@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -62,6 +63,43 @@ func TestAFailureRetriedPastItsBudgetIsSaidUntilItPasses(t *testing.T) {
 	}
 	runner.recovered(t.Context())
 	quiet("after the retry that succeeded")
+}
+
+// A RECORD WHOSE ROW IS MISSING STANDS UNTIL AN APPLY SAYS OTHERWISE: a broker that doesn't answer in between replaces the error that is
+// retried, and the applier stands there all the same.
+func TestAMissingRowStandsThroughAnotherFailure(t *testing.T) {
+	t.Parallel()
+	runner, err := NewRunner(RunnerDeps{
+		Domain: loggerProbe{}, Spec: loggerProbeSpec(), Verifier: loggerProbeVerifier(t),
+		Applier: struct{ Applier }{},
+		Fetch:   struct{ Fetcher }{}, Log: struct{ CheckpointLog }{},
+		Node: nodeProbe{}, DB: struct{ Estate }{},
+	})
+	if err != nil {
+		t.Fatalf("NewRunner: %v", err)
+	}
+	failed := func(side faultSide, err error) {
+		t.Helper()
+		if err := runner.faulted(t.Context(), side, err); err != nil {
+			t.Fatalf("a failure that is retried ended the loop: %v", err)
+		}
+	}
+	stands := func(when string, want bool) {
+		t.Helper()
+		if bad, on := runner.StandsAt(); on != want || on && (bad.Kind != BadRowMissing || bad.At.Seq != 7) {
+			t.Errorf("%s the applier stands at %+v (%v), want %v", when, bad, on, want)
+		}
+	}
+	lacks := fmt.Errorf("apply: %w", &RowMissingError{At: Position{Stream: loggerProbeSpec().Name, Seq: 7}, Err: errors.New("no such room")})
+	failed(sideApply, lacks)
+	stands("once its row is missing", true)
+	failed(sideFetch, errors.New("the broker did not answer"))
+	stands("while the broker doesn't answer", true)
+	failed(sideApply, errors.New("the disk is full"))
+	stands("once it fails on the disk", false)
+	failed(sideApply, lacks)
+	runner.recovered(t.Context())
+	stands("once it applied", false)
 }
 
 // A RUN OF FAILURES IS REPORTED ONCE, NOT ONCE PER RETRY: a fault outliving

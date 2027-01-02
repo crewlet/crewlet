@@ -119,6 +119,9 @@ type Voids interface {
 type Identity interface {
 	StreamIdentity() error
 
+	// StandsAt is the record this node's rows stand at for good ([Runner.StandsAt]), so that a node gate goes by the log.
+	StandsAt() (BadRecord, bool)
+
 	// Truncated answers on the log of emails too until email is stopped for what
 	// it lost, and while this node can't tell whether it lost any ([TruncatedReason]).
 	Truncated() error
@@ -235,6 +238,10 @@ type Request struct {
 	// ([Domain.NodeGate], [Publisher.stamped]).
 	NodeGate bool
 
+	// Past is, for a node gate, each record somebody named to go past: a gate nobody here can read, or the one this node
+	// stands at ([ReasonNameRecord]). One of another log is passed over.
+	Past []Position
+
 	// Standing judges a retry this node's ledger already answers
 	// ([Snap.Held]) for a write a LATER write can undo: nil while the
 	// operation's record is still in force, else a refusal
@@ -286,6 +293,7 @@ type Stamp struct {
 	Gen uint32
 
 	stands *PeerStands // [Stamp.Stands]
+	past   *GatePast   // [Stamp.Past]
 }
 
 // Stands is, for a [Request.NodeGate], where the register has the node it is about, which the
@@ -576,6 +584,9 @@ func (p *Publisher) Publish(ctx context.Context, req Request) (Result, error) {
 	if p.onRebuilt(req, err) {
 		res, err = p.gateRebuilt(ctx, req, err)
 	}
+	if err == nil {
+		res = p.waitsAtRecord(req, res)
+	}
 	p.observe(started, req, res, err)
 	return res, err
 }
@@ -782,7 +793,7 @@ func (p *Publisher) snapshot(ctx context.Context, req Request) (snap Snap, err e
 // snapshotOnce is the snapshot, handing the decision its [Stamp]: this node's id
 // and the generation of the checkpoint the same transaction read.
 func (p *Publisher) snapshotOnce(ctx context.Context, req Request) (Snap, error) {
-	stands := p.standsNow(ctx, req)
+	stands, past := p.standsNow(ctx, req), p.pastOf(req)
 	return p.rows.Snapshot(ctx, req.Subject, req.Scope, req.OpID,
 		func(tx *sql.Tx, held OpEntry) error {
 			if err := p.heldHere(req, held); err != nil {
@@ -795,7 +806,7 @@ func (p *Publisher) snapshotOnce(ctx context.Context, req Request) (Snap, error)
 		},
 		func(tx *sql.Tx, checkpoint Position) (Decision, error) {
 			stamp := p.stampAt(checkpoint)
-			stamp.stands = stands
+			stamp.stands, stamp.past = stands, past
 			return req.Decide(tx, stamp)
 		})
 }

@@ -62,6 +62,7 @@ emaildomain.Envelope.writer
 emaildomain.Eviction.evicted_at
 emaildomain.Eviction.evicted_by
 emaildomain.Eviction.node_id
+emaildomain.Eviction.past
 emaildomain.Eviction.readmitted
 emaildomain.Eviction.stands
 emaildomain.Generation.by
@@ -140,6 +141,11 @@ op change
 op eviction
 op generation
 op trimmed
+statelog.BadKind forged
+statelog.BadKind missing
+statelog.BadKind row_missing
+statelog.BadKind unknown_key
+statelog.BadKind unreadable
 statelog.CarriedEviction.at
 statelog.CarriedEviction.by
 statelog.CarriedEviction.lost
@@ -150,6 +156,9 @@ statelog.DecidedGates.back
 statelog.DecidedGates.evicted
 statelog.DecidedGates.since
 statelog.DecidedGates.through
+statelog.GatePast.at
+statelog.GatePast.kind
+statelog.GatePast.named
 statelog.GivenUp.generation
 statelog.GivenUp.node
 statelog.GivenUp.seq

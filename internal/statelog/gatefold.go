@@ -3,6 +3,7 @@ package statelog
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -33,6 +34,9 @@ type foldedGates struct {
 	// first is the log's first sequence, and whole whether it still held its beginning.
 	first uint64
 	whole bool
+
+	// unread are the gates it can't read and nobody named ([foldedGates.stepsOver]).
+	unread UnreadGates
 
 	reader gateReader
 	seeds  []standingRecord
@@ -154,6 +158,8 @@ func (g gateReader) fold(ctx context.Context, seed seedGates) (foldedGates, erro
 		err := g.each(ctx, kind, func(seq uint64) error {
 			event, subject, held, err := g.event(ctx, seq, i > 0)
 			switch {
+			case f.stepsOver(err, i > 0):
+				return nil
 			case err != nil:
 				return err
 			case !held:
@@ -168,6 +174,9 @@ func (g gateReader) fold(ctx context.Context, seed seedGates) (foldedGates, erro
 		if err != nil {
 			return foldedGates{}, err
 		}
+	}
+	if len(f.unread) > 0 {
+		return foldedGates{}, f.unread
 	}
 	slices.SortFunc(f.events, func(a, b gateEvent) int { return cmp.Compare(a.seq, b.seq) })
 	// THE BEGINNING IS ASKED ABOUT LAST, so a trim meanwhile is seen.
@@ -214,21 +223,24 @@ func (g gateReader) event(ctx context.Context, seq uint64, opens bool) (gateEven
 	}
 	subject, payload, stored, held, err := g.log.At(ctx, seq)
 	if err != nil {
-		return gateEvent{}, "", false, fmt.Errorf("statelog: read the generation record at sequence %d of %s: %w",
-			seq, g.stream, err)
+		err = fmt.Errorf("statelog: read the generation record at sequence %d of %s: %w", seq, g.stream, err)
+		if errors.As(err, new(*UnopenedRecord)) {
+			err = &unreadGate{seq: seq, subject: subject, stored: stored, err: err}
+		}
+		return gateEvent{}, "", false, err
 	}
 	if !held {
 		return gateEvent{}, "", false, nil
 	}
 	env, err := g.domain.Envelope(payload)
 	if err != nil {
-		return gateEvent{}, "", false, fmt.Errorf("statelog: decode the envelope of the generation record at "+
-			"sequence %d of %s: %w", seq, g.stream, err)
+		return gateEvent{}, "", false, &unreadGate{seq: seq, subject: subject, stored: stored,
+			err: fmt.Errorf("statelog: decode the envelope of the generation record at sequence %d of %s: %w", seq, g.stream, err)}
 	}
 	decided, err := g.probe.Generations().GenerationDecided(payload)
 	if err != nil {
-		return gateEvent{}, "", false, fmt.Errorf("statelog: decode the generation record at sequence %d of %s: %w",
-			seq, g.stream, err)
+		return gateEvent{}, "", false, &unreadGate{seq: seq, subject: subject, stored: stored,
+			err: fmt.Errorf("statelog: decode the generation record at sequence %d of %s: %w", seq, g.stream, err)}
 	}
 	return gateEvent{standingRecord: standingRecord{seq: seq, at: stored, gen: env.Gen, writer: env.Writer,
 		opID: env.OpID}, opens: true, decided: decided}, subject, true, nil

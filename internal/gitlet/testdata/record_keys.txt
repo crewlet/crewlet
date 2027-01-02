@@ -296,6 +296,7 @@ gitlet.Enqueue.target_ref
 gitlet.Eviction.evicted_at
 gitlet.Eviction.evicted_by
 gitlet.Eviction.node_id
+gitlet.Eviction.past
 gitlet.Eviction.readmitted
 gitlet.Eviction.stands
 gitlet.ExpungeBegin.add
@@ -843,6 +844,11 @@ op revise
 op settings
 op thread_resolve
 op trimmed
+statelog.BadKind forged
+statelog.BadKind missing
+statelog.BadKind row_missing
+statelog.BadKind unknown_key
+statelog.BadKind unreadable
 statelog.CarriedEviction.at
 statelog.CarriedEviction.by
 statelog.CarriedEviction.lost
@@ -853,6 +859,9 @@ statelog.DecidedGates.back
 statelog.DecidedGates.evicted
 statelog.DecidedGates.since
 statelog.DecidedGates.through
+statelog.GatePast.at
+statelog.GatePast.kind
+statelog.GatePast.named
 statelog.GivenUp.generation
 statelog.GivenUp.node
 statelog.GivenUp.seq

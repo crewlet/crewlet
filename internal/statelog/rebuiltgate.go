@@ -60,11 +60,11 @@ func (p *Publisher) gateRebuilt(ctx context.Context, req Request, rebuilt error)
 
 	// NO OPERATION IS LOOKED UP: the ledger's rows are of the deleted stream, and one of them
 	// would answer for a record this log never held.
-	stands := p.standsNow(ctx, req)
+	stands, past := p.standsNow(ctx, req), p.pastOf(req)
 	snap, err := p.rows.Snapshot(ctx, req.Subject, req.Scope, "", nil,
 		func(tx *sql.Tx, _ Position) (Decision, error) {
 			stamp := p.stampAt(Position{Stream: p.stream})
-			stamp.stands = stands
+			stamp.stands, stamp.past = stands, past
 			return req.Decide(tx, stamp)
 		})
 	if err != nil {
@@ -273,7 +273,7 @@ func (p *Publisher) gateStands(ctx context.Context, req Request, res Result) (Re
 	if err == nil && found && rec.writer != p.nodeID {
 		return res, nil // asked already ([Publisher.copyStands])
 	}
-	gates, foldErr := p.gateReader().fold(ctx, nil)
+	gates, foldErr := p.gateReader().without(req.Past).fold(ctx, nil)
 	if err = errors.Join(err, foldErr); err != nil || !found {
 		p.logger.WarnContext(ctx, "statelog_publish_unknown",
 			"domain", p.domain.Name(), "subject", p.subjectOf(req.Subject), "op_id", req.OpID,
@@ -291,20 +291,34 @@ func (p *Publisher) gateStands(ctx context.Context, req Request, res Result) (Re
 }
 
 // leftBehind is whether req is a node gate on a log whose records this node's rows may never come to
-// ([Publisher.checkIdentity]): a peer re-anchored past them, or this node asks what it had read ([ErrReadBefore]) and its
-// rows can end past the log. So the log judges the gate, not the rows. Not one built again under them ([Publisher.onRebuilt]).
+// ([Publisher.checkIdentity]): a peer re-anchored past them, this node asks what it had read ([ErrReadBefore]) and its
+// rows can end past the log, or they stand at a record no waiting gets them past ([Runner.StandsAt]). So the log judges the
+// gate, not the rows. Not one built again under them ([Publisher.onRebuilt]).
 func (p *Publisher) leftBehind(req Request) bool {
+	if !req.NodeGate {
+		return false
+	}
 	err := p.identity.StreamIdentity()
-	return req.NodeGate && (errors.Is(err, ErrGenerationPassed) || errors.Is(err, ErrReadBefore)) && !errors.Is(err, ErrStreamRecreated)
+	if err == nil {
+		_, stands := p.identity.StandsAt()
+		return stands && evictions(p.domain)
+	}
+	return (errors.Is(err, ErrGenerationPassed) || errors.Is(err, ErrReadBefore)) && !errors.Is(err, ErrStreamRecreated)
 }
 
-// expectOnLog is the expectation of a gate this node writes behind a peer's reanchor: the last
-// record the LOG holds on its subject. The rows never read past that reanchor, so waiting for
+// expectOnLog is the expectation of a gate this node writes behind a peer's reanchor, or at a record it never gets past: the
+// last record the LOG holds on its subject. The rows never read past either, so waiting for
 // them would refuse the gate for good once another node left behind had written one there, and
 // that one may apply nowhere: then nobody could evict the peer that is gone.
 func (p *Publisher) expectOnLog(ctx context.Context, req Request, snap Snap) (*uint64, error) {
-	gates, err := p.gateReader().fold(ctx, nil)
+	gates, err := p.gateReader().without(req.Past).fold(ctx, nil)
+	if unread := (UnreadGates)(nil); errors.As(err, &unread) {
+		return nil, p.namesUnread(req, unread)
+	}
 	if err != nil {
+		return nil, err
+	}
+	if err = p.asksFirst(ctx, req, snap, gates); err != nil {
 		return nil, err
 	}
 	subject := p.subjectOf(req.Subject)

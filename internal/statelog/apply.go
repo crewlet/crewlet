@@ -379,6 +379,11 @@ type Runner struct {
 	// run of failures began; nil between faults ([Runner.Fault]).
 	fault      error
 	faultSince time.Time
+	// gap is what the log lost after the checkpoint, as the last beat read it ([Runner.ObserveGap]).
+	gap LogGap
+	// rowless is the record whose own row was missing as the last apply failed. BESIDE fault, which any other failure replaces
+	// while this one stands.
+	rowless *RowMissingError
 	// faultReported is whether this run has been written as
 	// `statelog_apply_faulted`, once per run ([Runner.faulted]). Cleared with
 	// fault.
@@ -1986,7 +1991,7 @@ func (r *Runner) Op(ctx context.Context, opID string) (OpEntry, bool, error) {
 func (r *Runner) Run(ctx context.Context) error {
 	r.mu.Lock()
 	r.runs++
-	r.fault, r.faultSince, r.faultReported = nil, time.Time{}, false
+	r.fault, r.faultSince, r.faultReported, r.rowless = nil, time.Time{}, false, nil
 	// A restart is an adoption or re-anchor: a drain of the old history is no
 	// claim about the new one.
 	r.drained, r.level = false, false
@@ -2385,6 +2390,9 @@ func (r *Runner) faultedAt(ctx context.Context, level slog.Level, side faultSide
 	}
 	r.fault = err
 	r.faultSides |= side
+	if side == sideApply {
+		r.rowless, _ = errors.AsType[*RowMissingError](err)
+	}
 	since := r.faultSince
 	report := !r.faultReported && now.Sub(since) >= ApplyRetryBudget
 	if report {
@@ -2417,7 +2425,7 @@ func (r *Runner) faultedAt(ctx context.Context, level slog.Level, side faultSide
 func (r *Runner) recovered(ctx context.Context) {
 	r.mu.Lock()
 	had, since := r.fault, r.faultSince
-	r.fault, r.faultSince, r.faultReported, r.faultSides = nil, time.Time{}, false, 0
+	r.fault, r.faultSince, r.faultReported, r.faultSides, r.rowless = nil, time.Time{}, false, 0, nil
 	r.mu.Unlock()
 	if had != nil {
 		r.logger.InfoContext(ctx, "statelog_apply_recovered",
@@ -2850,12 +2858,12 @@ func (r *Runner) decode(ctx context.Context, batch []Message) ([]Record, error) 
 		if err != nil {
 			// A STOP: every build reads the envelope, so the record is not this
 			// domain's; retaining it would index nothing.
-			return nil, r.stop(ctx, stopFor(StopUnreadable, fmt.Errorf("%w: %s could not read the envelope "+
+			return nil, r.stop(ctx, stopAt(StopUnreadable, at, fmt.Errorf("%w: %s could not read the envelope "+
 				"at sequence %d, which every build must be able to: %w",
 				ErrStopped, r.domain.Name(), m.Seq, err)))
 		}
 		if env.Scope.Empty() {
-			return nil, r.stop(ctx, stopFor(StopUnreadable, fmt.Errorf("%w: the record at sequence %d "+
+			return nil, r.stop(ctx, stopAt(StopUnreadable, at, fmt.Errorf("%w: the record at sequence %d "+
 				"declares no scope — an empty scope claims it makes nothing "+
 				"stale, which is the one claim a record no build may be able to "+
 				"read cannot make", ErrStopped, m.Seq)))
@@ -2976,7 +2984,7 @@ func (r *Runner) applyRun(ctx context.Context, w *store.Writer, run []Record) ([
 				// same objects wait behind it. A gate is still a STOP, as in the
 				// arm for a field this build does not read.
 				if r.domain.InstallsGate(rec.Envelope) {
-					return stopFor(StopUnknownKey, fmt.Errorf("%w: %s at %s installs an apply gate and is "+
+					return stopAt(StopUnknownKey, rec.Position, fmt.Errorf("%w: %s at %s installs an apply gate and is "+
 						"signed under a key this node does not hold (it holds %s) "+
 						"— a gate this node cannot authenticate would license "+
 						"every record above it, so the applier halts and this "+
@@ -3243,7 +3251,8 @@ func (r *Runner) applyOne(ctx context.Context, tx *sql.Tx, rec Record, opts Appl
 	opts.Malformed = out.malformed.say
 	n, err := r.applier.Apply(ctx, tx, rec, opts)
 	if err != nil {
-		return applyResult{}, fmt.Errorf("statelog: apply %s at %s: %w", rec.Kind, rec.Position, err)
+		return applyResult{}, r.overMissingRow(ctx, tx, rec,
+			fmt.Errorf("statelog: apply %s at %s: %w", rec.Kind, rec.Position, err))
 	}
 	if err := r.tables.writeOp(ctx, tx, rec.OpID, r.tables.subjectOf(rec.Subject), rec.Position,
 		rec.StoredAt, opts.Now); err != nil {
