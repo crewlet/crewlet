@@ -30,6 +30,8 @@ type identity struct {
 	node *stoppedNode
 }
 
+func (identity) StandsAt() (statelog.BadRecord, bool) { return statelog.BadRecord{}, false }
+
 func (i identity) StreamIdentity() error {
 	if i.node.rebuilt.Load() {
 		return statelog.ErrStreamRecreated

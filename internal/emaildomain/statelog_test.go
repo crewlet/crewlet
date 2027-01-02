@@ -80,7 +80,7 @@ func TestAServerThatWasTakenBackTakesEmailAgain(t *testing.T) {
 	}
 	jane := iam.Actor{Name: "jane.doe", Kind: iam.ActorHuman}
 	for i, step := range []struct {
-		write func(context.Context, iam.Actor, string, string) (statelog.Result, error)
+		write func(context.Context, iam.Actor, string, string, ...statelog.Position) (statelog.Result, error)
 		out   bool
 	}{{gate.EvictNode, true}, {gate.ReadmitNode, false}} {
 		if _, err := step.write(t.Context(), jane, statelog.NewOpID(time.Now(), "gate"), "node-a"); err != nil {
@@ -151,7 +151,7 @@ func TestAnEvictionAndAReanchorSayWhoRanThem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for what, gate := range map[string]func(context.Context, iam.Actor, string, string) (statelog.Result, error){
+	for what, gate := range map[string]func(context.Context, iam.Actor, string, string, ...statelog.Position) (statelog.Result, error){
 		"an eviction": w.EvictNode, "a readmission": w.ReadmitNode,
 	} {
 		if _, err := gate(t.Context(), jane, statelog.NewOpID(time.Now(), "gate"), "node-gone"); err != nil {

@@ -51,6 +51,7 @@ accessdomain.CommandLevel read
 accessdomain.Eviction.evicted_at
 accessdomain.Eviction.evicted_by
 accessdomain.Eviction.node_id
+accessdomain.Eviction.past
 accessdomain.Eviction.readmitted
 accessdomain.Eviction.stands
 accessdomain.Expire.through
@@ -232,6 +233,11 @@ op resealed
 op told
 op trimmed
 op verdict
+statelog.BadKind forged
+statelog.BadKind missing
+statelog.BadKind row_missing
+statelog.BadKind unknown_key
+statelog.BadKind unreadable
 statelog.CarriedEviction.at
 statelog.CarriedEviction.by
 statelog.CarriedEviction.lost
@@ -242,6 +248,9 @@ statelog.DecidedGates.back
 statelog.DecidedGates.evicted
 statelog.DecidedGates.since
 statelog.DecidedGates.through
+statelog.GatePast.at
+statelog.GatePast.kind
+statelog.GatePast.named
 statelog.GivenUp.generation
 statelog.GivenUp.node
 statelog.GivenUp.seq

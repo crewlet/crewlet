@@ -190,6 +190,7 @@ var writeConditions = map[Reason]conditionWords{
 		TryAgainSoon},
 	ReasonSuperseded: {"a later change already undid this one, so it wasn't " +
 		"made again", remake},
+	ReasonNameRecord: {handling + " has reached a record it can't get past", checkNode},
 }
 
 // copyConditions is a write refused for ANOTHER node's copy of it under a gate

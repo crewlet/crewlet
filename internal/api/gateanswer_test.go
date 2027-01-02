@@ -102,6 +102,14 @@ func gateAnswerScenarios() map[string]engine.GateResult {
 			Outcome: statelog.OutcomeApplied, Position: at}),
 		"pending": result(engine.DomainGate{
 			Outcome: statelog.OutcomePending, Position: at}),
+		"pending_at_bad_record": result(engine.DomainGate{
+			Outcome: statelog.OutcomePending, Position: at, StandsAt: &statelog.BadRecord{Kind: statelog.BadForged,
+				At: statelog.Position{Stream: at.Stream, Generation: at.Generation, Seq: at.Seq - 2}, Through: at.Seq - 2}}),
+		"name_record": result(engine.DomainGate{Err: fmt.Errorf("%s: %w", logs[1].Name(),
+			&statelog.Unavailable{Reason: statelog.ReasonNameRecord,
+				Detail: "this node can't read two records that say who is evicted",
+				Name: []statelog.Position{{Stream: at.Stream, Generation: at.Generation, Seq: at.Seq - 2},
+					{Stream: at.Stream, Generation: at.Generation, Seq: at.Seq - 1}}})}),
 		"gives_up":         givesUp,
 		"gives_up_went_on": wentOn,
 		"unknown":          result(engine.DomainGate{Outcome: statelog.OutcomeUnknown}),

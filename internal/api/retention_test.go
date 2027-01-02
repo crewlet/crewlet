@@ -819,6 +819,29 @@ func TestAnEvictionOfALiveNodeIsRefusedAsAnAnswer(t *testing.T) {
 	}
 }
 
+// EACH RECORD SOMEBODY NAMES REACHES THE ENGINE, on either gesture, and what is no position is refused before it.
+//
+// Mutation: read one `past`, or pass over what doesn't parse.
+func TestTheRecordsToGoPastReachTheGate(t *testing.T) {
+	t.Parallel()
+	b := closedPosture()
+	gate := &fakeNodeGate{}
+	a := newApp(t, api.Options{Bootstrap: &b, Nodes: gate})
+	for i, verb := range []string{"evict", "readmit"} {
+		path := "/worklet/retention/" + verb + "/node-4?confirm=node-4&past=CREWLET_CHAT_LOG@1:7"
+		if code, body := postAck(t, a, path+"&past=CREWLET_CHAT_LOG@1:9"); code != http.StatusOK {
+			t.Fatalf("%s: answered %d %v", verb, code, body)
+		}
+		want := []statelog.Position{{Stream: "CREWLET_CHAT_LOG", Generation: 1, Seq: 7}, {Stream: "CREWLET_CHAT_LOG", Generation: 1, Seq: 9}}
+		if len(gate.asked) != i+1 || !slices.Equal(gate.asked[i].Past, want) {
+			t.Fatalf("%s: the engine was asked %+v, want it told of %v", verb, gate.asked, want)
+		}
+		if code, body := postAck(t, a, path+"&past=7"); code != http.StatusBadRequest || body["error"] != "bad_params" || len(gate.asked) != i+1 {
+			t.Errorf("%s: a record named as a bare number answered %d %v and the engine was asked %d times", verb, code, body, len(gate.asked))
+		}
+	}
+}
+
 // THE GESTURE ANSWERS PER LOG, NAMES WHO RAN IT, AND CARRIES THE OPERATION ID
 // A RETRY FINISHES IT WITH.
 //

@@ -119,6 +119,9 @@ type Voids interface {
 type Identity interface {
 	StreamIdentity() error
 
+	// StandsAt is the record this node's rows stand at for good ([Runner.StandsAt]), so that a node gate goes by the log.
+	StandsAt() (BadRecord, bool)
+
 	// Truncated answers on the log of emails too until email is stopped for what
 	// it lost, and while this node can't tell whether it lost any ([TruncatedReason]).
 	Truncated() error
@@ -235,6 +238,10 @@ type Request struct {
 	// ([Domain.NodeGate], [Publisher.stamped]).
 	NodeGate bool
 
+	// Past is, for a node gate, each record somebody named to go past: a gate nobody here can read, or the one this node
+	// stands at ([ReasonNameRecord]). One of another log is passed over.
+	Past []Position
+
 	// Standing judges a retry this node's ledger already answers
 	// ([Snap.Held]) for a write a LATER write can undo: nil while the
 	// operation's record is still in force, else a refusal
@@ -286,6 +293,7 @@ type Stamp struct {
 	Gen uint32
 
 	stands *PeerStands // [Stamp.Stands]
+	past   *GatePast   // [Stamp.Past]
 }
 
 // Stands is, for a [Request.NodeGate], where the register has the node it is about, which the
@@ -576,6 +584,9 @@ func (p *Publisher) Publish(ctx context.Context, req Request) (Result, error) {
 	if p.onRebuilt(req, err) {
 		res, err = p.gateRebuilt(ctx, req, err)
 	}
+	if err == nil {
+		res = p.waitsAtRecord(ctx, req, res)
+	}
 	p.observe(started, req, res, err)
 	return res, err
 }
@@ -679,9 +690,16 @@ func (p *Publisher) publish(ctx context.Context, req Request) (Result, error) {
 				Unvouched: true}, nil
 		}
 
-		expect, behind, err := p.expectation(ctx, req, snap, gen)
+		expect, behind, landed, err := p.expectation(ctx, req, snap, gen)
 		if err != nil {
 			return Result{Rounds: round}, err
+		}
+		if landed != nil {
+			// THE LOG HOLDS THIS OPERATION'S GATE, which these rows may never read: answered as a copy the broker
+			// collapses, since past its duplicate window every repeat would land again.
+			res, unresolved := p.resolve(ctx, req, *landed, landedCopy, snap.Checkpoint.Generation, nil)
+			res.Rounds, res.Collapsed = round, res.Outcome != ""
+			return res, unresolved
 		}
 		if behind != nil {
 			// A PEER WROTE IN THIS GENERATION AND THIS NODE IS BEHIND; never
@@ -782,8 +800,8 @@ func (p *Publisher) snapshot(ctx context.Context, req Request) (snap Snap, err e
 // snapshotOnce is the snapshot, handing the decision its [Stamp]: this node's id
 // and the generation of the checkpoint the same transaction read.
 func (p *Publisher) snapshotOnce(ctx context.Context, req Request) (Snap, error) {
-	stands := p.standsNow(ctx, req)
-	return p.rows.Snapshot(ctx, req.Subject, req.Scope, req.OpID,
+	stands, past := p.standsNow(ctx, req), p.pastOf(req)
+	snap, err := p.rows.Snapshot(ctx, req.Subject, req.Scope, req.OpID,
 		func(tx *sql.Tx, held OpEntry) error {
 			if err := p.heldHere(req, held); err != nil {
 				return err
@@ -795,9 +813,11 @@ func (p *Publisher) snapshotOnce(ctx context.Context, req Request) (Snap, error)
 		},
 		func(tx *sql.Tx, checkpoint Position) (Decision, error) {
 			stamp := p.stampAt(checkpoint)
-			stamp.stands = stands
+			stamp.stands, stamp.past = stands, past
 			return req.Decide(tx, stamp)
 		})
+	snap.stands = stands
+	return snap, err
 }
 
 // heldHere judges a row of this node's ledger found under the write's own
@@ -1119,18 +1139,20 @@ func (p *Publisher) refuseFromSnapshot(req Request, snap Snap) error {
 // evicted node's accepted-then-gated append leaves the broker's last sequence
 // above every node's version, and an expectation from the row re-reads the
 // number that was refused until it runs out of rounds.
-func (p *Publisher) expectation(ctx context.Context, req Request, snap Snap, gen uint32) (*uint64, *Position, error) {
+//
+// landed is where the log holds req's own record already, for a gate that goes by the log ([Publisher.expectOnLog]).
+func (p *Publisher) expectation(ctx context.Context, req Request, snap Snap, gen uint32) (expect *uint64, behind, landed *Position, err error) {
 	if !req.Pattern.expects() {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	if p.leftBehind(req) {
-		expect, err := p.expectOnLog(ctx, req, snap)
-		return expect, nil, err
+		expect, landed, err = p.expectOnLog(ctx, req, snap)
+		return expect, nil, landed, err
 	}
 	// AN ANCHOR AT THE CURRENT GENERATION, and seq > 0 is what makes it
 	// one. Zero is a PROBE, not a licence to publish at zero.
 	if seq := snap.anchorIn(gen); seq > 0 {
-		return &seq, nil, nil
+		return &seq, nil, nil, nil
 	}
 
 	// NO ANCHOR HERE covers a subject never written, one last written before
@@ -1139,16 +1161,16 @@ func (p *Publisher) expectation(ctx context.Context, req Request, snap Snap, gen
 	subject := p.subjectOf(req.Subject)
 	seq, found, err := p.log.LastSeq(ctx, subject)
 	if err != nil {
-		return nil, nil, fmt.Errorf("statelog: read the last message on %s: %w", subject, err)
+		return nil, nil, nil, fmt.Errorf("statelog: read the last message on %s: %w", subject, err)
 	}
 	if !found {
 		// Nothing there: zero is correct, and fenced at the SNAPSHOT's
 		// checkpoint ([Snap.Checkpoint]), since being wrong is a lost update.
-		if err := p.clearForZero(ctx, req, snap.Checkpoint); err != nil {
-			return nil, nil, err
+		if err = p.clearForZero(ctx, req, snap.Checkpoint); err != nil {
+			return nil, nil, nil, err
 		}
 		zero := uint64(0)
-		return &zero, nil, nil
+		return &zero, nil, nil, nil
 	}
 	// A RECORD THE SNAPSHOT'S CHECKPOINT ALREADY COVERS is the expectation,
 	// not a position to wait for. Where a domain claims identity this is met
@@ -1163,14 +1185,14 @@ func (p *Publisher) expectation(ctx context.Context, req Request, snap Snap, gen
 	// with every write, and joins another node's record itself.
 	if snap.Checkpoint.Generation == gen && seq <= snap.Checkpoint.Seq {
 		if p.domain.ClaimsIdentity() {
-			if err := p.clearForZero(ctx, req, snap.Checkpoint); err != nil {
-				return nil, nil, err
+			if err = p.clearForZero(ctx, req, snap.Checkpoint); err != nil {
+				return nil, nil, nil, err
 			}
 		}
-		return &seq, nil, nil
+		return &seq, nil, nil, nil
 	}
 	at := Position{Stream: p.stream, Generation: gen, Seq: seq}
-	return nil, &at, nil
+	return nil, &at, nil, nil
 }
 
 // afterRejection discriminates a rejection: the one place a trimmed anchor

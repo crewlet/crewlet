@@ -145,15 +145,15 @@ func (Domain) Evictions(ctx context.Context, db store.ReplicatedReader) ([]state
 // ONCE by the engine's node gate before the first log is written; judged per
 // log, two logs could answer differently. Only this writer's authority is
 // checked: admin, since a node is the deployment's ([Writer.mayOperate]).
-func (w *Writer) EvictNode(ctx context.Context, opID, nodeID string) (statelog.Result, error) {
-	return w.gateNode(ctx, opID, nodeID, false)
+func (w *Writer) EvictNode(ctx context.Context, opID, nodeID string, past ...statelog.Position) (statelog.Result, error) {
+	return w.gateNode(ctx, opID, nodeID, false, past)
 }
 
 // ReadmitNode is the INVERSE COMMIT rather than a delete, so an eviction's
 // history survives a replay, and a node evicted, readmitted and evicted again
 // reads correctly rather than as one long absence.
-func (w *Writer) ReadmitNode(ctx context.Context, opID, nodeID string) (statelog.Result, error) {
-	return w.gateNode(ctx, opID, nodeID, true)
+func (w *Writer) ReadmitNode(ctx context.Context, opID, nodeID string, past ...statelog.Position) (statelog.Result, error) {
+	return w.gateNode(ctx, opID, nodeID, true, past)
 }
 
 // gateNode publishes one eviction record, arbitrated on the node's own subject
@@ -168,7 +168,7 @@ func (w *Writer) ReadmitNode(ctx context.Context, opID, nodeID string) (statelog
 // column an operator reads first on an unexpected eviction), with the
 // credential it acted through on the record, as on every log's eviction.
 func (w *Writer) gateNode(ctx context.Context, opID, nodeID string,
-	readmit bool) (statelog.Result, error) {
+	readmit bool, past []statelog.Position) (statelog.Result, error) {
 
 	switch {
 	case nodeID == "":
@@ -187,11 +187,11 @@ func (w *Writer) gateNode(ctx context.Context, opID, nodeID string,
 		return statelog.Result{}, err
 	}
 	req := w.request(ctx, &rec, opID, statelog.PatternArbitrated, nil)
-	req.NodeGate = true
+	req.NodeGate, req.Past = true, past
 	write := req.Decide
 	req.Decide = func(tx *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
 		var err error
-		if rec.Mutation, err = EncodeEviction(Eviction{Readmit: readmit, By: w.Actor, Stands: stamp.Stands(readmit)}); err != nil {
+		if rec.Mutation, err = EncodeEviction(Eviction{Readmit: readmit, By: w.Actor, Stands: stamp.Stands(readmit), Past: stamp.Past()}); err != nil {
 			return statelog.Decision{}, err
 		}
 		return write(tx, stamp)
