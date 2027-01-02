@@ -937,6 +937,8 @@ const (
 	CodeJoinKeysInVault Code = "join_keys_in_vault"
 	// CodeJoinNoSettings is one asked for where no settings can be written that another server starts with. 409.
 	CodeJoinNoSettings Code = "join_no_settings"
+	// CodeJoinMemoryShort is a machine with less memory than the company's agents need of a node. 409.
+	CodeJoinMemoryShort Code = "join_memory_short"
 	// CodeJoinTooMany is one more than may be under way at once. 409.
 	CodeJoinTooMany Code = "join_too_many"
 	// CodeJoinFailed is a request about a join that failed otherwise. 500.
@@ -1716,6 +1718,8 @@ var codes = map[Code]string{
 		"them with a code.",
 	CodeJoinNoSettings: "No settings can be written here that another server would start " +
 		"with, so no code was made. The detail says why.",
+	CodeJoinMemoryShort: "This company's agents need more memory than that machine has, so " +
+		"nobody was asked to let it in.",
 	CodeJoinTooMany: "As many servers are joining as may at once, so no code was made.",
 	CodeJoinFailed: "The request failed, and this node's log says why. Read the fleet's " +
 		"joins before asking again.",

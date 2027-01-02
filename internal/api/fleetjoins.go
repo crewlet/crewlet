@@ -196,6 +196,7 @@ func RenderJoinRefusal(err error) FleetRefusal {
 		return FleetRefusal{Status: status, Code: code, Fields: httpjson.Detail{"hint": hint}}
 	}
 	none, noSettings := errors.AsType[*engine.NoJoinSettings](err)
+	short, tooSmall := errors.AsType[*engine.JoinMemoryShort](err)
 	switch {
 	case err == nil:
 		return FleetRefusal{}
@@ -218,6 +219,9 @@ func RenderJoinRefusal(err error) FleetRefusal {
 	case noSettings:
 		return refusedFor(http.StatusConflict, httpjson.CodeJoinNoSettings, "no settings can be made for another server here: "+none.Why.Error(),
 			"put that right in this node's settings file, or write the new server's by hand")
+	case tooSmall:
+		return refusedFor(http.StatusConflict, httpjson.CodeJoinMemoryShort, "this company's agents need "+short.Least()+" of memory on a server, "+
+			"and this one has "+short.Had(), "give it more, or take a larger one: the same code is still good")
 	case errors.Is(err, engine.ErrJoinTooMany):
 		return plainly(http.StatusConflict, httpjson.CodeJoinTooMany, "end those that nobody waits for")
 	case errors.Is(err, engine.ErrJoinUnanswered):
