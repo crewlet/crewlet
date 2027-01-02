@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
+	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -644,7 +645,8 @@ func TestEveryMessageBehindAnEndedRunWaitsPastTheBound(t *testing.T) {
 func TestALeadsMessagesInAnEndedRunsRoomStayInOrder(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	r := chartRigFor(t, newRouterRigFor(t, "lead", "chatlet:room-1:root-a"))
+	const room = chatlet.Source + ":room-1"
+	r := chartRigFor(t, newRouterRigFor(t, "lead", room+":root-a"))
 	coordinator := besideRigOf(t, r, 3)
 	ran := subscribeBeside(t, r)
 	recount := func(turn string) {
@@ -654,13 +656,16 @@ func TestALeadsMessagesInAnEndedRunsRoomStayInOrder(t *testing.T) {
 	}
 	r.startRun(t, "run-2", "chat:C9")
 	recount("run-2")
-	plan := r.postChatlet(t, "boss", "chatlet:room-1:root-b", "deploy it to staging", 7)
+	plan := r.postChatlet(t, "boss", room+":root-b", "deploy it to staging", 7)
+	if here, other := r.heldBy(t, "run-1"), r.heldBy(t, "run-2"); here != 1 || other != 0 {
+		t.Fatalf("premise: the room's run was given %d messages and the other %d, want the first for the room's", here, other)
+	}
 	decided, ok, err := r.store.DecideEnding(ctx, "run-1", sandbox.Decision{
 		License: sandbox.License{WhileIn: sandbox.Active, Launch: sandbox.EveryLaunch}})
 	if err != nil || !ok {
 		t.Fatalf("DecideEnding = %v, %v", ok, err)
 	}
-	stop := r.postChatlet(t, "boss", "chatlet:room-1:root-b", "no, wait for me", 8)
+	stop := r.postChatlet(t, "boss", room+":root-b", "no, wait for me", 8)
 	if held, turns := r.heldBy(t, "run-2"), ran(); held != 0 || len(turns) != 0 {
 		t.Errorf("beside the ended run the other holds %d messages and turns ran on %v, want both to wait", held, turns)
 	}

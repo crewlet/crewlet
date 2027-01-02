@@ -791,8 +791,8 @@ func TestAHeldRunsAnswerThatWasNotRecordedIsOfferedAgain(t *testing.T) {
 // A BUSY SEAT'S ROUTER READS AGAIN WITHIN SECONDS WHILE ONE OF ITS RUNS IS IN
 // A MEET, a parked one included: a joined run between its own steps is
 // carried by the next read, never by a nudge alone. With none in a meet, or
-// only one whose end is decided, it keeps the two-minute backstop, and a pass that read nothing says nothing,
-// so the router keeps what it decided last.
+// only one whose end is decided, it keeps the two-minute backstop, and a pass
+// that read nothing says nothing, so the router keeps what it decided last.
 //
 // Mutation: read the meets off the routable runs alone, or answer the long
 // backstop whatever the rows say, and the parked run's meet goes unread; or
