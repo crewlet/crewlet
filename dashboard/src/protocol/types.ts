@@ -64,6 +64,7 @@ import type {
   MachineMemory,
   MachinePressure,
   MachineShare,
+  NodeJoin,
   NodeRemoval,
   OBJECT_FINDINGS,
   OBJECTS_STATES,
@@ -3350,6 +3351,8 @@ export interface FleetAnswer {
   away: AwayNode[];
   /** Those that somebody removed, and hasn't had back all the way, in the order of that. */
   removals: NodeRemoval[];
+  /** The servers that join, in the order their codes were made. */
+  joins: NodeJoin[];
   this_node: string;
   /**
    * The epoch every node is meant to converge on. A number, not an id: which

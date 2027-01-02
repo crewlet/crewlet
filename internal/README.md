@@ -344,6 +344,7 @@ Read these first, in this order: `org`, `config`, `events`, `queue`, `coord`, `s
 | `module/plan` | A module's call an administrator has to allow, before it is made: what they read of it, the digest of what they allow, and what the access log keeps. |
 | `module/try` | What the engine makes of one call of a module's tool, or of one recorded delivery, from the module's files alone, for `crewlet module try`. |
 | `named` | What a sentence the engine writes NAMES (a work item, a change, a commit, a page, a turn), carried beside its words as typed refs, each a kind, an id and the words that spell it, built by one builder so the two cannot drift. |
+| `nodejoin` | What a server says to become a node and what it is told, over one request that it repeats: the code that signs both, the key its settings are sealed to, and the steps in between. |
 | `nodelog` | The copy each node keeps of its own log, beside its store, and the reading of it by time, level and words |
 | `nodestart` | What one start of a node leaves for the next, in files beside its store (its engine id, that it has ever started), and the lock of the one process that keeps the node |
 | `nodetls` | What a node proves itself with to another of its company over TLS: a certificate made from each key in its file, trust in those the same keys made, and a pass that tells it from a stranger. |

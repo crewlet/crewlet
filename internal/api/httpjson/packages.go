@@ -279,6 +279,7 @@ var goPackages = []string{
 	"natsobj",
 	"node",
 	"nodebudget",
+	"nodejoin",
 	"nodelog",
 	"nodememory",
 	"nodeshape",

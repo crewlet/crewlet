@@ -5,9 +5,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // A typo'd key is the failure this whole package is shaped around: every
@@ -471,6 +475,101 @@ func TestATurnEngineZeroSurvivesTheStore(t *testing.T) {
 	for name, c := range map[string]*Company{"authored": off, "stored": back} {
 		if got := c.TurnEngine.ExecutorFloor(); got != 0 {
 			t.Errorf("%s: an explicit 0 launch floor reads %d", name, got)
+		}
+	}
+}
+
+// EVERY SETTING OF A NODE IS READ BACK AS IT WAS WRITTEN, its keys among them: a server that joins has that file
+// alone to start with.
+//
+// Mutation: leave a field out of the file (`yaml:"-"`).
+func TestEverySettingOfANodeIsReadBackAsItWasWritten(t *testing.T) {
+	t.Parallel()
+	var written, read Bootstrap
+	setEach(t, reflect.ValueOf(&written).Elem(), new(int))
+	text, err := EncodeBootstrapYAML(&written)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := yaml.Unmarshal(text, &read); err != nil {
+		t.Fatalf("the file isn't read: %v\n%s", err, text)
+	}
+	eachThatDiffers(reflect.ValueOf(written), reflect.ValueOf(read), "", func(path string, was, is any) {
+		t.Errorf("%s was written as %v and is read as %v", path, was, is)
+	})
+	if len(read.Secrets.Keys) != 1 || read.Secrets.Keys[0].Material == "" {
+		t.Errorf("the keys are read as %+v, want the one that was written", read.Secrets.Keys)
+	}
+}
+
+// setEach gives each setting below v a value that no other has, and each list and map one entry. n counts them.
+func setEach(t *testing.T, v reflect.Value, n *int) {
+	t.Helper()
+	switch v.Kind() {
+	case reflect.Struct:
+		for i := range v.NumField() {
+			if v.Type().Field(i).IsExported() {
+				setEach(t, v.Field(i), n)
+			}
+		}
+		return
+	case reflect.Pointer:
+		v.Set(reflect.New(v.Type().Elem()))
+		setEach(t, v.Elem(), n)
+		return
+	case reflect.Slice:
+		v.Set(reflect.MakeSlice(v.Type(), 1, 1))
+		setEach(t, v.Index(0), n)
+		return
+	case reflect.Map:
+		key, entry := reflect.New(v.Type().Key()).Elem(), reflect.New(v.Type().Elem()).Elem()
+		setEach(t, key, n)
+		setEach(t, entry, n)
+		v.Set(reflect.MakeMap(v.Type()))
+		v.SetMapIndex(key, entry)
+		return
+	}
+	*n++
+	switch v.Kind() {
+	case reflect.String:
+		v.SetString("value-" + strconv.Itoa(*n))
+	case reflect.Bool:
+		v.SetBool(true)
+	case reflect.Int, reflect.Int64:
+		v.SetInt(int64(*n))
+	case reflect.Float64:
+		v.SetFloat(float64(*n) + 0.5)
+	default:
+		t.Fatalf("a setting is a %s, which this test can't give a value", v.Type())
+	}
+}
+
+// eachThatDiffers tells found of each setting, by its path, that isn't the same below a and b.
+func eachThatDiffers(a, b reflect.Value, path string, found func(path string, was, is any)) {
+	switch a.Kind() {
+	case reflect.Struct:
+		for i := range a.NumField() {
+			if f := a.Type().Field(i); f.IsExported() {
+				eachThatDiffers(a.Field(i), b.Field(i), path+"."+f.Name, found)
+			}
+		}
+	case reflect.Pointer:
+		if b.IsNil() {
+			found(path, a.Elem(), nil)
+			return
+		}
+		eachThatDiffers(a.Elem(), b.Elem(), path, found)
+	case reflect.Slice:
+		if b.Len() != a.Len() {
+			found(path, a, b)
+			return
+		}
+		for i := range a.Len() {
+			eachThatDiffers(a.Index(i), b.Index(i), path+"["+strconv.Itoa(i)+"]", found)
+		}
+	default: // A map's entries are plain, so it compares whole.
+		if !reflect.DeepEqual(a.Interface(), b.Interface()) {
+			found(path, a, b)
 		}
 	}
 }
