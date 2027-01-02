@@ -2712,7 +2712,8 @@ take that, and another node may answer differently. A node that may not be evict
 as it is with `-confirm`, and `-force` goes past that. A log can still refuse the eviction itself, and its
 line says then what to do. Where no answer comes, you can
 confirm the eviction all the same, with `-force` where nobody can tell whether the node still runs. What is so can change until you do: the
-answer of the eviction itself counts.
+answer of the eviction itself counts. Ask again before each one where you evict several: each answer counts on
+every node that isn't evicted yet.
 
 `-confirm` repeats the node id. The trim counts nodes per log, so the eviction is a record on every log that
 counts nodes, which is every one but the usage log, and each answers on
