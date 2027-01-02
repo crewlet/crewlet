@@ -298,7 +298,7 @@ func TestASweepKeepsAWindowInForce(t *testing.T) {
 	idle := onPlans(t, plans, "aux", "sonnet", keyed("sk-ant-api03-idle"), "")
 	spent.now = func() time.Time { return now }
 	spent.bench(spentAt(now))
-	idle.answered(now)
+	idle.answered(now, idle.signInRead())
 	spentID, idleID := spent.SignInID(), idle.SignInID()
 
 	plans.Sweep(nil, now.Add(time.Minute))

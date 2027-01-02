@@ -47,11 +47,11 @@ func TestASubagentsCallsAreToldUnderItsName(t *testing.T) {
 		late   = "- jira_create({\"summary\":\"the late one\"}) → success"
 	)
 	got := CalledAfter(AfterSave{HeldSubmission: true, Owed: owed, Calls: listed, Interrupted: true,
-		Subagents: []SubagentCalls{{Agent: "a1", Name: "survey the repo", Calls: first},
+		Subagents: []SubagentCalls{{Agent: "a1", Name: `"survey the repo"`, Calls: first},
 			{Agent: "b2", Calls: ""}, {Agent: "c3", Calls: second, Submission: true}},
 		Shown: shown, Late: late})
 	want := strings.Join([]string{heldSubmission, owedHeader + "\n" + owed, calledSinceHeader + "\n" + listed,
-		subagentsHeader + "\n\n### Subagent a1: survey the repo\n" + first + "\n\n### Subagent c3\n" + second +
+		subagentsHeader + "\n\n### Subagent a1: \"survey the repo\"\n" + first + "\n\n### Subagent c3\n" + second +
 			"\n" + earlierSubmission,
 		shownAgainHeader + "\n" + shown, lateCallsHeader + "\n" + late}, "\n\n")
 	if got != want {

@@ -175,6 +175,13 @@ func TestAPassedCopyAtTheTransportsCeilingIsKeptWhole(t *testing.T) {
 	})
 }
 
+// A FULL ASIDE LIST IS SAID ONCE AND ITS ROOM ONCE ([queuetest.RunAsideLines]).
+func TestAFullAsideListIsSaidOnce(t *testing.T) {
+	queuetest.RunAsideLines(t, func(_ *testing.T, opts ...queue.Option) queue.EventQueue {
+		return memory.New(memory.Contract(opts...))
+	})
+}
+
 // TestDefaultDeliveryBudgetMatchesJetStream pins the DEFAULT budget, which the
 // conformance suite cannot: the value is one backend's, so the suite sets it
 // explicitly in every case.

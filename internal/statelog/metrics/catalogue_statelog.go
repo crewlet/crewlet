@@ -55,7 +55,7 @@ func statelogInstruments() []Instrument {
 				"`evicted` (this node is removed from the fleet — run the write " +
 				"on another), `eviction_unknown` (its own eviction state could " +
 				"not be read — clears when it is read again), `store_unreadable` " +
-				"(its database can't say how far its rows have the log — clears " +
+				"(its database can't say what its rows have of the log — clears " +
 				"when that reads again; another node writes meanwhile), `deferred` (it " +
 				"holds a record it cannot decode — a " +
 				"newer build serves it), `behind` (it has not applied a position " +

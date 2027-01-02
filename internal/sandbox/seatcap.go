@@ -47,10 +47,12 @@ var (
 
 // heldRun is one run this node counts in [Holding], by turn id
 // ([Coordinator.heldRuns]): its seat and the conversations it works, its own
-// and each one a wake its steps read came from ([CoordinatorOptions.Served]).
+// and each one a wake its steps read came from ([CoordinatorOptions.Served]). Of one that
+// waits ([Coordinator.waitingRuns]), inMeet says that it is parked in a meet.
 type heldRun struct {
 	handle        string
 	conversations []string
+	inMeet        bool
 
 	// finishing says that its turn is over while it keeps them, with no slot ([keepsKeys]).
 	finishing bool
@@ -238,6 +240,30 @@ func keepsKeys(run PendingRun, status string) bool {
 	return run.EngineAnswers() || status == StatusFinishing
 }
 
+// letsMailGo reports whether run, moved to status, hands back what waits under the keys
+// it keeps as it starts to wait, since that mail may end the wait: in its harness's
+// passes, which what it did not read hastens ([PendingStore.HastenPasses]), and parked in
+// a meet, which mail for the run carries on ([PendingStore.HearInMeet]). HANDED BACK ONCE
+// THE MOVE IS ON THE ROW, so who screens it again finds the run waiting.
+func letsMailGo(run PendingRun, status string) bool {
+	return status == StatusFinishing || run.MeetWait != nil && slices.Contains(Awaiting, status)
+}
+
+// WaitsInMeet reports whether a run of handle's seat is parked in a meet
+// ([PendingRun.MeetWait]): it holds no slot, and what carries it on comes through the
+// seat's own inbox, which takes no new mail while more waits aside than it keeps
+// (internal/queue's MaxAside).
+func (c *Coordinator) WaitsInMeet(handle string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, run := range c.waitingRuns {
+		if run.handle == handle && run.inMeet {
+			return true
+		}
+	}
+	return false
+}
+
 // seatRefusalLocked is why handle's seat starts turn's run of conversation now,
 // nil where it does: the conversation worked by another of its runs, named
 // first since only that run's leaving lifts it, or every slot held or reserved.
@@ -346,9 +372,9 @@ func (c *Coordinator) heldFromListingLocked(handle string, runs []PendingRun, se
 				c.resumedLocked(run.TurnID, held)
 			}
 		case waitsOnARun(run):
-			held.finishing = run.Status == StatusFinishing
+			held.inMeet, held.finishing = run.MeetWait != nil, run.Status == StatusFinishing
 			c.waitingRuns[run.TurnID] = held
-			if _, was := worked[run.TurnID]; was && run.Status == StatusFinishing {
+			if _, was := worked[run.TurnID]; was && letsMailGo(run, run.Status) {
 				c.resumedLocked(run.TurnID, held)
 			}
 		}
@@ -368,10 +394,8 @@ func (c *Coordinator) heldFromListingLocked(handle string, runs []PendingRun, se
 // holds no slot, so its mail waits aside rather than starting a second turn on
 // its work. Resuming, it hands that mail back, as a run does when its turn's next
 // job opens; ending parked, it frees its keys (ADR-0176). A run parked on a
-// question frees them at once: the next message is the answer. One in its
-// harness's passes keeps its keys and hands the mail back as it starts to wait:
-// what it did not read waits on the passes, which it hastens
-// ([PendingStore.HastenPasses]).
+// question frees them at once: the next message is the answer. One that
+// [letsMailGo] keeps its keys and hands the mail back as it starts to wait.
 func (c *Coordinator) heldMovedLocked(turn string, writes *runWrites) {
 	if writes.counted.holding == 0 || writes.handle == "" {
 		run, held := c.heldRuns[turn]
@@ -384,10 +408,10 @@ func (c *Coordinator) heldMovedLocked(turn string, writes *runWrites) {
 		switch {
 		case !held:
 		case writes.waits && !writes.gone:
-			if _, waited := c.waitingRuns[turn]; writes.finishes && !waited {
+			if _, waited := c.waitingRuns[turn]; writes.lets && !waited {
 				c.resumedLocked(turn, run)
 			}
-			run.finishing = writes.finishes
+			run.inMeet, run.finishing = writes.inMeet, writes.finishes
 			c.waitingRuns[turn] = run
 		default:
 			c.freeLocked(turn, run)
@@ -515,8 +539,8 @@ func (c *Coordinator) freeLocked(turn string, run heldRun) {
 }
 
 // resumedLocked records the keys run, back in [Holding] from a wait on another
-// run, on its turn's next job, come to [StatusFinishing] or waiting on its passes
-// to relaunch, hands back though it holds them ([freedKey.resumed]). Under mu.
+// run, on its turn's next job or starting to wait where its mail may end that
+// ([letsMailGo]), hands back though it holds them ([freedKey.resumed]). Under mu.
 func (c *Coordinator) resumedLocked(turn string, run heldRun) {
 	for _, key := range keysOf(turn, run) {
 		c.freed[run.handle] = append(c.freed[run.handle], freedKey{key: key, turn: turn, resumed: true})
@@ -532,9 +556,7 @@ func (c *Coordinator) stoppedLocked(turn string, run heldRun) {
 // readmitFreed hands back on handle's inbox the mail set aside under each key
 // its runs freed that no run of the seat still holds ([SeatHold]): at the
 // transition that freed it, as the inbox hold follows it. The keys still held
-// are let go too; the run that holds them frees them as it leaves. A readmit
-// that handed something back, or a seat no run holds, lifts the hold
-// [Coordinator.HoldForAside] took.
+// are let go too; the run that holds them frees them as it leaves.
 func (c *Coordinator) readmitFreed(ctx context.Context, handle string) {
 	if c.hold == nil || handle == "" {
 		return
@@ -551,32 +573,20 @@ func (c *Coordinator) readmitFreed(ctx context.Context, handle string) {
 	}
 	delete(c.freed, handle)
 	c.mu.Unlock()
-	readmitted := false
 	for _, f := range free {
-		n, err := c.hold.Readmit(ctx, handle, f.key, f.turn)
-		if err != nil {
+		if _, err := c.hold.Readmit(ctx, handle, f.key, f.turn); err != nil {
 			log.WarnContext(ctx, "sandbox_aside_readmit_failed", "agent", handle, "key", f.key,
 				"turn_id", f.turn, "error", err.Error(), "detail", "what waited aside on the run "+
 					"stays there until the seat's release hands it back")
-			continue
 		}
-		readmitted = readmitted || n > 0
 	}
-	c.mu.Lock()
-	unheld := readmitted || c.runs[handle].holding == 0
-	if unheld {
-		delete(c.asideFull, handle)
-	}
-	c.mu.Unlock()
 }
 
 // HandBack hands back on handle's inbox the mail set aside under key though no
 // run's leaving freed it, for a caller that ended the wait itself
-// (internal/engine's intake), and answers how many. It lifts the hold
-// [Coordinator.HoldForAside] took WHATEVER THAT IS: the delivery that found the
-// list full may have waited by the choice now ended, though all the list holds
-// waits on a run. One that still waits takes the hold again. None where this node does not
-// hold the seat, or the company no longer has it: its mail went with it.
+// (internal/engine's intake), and answers how many. THE INBOX'S HOLD FOLLOWS, where the
+// wait now over held it too ([Coordinator.AwaitRuns]). None where this node does not hold
+// the seat, or the company no longer has it: its mail went with it.
 func (c *Coordinator) HandBack(ctx context.Context, handle, key string) (int, error) {
 	if _, held := c.leaseOf(handle); !held {
 		return 0, nil
@@ -590,9 +600,6 @@ func (c *Coordinator) handBackBut(ctx context.Context, handle, key string, excep
 		return 0, nil
 	}
 	n, err := c.hold.Readmit(ctx, handle, key, "", except...)
-	c.mu.Lock()
-	delete(c.asideFull, handle)
-	c.mu.Unlock()
 	c.reconcileHold(ctx, handle)
 	return n, err
 }
@@ -614,29 +621,6 @@ func (c *Coordinator) HandBackFrom(ctx context.Context, handle, turn string) (in
 	}
 	c.syncSeat(ctx, handle)
 	return c.handBackBut(ctx, handle, RunKey(turn), run.keptWakes())
-}
-
-// HoldForAside holds handle's inbox for a delivery that would wait aside under key
-// while the inbox holds as many aside as it keeps (internal/queue's MaxAside):
-// the mail behind it waits in order, as at the cap, until a
-// readmit hands some back or no run of the seat holds
-// ([Coordinator.readmitFreed]). The delivery's deferral stands meanwhile. A seat with
-// no run is held only for mail somebody else hands back: what waits for room, or on
-// the box its conversation left ([SealedKey]).
-//
-// full says whether the inbox still keeps no more, asked under the lock a
-// readmit lets the hold go under: a run leaving between the caller's own look
-// and this one hands everything back, and a hold taken after it has nothing
-// left to end it. False is an inbox with room again, not held.
-func (c *Coordinator) HoldForAside(ctx context.Context, handle, key string, full func() bool) bool {
-	c.mu.Lock()
-	still := full()
-	if still && (c.runs[handle].holding > 0 || c.room.seats[handle] != nil || strings.HasPrefix(key, sealedPrefix)) {
-		c.asideFull[handle] = true
-	}
-	c.mu.Unlock()
-	c.reconcileHold(ctx, handle)
-	return still
 }
 
 // HeldBeside is how many of handle's runs other than turn's hold the seat or

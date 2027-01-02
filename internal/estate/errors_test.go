@@ -489,6 +489,10 @@ var neverCrosses = map[string]string{
 	"statelog.nodeFault": "a join's mark on a failure of its node's own, read " +
 		"by the Adopter alone, which answers it as ErrJoinerFault: a join runs " +
 		"on the node joining and answers nobody over the wire",
+	"statelog.givenUp": "a join's mark on what ended it before its install with " +
+		"no donor at fault, opened by Adopter.Join alone; Adopter.AdoptOwn hands " +
+		"it on to the same node's join, as the error it wraps: a join runs on " +
+		"the node joining and answers nobody over the wire",
 	"statelog.NoOffer": "what the donors answered a join that found no snapshot, " +
 		"read by the engine that asked: a join runs on the node joining and " +
 		"answers nobody over the wire, and its message is every refusal's own",

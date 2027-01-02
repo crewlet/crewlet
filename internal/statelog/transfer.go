@@ -750,7 +750,7 @@ func CollectOffers(ctx context.Context, nc *nats.Conn, req OfferRequest, window 
 // arrive, and donors that answered before it returned count. Nil expects
 // nobody. Beside, not before, because [Adopter.Join]'s expectation is a
 // coordination read, which run first would add a slow store's time ahead of
-// the window on a node refusing every read and write while it joins. A
+// the window on a node that refuses every read and write while it joins at a boot. A
 // listing still running at the window's close is abandoned; one that fails or
 // names nobody leaves the window to decide. declined is every answer of a donor
 // with nothing to offer.

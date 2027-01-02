@@ -31,12 +31,10 @@ type layeredFile struct {
 	// for an entry a run may have.
 	Refuses func(e executorkeep.Entry, in layeredIn) (why executorkeep.LeftOutReason, does string)
 
-	// Faults is the key of every entry of seats that the harness in box says it can't read, laid over
-	// setups, what the box's setup has there, asked under switches ([unrequestedSwitches]). Beside an
+	// Faults is the key of every entry of ask's that the harness in box says it can't read. Beside an
 	// error it is what is enough to leave out for the rest to be read, some of which may be no fault.
 	// Nil for a file the harness reads but for the entries it can't, which cost themselves alone.
-	Faults func(ctx context.Context, box sandbox.Sandbox, paths Paths, switches string,
-		setups, seats []executorkeep.Entry) ([]string, error)
+	Faults func(ctx context.Context, box sandbox.Sandbox, ask layeredAsk) ([]string, error)
 
 	// AtLaunch says that an entry its harness can't read ends the run, so a launch asks too: a release
 	// may stop reading what an earlier one read.
@@ -59,20 +57,40 @@ type layeredIn struct {
 	files map[string]string
 }
 
+// layeredAsk is what a harness is asked about one of its files: the seat's entries of it, laid over what the
+// box's setup has there, and under what: its launch's switches ([unrequestedSwitches]) and, where a launch
+// asks, the environment of its run.
+type layeredAsk struct {
+	layeredIn
+	setups, seats []executorkeep.Entry
+	wrote         func(executorkeep.Entry) bool // whether the run a take is of wrote one of them; nil where a launch asks
+	switches      string
+	env           map[string]string
+}
+
 // launchOwn is what a launch gives its run, BY NAME ALONE, the box holding the record of it: each
 // variable it sets or takes away, and whether its value turns a switch on; each MCP server of
-// Crewlet's own; each it was given, the company's among them; and its model.
+// Crewlet's own, and the tools it lists; each it was given, the company's among them; its seat's
+// skills, as a harness lists them; and its model.
 type launchOwn struct {
-	Env     map[string]bool `json:"env,omitempty"`
-	Servers []string        `json:"servers,omitempty"`
-	Given   []string        `json:"given,omitempty"`
-	Model   string          `json:"model,omitempty"`
+	Env     map[string]bool     `json:"env,omitempty"`
+	Servers []string            `json:"servers,omitempty"`
+	Tools   map[string][]string `json:"tools,omitempty"`
+	Given   []string            `json:"given,omitempty"`
+	Skills  []string            `json:"skills,omitempty"`
+	Model   string              `json:"model,omitempty"`
 }
 
 // launchOwn is what a launch by req gives its run.
 func (r *Runner) launchOwn(ctx context.Context, req sandbox.RunRequest, paths Paths, placing memoryPlacing) launchOwn {
-	own := launchOwn{Env: map[string]bool{}, Servers: crewletServers(req.MCPServers),
+	own := launchOwn{Env: map[string]bool{}, Servers: crewletServers(req.MCPServers), Tools: map[string][]string{},
 		Given: slices.Sorted(maps.Keys(req.MCPServers)), Model: req.Model}
+	for _, name := range own.Servers {
+		own.Tools[name] = req.MCPServers[name].Tools
+	}
+	for _, s := range req.Skills {
+		own.Skills = append(own.Skills, s.Listed())
+	}
 	if !slices.Contains(own.Servers, config.ToolServerName) {
 		own.Servers = append(own.Servers, config.ToolServerName) // another launch of the seat's has it
 	}
@@ -131,8 +149,8 @@ func (r *Runner) parted(ctx context.Context, paths Paths, row memoryStore, deliv
 // the file that is laid, over the setup's part: "" for none of it. An entry the run is not given
 // stays stored, and rec has it for the take to name. That part is under, and files the run's, each as
 // it starts with it ([memoryStore.laidWhole]).
-func (r *Runner) lay(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore, rec *memoryLaunch,
-	f sandbox.HarnessMemoryFile, under string, files map[string]string) (seats sandbox.HarnessMemoryFile, whole string) {
+func (r *Runner) lay(ctx context.Context, box sandbox.Sandbox, paths Paths, req sandbox.RunRequest, row memoryStore,
+	rec *memoryLaunch, f sandbox.HarnessMemoryFile, under string, files map[string]string) (seats sandbox.HarnessMemoryFile, whole string) {
 
 	file, format := row.Layered[f.Path], executorkeep.BuiltinFormats()[row.formatOf(f.Path)]
 	own, err := format.Split(f.Content)
@@ -159,7 +177,7 @@ func (r *Runner) lay(ctx context.Context, box sandbox.Sandbox, paths Paths, row 
 		return withheld(e, why, does)
 	})
 	if file.AtLaunch && len(own) > 0 {
-		faults, askErr := r.faults(ctx, box, paths, file, setups, own)
+		faults, askErr := r.faults(ctx, box, file, layeredAsk{layeredIn: in, setups: setups, seats: own, env: req.Env})
 		if askErr != nil {
 			log.WarnContext(ctx, "harness_settings_unchecked", "harness", r.harness.Name(), "file", f.Path, "detail", askErr.Error())
 		}
@@ -231,8 +249,9 @@ func (row memoryStore) leftEntry(paths Paths, p, key string, why executorkeep.Le
 // part is the run's change to the seat's part of the layered file at p, of files, the run's as the
 // take reads them; nil where that part stands as the launch laid it. What is not kept is handed to
 // left, and ITS STORED COPY STANDS: the change speaks neither of it nor of what the run took out of
-// the same list, where nothing says which entry it wrote another in the place of.
-func (r *Runner) part(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore, rec memoryLaunch,
+// the same list, where nothing says which entry it wrote another in the place of. over says that the
+// run's job is: of one that still runs nothing is kept, and its harness is at work, so it is not asked.
+func (r *Runner) part(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore, rec memoryLaunch, over bool,
 	files map[string]string, p string, scrub scrubber, left func(executorkeep.LeftOut)) *executorkeep.FileChange {
 
 	file, format := row.Layered[p], executorkeep.BuiltinFormats()[row.formatOf(p)]
@@ -284,8 +303,8 @@ func (r *Runner) part(ctx context.Context, box sandbox.Sandbox, paths Paths, row
 			left(row.leftEntry(paths, p, e.Key, executorkeep.LeftDelivered)) // the next launch has it again
 		}
 	}
-	if slices.ContainsFunc(kept, writes) {
-		faults, askErr := r.faults(ctx, box, paths, file, setups, kept)
+	if over && slices.ContainsFunc(kept, writes) {
+		faults, askErr := r.faults(ctx, box, file, layeredAsk{layeredIn: in, setups: setups, seats: kept, wrote: writes})
 		if askErr != nil {
 			// NONE GOES THEN: it may be no fault, and what a take leaves out is lost.
 			faults = nil
@@ -353,18 +372,17 @@ func (r *Runner) homesOwn(ctx context.Context, box sandbox.Sandbox, s homeSettin
 	return err == nil && !held
 }
 
-// faults is the key of every entry of seats the box's harness can't read over setups ([layeredFile.Faults]).
-func (r *Runner) faults(ctx context.Context, box sandbox.Sandbox, paths Paths, file layeredFile,
-	setups, seats []executorkeep.Entry) ([]string, error) {
-
+// faults is the key of every entry of ask's the box's harness can't read ([layeredFile.Faults]), under its
+// launch's switches.
+func (r *Runner) faults(ctx context.Context, box sandbox.Sandbox, file layeredFile, ask layeredAsk) ([]string, error) {
 	if file.Faults == nil {
 		return nil, nil
 	}
-	switches, err := unrequestedSwitches(ctx, r.harness, paths)
-	if err != nil {
+	var err error
+	if ask.switches, err = unrequestedSwitches(ctx, r.harness, ask.paths); err != nil {
 		return nil, err
 	}
-	return file.Faults(ctx, box, paths, switches, setups, seats)
+	return file.Faults(ctx, box, ask)
 }
 
 // noWayOut is what stands before the command of such a question, for its harness to find no way out of the box.

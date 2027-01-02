@@ -58,7 +58,7 @@ func PrefixIn(ctx context.Context, tx *sql.Tx, d Domain) (Prefix, error) {
 	if err != nil {
 		return Prefix{}, err
 	}
-	row, _, err := t.readCursor(ctx, tx)
+	row, err := t.readCursor(ctx, tx)
 	if err != nil {
 		return Prefix{}, err
 	}

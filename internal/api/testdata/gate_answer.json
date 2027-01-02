@@ -1272,10 +1272,31 @@
         "floor_generation": 1,
         "generation": 1,
         "hint": "Start node-4 if it isn't running: it catches up on its own, replaying what the log still holds and adopting a peer's snapshot where it doesn't (the retention report's snapshots say whether any peer can donate one). Readmit it once it has applied every record up to the one just before the higher of the floor and the first surviving sequence this refusal names: its position on that log in the retention report at that bound minus one or above, at the log's current generation.",
-        "message": "That node is too far behind to be counted again yet, so nothing was written. The detail gives the positions.",
+        "message": "That node can't be counted again yet, so nothing was written. The detail says why.",
         "node": "node-4",
         "op_id": "01a0c450-6c00-7f2e-8314-ccf84cf44c32.readmit-node-4",
         "position": 1200,
+        "published": true
+      }
+    },
+    "readmission_refused_unplaced": {
+      "status": 409,
+      "body": {
+        "actions": [
+          "wait"
+        ],
+        "detail": "node-4 may not be readmitted: it can't say itself (reported 2026-09-21T12:00:00Z) how far its rows have the tracker log, as its database is damaged there.",
+        "domain": "tracker",
+        "error": "readmission_refused",
+        "first_seq": 8800,
+        "floor": 9000,
+        "floor_generation": 1,
+        "generation": null,
+        "hint": "Start node-4 if it isn't running: it takes another data node's snapshot by itself, evicted or not, and can be readmitted after that. Where its line `statelog_adoption_undecided` says that it takes none, decide there what that asks. Where `statelog_join_unable` says that it can't, fix what that names. Or stop node-4, move its replicated database and the `-wal` file beside it aside, keep both, and start it, which gives up the usage days that only its rows hold. If the log lacks records that those rows held, the node asks about them once after that start: `crewlet retention reanchor` there says what is gone, and with `-discard` it goes on without them.",
+        "message": "That node can't be counted again yet, so nothing was written. The detail says why.",
+        "node": "node-4",
+        "op_id": "01a0c450-6c00-7249-a433-79983eeeeb36.readmit-node-4",
+        "position": null,
         "published": true
       }
     },
@@ -1304,7 +1325,7 @@
         ],
         "detail": "Couldn't judge whether node-4 can be counted again on tracker, because the fleet has re-anchored that log, this node hasn't applied it yet and the log doesn't show it, so nothing was written.",
         "error": "readmission_unjudged",
-        "hint": "This node hasn't applied the fleet's re-anchor of tracker yet, and finds no record of it on the log. So it can't judge the readmission of node-4 there and wrote nothing: ask a node that has applied it, or ask here again once this node has. Where no such node is left, evict those that are gone for good and re-anchor the log here first. The log then goes on without what only node-4's rows hold of that generation, and no readmission takes node-4 back with them while this node counts: keep a copy of its replicated database before.",
+        "hint": "This node hasn't applied the fleet's re-anchor of tracker yet, and finds no record of it on the log. So it can't judge the readmission of node-4 there and wrote nothing: ask a node that has applied it, or ask here again once this node has. Where no such node is left, evict those that are gone for good and re-anchor the log here first. The log then goes on without what only node-4's rows hold of that generation, and no readmission takes node-4 back with them while this node counts: keep a copy of its replicated database and of the `-wal` file beside it before.",
         "log": "tracker",
         "message": "This node could not read what a readmission is decided on, so nothing was written. The hint says how to go on.",
         "node": "node-4",

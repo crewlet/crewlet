@@ -34,6 +34,9 @@ func RankOffersForTest(offers []Offer, seed uint64) []Offer {
 // machine has free is no condition a case can state.
 func MeasureVolumesWith(s *Snapshotter, fn func(dir string) (int64, error)) { s.volumeFree = fn }
 
+// MeasureJoinVolumeWith is [MeasureVolumesWith] for a join.
+func MeasureJoinVolumeWith(a *Adopter, fn func(dir string) (int64, error)) { a.volumeFree = fn }
+
 // WaitsThrough is what a linearizable read resting on the read index at waits
 // for ([waitsThrough]), exported so the wired node's read, which the
 // benchmarks measure, waits by the same derivation rather than a copy.
@@ -73,4 +76,9 @@ func FetchArtefactReporting(ctx context.Context, nc *nats.Conn, offer Offer, des
 // ReadOnBy is [ReanchorInputs.readOn] for this package's own tests: who of in's evicted nodes can read on.
 func (in ReanchorInputs) ReadOnBy(ctx context.Context, places LogPlaces) ([]ReadsOn, error) {
 	return in.readOn(ctx, places)
+}
+
+// ReadmitVerb is [ReanchorInputs.readmitVerb].
+func (in ReanchorInputs) ReadmitVerb(nodes ...string) (verb string, can bool) {
+	return in.readmitVerb(nodes...)
 }

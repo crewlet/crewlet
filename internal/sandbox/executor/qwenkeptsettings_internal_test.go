@@ -285,16 +285,17 @@ func TestQwenCodeIsAskedOfTheSeatsSettingsInAHomeOfTheirOwn(t *testing.T) {
 		}
 		return entries
 	}
-	ask := func(file layeredFile, settings string) ([]string, error) {
+	row, _ := memoryOf(QwenCodeName)
+	ask := func(at, settings string) ([]string, error) {
 		t.Helper()
-		faults, err := file.Faults(t.Context(), box, paths, "export ASKED_UNDER=switches;",
-			split(`{"ui":{"theme":"setups","spare":true}}`), split(settings))
+		faults, err := row.Layered[at].Faults(t.Context(), box, layeredAsk{layeredIn: layeredIn{at: at, paths: paths},
+			switches: "export ASKED_UNDER=switches;", setups: split(`{"ui":{"theme":"setups","spare":true}}`), seats: split(settings)})
 		if _, stands := os.Lstat(paths.qwenAskedHome()); !os.IsNotExist(stands) {
 			t.Errorf("the home %s was asked about in stands (%v)", settings, stands)
 		}
 		return faults, err
 	}
-	if faults, err := ask(qwenSettingsFile, `{"ui":{"theme":"${BOX_HOME}/mine"}}`); err != nil || len(faults) != 0 {
+	if faults, err := ask(qwenSettingsStored, `{"ui":{"theme":"${BOX_HOME}/mine"}}`); err != nil || len(faults) != 0 {
 		t.Fatalf("settings Qwen Code reads are at fault: %q (%v)", faults, err)
 	}
 	qwenSettingsSay(t, "Qwen Code's home", qwenAbout(asked, 1, qwenSettingsStored),
@@ -319,7 +320,7 @@ func TestQwenCodeIsAskedOfTheSeatsSettingsInAHomeOfTheirOwn(t *testing.T) {
 		t.Errorf("Qwen Code was told %q (%v), want nothing", told, err)
 	}
 
-	if faults, err := ask(qwenWorkSettingsFile, `{"advisorModel":"there"}`); err != nil || len(faults) != 0 {
+	if faults, err := ask(qwenWorkSettingsStored, `{"advisorModel":"there"}`); err != nil || len(faults) != 0 {
 		t.Errorf("beside the home's settings, which define its model, %q are at fault (%v)", faults, err)
 	}
 	qwenSettingsSay(t, "the home beside the start directory's", qwenAbout(asked, 2, qwenSettingsStored), homes)
@@ -327,11 +328,11 @@ func TestQwenCodeIsAskedOfTheSeatsSettingsInAHomeOfTheirOwn(t *testing.T) {
 		`{"ui":{"theme":"setups","spare":true},"advisorModel":"there"}`)
 
 	const faulty = `{"advisorModel":"there","general":{"language":"nonsense"},"ui":{"theme":"mine"},"made":"nonsense"}`
-	if faults, err := ask(qwenSettingsFile, faulty); err != nil ||
+	if faults, err := ask(qwenSettingsStored, faulty); err != nil ||
 		!slices.Equal(slices.Sorted(slices.Values(faults)), []string{"advisorModel", "general.language", "made"}) {
 		t.Errorf("of three settings Qwen Code can't read %q are at fault (%v)", faults, err)
 	}
-	if faults, err := ask(qwenSettingsFile, `{"ui":{"theme":"dies"}}`); err == nil || len(faults) != 0 {
+	if faults, err := ask(qwenSettingsStored, `{"ui":{"theme":"dies"}}`); err == nil || len(faults) != 0 {
 		t.Errorf("where Qwen Code is killed %q are at fault (%v), want none and an error", faults, err)
 	}
 	for _, at := range [][2]string{{qwenSettingsStored, homes}, {qwenWorkSettingsStored, works}} {
@@ -342,7 +343,7 @@ func TestQwenCodeIsAskedOfTheSeatsSettingsInAHomeOfTheirOwn(t *testing.T) {
 	if err := os.Remove(filepath.Join(paths.BinDir(), "qwen")); err != nil {
 		t.Fatal(err)
 	}
-	if faults, err := ask(qwenSettingsFile, faulty); err == nil || len(faults) != 0 {
+	if faults, err := ask(qwenSettingsStored, faulty); err == nil || len(faults) != 0 {
 		t.Errorf("without a Qwen Code %q are at fault (%v), want none and an error", faults, err)
 	}
 }

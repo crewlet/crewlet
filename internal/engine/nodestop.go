@@ -96,18 +96,19 @@ func (e *Engine) othersAtWork(ctx context.Context) ([]placement.NodeProfile, err
 	return all.atWorkBeside(e.id), nil
 }
 
-// seatsElsewhere is the agents that another node may run, by handle, and for each whether one
-// would start it now ([placement.Plan.Elsewhere]). BY WHERE EACH MAY RUN, not by who holds its seat
-// at this moment: one between two holders has none.
+// seatsElsewhere is the agents that another node may run once this one is gone, by handle, and for
+// each whether one would start it now ([placement.Plan.Elsewhere]). BY WHERE EACH MAY RUN, not by who
+// holds its seat at this moment: one between two holders has none. NOT ONE THAT WOULD WAIT FOR THIS
+// NODE ([placement.Plan.Waits]), as none does once somebody removes it.
 func (e *Engine) seatsElsewhere(ctx context.Context) (map[string]bool, error) {
 	others, err := e.othersAtWork(ctx)
 	if err != nil {
 		return nil, err
 	}
 	elsewhere := map[string]bool{}
-	plan := placement.Compute(e.Company().Seats(), e.profile, others)
+	plan, removed := placement.Over(e.Company().Seats(), others), e.nodeRemoved(e.id)
 	for _, seat := range plan.Placeable() {
-		if may, starts := plan.Elsewhere(seat.ID); may {
+		if may, starts := plan.Elsewhere(seat.ID); may && (removed || !plan.Waits(seat, e.id)) {
 			elsewhere[seat.Handle] = starts
 		}
 	}

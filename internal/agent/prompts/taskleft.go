@@ -31,9 +31,9 @@ type TaskLeft struct {
 // task's state, as an event about the work is told ([WakeMessage]), and no
 // instruction to stop, which is the run's to judge.
 func (l TaskLeft) Section(b provenance.Boundary) string {
-	by := ""
-	if l.By != "" {
-		by = " by " + provenance.Neutralise(b, l.By)
+	by := wakeName(b, l.By, "")
+	if by != "" {
+		by = " by " + by
 	}
 	heading, did, now := "## The task this work is on is over", "was removed"+by, ""
 	switch {
@@ -44,13 +44,13 @@ func (l TaskLeft) Section(b provenance.Boundary) string {
 		heading = "## The task this work is on is no longer yours"
 		did, now = "was taken off you"+by, ", and nobody holds it now"
 		if l.Holder != "" {
-			did, now = "was handed to "+provenance.Neutralise(b, l.Holder)+by, ""
+			did, now = "was handed to "+wakeName(b, l.Holder, "somebody")+by, ""
 		}
 	}
 	when := " after this work was asked for"
 	if l.Before {
 		when = " before this work was asked for"
 	}
-	return heading + "\n\n" + provenance.Neutralise(b, l.Key) + " " + did + when + now +
+	return heading + "\n\n" + wakeName(b, l.Key, "It") + " " + did + when + now +
 		". Weigh this against the task before you carry on."
 }

@@ -734,9 +734,10 @@ describe("the actions, made as the person", () => {
       }),
     );
     const p = mount({ answers: TASKS });
-    await p.type("rotate the join timeout");
+    // A PASTED TAB IS A SPACE, since a title is one line.
+    await p.type("rotate\tthe join timeout");
     // THE PROJECT BY NAME, as the design says it; why this one is its title.
-    const where = within(p.row(/Create task “rotate the join timeout”/)).getByText(
+    const where = within(p.row(/Create task “rotate\s+the join timeout”/)).getByText(
       "in ENG · Core platform",
     );
     expect(where.getAttribute("title")).toBe("ENG: where your own work lands");
@@ -768,8 +769,8 @@ describe("the actions, made as the person", () => {
       }),
     );
     const p = mount({ answers: TASKS });
-    await p.type("swe cluster join");
-    const ask = p.row(/Ask SWE about “swe cluster join”/);
+    await p.type("swe cluster\tjoin");
+    const ask = p.row(/Ask SWE about “swe cluster\s+join”/);
     await act(async () => {
       fireEvent.click(ask);
     });

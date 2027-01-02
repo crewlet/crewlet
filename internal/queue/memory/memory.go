@@ -408,6 +408,8 @@ type consumer struct {
 	// readmits the keys readmitted since its running handler began (aside.go).
 	aside    []asideEntry
 	readmits queue.Readmits
+	// saidFull is that the log says its aside list is full ([Broker.sayAsideFull]).
+	saidFull bool
 }
 
 type streamSub struct {
@@ -1565,15 +1567,9 @@ func (q *Queue) Backlog(_ context.Context, topic, group string, limit int) ([]*e
 	}
 	q.broker.mu.Lock()
 	defer q.broker.mu.Unlock()
-	if q.notStartedLocked() {
-		return nil, ErrNotStarted
-	}
-	if q.broker.down {
-		return nil, ErrBrokerDown
-	}
-	sub, ok := q.broker.subs[subKey{topic, group}]
-	if !ok {
-		return nil, nil
+	sub, err := q.mailboxLocked(topic, group)
+	if err != nil || sub == nil {
+		return nil, err
 	}
 	out := slices.Clone(sub.mail)
 	if queue.HasLane(topic) {
@@ -1582,6 +1578,54 @@ func (q *Queue) Backlog(_ context.Context, topic, group string, limit int) ([]*e
 		})
 	}
 	return out[:min(len(out), limit)], nil
+}
+
+// mailboxLocked is the subscription of topic and group for a read of its mail, nil where there is
+// none. Under the broker's lock.
+func (q *Queue) mailboxLocked(topic, group string) (*subscription, error) {
+	if q.notStartedLocked() {
+		return nil, ErrNotStarted
+	}
+	if q.broker.down {
+		return nil, ErrBrokerDown
+	}
+	return q.broker.subs[subKey{topic, group}], nil
+}
+
+// BacklogFrom reads on from a place ([queue.EventQueue.BacklogFrom]): each mailbox's is the last
+// letter answered by the count of what arrived, as the broker's is by its stream's sequence.
+func (q *Queue) BacklogFrom(_ context.Context, topic, group string, from queue.MailPlace, limit int) (
+	[]*events.Event, queue.MailPlace, error) {
+	if err := queue.CheckBacklogLimit(limit); err != nil {
+		return nil, from, err
+	}
+	q.broker.mu.Lock()
+	defer q.broker.mu.Unlock()
+	sub, err := q.mailboxLocked(topic, group)
+	if err != nil || sub == nil {
+		return nil, from, err
+	}
+	laned, next := queue.HasLane(topic), from
+	inLane := func(ev *events.Event) bool { return laned && queue.Prioritized(ev) }
+	nth := func(ev *events.Event) uint64 { return sub.arrived[ev].nth }
+	all := slices.DeleteFunc(slices.Clone(sub.mail), func(ev *events.Event) bool {
+		return inLane(ev) && nth(ev) <= from.Lane || !inLane(ev) && nth(ev) <= from.Own
+	})
+	slices.SortStableFunc(all, func(a, b *events.Event) int {
+		if laned && laneRank(a) != laneRank(b) {
+			return cmp.Compare(laneRank(a), laneRank(b))
+		}
+		return cmp.Compare(nth(a), nth(b))
+	})
+	all = all[:min(len(all), limit)]
+	for _, ev := range all {
+		if inLane(ev) {
+			next.Lane = nth(ev)
+		} else {
+			next.Own = nth(ev)
+		}
+	}
+	return all, next, nil
 }
 
 // laneRank orders a laned topic's mail as its two mailboxes hold it: the

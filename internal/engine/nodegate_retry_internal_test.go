@@ -689,6 +689,11 @@ func TestEveryGateRefusalIsAdvisedInItsOwnClassAndWords(t *testing.T) {
 			t.Errorf("%s is advised %q, without the refusal's own detail", reason,
 				remedy.Detail)
 		}
+		// A DAMAGED ROW IS NOT SOMETHING TO WAIT FOR: what ends it is said, and the node to ask meanwhile.
+		if reason == statelog.ReasonStoreUnreadable && (!strings.Contains(remedy.Detail, "`log_stopped`") ||
+			!remedy.Offers(statelog.GateOtherNode)) {
+			t.Errorf("%s is advised %v: %q, want what puts it right and another node", reason, remedy.Actions, remedy.Detail)
+		}
 	}
 }
 

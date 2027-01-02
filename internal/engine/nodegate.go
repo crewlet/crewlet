@@ -253,6 +253,10 @@ func (e *ReadmissionUnjudged) Tell() string {
 			"because the fleet has re-anchored that log, this node hasn't applied "+
 			"it yet and the log doesn't show it, so nothing was written", e.Node, e.Log)
 	}
+	if errors.Is(e.Err, statelog.ErrNoPlace) {
+		return fmt.Sprintf("couldn't judge whether %s can be counted again on %s, because this node's database "+
+			"can't say what its rows have of that log, so nothing was written", e.Node, e.Log)
+	}
 	return fmt.Sprintf("couldn't judge whether %s can be counted again on %s, "+
 		"because this node couldn't read that log's bound, so nothing was "+
 		"written", e.Node, e.Log)
@@ -279,7 +283,15 @@ func (e *ReadmissionUnjudged) Remedy() statelog.GateRemedy {
 				"it, or ask here again once this node has. Where no such node is left, "+
 				"evict those that are gone for good and re-anchor the log here first. The log then goes on without what "+
 				"only %[2]s's rows hold of that generation, and no readmission takes %[2]s back with them while this node counts: keep a copy of its "+
-				"replicated database before", e.Log, e.Node),
+				"replicated database and of the `-wal` file beside it before", e.Log, e.Node),
+		}
+	}
+	if errors.Is(e.Err, statelog.ErrNoPlace) {
+		// NO RETRY HERE: it reads the same damaged row.
+		return statelog.GateRemedy{
+			Actions: []statelog.GateAction{statelog.GateOtherNode},
+			Detail: "asking again here finds the same until that is put right, as the alarm `log_stopped` says how. " +
+				"Another data node judges by its own rows, so ask there",
 		}
 	}
 	return statelog.GateRemedy{
@@ -509,9 +521,9 @@ func (d DomainGate) Remedy() statelog.GateRemedy {
 				"clears the moment it reads again: then the same gesture under the " +
 				"same operation id finishes it")
 		case statelog.ReasonStoreUnreadable:
-			return retry("this node's database can't say how far its rows have the log: "+
-				"the same gesture under the same operation id finishes it once that reads "+
-				"again, or through another node", statelog.GateOtherNode)
+			return retry("this node's database can't say what its rows have of the log, and asking again here "+
+				"finds the same until that is put right, as the alarm `log_stopped` says how. Then the same gesture "+
+				"under the same operation id finishes it, or now through another node", statelog.GateOtherNode)
 		case statelog.ReasonBelowFloor:
 			return retry("this node is adopting a peer's snapshot: the same "+
 				"gesture under the same operation id finishes it once it has, here "+

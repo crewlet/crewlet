@@ -509,8 +509,9 @@ test("while a named conversation is read, the page names it and holds the compos
   expect(screen.queryByText("Reading this conversation")).toBeNull();
 });
 
-// RENAME, FROM THE ROW AND FROM THE HEAD: Enter saves, the engine's refusal
-// is said in its words, and the list and the head show the new title.
+// RENAME, FROM THE ROW AND FROM THE HEAD: Enter saves the title on one line, a
+// pasted tab as a space, the engine's refusal is said in its words, and the list
+// and the head show the new title.
 test("Rename from a row saves on Enter, says a refusal in the engine's words, and retitles the row", async () => {
   const sent = engine([
     summary(PAYROLL, "Payroll", 60_000),
@@ -539,7 +540,7 @@ test("Rename from a row saves on Enter, says a refusal in the engine's words, an
     0,
   );
 
-  fireEvent.change(field, { target: { value: "  Hiring for Q3  " } });
+  fireEvent.change(field, { target: { value: "  Hiring\tfor Q3  " } });
   await act(async () => {
     fireEvent.submit(field.closest("form")!);
   });

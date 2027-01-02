@@ -827,7 +827,8 @@ func TestTheChecksSignInIsJudgedOnTheMailServersAlone(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got := slices.Sorted(maps.Keys(entriesOn(entryJobs(c), placement.NodeProfile{ID: "node-a", Roles: roles})))
+		nodes := map[string]placement.NodeProfile{"node-a": {ID: "node-a", Roles: roles}}
+		got := slices.Sorted(maps.Keys(entriesRun(c, nodes, placement.Plan{})["node-a"]))
 		if !slices.Equal(got, want) {
 			t.Errorf("a server of `%s` needs the sign-ins of %q, want %q", name, got, want)
 		}

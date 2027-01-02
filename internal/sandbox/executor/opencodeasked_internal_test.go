@@ -138,10 +138,10 @@ before='{"action":"edit","resource":"*","effect":"deny"},' after=',{"action":"sh
 // call, under the ten one may take.
 //
 // Mutations, each red: give the plugins five seconds; go on where they have not started; name none of a
-// document or under a dot name, or a removal, or a file or folder OpenCode doesn't load, or a package that
-// was ruled out; blame plugins where the server never listened or there are none; take a server that ended
-// for one that waits; drop what it said; name none in the place of what reads a run's configuration, or
-// refuse one in another's; name no address of skills, a directory as one, or any where OpenCode ended.
+// document or under a dot name, or a removal but a bare `-`, or a file or folder OpenCode doesn't load, or a
+// package that was ruled out; blame plugins where the server never listened or there are none; take a server
+// that ended for one that waits; drop what it said; name none in the place of what reads a run's configuration,
+// or refuse one in another's; name nowhere it has skills from, or any where OpenCode ended.
 func TestPluginsThatNeverStartStopARunByName(t *testing.T) {
 	t.Parallel()
 	plugins := map[string]string{".config/opencode/plugins/slow.ts": "", ".opencode/plugins/.hidden.js": "",
@@ -154,8 +154,8 @@ func TestPluginsThatNeverStartStopARunByName(t *testing.T) {
 	const waited, unruled = "had not started its plugins after 1m0s", `echo '{"data":{"id":"build","permissions":[]}}'; exit 0`
 	const fetching = `docs='[{"type":"document","path":"/c/opencode.json","info":{"skills":["https://a.example/s","~/mine","HTTP://b.example"]}},
 {"type":"document","path":"/d/opencode.json","info":{"skills":["http://c.example/"]}}]'` + "\n"
-	const addresses = `/c/opencode.json's skills name "https://a.example/s" and "HTTP://b.example", /d/opencode.json's skills name ` +
-		`"http://c.example/": remove an address that does not answer`
+	const from = `/c/opencode.json's skills name "https://a.example/s", "~/mine" and "HTTP://b.example", /d/opencode.json's skills name ` +
+		`"http://c.example/": remove an address that does not answer, or a directory of more than OpenCode can look through`
 	at := func(call, does string) string { return `case "$*" in *` + call + "*) " + does + " ;; esac" }
 	for name, c := range map[string]struct {
 		standIn string
@@ -168,11 +168,12 @@ func TestPluginsThatNeverStartStopARunByName(t *testing.T) {
 		"never start":      {standIn: docs + "looks=1000", files: plugins, wants: append(named, waited), not: "other"},
 		"none of its own": {standIn: "looks=1000", wants: []string{waited, "; fix that opencode or its configuration"},
 			not: "the box brings"},
-		"none, and addresses of skills": {standIn: fetching + "looks=1000", wants: []string{waited, addresses}, not: "the box brings"},
-		"some, and addresses of skills": {standIn: fetching + "looks=1000", files: plugins,
-			wants: append(named[:3:3], waited, "ends OpenCode; "+addresses), not: "~/mine"},
-		"addresses of skills, and one ends OpenCode": {standIn: fetching + "ends=7", files: plugins,
+		"none, and skills from elsewhere": {standIn: fetching + "looks=1000", wants: []string{waited, from}, not: "the box brings"},
+		"some, and skills from elsewhere": {standIn: fetching + "looks=1000", files: plugins,
+			wants: append(named[:3:3], waited, "ends OpenCode; "+from)},
+		"skills from elsewhere, and one ends OpenCode": {standIn: fetching + "ends=7", files: plugins,
 			wants: append(named[:3:3], "ended by itself as it started (exit 7)"), not: "example"},
+		"a bare dash": {standIn: strings.Replace(docs, `"-other"`, `"-"`, 1) + "looks=1000", wants: []string{waited, `the box brings the plugins "/c/notes" and "-": `}},
 		"those of the folders it reads alone": {standIn: "looks=1000", files: theirs,
 			env:   map[string]string{"OPENCODE_CONFIG_DIR": "elsewhere", "OPENCODE_CONFIG_PROJECT_DISABLE": "True"},
 			wants: []string{`"elsewhere/plugins/theirs.ts": remove or mend`}, not: `" and "`},

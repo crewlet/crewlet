@@ -186,7 +186,8 @@ func TestASitOutRunsToTheNamedResetAndIsTheFirstBackoffStepWithoutOne(t *testing
 func TestAnUnnamedResetBacksOffAndStartsAgainOnceAnswered(t *testing.T) {
 	t.Parallel()
 	clock := &testClock{now: time.Date(2026, time.October, 27, 23, 16, 0, 0, time.UTC)}
-	p := &Provider{now: clock.read}
+	p := onPlans(t, nil, "plan", "sonnet", keyed("a-key"), "")
+	p.now = clock.read
 	window := func() time.Duration {
 		at := clock.read()
 		return p.bench(limitReport{said: "limited", at: at}).Sub(at)
@@ -205,7 +206,7 @@ func TestAnUnnamedResetBacksOffAndStartsAgainOnceAnswered(t *testing.T) {
 		}
 	}
 	clock.advance(sitOutUntil(p).Sub(clock.read()))
-	p.answered(clock.read())
+	p.answered(clock.read(), p.signInRead())
 	if got := window(); got != time.Minute {
 		t.Errorf("a limit after the entry answered sits out %v, want the first step again", got)
 	}

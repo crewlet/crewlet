@@ -1275,26 +1275,23 @@ func TestOpenCodeServersThatShadowTheEnginesToolsAreRefused(t *testing.T) {
 	}
 }
 
-// AN OPENCODE RUN WHOSE BRIDGE /etc/opencode REPLACES IS REFUSED BEFORE ITS
-// BRIEF: config.get lists the run's own document and /etc's, each declaring
-// `crewlet` (measured on 2.3.2, where /etc's took the bridge's place with
-// mcp.list as ever), so the script ends before `opencode run`, under every sh.
+// AN OPENCODE RUN WHOSE CONFIGURATION OPENCODE DID NOT TAKE ENDS BEFORE ITS BRIEF, under every sh: its
+// documents name the box's alone, and the run would have none of its seat's tools.
 //
 // Mutation: leave the check over config.get out of the script.
-func TestAnOpenCodeRunWhoseBridgeEtcReplacesIsRefusedBeforeItsBrief(t *testing.T) {
+func TestAnOpenCodeRunWhoseConfigurationWasNotTakenEndsBeforeItsBrief(t *testing.T) {
 	t.Parallel()
 	engine := sandbox.MCPServer{Name: "crewlet", Command: "false", AlwaysLoaded: true}
-	docs := `[{"type":"document","info":{"mcp":{"servers":{"crewlet":{"type":"remote"}}}}},` +
-		`{"type":"document","path":"/etc/opencode/opencode.json","info":{"mcp":{"servers":{"crewlet":{"type":"local"}}}}}]`
 	forEachShell(t, func(t *testing.T, sh boxShell) {
 		run := runScript(t, scriptOpts{shell: sh, req: sandbox.RunRequest{MCPServers: map[string]sandbox.MCPServer{"crewlet": engine}},
-			env:   []string{`FAKE_MCP_LIST={"data":[{"name":"crewlet","status":{"status":"connected"}}]}`, "FAKE_DOCUMENTS=" + docs},
+			env: []string{`FAKE_MCP_LIST={"data":[{"name":"crewlet","status":{"status":"connected"}}]}`,
+				`FAKE_DOCUMENTS=[{"type":"document","path":"/h/opencode.json","info":{"mcp":{"servers":{"github":{"type":"local"}}}}}]`},
 			times: &executor.OpenCodeTimes{MCP: 3 * time.Second, Sync: time.Hour}})
 		if run.code == 0 || run.callIndex("run ") >= 0 {
 			t.Fatalf("the run started (exit %d):\n%s", run.code, strings.Join(run.calls, "\n"))
 		}
-		if !strings.Contains(run.stderr, "declare the MCP server 'crewlet' 2 times") {
-			t.Errorf("the refusal does not say the bridge is declared twice:\n%s", run.stderr)
+		if !strings.Contains(run.stderr, "did not take the run's own configuration: none of its documents") {
+			t.Errorf("the refusal does not say what OpenCode did not take:\n%s", run.stderr)
 		}
 	})
 }
@@ -1359,7 +1356,8 @@ func TestAnOpenCodeRunWhoseOwnServerDidNotConnectEndsBeforeItsBrief(t *testing.T
 // AN END ASKED FOR IS NOT BLAMED ON THE RUN'S SERVER. A request that comes once OpenCode has said the run's own
 // server failed, while the script asks on, ends the run as one asked to, and its output blames nothing.
 //
-// Mutation: say why the server did not connect whatever was asked of the run.
+// Mutations, each red: say why the server did not connect whatever was asked of the run; blame the box's OpenCode for the
+// answer that request cut short.
 func TestAnEndRequestIsNotBlamedOnAnOpenCodeRunsServer(t *testing.T) {
 	t.Parallel()
 	forEachShell(t, func(t *testing.T, sh boxShell) {
@@ -1373,8 +1371,8 @@ func TestAnEndRequestIsNotBlamedOnAnOpenCodeRunsServer(t *testing.T) {
 		})
 		j.signalScript(syscall.SIGUSR1)
 		run := j.waitWithin(promptEnd, "an end request before the run waited on something")
-		if strings.Contains(run.stderr, "before its brief") || run.callIndex("run ") >= 0 {
-			t.Errorf("a run asked to end blames its server, or started:\n%s", run.stderr)
+		if strings.Contains(run.stderr, "before its brief") || strings.Contains(run.stderr, "this box's OpenCode") || run.callIndex("run ") >= 0 {
+			t.Errorf("a run asked to end blames its server or its OpenCode, or started:\n%s", run.stderr)
 		}
 	})
 }
@@ -1581,7 +1579,7 @@ func TestARunWhoseOpenCodeEndsSaysSo(t *testing.T) {
 	listed := `FAKE_MCP_LIST={"data":[{"name":"crewlet","status":{"status":"connected"}}]}`
 	forEachShell(t, func(t *testing.T, sh boxShell) {
 		for at, guess := range map[string]string{"credential.list": "could not list the logins", "mcp.list": "still connecting",
-			"config.get": "declare the MCP server", "run": ""} {
+			"config.get": "gave no configuration documents", "run": ""} {
 			t.Run(at, func(t *testing.T) {
 				t.Parallel()
 				run := runScript(t, scriptOpts{shell: sh, req: engine, env: []string{listed, "FAKE_SERVE_ENDS=" + at},

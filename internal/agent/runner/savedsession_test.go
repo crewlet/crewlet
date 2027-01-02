@@ -95,7 +95,7 @@ func TestASessionSavedWhileItsHarnessWorkedIsSaidSo(t *testing.T) {
 // red.
 func TestASessionCutOffInItsHarnesssOwnToolsSaysWhich(t *testing.T) {
 	t.Parallel()
-	const told = "a call of `Bash` and `WebFetch`, which it may not show"
+	const told = `a call of "Bash" and "WebFetch", which it may not show`
 	tools := []string{"Bash", "WebFetch"}
 	for _, cut := range []bool{true, false} {
 		basis := keptBasis

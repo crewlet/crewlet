@@ -497,56 +497,40 @@ func (h *opensSpy) Readmit(ctx context.Context, handle, key, turn string, except
 }
 
 // WHAT WAITED FOR A RUN IS HANDED BACK BEFORE ITS SEAT'S INBOX OPENS as its end comes to the wait for its
-// session, so a later message held back with the inbox doesn't go first; and a hold taken since the inbox
-// kept no more aside goes with what it kept.
+// session, so a later message held back with the inbox doesn't go first.
 //
-// Mutations: open the inbox first; leave the hold for the full list.
+// Mutation: open the inbox first.
 func TestWhatWaitedForARunIsHandedBackBeforeTheInboxOpens(t *testing.T) {
 	t.Parallel()
-	for name, full := range map[string]bool{"held for the ending": false, "held for a full list": true} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			inBubble(t, func(t *testing.T) {
-				rig, _, keep := keepingRig(t)
-				rig.withCap(2)
-				c, holds := rig.coordinator, &opensSpy{holdSpy: &holdSpy{}}
-				c.hold = holds
-				rig.launchKept(t, "t1")
-				c.syncSeat(t.Context(), "swe")
-				holds.setAside("swe", RunKey("t1"), 1)
-				keep.gate = make(chan struct{})
-				if full { // A TURN THAT CAME BACK, whose ending its seat doesn't owe: the full list alone holds the inbox
-					owesItsEnd(t, rig, nil)
-					rig.runner.Finish(Result{Success: true, SessionID: "s-1", Captured: &rig.runner.Session.Archive})
-					payload, ev := rig.completion("t1")
-					if err := c.OnCompleted(t.Context(), payload, ev); err != nil {
-						t.Fatalf("OnCompleted: %v", err)
-					}
-					c.HoldForAside(t.Context(), "swe", RunKey("t1"), func() bool { return true })
-				} else {
-					rig.runner.Finish(Result{Text: "done"})
-					if err := c.StopSeat(t.Context(), "swe", RunStop{By: "founder"}); err != nil {
-						t.Fatalf("StopSeat: %v", err)
-					}
-				}
-				if !holds.holding("swe") {
-					t.Fatal("premise: the inbox is open before the end comes to its wait")
-				}
-				holds.did = nil
-				tried := make(chan struct{})
-				go func() { defer close(tried); rig.fireRetries() }()
-				synctest.Wait()
-				back, opened := slices.Index(holds.did, RunKey("t1")), slices.Index(holds.did, "opened")
-				if back < 0 || opened < back || holds.holding("swe") {
-					t.Errorf("as the wait began the seat did %v and its inbox is held: %v; want what waited handed back, "+
-						"then the inbox open", holds.did, holds.holding("swe"))
-				}
-				close(keep.gate)
-				<-tried
-				rig.awaitKeeps()
-			})
-		})
-	}
+	inBubble(t, func(t *testing.T) {
+		rig, _, keep := keepingRig(t)
+		rig.withCap(2)
+		c, holds := rig.coordinator, &opensSpy{holdSpy: &holdSpy{}}
+		c.hold = holds
+		rig.launchKept(t, "t1")
+		c.syncSeat(t.Context(), "swe")
+		holds.setAside("swe", RunKey("t1"), 1)
+		keep.gate = make(chan struct{})
+		rig.runner.Finish(Result{Text: "done"})
+		if err := c.StopSeat(t.Context(), "swe", RunStop{By: "founder"}); err != nil {
+			t.Fatalf("StopSeat: %v", err)
+		}
+		if !holds.holding("swe") {
+			t.Fatal("premise: the inbox is open before the end comes to its wait")
+		}
+		holds.did = nil
+		tried := make(chan struct{})
+		go func() { defer close(tried); rig.fireRetries() }()
+		synctest.Wait()
+		back, opened := slices.Index(holds.did, RunKey("t1")), slices.Index(holds.did, "opened")
+		if back < 0 || opened < back || holds.holding("swe") {
+			t.Errorf("as the wait began the seat did %v and its inbox is held: %v; want what waited handed back, "+
+				"then the inbox open", holds.did, holds.holding("swe"))
+		}
+		close(keep.gate)
+		<-tried
+		rig.awaitKeeps()
+	})
 }
 
 // A RUN WHOSE MESSAGES THE LEDGER WON'T MARK AS WORKED HOLDS ITS SHARE ALONE too, everything else of its

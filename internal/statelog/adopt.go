@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"path/filepath"
 	"slices"
 	"sync"
 	"time"
 
 	"github.com/nats-io/nats.go"
 
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -85,6 +87,12 @@ type AdoptDeps struct {
 	// (none for a node that never ran, the old one after a reanchor).
 	Hold func(ctx context.Context, at map[string]DomainPosition) (release func(), err error)
 
+	// Still ends whatever still writes this node's rows, and answers what the node needs NOW, as [AdoptDeps.Need] does: they
+	// moved on while the copy came, which is held to the new answer. Asked once a copy is verified, so a node that is offered
+	// none goes on as it was, while one whose copy is refused after this fetches the next with its rows still stopped. An error
+	// ends the join with the rows in place. Nil where nothing writes them (a boot).
+	Still func(ctx context.Context) (OfferRequest, error)
+
 	// Keep is handed the verified copy just before it replaces the live rows, for what
 	// only those hold: an error leaves them in place and ends the join, as this node's
 	// own fault. Nil keeps nothing.
@@ -151,6 +159,8 @@ type Adopter struct {
 	deps AdoptDeps
 	log  *slog.Logger
 	now  func() time.Time
+	// volumeFree measures what a volume has free: [machine.FreeBytes], which a test replaces.
+	volumeFree func(dir string) (int64, error)
 }
 
 // NewAdopter builds the join.
@@ -191,7 +201,7 @@ func NewAdopter(d AdoptDeps) (*Adopter, error) {
 	if now == nil {
 		now = time.Now
 	}
-	return &Adopter{deps: d, log: logger, now: now}, nil
+	return &Adopter{deps: d, log: logger, now: now, volumeFree: machine.FreeBytes}, nil
 }
 
 // Adoption is what a join installed, and the pin on the tail it is about to
@@ -340,6 +350,12 @@ func ownFault(err error) error {
 	return &nodeFault{err: err}
 }
 
+// givenUp ends a join before its install for what [AdoptDeps.Still] answered: no donor's refusal, and no fault of this node's.
+type givenUp struct{ err error }
+
+func (g *givenUp) Error() string { return g.err.Error() }
+func (g *givenUp) Unwrap() error { return g.err }
+
 // Join runs the whole sequence and reports what it adopted. Its steps, each
 // commented where it is taken: 1 hold the replay tail, 2 select offers by
 // manifest alone (a transfer ending in a refusal was not needed), 3 transfer
@@ -360,8 +376,8 @@ func (a *Adopter) Join(ctx context.Context) (Adoption, error) {
 	req.NodeID = a.deps.NodeID
 
 	// Donors are listed inside the collection's window ([collectOffers]), not
-	// before it: a slow coordination store would hold this node, refusing
-	// reads and writes while it joins, for the listing plus the window.
+	// before it: a slow coordination store would hold this node, which refuses
+	// reads and writes while it joins at a boot, for the listing plus the window.
 	var expect func(context.Context) ([]string, error)
 	if a.deps.Donors != nil {
 		expect = func(listing context.Context) ([]string, error) {
@@ -460,6 +476,10 @@ func (a *Adopter) Join(ctx context.Context) (Adoption, error) {
 			return Adoption{}, fmt.Errorf("statelog: adopting %s's snapshot: %w",
 				offer.Manifest.NodeID, err)
 		}
+		// Nor a node that needs none any more, or can't say what it needs ([AdoptDeps.Still]).
+		if gave := (*givenUp)(nil); errors.As(err, &gave) {
+			return Adoption{}, fmt.Errorf("statelog: %s's snapshot was not installed: %w", offer.Manifest.NodeID, gave.err)
+		}
 		// Nor a fault of this node's own ([nodeFault]): every remaining
 		// offer would be fetched in full only to meet it.
 		if fault := (*nodeFault)(nil); errors.As(err, &fault) {
@@ -516,16 +536,20 @@ func (a *Adopter) adopt(ctx context.Context, offer Offer, req OfferRequest, plac
 			"artefact: %w", err))
 	}
 
+	if err = a.roomBeside(offer.Manifest); err != nil {
+		return nil, ownFault(err)
+	}
+	// Discarded on every path, a fetch that fails halfway and the install's
+	// included (the rename leaves nothing behind). A failure here is reported
+	// by the next attempt's clear above.
+	defer func() { _ = store.RemoveCopy(part) }()
+
 	// 3. TRANSFER. The fetch marks a failure writing the copy as this node's;
 	// anything else is the donor's or the link's.
 	fetched, err := fetch(ctx, part)
 	if err != nil {
 		return nil, err
 	}
-	// Discarded on every path, the install's included (the rename leaves
-	// nothing behind). A failure here is reported by the next attempt's
-	// clear above.
-	defer func() { _ = store.RemoveCopy(part) }()
 
 	// 4. INSPECT, READ-ONLY, before anything migrates it: migrating first
 	// would answer the question by changing it.
@@ -586,6 +610,21 @@ func (a *Adopter) adopt(ctx context.Context, offer Offer, req OfferRequest, plac
 	// offer, so the join ends rather than fetching the next.
 	if err = a.deps.Record(ctx, began, offer.Manifest.NodeID, offer.Manifest, AdoptionScrubbed); err != nil {
 		return nil, ownFault(fmt.Errorf("statelog: record the adoption: %w", err))
+	}
+
+	// THE ROWS STAND STILL FROM HERE ON, and what they need is asked again.
+	if a.deps.Still != nil {
+		now, stillErr := a.deps.Still(ctx)
+		if stillErr != nil {
+			return nil, &givenUp{err: stillErr}
+		}
+		now.NodeID = req.NodeID
+		if err = offer.Usable(now, a.deps.Domains, known); err != nil {
+			return nil, fmt.Errorf("statelog: this node's rows moved on during the transfer: %w", err)
+		}
+		if err = a.verifyHolding(ctx, part, now.Holding); err != nil {
+			return nil, err
+		}
 	}
 
 	// 7. RE-CHECK the floor: a belt behind the hold, since a fleet that
@@ -676,6 +715,22 @@ func (a *Adopter) adopt(ctx context.Context, offer Offer, req OfferRequest, plac
 			phase, recordErr)
 	}
 	return release, nil
+}
+
+// roomBeside refuses a copy of m that the live file's volume has no room for while this node goes on writing there
+// ([AdoptDeps.Still]): filled by it, the volume would take no record of any log. By the margin of a take, which writes beside
+// the live rows too ([SnapshotFreeSpaceFactor]). A boot writes nothing beside the copy, so there only a full disk ends it.
+func (a *Adopter) roomBeside(m Manifest) error {
+	if a.deps.Still == nil {
+		return nil
+	}
+	dir := filepath.Dir(a.deps.LivePath)
+	free, err := a.volumeFree(dir)
+	if want := int64(float64(m.Bytes) * SnapshotFreeSpaceFactor); err == nil && free < want {
+		return fmt.Errorf("statelog: %s has %s free, and a snapshot of %s needs %s there beside the database that this node "+
+			"goes on writing: free some, or enlarge the volume", dir, BytesSaid(free), BytesSaid(m.Bytes), BytesSaid(want))
+	}
+	return nil
 }
 
 // keep hands the copy at path to [AdoptDeps.Keep], open for as long as that takes.

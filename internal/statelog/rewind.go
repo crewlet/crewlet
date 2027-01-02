@@ -23,6 +23,9 @@ type Rewind struct {
 	// wrote past the restore: Node said so, or this node found it.
 	Diverged bool
 
+	// Unplaced is that Node, a peer, can't say where its rows are: At is then how far it had read.
+	Unplaced bool
+
 	// Ahead is this node's own rows being past the end, so it refuses reads and
 	// writes alike; false is a peer's alone, over which it refuses writes.
 	Ahead bool
@@ -58,7 +61,7 @@ func (r *Runner) Rewound(now time.Time) (Rewind, bool) {
 	}
 	if t := r.truncated; t != nil {
 		if !out.Ahead || (reach{t.Peer, t.Seq}).further(reach{r.nodeID, at.Seq}) {
-			out.Node, out.Last, out.Diverged = t.Peer, t.Last, t.Diverged
+			out.Node, out.Last, out.Diverged, out.Unplaced = t.Peer, t.Last, t.Diverged, t.Unplaced
 			at.Seq = t.Seq
 		}
 		if t.since.Before(since) {
@@ -91,6 +94,12 @@ func (w Rewind) said() string {
 	where := "on the node you choose for every such log"
 	if w.EachOwn {
 		where = "here, since each data node re-anchors its own copy of this log"
+	}
+	if w.Unplaced {
+		return fmt.Sprintf("no node's rows were deleted, but %s had read the log %s up to %d, and the log doesn't hold that, as after a "+
+			"broker restored from an older copy. The database of %[1]s can't say where its rows are. %[4]s. To go on without what only "+
+			"%[1]s had read, stop it, then run `crewlet retention reanchor -stream %[2]s` %[5]s, never on %[1]s, before anything else "+
+			"writes to it", whose, w.At.Stream, w.At.Seq, refuses, where)
 	}
 	return fmt.Sprintf("no node's rows were deleted, but %s, as after a broker restored from an older copy. "+
 		"%s. To keep those rows, run `crewlet retention reanchor -stream %s` %s, before anything else writes "+

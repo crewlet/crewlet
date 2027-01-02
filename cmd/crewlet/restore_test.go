@@ -6,13 +6,16 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/nats-io/nats.go"
 	natsjs "github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/objstore/s3obj"
@@ -20,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/store"
 )
 
 // takeTestBackup boots a node, takes a backup of it into a new directory under
@@ -314,6 +318,121 @@ func TestRestoreDryRunListsALeftoverStreamOnce(t *testing.T) {
 	if !strings.Contains(stdout, "replacing the stream "+m.Streams[0].Name) {
 		t.Errorf("the dry run does not say it replaces the backup's streams:\n%s", stdout)
 	}
+}
+
+// A NODE ALONE GETS ITS ROWS BACK FROM THE DATABASE OF ITS BACKUP, and from its logs what was written
+// since, though they were trimmed to the backup (docs/guides/backup.md, "Putting back the database
+// alone"). WHERE THEY WERE TRIMMED PAST IT THE NODE SAYS SO AND TAKES ON NO AGENT: records are missing
+// between the two, whatever the log holds after them.
+//
+// Mutation: start without the backup's file, or read on over the gap.
+func TestTheDatabaseOfABackupIsPutBackAlone(t *testing.T) {
+	t.Parallel()
+	t.Run("the logs begin right after it", func(t *testing.T) {
+		t.Parallel()
+		e := onTheBackupsDatabase(t, 1)
+		writesPage(t, e, "Since") // It has caught up once it takes this one.
+		listed, err := e.Pages().List(t.Context(), doclet.Filter{Container: "HOME"},
+			statelog.Freshness{Level: statelog.ReadLinearizable})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"Before", "After", "Later", "Since"} {
+			if !slices.ContainsFunc(listed.Pages, func(p doclet.Summary) bool { return p.Title == want }) {
+				t.Errorf("the page %q is missing from %d", want, len(listed.Pages))
+			}
+		}
+	})
+	t.Run("a record between them is gone", func(t *testing.T) {
+		t.Parallel()
+		e := onTheBackupsDatabase(t, 2)
+		eventually(t, "the node to say that the log was trimmed past its rows", testLives, func() bool {
+			if e.StateLogHydrated(t.Context()) {
+				t.Fatal("it takes on agents over rows that lack a record")
+			}
+			report, _ := e.RetentionReport(t.Context())
+			return slices.ContainsFunc(report.Domains, func(d statelog.DomainReport) bool {
+				return d.Domain == doclet.Domain{}.Name() && d.NotReady != nil &&
+					d.NotReady.Code == string(statelog.RefuseBelowFloor) && strings.Contains(d.NotReady.Detail, "retention reanchor")
+			})
+		})
+		var refused *statelog.Unavailable
+		if _, err := e.PagesStore().Create(t.Context(), jane, doclet.NewPage{Container: "HOME", Title: "Since", Body: "a"}); !errors.As(err, &refused) ||
+			refused.Reason != statelog.ReasonBelowFloor {
+			t.Errorf("a page written over the gap = %v, want %s", err, statelog.ReasonBelowFloor)
+		}
+	})
+}
+
+// testLives says that a node which runs in the test itself is alive: it is while the test is.
+func testLives() bool { return true }
+
+// jane is a person who writes pages.
+var jane = doclet.Actor{Handle: "jane", Kind: doclet.AuthorHuman}
+
+// onTheBackupsDatabase is a node that was started again on the replicated database of its backup alone,
+// its own put aside. Two pages were written since the backup, and the pages' log was trimmed to begin
+// so many records after it.
+func onTheBackupsDatabase(t *testing.T, after uint64) *engine.Engine {
+	t.Helper()
+	boot := bootstrapFor(t, 0)
+	e := testEngineWith(t, engine.Options{Bootstrap: boot})
+	writesPage(t, e, "Before")
+	dir := filepath.Join(t.TempDir(), "nightly")
+	if _, err := e.Backups().Take(t.Context(), dir); err != nil {
+		t.Fatalf("take a backup: %v", err)
+	}
+	js, err := natsjs.New(e.Backends().Queue.(interface{ Conn() *nats.Conn }).Conn())
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, err := js.Stream(t.Context(), doclet.Domain{}.Stream().Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := stream.CachedInfo().State.LastSeq + after
+	writesPage(t, e, "After")
+	writesPage(t, e, "Later")
+	if err = stream.Purge(t.Context(), natsjs.WithPurgeSequence(first)); err != nil {
+		t.Fatal(err)
+	}
+	if now, err := stream.Info(t.Context()); err != nil || now.State.FirstSeq != first {
+		t.Fatalf("the premise: the log = %+v, %v, want it to begin at %d", now, err, first)
+	}
+	e.Stop(context.Background())
+
+	rows := store.ReplicatedPath(boot.Store.Path, boot.Store.ReplicatedPath)
+	for _, beside := range []string{"", "-wal"} {
+		if err := os.Rename(rows+beside, rows+".aside"+beside); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+	}
+	kept, err := os.ReadFile(filepath.Join(dir, "store-replicated.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(rows, kept, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	company, err := config.ParseCompany([]byte(companyYAML))
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := engine.New(t.Context(), engine.Options{Bootstrap: boot, Company: company})
+	if err != nil {
+		t.Fatalf("start on the backup's database: %v", err)
+	}
+	t.Cleanup(func() { again.Stop(context.Background()) })
+	return again
+}
+
+// writesPage writes a page titled title, once e takes one.
+func writesPage(t *testing.T, e *engine.Engine, title string) {
+	t.Helper()
+	eventually(t, "a page to be written", testLives, func() bool {
+		_, err := e.PagesStore().Create(t.Context(), jane, doclet.NewPage{Container: "HOME", Title: title, Body: "a"})
+		return err == nil
+	})
 }
 
 // ON A CLUSTER THAT SOMEBODY ELSE RUNS the restore doesn't know whether every copy is whole, and says so with what tells: nothing where each stream

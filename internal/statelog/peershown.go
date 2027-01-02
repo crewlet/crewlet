@@ -26,11 +26,12 @@ type PeerShown struct {
 	Evicted time.Time
 }
 
-// ShownBy is what at, a row's position on stream, shows of peer as of said.
+// ShownBy is what at, a row's position on stream, shows of peer as of said. A PEER THAT CAN'T SAY WHERE ITS ROWS ARE STAYS ONE
+// HERE, for whoever asks where it last stood, and for nobody a node whose rows have read that far.
 func ShownBy(stream, peer string, at coord.DomainPosition, said time.Time) PeerShown {
 	at = at.Judged()
 	return PeerShown{Stream: stream, Peer: peer, Said: said.UTC(), At: coord.DomainPosition{StreamCreatedAt: at.StreamCreatedAt.UTC(),
-		Generation: at.Generation, Seq: at.Seq, CheckpointStoredAt: at.CheckpointStoredAt.UTC(), LogDiverged: at.LogDiverged,
+		Generation: at.Generation, Seq: at.Seq, CheckpointStoredAt: at.CheckpointStoredAt.UTC(), LogDiverged: at.LogDiverged, Unplaced: at.Unplaced,
 		Stood: coord.StoodIn{StreamCreatedAt: at.Stood.StreamCreatedAt.UTC(), Generation: at.Stood.Generation, Seq: at.Stood.Seq,
 			StoredAt: at.Stood.StoredAt.UTC()}, Asks: at.Asks}}
 }
@@ -39,7 +40,7 @@ func ShownBy(stream, peer string, at coord.DomainPosition, said time.Time) PeerS
 func (p PeerShown) Same(other PeerShown) bool {
 	a, b := p.At, other.At
 	return p.Stream == other.Stream && p.Peer == other.Peer && a.Generation == b.Generation && a.Seq == b.Seq &&
-		a.LogDiverged == b.LogDiverged && asksOf(a) == asksOf(b) && a.StreamCreatedAt.Equal(b.StreamCreatedAt) && a.CheckpointStoredAt.Equal(b.CheckpointStoredAt) &&
+		a.LogDiverged == b.LogDiverged && a.Unplaced == b.Unplaced && asksOf(a) == asksOf(b) && a.StreamCreatedAt.Equal(b.StreamCreatedAt) && a.CheckpointStoredAt.Equal(b.CheckpointStoredAt) &&
 		a.Stood.Generation == b.Stood.Generation && a.Stood.Seq == b.Stood.Seq &&
 		a.Stood.StreamCreatedAt.Equal(b.Stood.StreamCreatedAt) && a.Stood.StoredAt.Equal(b.Stood.StoredAt) &&
 		(p.Evicted.IsZero() && other.Evicted.IsZero() || sameEviction(p.Evicted, other.Evicted))
@@ -167,6 +168,8 @@ func PeersShown(ctx context.Context, db NodeEstate) ([]PeerShown, error) {
 			if asks.Valid {
 				p.At.Asks = &asks.Bool
 			}
+			// Every row that has a place names its stream ([Runner.KeyedTo]), and one without names none.
+			p.At.Unplaced = p.At.StreamCreatedAt.IsZero()
 			out = append(out, p)
 		}
 		return rows.Err()

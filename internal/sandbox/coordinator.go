@@ -623,9 +623,9 @@ type CoordinatorOptions struct {
 	// a run with none, reads the event stream from its first byte.
 	Readings ReadingTaker
 
-	// Busy is told a seat's runs holding it went from none to some on this
-	// node or back, or that this node let the seat go: the engine's router of
-	// the seat's held inbox follows it, reading [Coordinator.SeatRuns]. Not an
+	// Busy is told that a seat's runs on this node moved, or that this node let
+	// the seat go: the engine's router of the seat's inbox follows it, reading
+	// [Coordinator.SeatRuns] and [Coordinator.WaitsInMeet]. Not an
 	// owed answer's hold, which leaves no run to hand a wake to. Called outside
 	// the coordinator's lock, possibly out of order, hence a read rather than a
 	// value. Nil tells nobody.
@@ -1104,11 +1104,9 @@ type Coordinator struct {
 	// waits aside behind it (ADR-0176's amendment). Under mu.
 	waitingRuns map[string]heldRun
 	// freed is each seat's keys its runs leaving [Holding] freed, readmitted
-	// on its inbox where no run still holds them ([Coordinator.readmitFreed]),
-	// and asideFull each seat whose inbox holds as many deliveries aside as it
-	// keeps ([Coordinator.HoldForAside]). Under mu.
-	freed     map[string][]freedKey
-	asideFull map[string]bool
+	// on its inbox where no run still holds them ([Coordinator.readmitFreed]).
+	// Under mu.
+	freed map[string][]freedKey
 	// unread is each seat whose mail waits for its runs to be read (unread.go). Under mu.
 	unread map[string]*unreadRuns
 
@@ -1164,8 +1162,8 @@ type Coordinator struct {
 	// id, retried on this node's timer until one lands or this node settles the
 	// run ([refirePublish]). Under mu.
 	republish map[string]*refirePublish
-	// parks is each turn's park the store has not answered, by turn id, made
-	// again until it does (parkowed.go). Under mu.
+	// parks is each park the store has not answered, by the job it parks its turn on,
+	// made again until it does (parkowed.go). Under mu.
 	parks map[string]*owedPark
 	// recounts is each seat's recount the store has not answered, made again
 	// until it does (recount.go). Under mu.
@@ -1430,7 +1428,6 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		claims:       map[uuid.UUID]*meetClaim{},
 		waitingRuns:  map[string]heldRun{},
 		freed:        map[string][]freedKey{},
-		asideFull:    map[string]bool{},
 		marksFailed:  map[string]int{},
 		marksPutOff:  map[string]time.Time{},
 		unread:       map[string]*unreadRuns{},
@@ -1851,7 +1848,7 @@ func (c *Coordinator) seatFreed(ctx context.Context, handle string, was, now sea
 	if now.holding < was.holding && now.holding < c.capOf(handle) {
 		c.Readmit(SeatFull, handle)
 	}
-	if (was.holding > 0) != (now.holding > 0) && c.busy != nil {
+	if was != now && c.busy != nil {
 		c.busy(handle)
 	}
 }
@@ -6414,7 +6411,9 @@ func (c *Coordinator) endedStands(ctx context.Context, run PendingRun) string {
 // by then the run may be over and its row gone. A run still launching is ended as lost and
 // its messages are to be worked, so it marks none. WITHOUT ITS MARKS THE SEAT IS NOT
 // TAKEN: opened, its inbox would have the turn's work done a second time beside its run.
-// Asked again within [wakeMarksBudget] ([Coordinator.untilMarked]).
+// Asked again within [wakeMarksBudget] ([Coordinator.untilMarked]), EVERY MESSAGE EACH TIME:
+// what an earlier try found marked is not remembered, since a holder in between may have given
+// a run's messages back as it ended it, and each then needs a second mark.
 func (c *Coordinator) markWakes(ctx context.Context, handle string, runs []PendingRun) error {
 	parked := slices.DeleteFunc(slices.Clone(runs), func(run PendingRun) bool {
 		return len(run.ExecuteState) == 0 || len(run.WakeIDs) == 0
@@ -6695,6 +6694,9 @@ func (c *Coordinator) recoverRun(ctx context.Context, run PendingRun, owner stri
 		return c.recoverRun(ctx, latest, owner, epoch, tally, false)
 	}
 	run = latest
+	c.mu.Lock()
+	c.waitsAsReadLocked(run)
+	c.mu.Unlock()
 	switch run.Status {
 	case StatusRunning:
 		counted = run.Status
@@ -6833,24 +6835,35 @@ func (c *Coordinator) settledUnresumable(ctx context.Context, run PendingRun, fe
 // person's stop) lands under its old lease and, after the fence, its retry is
 // outranked ([PendingStore.DecideEnding]), so the fenced row alone tells it; taken
 // over as listed, a stopped job ran on and the seat stayed held. A RUN GONE BEFORE
-// THE FENCE is not taken over either (as listed it was counted as holding with
-// nothing to recount), so a fence that does not land reads too. A FENCE OR READ THAT
-// FAILS LEAVES THE RUN AS LISTED, as the reap does ([Coordinator.fenceClaim]): an
-// ending decided then waits for the next holder.
+// THE FENCE is not taken over either, so a fence that does not land reads too. A FENCE OR
+// READ THAT FAILS LEAVES THE RUN AS LISTED, as the reap does ([Coordinator.fenceClaim]),
+// AND OWES THE SEAT A RECOUNT: the run may be gone, and nothing else would let go of the
+// mail that waits for it. An ending decided then waits for the next holder.
 func (c *Coordinator) fenceRun(ctx context.Context, run PendingRun, owner string, epoch int64,
 ) (latest PendingRun, served, gone bool) {
+	unread := func() {
+		c.mu.Lock()
+		c.oweRecountLocked(run.AgentHandle)
+		c.mu.Unlock()
+	}
 	won, err := c.pending.ClaimOwnership(ctx, run.TurnID, owner, epoch)
 	switch {
 	case err != nil:
 		log.WarnContext(ctx, "sandbox_ownership_claim_failed",
 			"turn_id", run.TurnID, "error", err.Error(),
-			"detail", "the run could not be fenced to this node's lease; it is taken over as listed")
+			"detail", "the run could not be fenced to this node's lease; it is taken over as listed, "+
+				"and the seat's runs are counted again")
+		unread()
 		return run, true, false
 	case !won:
 		// NOT FENCED: gone since the listing (not taken over), or a NEWER LEASE owns
 		// it (taken over as listed, its box's calls not served here, as is a run
 		// this read cannot tell about).
-		if _, found, readErr := c.pending.Get(ctx, run.TurnID); readErr == nil && !found {
+		_, found, readErr := c.pending.Get(ctx, run.TurnID)
+		switch {
+		case readErr != nil:
+			unread()
+		case !found:
 			return PendingRun{}, false, true
 		}
 		return run, false, false
@@ -6860,7 +6873,9 @@ func (c *Coordinator) fenceRun(ctx context.Context, run PendingRun, owner string
 	case err != nil:
 		log.WarnContext(ctx, "sandbox_recovery_read_failed",
 			"turn_id", run.TurnID, "error", err.Error(),
-			"detail", "the fenced run could not be read again; it is taken over as listed")
+			"detail", "the fenced run could not be read again; it is taken over as listed, and the "+
+				"seat's runs are counted again")
+		unread()
 		run.Owner, run.OwnerEpoch = owner, epoch
 		return run, true, false
 	case !found:
@@ -7288,7 +7303,6 @@ func (c *Coordinator) ReleaseSeat(handle string) {
 	delete(c.reserved, handle)
 	c.dropMeetClaimsLocked(handle)
 	delete(c.freed, handle)
-	delete(c.asideFull, handle)
 	// AND ITS PLACE IN LINE FOR ROOM: its mail is the successor's.
 	delete(c.room.seats, handle)
 	c.kickRoomLine()

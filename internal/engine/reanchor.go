@@ -87,6 +87,9 @@ func (e *Engine) Reanchor(ctx context.Context, req ReanchorRequest) (done Reanch
 	// replicated file whole, and this writes a checkpoint in it.
 	s.recovering.Lock()
 	defer s.recovering.Unlock()
+	if err = s.reanchorable(ctx, running); err != nil {
+		return Reanchored{}, err
+	}
 	if err = running.unheld(); err != nil {
 		return Reanchored{}, err
 	}
@@ -353,7 +356,7 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 	// THE CHECKPOINT ROW, not the runner's memory of it: the generation the
 	// transition derives from and the instant the rows are keyed to are the
 	// durable ones, and the loop that would move them is halted.
-	checkpoint, _, err := statelog.CheckpointOf(ctx, e.domainEstate(), stream)
+	checkpoint, err := e.core.Load().log.placeToReanchor(ctx, running)
 	if err != nil {
 		return statelog.ReanchorInputs{}, err
 	}
@@ -559,14 +562,7 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 		Wrote:   func(gen uint32) bool { return stamps.Of(gen, self) },
 		Stamped: slices.Collect(maps.Keys(stamps)),
 		In: func(gen uint32) []string {
-			seen := slices.Clone(stamps[gen])
-			for _, row := range rows {
-				if at, runs := row.Domains[domain]; runs && at.Generation == gen &&
-					sameStream(at.StreamCreatedAt, in.StreamCreatedAt) {
-					seen = append(seen, row.NodeID)
-				}
-			}
-			return seen
+			return append(slices.Clone(stamps[gen]), stoodIn(rows, domain, gen, in.StreamCreatedAt)...)
 		},
 		Stood: stood, Unread: ownErr != nil,
 		Evictions: running.evictionsOf(c.log),
@@ -615,8 +611,10 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 			// stream (a node up with no rows after the rebuild counts the new
 			// one from 1) is in another number space and says nothing about
 			// who went further along the one this node's rows came from.
+			//
+			// ONE THAT CAN'T SAY WHERE ITS ROWS ARE COUNTS WHERE IT LAST STOOD, like one whose row still reads there.
 			at, runs := row.Domains[domain]
-			at = at.Judged()
+			at = at.LastPlace().Judged()
 			if !runs || !in.Weighs(at.Generation) || !sameStream(at.StreamCreatedAt, in.KeyedTo) {
 				continue
 			}
@@ -656,8 +654,9 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 		}
 		for _, row := range rows {
 			at, runs := row.Domains[domain]
-			if !runs || row.NodeID == self || evicted[row.NodeID] {
-				continue
+			if !runs || row.NodeID == self || evicted[row.NodeID] ||
+				at.Unplaced && slices.ContainsFunc(in.Ahead, func(p statelog.AheadPeer) bool { return p.Node == row.NodeID }) {
+				continue // the last by what it had read already
 			}
 			lost, readErr := statelog.PeerReadBefore(ctx, running.domain, running.spec, c.log.estate().Reader(), running.log, in,
 				row.NodeID, at)
@@ -669,11 +668,7 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 				in.PeersRead = append(in.PeersRead, *lost)
 			}
 		}
-		for _, row := range rows {
-			if at, runs := row.Domains[domain]; runs && evicted[row.NodeID] && past.passed(at) {
-				in.AbandonStood(at.Generation, openers, evicted)
-			}
-		}
+		abandonsStood(&in, rows, domain, past, openers, evicted)
 	}
 	in.ReanchoredPeers, in.FurtherOnDeleted = reanchoredPeers(rows, domain, past, openers, self, evicted)
 	if len(in.ReanchoredPeers) > 0 {
@@ -761,10 +756,10 @@ func standingPeers(rows []coord.NodePositions, domain, self string, created time
 		if !holds || row.NodeID == self || gone[row.NodeID] {
 			continue
 		}
-		at = at.Judged()
+		at = at.LastPlace().Judged()
 		peers = append(peers, statelog.PeerStanding{Live: sameStream(at.StreamCreatedAt, created), Created: created,
 			Runs: runs(row), Asks: at.Asks != nil && *at.Asks, AsksNothing: at.Asks != nil && !*at.Asks,
-			Diverged: at.LogDiverged, Stood: at.Stood, Evicted: evicted[row.NodeID],
+			Diverged: at.LogDiverged, Stood: at.Stood, Unplaced: at.Unplaced, Evicted: evicted[row.NodeID],
 			GivenUp: statelog.GivenUp{Node: row.NodeID, Generation: at.Generation, Seq: at.Seq, StoredAt: at.CheckpointStoredAt}})
 	}
 	return peers
@@ -782,11 +777,12 @@ func (s *stateLog) othersOn(ctx context.Context, running *runningLog, register r
 		if !holds || row.NodeID == self {
 			continue
 		}
+		at = at.LastPlace()
 		nodes = append(nodes, row.NodeID)
 		out = append(out, statelog.RegisterRow{Node: row.NodeID, Runs: runs(row),
 			Held: statelog.HeldRecord{StreamCreatedAt: at.StreamCreatedAt, Generation: at.Generation, Seq: at.Seq,
 				StoredAt: at.CheckpointStoredAt},
-			Opener: statelog.Opener{Generation: at.Generation, Seq: at.OpenerSeq, StoredAt: at.OpenerStoredAt}, Stood: at.Stood})
+			Opener: statelog.Opener{Generation: at.Generation, Seq: at.OpenerSeq, StoredAt: at.OpenerStoredAt}, Stood: at.Stood, Unplaced: at.Unplaced})
 	}
 	for _, node := range unread {
 		out = append(out, statelog.RegisterRow{Node: node, Unread: true})
@@ -852,6 +848,28 @@ func (s *stateLog) runNow(ctx context.Context) (func(coord.NodePositions) bool, 
 func runsNow(row coord.NodePositions, now coord.StoreNow[coord.InPositions], live []statelog.Presence) bool {
 	return !now.IsZero() && !row.StoredAt.IsZero() && !row.StoredAt.StoodFor(now, donorRowFresh) &&
 		slices.ContainsFunc(live, func(p statelog.Presence) bool { return p.NodeID == row.NodeID })
+}
+
+// stoodIn is who stands in generation gen of domain's log, created at created, by its row.
+func stoodIn(rows []coord.NodePositions, domain string, gen uint32, created time.Time) (nodes []string) {
+	for _, row := range rows {
+		at, runs := row.Domains[domain]
+		if at = at.LastPlace(); runs && at.Generation == gen && sameStream(at.StreamCreatedAt, created) {
+			nodes = append(nodes, row.NodeID)
+		}
+	}
+	return nodes
+}
+
+// abandonsStood gives up every generation past these rows that only evicted nodes stood in ([statelog.ReanchorInputs.AbandonStood]).
+func abandonsStood(in *statelog.ReanchorInputs, rows []coord.NodePositions, domain string, past pastRows, openers map[uint32]string,
+	evicted map[string]bool) {
+
+	for _, row := range rows {
+		if at, runs := row.Domains[domain]; runs && evicted[row.NodeID] && past.passed(at) {
+			in.AbandonStood(at.LastPlace().Generation, openers, evicted)
+		}
+	}
 }
 
 // weighEvictions fills in who the reanchor goes past because an eviction lets it, and which
@@ -929,7 +947,7 @@ func passedAt(ctx context.Context, in *statelog.ReanchorInputs, rows []coord.Nod
 	}
 	for _, row := range rows {
 		at, runs := row.Domains[domain]
-		if at = at.Judged(); runs && slices.Contains(in.ReanchoredPeers, row.NodeID) &&
+		if at = at.LastPlace().Judged(); runs && slices.Contains(in.ReanchoredPeers, row.NodeID) &&
 			sameStream(at.StreamCreatedAt, in.StreamCreatedAt) {
 			in.PassedAt = max(in.PassedAt, at.Generation)
 			in.Passed = append(in.Passed, statelog.GivenUp{Node: row.NodeID, Generation: at.Generation, Seq: at.Seq,
@@ -1037,8 +1055,9 @@ func (e *Engine) restoredTail(ctx context.Context, running *runningLog, in *stat
 		return reanchorUnread(err, "what %s holds again that this node's rows went on without couldn't be read, "+
 			"so what a reanchor would lose is unknown", stream)
 	}
-	if in.Behind, err = statelog.Behind(ctx, running.domain, running.spec, enc, running.standing(), *in); err != nil {
-		return reanchorUnread(err, "what %s holds behind an earlier reanchor's record that a trim took couldn't be read, "+
+	if in.Behind, err = statelog.Behind(ctx, running.domain, running.spec, enc, c.log.estate().Reader(),
+		running.standing(), *in); err != nil {
+		return reanchorUnread(err, "what %s holds that this node's rows lack or that an earlier reanchor left out couldn't be read, "+
 			"so what a reanchor would lose is unknown", stream)
 	}
 	if which != statelog.ReanchorRestored && which != statelog.ReanchorRepeated {
@@ -1246,6 +1265,9 @@ func (e *Engine) ReanchorStatusWithin(ctx context.Context, stream string, within
 	if err != nil {
 		return ReanchorView{}, err
 	}
+	if err = e.core.Load().log.reanchorable(ctx, running); err != nil {
+		return ReanchorView{}, err
+	}
 	in, left, err := e.reanchorInputsWithin(ctx, running, within)
 	if err != nil {
 		return ReanchorView{}, fmt.Errorf("engine: read what a reanchor of %s would "+
@@ -1377,6 +1399,7 @@ func (p pastRows) after() uint32 {
 // none it could be taken for: on the live stream as [pastRows.overtakenBy], and on one the
 // log had before by the number alone, where the rows are on such a one too.
 func (p pastRows) passed(at coord.DomainPosition) bool {
+	at = at.LastPlace()
 	if sameStream(at.StreamCreatedAt, p.created) {
 		return at.Generation > p.after()
 	}
@@ -1389,9 +1412,9 @@ func (p pastRows) passed(at coord.DomainPosition) bool {
 // NUMBERS ARE COMPARED WITHIN ONE STREAM, since each starts again. Rows of two streams that
 // were both deleted go by which was created later: 1 there was opened after 3 on the one
 // before. At 0 a node re-anchored nothing, so whoever did is past it on any stream. A row
-// that states no stream is weighed by its number.
+// that states no stream is weighed by its number, and a node that can't say where its rows are by where it last stood.
 func (p pastRows) overtakenBy(at coord.DomainPosition) bool {
-	switch {
+	switch at = at.LastPlace(); {
 	case sameStream(at.StreamCreatedAt, p.created):
 		return at.Generation > p.after()
 	case !p.rebuilt:
@@ -1420,7 +1443,7 @@ func reanchoredPeers(rows []coord.NodePositions, domain string, past pastRows, o
 	live, stands := map[string]bool{}, map[string]coord.DomainPosition{}
 	for _, row := range rows {
 		if at, runs := row.Domains[domain]; runs && past.overtakenBy(at) {
-			live[row.NodeID], stands[row.NodeID] = sameStream(at.StreamCreatedAt, past.created), at
+			live[row.NodeID], stands[row.NodeID] = sameStream(at.LastPlace().StreamCreatedAt, past.created), at.LastPlace()
 		}
 	}
 	for _, writer := range openers {

@@ -49,7 +49,7 @@ import { href, useNavigator, useParam } from "~/app/router.tsx";
 import { QueryState } from "~/components/common.tsx";
 import { WriteButton } from "~/components/WriteButton.tsx";
 import { changeLive, changePath, isRepoName, parseChangeRef, shortOID } from "~/lib/code.ts";
-import { plural } from "~/lib/format.ts";
+import { oneLine, plural } from "~/lib/format.ts";
 import { useAct } from "~/lib/useAct.ts";
 import { useCodeQuery } from "~/lib/useCodeQuery.ts";
 import { WORKLET_ITEM_BACKEND } from "~/lib/work.ts";
@@ -447,7 +447,7 @@ function OpenChangeDialog({
         repo: repo.name,
         branch,
         target,
-        title: title.trim(),
+        title: oneLine(title),
         ...(body.trim() ? { body } : {}),
         ...(draft ? { draft: true } : {}),
         ...(reviewers.length > 0 ? { reviewers } : {}),
@@ -480,7 +480,7 @@ function OpenChangeDialog({
           <WriteButton
             write={write}
             variant="primary"
-            blocked={title.trim() === "" ? "A change needs a title." : undefined}
+            blocked={oneLine(title) === "" ? "A change needs a title." : undefined}
             onPress={() => void submit()}
           >
             Open change

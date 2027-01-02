@@ -395,6 +395,10 @@ type Engine struct {
 	// ([runnerProbe]), published on the node's status record.
 	runners runnerProbe
 
+	// lacks is what this node lacks of what the company's seats need, read in
+	// the runner probe's loop (seatlacks.go).
+	lacks lacksReading
+
 	// hostLogins is what each model entry's harness says of its login on this
 	// node's disk, and its loop ([hostLogins]).
 	hostLogins hostLogins
@@ -1193,8 +1197,10 @@ type Engine struct {
 	fleetSettingsRaised fleetSettingsRaises
 
 	// nodeRemovals sees to the nodes that somebody removes, or has back, where this node holds that
-	// duty ([Engine.startNodeRemovals]).
+	// duty ([Engine.startNodeRemovals]), and removedNodes is who goes or went by that, as every node
+	// read it last ([Engine.hearsRemoved]).
 	nodeRemovals *nodeRemovalsDuty
+	removedNodes atomic.Pointer[map[string]bool]
 
 	// boxMeter is the box meter's loop ([Engine.startBoxMeter]), nil until
 	// a node that runs the sandbox arms it.
@@ -1310,6 +1316,8 @@ type Engine struct {
 	// waitsTold is what each wake waiting behind a busy seat was told of why
 	// it waits, so a person is told each reason once (waittold.go).
 	waitsTold waitsTold
+	// carriedMail is what carried each run parked in a meet on (meetmail.go).
+	carriedMail carriedMail
 	// intakes is what waits by each seat's own choice of what it takes on
 	// (intakememo.go, ADR-0169).
 	intakes intakeMemo
@@ -1925,7 +1933,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	e.ledger.OnRunning(e.statusRowsMoved)
 	// The claim gate's watch: every log whose health gates admission tells it
 	// from its apply loop from boot, and the seat host is built over its gate.
-	e.claims = newGateWatch(e.StateLogHydrated)
+	e.claims = newGateWatch(e.admitsSeats)
 	// Over the fleet's run records, built here, not with the sandbox runtime:
 	// an ingress-only node with no runtime still files a person's note on a
 	// run another node launched. Its claims judge a row's hold on the fleet's
@@ -2312,9 +2320,10 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		// keeps its seats and claims nothing new until caught up
 		// ([Engine.StateLogHydrated]): on a data node every log whose health
 		// gates admission, and for each natively run half a copy the estate's
-		// router says serves it. Asked through the claim gate's watch, which
-		// records a refusal so the gate's opening asks the host for a pass
-		// instead of waiting a tick (admission.go).
+		// router says serves it. Nor does one claim that has yet to look up what
+		// the seats need of it ([Engine.admitsSeats]). Asked through the claim
+		// gate's watch, which records a refusal so the gate's opening asks the
+		// host for a pass instead of waiting a tick (admission.go).
 		SeatsAdmitted: e.claims.gate,
 		// The other direction: admission withholds new work from a node merely
 		// behind; this gives back work held by a node that can no longer ROUTE
@@ -2340,6 +2349,10 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		// machine on average, and what this one has room for.
 		Loads: e.seatLoads,
 		Room:  e.seatsRoom,
+		// And which of them it may have: what this node lacks of what they need.
+		Lacks: e.seatLacks,
+		// And whose agents wait for nobody: a node that somebody removed.
+		Removed: e.nodeRemoved,
 		// Which roles the company needs, off the current epoch: git only where it
 		// hosts code, so a fleet declaring roles without git is not told nobody
 		// serves it until it matters.
@@ -2681,9 +2694,6 @@ func (e *Engine) buildDispatcher(opts Options, backends *Backends) *Dispatcher {
 	}
 	if d.SetAside == nil {
 		d.SetAside = e.setAside
-	}
-	if d.HoldAside == nil {
-		d.HoldAside = e.holdAside
 	}
 	if d.Budget == nil {
 		d.Budget = e.budgetPark

@@ -17,13 +17,14 @@ import (
 // RECORD THAT OPENED IT: one they only saw opened, or were passed by, isn't theirs.
 //
 // BY THE NEWEST RECORD THEY HOLD, not the checkpoint: a read's barrier moves that and says nothing, so one that a
-// restore took is no loss to ask about. On a log each node re-anchors for itself they name none.
+// restore took is no loss to ask about. On a log each node re-anchors for itself they name none, and no record opens a
+// generation: there it is the checkpoint, in its own.
 func StoodIn(ctx context.Context, db ReadEstate, d Domain) (coord.StoodIn, error) {
 	cp, reanchors, held, err := reanchoredCheckpoint(ctx, db, d.Stream().Name)
 	if err != nil || !held || cp.At.Seq == 0 {
 		return coord.StoodIn{}, err
 	}
-	if cp.At.Generation > 0 && !slices.ContainsFunc(reanchors, func(r reanchorRow) bool {
+	if d.ClaimsIdentity() && cp.At.Generation > 0 && !slices.ContainsFunc(reanchors, func(r reanchorRow) bool {
 		return r.opened == cp.At.Generation && r.openerSeq > 0 && r.openerSeq <= cp.At.Seq
 	}) {
 		return coord.StoodIn{}, nil

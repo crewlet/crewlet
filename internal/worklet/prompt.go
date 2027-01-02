@@ -1,6 +1,7 @@
 package worklet
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -9,6 +10,8 @@ import (
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/notify"
+	"github.com/crewlet/crewlet/internal/plainjson"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -173,7 +176,7 @@ func (Prompt) Build(n notify.Inbound, parties notify.Parties) string {
 	var b strings.Builder
 
 	promptOpener(&b, n, parties, reason)
-	promptDecision(&b, meta, reason)
+	promptDecision(&b, n, reason)
 
 	promptChanged(&b, n)
 	promptContext(&b, meta)
@@ -324,25 +327,29 @@ func promptOpener(b *strings.Builder, n notify.Inbound, parties notify.Parties,
 // typed back exactly or refused. Only for the two reasons the decision is
 // addressed to; a watcher sees the question as a comment. An undecodable
 // decision renders nothing rather than half a block.
-func promptDecision(b *strings.Builder, meta map[string]string, reason Reason) {
+//
+// WHAT EITHER OF THEM WROTE IS QUOTED, each at the bound its write holds it to: the
+// block is the engine's, and its lines tell this seat which call to make.
+func promptDecision(b *strings.Builder, n notify.Inbound, reason Reason) {
 	switch reason {
 	case ReasonAsked:
 		var decision decision.Decision
-		raw := meta[MetaDecision]
+		raw := n.Metadata[MetaDecision]
 		if raw == "" || json.Unmarshal([]byte(raw), &decision) != nil ||
 			len(decision.Options) == 0 {
 			return
 		}
-		promptAskedDecision(b, meta, decision)
+		promptAskedDecision(b, n, decision)
 	case ReasonAnswered:
-		promptAnsweredDecision(b, meta)
+		promptAnsweredDecision(b, n)
 	}
 }
 
 // promptAskedDecision is the decision block the person asked reads.
-func promptAskedDecision(b *strings.Builder, meta map[string]string, d decision.Decision) {
+func promptAskedDecision(b *strings.Builder, n notify.Inbound, d decision.Decision) {
+	meta := n.Metadata
 	b.WriteString("\n## The decision you are asked for\n")
-	b.WriteString("**Question:** " + d.Question + "\n")
+	b.WriteString("**Question:** " + provenance.Quoted(n.Fence, d.Question, decision.MaxQuestion) + "\n")
 	switch d.Role {
 	case decision.RoleApprover:
 		b.WriteString("**You are asked as:** approver: your answer IS the decision.\n")
@@ -351,31 +358,32 @@ func promptAskedDecision(b *strings.Builder, meta map[string]string, d decision.
 	}
 	b.WriteString("**Options:**\n")
 	for _, option := range d.Options {
-		line := "- `" + option.ID + "` — " + option.Label
-		if option.Detail != "" {
-			line += ": " + option.Detail
+		line := "- `" + option.ID + "` — " + provenance.Quoted(n.Fence, option.Label, decision.MaxOptionLabel)
+		if detail := provenance.Quoted(n.Fence, option.Detail, decision.MaxOptionDetail); detail != "" {
+			line += ": " + detail
 		}
 		if option.ID == d.Recommended {
 			line += " *(recommended)*"
 		}
 		b.WriteString(line + "\n")
 	}
-	if d.Rationale != "" {
-		b.WriteString("**Why the asker recommends it:** " + d.Rationale + "\n")
+	if why := provenance.Quoted(n.Fence, d.Rationale, decision.MaxRationale); why != "" {
+		b.WriteString("**Why the asker recommends it:** " + why + "\n")
 	}
 	if len(d.Evidence) > 0 {
 		b.WriteString("**What the asker looked at:**\n")
 		for _, evidence := range d.Evidence {
-			line := "- " + string(evidence.Kind) + " " + evidence.Ref
-			if evidence.Label != "" {
-				line += " — " + evidence.Label
+			line := "- " + string(evidence.Kind) + " " +
+				provenance.Quoted(n.Fence, evidence.Ref, decision.MaxEvidenceRef)
+			if label := provenance.Quoted(n.Fence, evidence.Label, decision.MaxEvidenceLabel); label != "" {
+				line += " — " + label
 			}
 			b.WriteString(line + "\n")
 		}
 	}
 	if d.Inform != nil {
 		b.WriteString("**Where the outcome goes:** the asker will report it in the chat channel " +
-			d.Inform.Channel + ".\n")
+			provenance.Quoted(n.Fence, d.Inform.Channel, decision.MaxInformChannel) + ".\n")
 	}
 	// The recommended option in the example, as the asker's likeliest, else
 	// the first; the text after the call says to change it, and the id list
@@ -390,9 +398,10 @@ func promptAskedDecision(b *strings.Builder, meta map[string]string, d decision.
 		Item: metaAddress(meta), Answers: meta[MetaCommentID],
 		Choice: choice, Body: "<why, in a sentence or two>",
 	}
+	shown, _ := plainjson.Marshal(call, "") // four strings, which always encode
 	b.WriteString("\nAnswer with ONE call to `" + CommentOnWorkTool + "`, which wakes the asker, with the option " +
 		"you choose in `choice` (" + words.Or(d.OptionIDs()) + "):\n\n" +
-		"```json\n" + jsonText(call) + "\n```\n\n" +
+		"```json\n" + string(shown) + "\n```\n\n" +
 		"If none is right, leave `choice` out and say in `body` what you would do instead.\n")
 }
 
@@ -407,7 +416,8 @@ type answeringCall struct {
 
 // promptAnsweredDecision is the choice block the asker reads. It says to carry
 // on: the asker's turn ended blocked on this answer.
-func promptAnsweredDecision(b *strings.Builder, meta map[string]string) {
+func promptAnsweredDecision(b *strings.Builder, n notify.Inbound) {
+	meta := n.Metadata
 	var option decision.Option
 	chose := meta[MetaChoice] != "" &&
 		json.Unmarshal([]byte(meta[MetaChoice]), &option) == nil && option.ID != ""
@@ -418,19 +428,20 @@ func promptAnsweredDecision(b *strings.Builder, meta map[string]string) {
 		return
 	}
 	b.WriteString("\n## The decision\n")
-	if question := meta[MetaQuestion]; question != "" {
+	if question := provenance.Quoted(n.Fence, meta[MetaQuestion], decision.MaxQuestion); question != "" {
 		b.WriteString("**You asked:** " + question + "\n")
 	}
 	if chose {
-		b.WriteString("**They chose:** " + option.Label + " (`" + option.ID + "`)\n")
+		b.WriteString("**They chose:** " + provenance.Quoted(n.Fence, option.Label, decision.MaxOptionLabel) +
+			" (`" + option.ID + "`)\n")
 	} else {
 		b.WriteString("**They chose none of your options:** the comment above says what they would do " +
 			"instead.\n")
 	}
 	if informs {
 		b.WriteString("**You said you would report the outcome in** the chat channel " +
-			inform.Channel + ": post it there in this turn, as the person who answered was told " +
-			"you would.\n")
+			provenance.Quoted(n.Fence, inform.Channel, decision.MaxInformChannel) + ": post it there in this " +
+			"turn, as the person who answered was told you would.\n")
 	}
 	b.WriteString("\nCarry on from this answer with what you stopped on when you asked.\n")
 }
@@ -472,7 +483,7 @@ func headerShows(record MutationRecord) bool {
 // promptHeader is the identifying block every opener shares.
 func promptHeader(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
 	meta := n.Metadata
-	b.WriteString("\n\n**Task:** " + n.Subject)
+	b.WriteString("\n\n**Task:** " + n.Titled(meta[MetaTitle]))
 	promptCollision(b, meta)
 	if lead := changeLead(meta, promptSender(n, parties)); lead != "" {
 		b.WriteString("\n**What happened:** " + lead)
@@ -644,9 +655,32 @@ func promptChanged(b *strings.Builder, n notify.Inbound) {
 	}
 }
 
-// changedText is one `field: from → to` line per delta, in the engine's own
+// changedText is a change's lines ([changedLines]) as the prompt of a turn it starts
+// lists them, each side in quotes but one of [checkedFields].
+func changedText(fields map[string]Delta, omitted int) string {
+	lines := changedLines(fields, omitted, func(field, value string) string {
+		if slices.Contains(checkedFields, field) {
+			return provenance.OneLine("", value, len(value))
+		}
+		return provenance.Quoted("", value, len(value))
+	})
+	if len(lines) == 0 {
+		return ""
+	}
+	return "- " + strings.Join(lines, "\n- ")
+}
+
+// checkedFields are the fields of a task whose sides stand without quotes: each is an id,
+// a slug, a handle, a figure, an instant, a word of the engine's or an address it wrote.
+// EVERY OTHER IS QUOTED, being whatever somebody typed (a title, why it waits, a custom
+// field's value, the name of a checklist or of a page) or a field only a newer build knows.
+var checkedFields = []string{"archived", "assignee", "atlas_entry", "blocking", "body", "collaborators",
+	"due", "due_all_day", "duplicates", "estimate", "linked", "muted", "parent", "points", "priority", "project",
+	"removed_with", "reporter", "routing_unit", "start", "status", "tags", "type", "waiting_on", "watchers"}
+
+// changedLines is one `field: from → to` line per delta, in the engine's own
 // field names: without it the seat must spend a `get_work_item` round, which
-// cannot recover the FROM side.
+// cannot recover the FROM side. said is how a side is written on its line.
 //
 // The stored text, not a rendering: this node knows neither the reader's zone
 // nor the live vocabulary (`deltas.go`), and an invented label would not match
@@ -655,46 +689,40 @@ func promptChanged(b *strings.Builder, n notify.Inbound) {
 // write ([MaxDeltas], [MaxDeltaValue]), so no cut is needed here; fields the
 // card omitted are counted. A set is its moves ("watchers: added ada; removed
 // carol"), so the model need not diff two whole sides.
-func changedText(fields map[string]Delta, omitted int) string {
-	if len(fields) == 0 && omitted == 0 {
-		return ""
-	}
+func changedLines(fields map[string]Delta, omitted int, said func(field, value string) string) []string {
 	names := make([]string, 0, len(fields))
 	for name := range fields {
 		names = append(names, name)
 	}
 	slices.Sort(names)
-	var b strings.Builder
+	var lines []string
 	for _, name := range names {
 		delta := fields[name]
 		if len(delta.Added) > 0 || len(delta.Removed) > 0 {
 			var moves []string
-			if len(delta.Added) > 0 {
-				moves = append(moves, "added "+strings.Join(delta.Added, ", "))
+			for _, side := range []struct {
+				verb    string
+				members []string
+			}{{"added ", delta.Added}, {"removed ", delta.Removed}} {
+				if len(side.members) > 0 {
+					shown := make([]string, len(side.members))
+					for i, member := range side.members {
+						shown[i] = cmp.Or(said(name, member), "—")
+					}
+					moves = append(moves, side.verb+strings.Join(shown, ", "))
+				}
 			}
-			if len(delta.Removed) > 0 {
-				moves = append(moves, "removed "+strings.Join(delta.Removed, ", "))
-			}
-			b.WriteString("- " + name + ": " + strings.Join(moves, "; ") + "\n")
+			lines = append(lines, name+": "+strings.Join(moves, "; "))
 			continue
 		}
 		// An empty side is an em dash, as on every other surface:
 		// "assignee:  → ada" reads as a rendering fault.
-		b.WriteString("- " + name + ": " + orDash(delta.From) + " → " +
-			orDash(delta.To) + "\n")
+		lines = append(lines, name+": "+cmp.Or(said(name, delta.From), "—")+" → "+cmp.Or(said(name, delta.To), "—"))
 	}
 	if omitted > 0 {
-		fmt.Fprintf(&b, "- and %d more field(s), not shown\n", omitted)
+		lines = append(lines, fmt.Sprintf("and %d more field(s), not shown", omitted))
 	}
-	return strings.TrimRight(b.String(), "\n")
-}
-
-// orDash is a value, or the em dash that stands for its absence.
-func orDash(value string) string {
-	if value == "" {
-		return "—"
-	}
-	return value
+	return lines
 }
 
 // metaAddress is the reference that opens the task a wake points at: its key,

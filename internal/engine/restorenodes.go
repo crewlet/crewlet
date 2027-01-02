@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/kv"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 )
 
@@ -16,9 +17,9 @@ import (
 //
 // A backup's records name every data node that its fleet had, and one comes off them by its removal alone. Until then the trim of every log
 // waits for it: for what it has read, and for a snapshot on two of them, where a company on one node needs none. Where all data nodes are
-// servers of one broker, one that the restore isn't onto can give neither, so it is left out, as though the company had never had it. NOT
-// REMOVED: that is somebody's word that its id is to stay out ([coord.NodeRemoval]), and a server that comes later may well be called what
-// a lost one was.
+// servers of one broker, one that the restore isn't onto can give neither, so it is left out, as though the company had never had it: nor
+// does an agent that was on it wait for it, as it would where nobody is signed in for its model ([placement.Plan.Waits]). NOT REMOVED: that
+// is somebody's word that its id is to stay out ([coord.NodeRemoval]), and a server that comes later may well be called what a lost one was.
 
 // restoredNodes is what tells which of a backup's nodes the restored company has.
 type restoredNodes struct {
@@ -62,15 +63,23 @@ func (r restoredNodes) leftOut(m backup.Manifest) []string {
 }
 
 // restoreNodes makes the restored records say where every node of r stood before the backup's first copy ([backup.Manifest.Positions]),
-// and nothing of the others, nor who was away then ([kv.FleetStore.ForgetNodes]). NOBODY REMOVES THE NODE THAT RESTORES, though that had begun as the backup was taken: no log has evicted it by
+// and nothing of the others, nor who was away then ([kv.FleetStore.ForgetNodes]), nor which agents were on one of them
+// ([kv.ForgetPlacements]). NOBODY REMOVES THE NODE THAT RESTORES, though that had begun as the backup was taken: no log has evicted it by
 // then ([sameNode]), so nothing else is to be undone. Another server of its cluster stays removed, and says how it comes back as it starts.
 func restoreNodes(ctx context.Context, b *config.Bootstrap, broker *jetstream.Coordination, m backup.Manifest, r restoredNodes) error {
 	fleet, err := openRestoredFleet(ctx, b, broker)
 	if err != nil {
 		return err
 	}
-	if err = fleet.ForgetNodes(ctx, r.out); err != nil {
+	gone, err := fleet.ForgetNodes(ctx, r.out)
+	if err != nil {
 		return fmt.Errorf("engine: leave out the nodes that the restore isn't onto: %w", err)
+	}
+	of := coordinationStoresOf(b).fleet
+	if err = kv.ForgetPlacements(ctx, broker.JetStream(), of.BucketPrefix, of.Clustered, func(node string) bool {
+		return slices.Contains(gone, node) || r.out(node, false) // One that has no row holds no data.
+	}); err != nil {
+		return fmt.Errorf("engine: have no agent wait for a node that the restore isn't onto: %w", err)
 	}
 	rows, unread := maps.Clone(m.Positions), slices.Clone(m.PositionsUnread)
 	maps.DeleteFunc(rows, func(_ string, row coord.NodePositions) bool { return r.out(row.NodeID, true) })

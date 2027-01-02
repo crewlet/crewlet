@@ -482,6 +482,69 @@ func TestAnEndingMarksWhatItsLateParkStillOwes(t *testing.T) {
 	}
 }
 
+// A TURN THAT PARKS AGAIN STILL OWES ITS FIRST PARK'S FRAME its answer: that frame alone settles
+// the messages the turn was started for, and dropped for the second they would be worked
+// again. Until it has, an ending marks them first, whatever became of the second.
+//
+// Mutations, each red: keep one park a turn; have an ending go by the run's own job alone.
+func TestATurnThatParksAgainStillSettlesItsFirstPark(t *testing.T) {
+	t.Parallel()
+	for name, want := range map[string]ParkEnd{
+		"its first was heard to land":       ParkLanded,
+		"its first landed, nobody heard so": ParkLeft,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			store := &parkAnswers{silent: true, lands: true}
+			rig := newCoordRig(t)
+			rig.launching("t1")
+			rig.coordinator.countRun("swe", StatusLaunching)
+			store.PendingStore = rig.pending
+			rig.coordinator.pending = store
+			ledger, told := coord.ErrUnavailable, []ParkEnd{}
+			first := parkOf(t, rig, nil)
+			first.Late = func(_ context.Context, end ParkEnd, _ error) error {
+				if ledger == nil {
+					told = append(told, end)
+				}
+				return ledger
+			}
+			if end, _ := rig.coordinator.Park(ctx, first); end != ParkOwed {
+				t.Fatalf("the premise: the first park = %q, want it owed", end)
+			}
+			if want == ParkLanded {
+				store.silent = false
+				rig.fireRetries()
+			}
+			rig.launchedAgain()
+			store.silent, store.lands = true, false
+			second := &[]parkedLate{}
+			if end, _ := rig.coordinator.Park(ctx, parkOf(t, rig, second)); end != ParkOwed {
+				t.Fatalf("the premise: the second park = %q, want it owed", end)
+			}
+			asked := 0
+			rig.coordinator.wakesWorked = func(context.Context, PendingRun) error { asked++; return nil }
+			ending := rig.get("t1")
+			if err := rig.coordinator.markSettling(ctx, ending); err != nil || asked != 1 {
+				t.Errorf("an ending asked for the marks %d times and answered %v, want once", asked, err)
+			}
+
+			store.silent, ledger = false, nil
+			rig.fireRetries()
+			if !slices.Equal(told, []ParkEnd{want}) {
+				t.Errorf("the first park's frame was told %q, want %q once", told, want)
+			}
+			if len(*second) != 1 || (*second)[0].end != ParkLanded {
+				t.Errorf("the second's was told %+v, want that it landed", *second)
+			}
+			if err := rig.coordinator.markSettling(ctx, ending); err != nil || asked != 1 {
+				t.Errorf("with both settled an ending asked %d times more and answered %v, want none", asked-1, err)
+			}
+		})
+	}
+}
+
 // A SEAT'S RELEASE WAITS FOR ITS LATE PARKS' FRAMES NO LONGER THAN FIVE SECONDS, a frame that
 // waits on a silent ledger included: the try's own bound is what it is told under.
 //

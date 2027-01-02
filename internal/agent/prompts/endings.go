@@ -236,7 +236,7 @@ func renderEnding(b provenance.Boundary, seat string, words endingWords, t TurnE
 		w.WriteString("\n" + line)
 	}
 	if t.StoppedBy != "" {
-		w.WriteString("\nIt was stopped by `" + provenance.Neutralise(b, t.StoppedBy) + "`.")
+		w.WriteString("\nIt was stopped by `" + wakeName(b, t.StoppedBy, "somebody") + "`.")
 	}
 	accounts := endingAccounts(seat, t)
 	if !prose {
@@ -329,7 +329,7 @@ func endingDelivery(b provenance.Boundary, t TurnEnding) string {
 	var surfaces []words.Said
 	for _, s := range append([]string{t.DeliveredTo}, t.DeliveredAlso...) {
 		if s != "" {
-			surfaces = append(surfaces, words.Said("`"+provenance.Neutralise(b, s)+"`"))
+			surfaces = append(surfaces, words.Said("`"+wakeName(b, s, "unnamed")+"`"))
 		}
 	}
 	party, on := "the party", ""

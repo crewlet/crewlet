@@ -23,8 +23,10 @@ type RegisterRow struct {
 	Opener          Opener
 	Unread, Rowless bool
 
-	// Stood is where its row says that it had read to, whatever rows it has now.
-	Stood coord.StoodIn
+	// Stood is where its row says that it had read to, whatever rows it has now, and Unplaced that the row can't say where those are
+	// ([coord.DomainPosition.Unplaced]): Held is then Stood, and its rows read nothing on.
+	Stood    coord.StoodIn
+	Unplaced bool
 
 	// Seen is where the log shows the node after what its row says, at the record SeenBy, zero where it doesn't
 	// ([openedLines.caughtUp]). IT MAY HOLD WHAT EITHER SHOWS: a reanchor keeps its node's rows, and one that stopped right behind
@@ -498,7 +500,7 @@ func (row RegisterRow) keeps(ctx context.Context, r ReanchoredRows, lines opened
 		return max(before, after), err
 	}
 	switch {
-	case row.Unread || row.Rowless:
+	case row.Unread || row.Rowless || row.Unplaced && row.Held.nothing():
 		return mayKeep, nil
 	case row.Held.nothing():
 		return keepsNot, nil
@@ -517,7 +519,7 @@ func (row RegisterRow) keeps(ctx context.Context, r ReanchoredRows, lines opened
 	case row.Held.Generation < r.Held.Generation:
 		return keepsNot, nil
 	case row.Held.Generation == r.Held.Generation:
-		return r.within(ctx, row.Held, standsOnLog)
+		return r.within(ctx, row.Held, row.Unplaced, standsOnLog)
 	}
 	line, known := lines.of[row.Held.Generation]
 	if !known || len(line.rows) == 0 || row.Opener.Seq > 0 && (row.Opener.Seq != line.opener.Seq ||
@@ -530,7 +532,7 @@ func (row RegisterRow) keeps(ctx context.Context, r ReanchoredRows, lines opened
 		if !slices.Contains(went, before.Opened) {
 			continue
 		}
-		over, err := r.within(ctx, before.Held, standsOnLog)
+		over, err := r.within(ctx, before.Held, false, standsOnLog)
 		if err != nil {
 			return 0, err
 		}
@@ -542,12 +544,17 @@ func (row RegisterRow) keeps(ctx context.Context, r ReanchoredRows, lines opened
 // within is whether rows that had read up to held hold what s was opened over: they do where that is the very record, and
 // may where they had read as far as s's loss begins and the log holds no such record, so they had read a tail that it lost. NOT
 // where they end at another one in its very place and nothing before it was lost.
-func (s ReanchoredRows) within(ctx context.Context, held HeldRecord,
+//
+// unplaced is that they can't say where they end, and held is the newest record that they consumed: a read's barrier may have
+// moved them on from there, up to s's own, and only where s's loss begins says that they lack it.
+func (s ReanchoredRows) within(ctx context.Context, held HeldRecord, unplaced bool,
 	standsOnLog func(context.Context, HeldRecord) (bool, error)) (keeping, error) {
 
 	from := s.Held.Seq
 	if s.Lacked > 0 {
 		from = min(from, s.Lacked)
+	} else if unplaced {
+		from = 0
 	}
 	switch {
 	case held.is(s.Held):
@@ -827,10 +834,10 @@ type LogPlaces struct {
 // readOn is each evicted node whose rows stand in the generation these go on over and can read on, JUDGED AS THAT NODE JUDGES THEM AT ITS
 // START ([compareRecord]), so by what a trim took of the log too. SUCH A NODE COUNTS AGAIN ONCE IT READ ON, though it's evicted: its row
 // then isn't the one that its eviction names ([Standings.Gone]). One that ends at a record the log lost stays where it is, however far
-// the log goes since.
+// the log goes since, and so does one that can't say where its rows are: it takes another node's first.
 func (in ReanchorInputs) readOn(ctx context.Context, places LogPlaces) (on []ReadsOn, err error) {
 	for _, row := range in.Others {
-		if in.Followed == nil || !row.Evicted || row.Unread || row.Rowless || row.Held.Generation != in.Followed.Generation ||
+		if in.Followed == nil || !row.Evicted || row.Unread || row.Rowless || row.Unplaced || row.Held.Generation != in.Followed.Generation ||
 			!SameRecord(row.Held.StreamCreatedAt, in.StreamCreatedAt) || !Replayable(row.Held.Seq, in.FirstSeq) ||
 			pastEnd(row.Held.Seq, in.LastSeq) {
 			continue

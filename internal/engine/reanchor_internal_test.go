@@ -1341,16 +1341,14 @@ func TestAReanchorOfTheUsageLogLetsTodaysSpendMoveAgain(t *testing.T) {
 
 // A REANCHOR OF THE USAGE LOG ENDS BY PUBLISHING EVERY DAY AGAIN.
 //
-// What a node published into the records a restored usage log lost is in its own
-// rows alone, and a day unmoved after stays stale on every other node.
-// Its reanchor is a rise in its generation, which every data node's publisher
-// answers by republishing every day its event log holds (internal/usage's
-// republish.go). The heartbeat hands the publisher each data node's generation
-// off the positions register, this node's own off its runner, so its own
-// reanchor is a rise at once; the relaunched applier wakes the publisher on its
-// first drain. The publisher here ticks hourly, so only that wake can run the
-// pass. Mutations, each red: this node's generation off its row, not its
-// runner; no wake in the usage applier's drain; no heartbeat observation.
+// What a node published into the records a restored usage log lost is in its own rows alone, and a day unmoved after
+// stays stale on every other node. Its reanchor is a rise in its generation, which every data node's publisher answers by
+// republishing every day its event log holds (internal/usage's republish.go). The heartbeat hands the publisher each data
+// node's generation off the positions register, this node's own off its runner, so its own reanchor is a rise at once; the
+// relaunched applier wakes the publisher on its first drain. The publisher here ticks hourly, so only that wake can run the
+// pass. Mutations, each red: this node's generation off its row, not its runner; no wake in the usage applier's drain; no
+// heartbeat observation; a damaged peer's generation off the zeros in its row; a place that the log has to have a
+// generation record for.
 func TestAReanchorOfTheUsageLogEndsByPublishingEveryDayAgain(t *testing.T) {
 	t.Parallel()
 	b := testBootstrap(t)
@@ -1421,6 +1419,23 @@ func TestAReanchorOfTheUsageLogEndsByPublishingEveryDayAgain(t *testing.T) {
 		got, ok, err := e.backends.Store.UsageRepublished(t.Context())
 		return err == nil && ok && got.Generations == want
 	})
+
+	// ITS ROW KEEPS THAT GENERATION ONCE THE ROWS CAN'T SAY WHERE THEY ARE, for a peer that goes by it, from the first
+	// record on that it reads in it.
+	publishTurns(t, s.Domain(name), c.nodeID, time.Now().UTC().Format(time.DateOnly), 1)
+	var own coord.DomainPosition
+	waitUntil(t, 20*time.Second, "this node's row to say that it read on in its new generation", func() bool {
+		s.publishPositions(t.Context())
+		row, _, err := e.backends.Fleet.PositionsOf(t.Context(), c.nodeID)
+		own = row.Domains[name]
+		return err == nil && own.Generation == plan.Generation && own.Stood.Seq > 0 && own.Stood.Generation == plan.Generation
+	})
+	s.observeUsageGenerations([]coord.NodePositions{{NodeID: "node-damaged", At: time.Now().UTC(),
+		Domains: map[string]coord.DomainPosition{name: {Unplaced: true, Stood: own.Stood}}}})
+	if seen, _ := s.usageGenerations(); seen["node-damaged"] != plan.Generation {
+		t.Errorf("a peer that re-anchored its usage log and has a damaged row since is seen at %v, want generation %d: "+
+			"with its rows back it would look like a rise, and every node would publish its days once more", seen, plan.Generation)
+	}
 }
 
 // ONE DOMAIN'S LOOP HALTS AND RESUMES WITHOUT THE OTHERS.
@@ -1905,6 +1920,99 @@ func TestOnALogBuiltAgainAnyOfItsNumbersIsPastTheRows(t *testing.T) {
 	got, further = reanchoredPeers(append(rows, row("later-on-the-new", 2, anew)), "tracker", pastOf(1, anew, anew), nil, "self", nil)
 	if want := []string{"later-on-the-new"}; !slices.Equal(got, want) || len(further) != 0 {
 		t.Errorf("past rows at 1 of the new stream are %v, want %v", got, want)
+	}
+}
+
+// A NODE THAT CAN'T SAY WHERE ITS ROWS ARE IS WEIGHED BY WHERE IT LAST STOOD, as if its row still read: who is past these rows, by which
+// number, on which log, whether an eviction still names its place, and what its rows may hold.
+//
+// Mutations: go by the zeros on its row in any of them; leave out that it can't say.
+func TestAPeerThatCantSayWhereItIsIsWeighedByWhereItLastStood(t *testing.T) {
+	t.Parallel()
+	old := time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)
+	live, domain := old.Add(time.Hour), worklet.Domain{}
+	rowsOf := func(at coord.DomainPosition) []coord.NodePositions {
+		return []coord.NodePositions{{NodeID: "peer", Domains: map[string]coord.DomainPosition{domain.Name(): at}}}
+	}
+	for name, stood := range map[string]coord.StoodIn{
+		"past these rows": {StreamCreatedAt: live, Generation: 4, Seq: 9, StoredAt: live}, "level with them": {StreamCreatedAt: live, Generation: 3, Seq: 9, StoredAt: live},
+		"on a deleted log": {StreamCreatedAt: old, Generation: 4, Seq: 9, StoredAt: old}} {
+		read := coord.DomainPosition{Generation: stood.Generation, Seq: stood.Seq, StreamCreatedAt: stood.StreamCreatedAt, CheckpointStoredAt: stood.StoredAt, Stood: stood}
+		damaged := coord.DomainPosition{Unplaced: true, Stood: stood}
+		for of, past := range map[string]pastRows{"on the live log": pastOf(3, live, live), "on the deleted one": pastOf(3, old, live)} {
+			if past.passed(damaged) != past.passed(read) || past.overtakenBy(damaged) != past.overtakenBy(read) {
+				t.Errorf("%s, over rows %s: it's past them by its number: %v, and as a peer: %v; want %v and %v, as before its damage", name, of,
+					past.passed(damaged), past.overtakenBy(damaged), past.passed(read), past.overtakenBy(read))
+			}
+			got, further := reanchoredPeers(rowsOf(damaged), domain.Name(), past, nil, "self", nil)
+			want, wantFurther := reanchoredPeers(rowsOf(read), domain.Name(), past, nil, "self", nil)
+			if !slices.Equal(got, want) || !slices.Equal(further, wantFurther) {
+				t.Errorf("%s, over rows %s: the peers past them are %v and %v, want %v and %v", name, of, got, further, want, wantFurther)
+			}
+		}
+		passed := func(at coord.DomainPosition) statelog.ReanchorInputs {
+			in := statelog.ReanchorInputs{StreamCreatedAt: live, ReanchoredPeers: []string{"peer"}}
+			if err := passedAt(t.Context(), &in, rowsOf(at), domain.Name(), nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			return in
+		}
+		if got, want := passed(damaged), passed(read); got.PassedAt != want.PassedAt || !slices.Equal(got.Passed, want.Passed) {
+			t.Errorf("%s: it passed these rows at %d with %+v, want %d with %+v", name, got.PassedAt, got.Passed, want.PassedAt, want.Passed)
+		}
+		if at := standingIn(rowsOf(damaged)[0], domain); !at.Same(standingIn(rowsOf(read)[0], domain)) || !at.LastRead {
+			t.Errorf("%s: it stands at %+v, want its last place, as what it had last read", name, at)
+		}
+		weighed := func(at coord.DomainPosition) statelog.PeerStanding {
+			return standingPeers(rowsOf(at), domain.Name(), "self", live, func(coord.NodePositions) bool { return true }, nil, nil)[0]
+		}
+		if got, want := weighed(damaged), weighed(read); !got.Unplaced || got.GivenUp != want.GivenUp || got.Live != want.Live {
+			t.Errorf("%s: its rows are weighed as %+v, want them where they last stood, as %+v, and that it can't say", name, got, want)
+		}
+	}
+}
+
+// NOR DOES ITS DAMAGE CHANGE WHAT A REANCHOR TAKES FROM THE GENERATION IT STOOD IN: that it was seen there, that evicting it gave that
+// generation up, that it was gone past by its eviction, and that it opened one above these rows.
+//
+// Mutations: go by the zeros on its row in each of them.
+func TestTheGenerationADamagedPeerStoodInCountsForAReanchor(t *testing.T) {
+	t.Parallel()
+	e, _, _ := engineWithRecords(t)
+	s := e.core.Load().log
+	running := s.Domain(worklet.Domain{}.Name())
+	name, own := running.domain.Name(), statelog.Checkpoint{At: running.runner.Committed(), KeyedTo: running.runner.KeyedTo()}
+	live, next := running.runner.StreamCreatedAt(), own.At.Generation+1
+	stood := coord.StoodIn{StreamCreatedAt: live, Generation: next, Seq: own.At.Seq + 1, StoredAt: time.Now().UTC()}
+	past, gone := pastOf(own.At.Generation, own.KeyedTo, live), map[string]bool{"peer": true}
+	for of, at := range map[string]coord.DomainPosition{"whose rows read": {StreamCreatedAt: live, Generation: next, Seq: stood.Seq, CheckpointStoredAt: stood.StoredAt,
+		Stood: stood}, "that is damaged": {Unplaced: true, Stood: stood}} {
+		rows := []coord.NodePositions{{NodeID: "peer", At: time.Now().UTC(), Domains: map[string]coord.DomainPosition{name: at}}}
+		for what, ok := range map[string]func() (any, bool){
+			"is seen in its generation": func() (any, bool) {
+				seen := stoodIn(rows, name, next, live)
+				return seen, slices.Equal(seen, []string{"peer"}) && len(stoodIn(rows, name, 0, live)) == 0
+			},
+			"gives it up once evicted": func() (any, bool) {
+				in := statelog.ReanchorInputs{Generation: own.At.Generation}
+				abandonsStood(&in, rows, name, past, nil, gone)
+				return in.Abandoned, in.Abandoned == next
+			},
+			"is gone past by its eviction": func() (any, bool) {
+				var in statelog.ReanchorInputs
+				err := s.weighEvictions(t.Context(), running, &in, rows, past, nil, gone)
+				return in.GonePeers, err == nil && slices.Equal(in.GonePeers, []string{"peer"})
+			},
+			"stands above these rows": func() (any, bool) {
+				out, err := s.reanchorersOf(t.Context(), running, own, rows, live, nil)
+				at, there := out["peer"]
+				return fmt.Sprintf("%+v (%v)", out, err), err == nil && there && !at.level && !at.deleted
+			},
+		} {
+			if got, right := ok(); !right {
+				t.Errorf("a peer %s %s: no, %v", of, what, got)
+			}
+		}
 	}
 }
 

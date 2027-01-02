@@ -286,10 +286,15 @@ type fleetStands struct {
 	left    time.Time       // on a trim's row, the record after it
 	opened  statelog.Opener // and what opened the trimming node's generation
 	silent  bool            // it says that it asks nothing of what it had read
+
+	unplaced bool // it can't say where its rows are, so the place is the last it says it had read to
 }
 
 // row is s as the register says it.
 func (s fleetStands) row() coord.DomainPosition {
+	if s.unplaced {
+		return coord.DomainPosition{Unplaced: true, Stood: s.stood}
+	}
 	return coord.DomainPosition{Generation: s.gen, Seq: s.seq, StreamCreatedAt: s.created, CheckpointStoredAt: s.stored,
 		OpenerSeq: s.opener.Seq, OpenerStoredAt: s.opener.StoredAt, Stood: s.stood}
 }
@@ -888,7 +893,7 @@ func (n *fleetNode) registerRows(ctx context.Context, register map[string]fleetS
 	}
 	for _, id := range nodes {
 		if at := register[id]; id != n.id {
-			out = append(out, statelog.RegisterRow{Node: id, Opener: at.opener, Stood: at.stood, Runs: w.runs[id], Evicted: evicted[id],
+			out = append(out, statelog.RegisterRow{Node: id, Opener: at.opener, Stood: at.stood, Unplaced: at.unplaced, Runs: w.runs[id], Evicted: evicted[id],
 				Held: statelog.HeldRecord{StreamCreatedAt: at.created, Generation: at.gen, Seq: at.seq, StoredAt: at.stored}})
 		}
 	}
@@ -924,7 +929,7 @@ func (w *fleetWorld) standsOn(_ context.Context, node string) (statelog.PeerStan
 		return statelog.PeerStands{}, nil
 	}
 	return statelog.PeerStands{StreamCreatedAt: at.created, Generation: at.gen, Seq: at.seq, StoredAt: at.stored,
-		OpenerSeq: at.opener.Seq, OpenerStoredAt: at.opener.StoredAt}, nil
+		OpenerSeq: at.opener.Seq, OpenerStoredAt: at.opener.StoredAt, LastRead: at.unplaced}, nil
 }
 
 // rows is who the node's rows alone hold evicted.
@@ -965,17 +970,58 @@ func (n *fleetNode) readmitsAnyhow(node string) (statelog.Result, error) {
 }
 
 // readmitsAsTold is n's readmission of asker by an operator who does what the answers say: with the flag, once the refusal without it
-// names that. ASKER'S OWN ANSWER MAY NOT NAME ONE WITHOUT that is refused.
+// names that, or, where none goes past it, once asker put its rows aside ([fleetNode.readmitsEmptied]). ASKER'S OWN ANSWER MAY NOT NAME ONE
+// WITHOUT THE FLAG that is refused.
 func (n *fleetNode) readmitsAsTold(asker *fleetNode) error {
 	op := n.w.op()
 	_, err := n.gates(asker.id, true, op)
-	if refused, is := errors.AsType[*statelog.ReadmissionRefusal](err); is && refused.Forceable() {
+	refused, is := errors.AsType[*statelog.ReadmissionRefusal](err)
+	switch {
+	case !is:
+	case refused.Forceable():
 		if says := asker.asksUnflagged(); strings.Contains(says, fmt.Sprintf("readmit %s -confirm %s`)", asker.id, asker.id)) {
 			return fmt.Errorf("refused, though %s's own answer names it without the flag (%s): %w", asker.id, says, err)
 		}
 		_, err = n.gatesForced(asker.id, true, true, op)
+	case refused.Left():
+		if says := refused.Remedy().Detail; !strings.Contains(says, "Stop "+asker.id+", move its replicated database") ||
+			!strings.Contains(says, "let it take the snapshot of a node that is at the log's current generation, and readmit it then") {
+			return fmt.Errorf("refused, and the answer names no way on (%s): %w", says, err)
+		}
+		return n.readmitsEmptied(asker)
 	}
 	return err
+}
+
+// readmitsEmptied is n's readmission of asker, whose database is moved aside and which takes n's snapshot first. IT COUNTS AGAIN WITH
+// NOTHING ELSE DONE: it follows the log, neither holds it evicted, and it has every room that n has.
+func (n *fleetNode) readmitsEmptied(asker *fleetNode) error {
+	n.w.say("  %s PUTS ITS ROWS ASIDE for %s's", asker.id, n.id)
+	asker.startsEmpty()
+	if asker.beat(true, map[string]bool{n.id: true}); !asker.up() {
+		return fmt.Errorf("%s put its rows aside as it was told and doesn't take %s's snapshot", asker.id, n.id)
+	}
+	if res, err := n.gates(asker.id, true, n.w.op()); err != nil {
+		return fmt.Errorf("%s put its rows aside as it was told and its readmission failed: %w", asker.id, err)
+	} else if res.Outcome != statelog.OutcomeApplied {
+		return fmt.Errorf("%s put its rows aside as it was told and its readmission is %q", asker.id, res.Outcome)
+	}
+	n.sync()
+	asker.sync()
+	for _, m := range []*fleetNode{n, asker} {
+		if out, err := m.evictedOn(n.w.t.Context(), asker.id); err != nil {
+			return fmt.Errorf("%s was readmitted as it was told, and %s can't say whether it counts: %w", asker.id, m.id, err)
+		} else if out[asker.id] || !m.up() {
+			return fmt.Errorf("%s was readmitted as it was told, and on %s it counts: %v, which follows the log: %v", asker.id, m.id,
+				!out[asker.id], m.up())
+		}
+	}
+	for _, room := range n.rooms() {
+		if !slices.Contains(asker.rooms(), room) {
+			return fmt.Errorf("%s was readmitted as it was told, without %s, which %s has", asker.id, room, n.id)
+		}
+	}
+	return nil
 }
 
 // gatesForced is [fleetNode.gates], a readmission with the flag where force says so.
@@ -1413,7 +1459,8 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(register)) {
-		if id == n.id || evicted[id] {
+		if id == n.id || evicted[id] ||
+			register[id].unplaced && slices.ContainsFunc(in.Ahead, func(p statelog.AheadPeer) bool { return p.Node == id }) {
 			continue
 		}
 		lost, err := statelog.PeerReadBefore(ctx, d, spec, db, w.log, in, id, register[id].row())
@@ -1512,7 +1559,7 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	for _, id := range slices.Sorted(maps.Keys(w.register)) {
 		if at := w.register[id]; id != n.id && !evicted[id] {
 			peers = append(peers, statelog.PeerStanding{Live: sameLog(at.created, created), Created: created, Stood: at.stood,
-				Runs: w.runs == nil || w.runs[id], Asks: w.asks != nil && w.asks.known[id].Asked, AsksNothing: at.silent, Evicted: stands[id],
+				Runs: w.runs == nil || w.runs[id], Asks: w.asks != nil && w.asks.known[id].Asked, AsksNothing: at.silent, Unplaced: at.unplaced, Evicted: stands[id],
 				GivenUp: statelog.GivenUp{Node: id, Generation: at.gen, Seq: at.seq, StoredAt: at.stored}})
 		}
 	}
@@ -1540,7 +1587,7 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	if in.Regained, in.Relost, err = statelog.Regained(ctx, d, spec, enc, n.standing(), in); err != nil {
 		return in, err
 	}
-	if in.Behind, err = statelog.Behind(ctx, d, spec, enc, n.standing(), in); err != nil {
+	if in.Behind, err = statelog.Behind(ctx, d, spec, enc, db, n.standing(), in); err != nil {
 		return in, err
 	}
 	which, _, _ := in.Case()

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/store"
 )
 
 // A RUNNER STANDS WHERE THE FILE IT IS GIVEN DOES, WITH ALL THAT FILE SAYS: its checkpoint, back
@@ -303,6 +304,25 @@ func failsToLoad(t *testing.T, h *applyHarness) {
 	}
 }
 
+// A ROW DAMAGED UNDER A FILE THAT STAYS OPEN is found by the loop's own load, and counts as one found at an opening: the log
+// answers nothing, and the alarm says what to do once it failed again.
+//
+// Mutation: have the load only fail.
+func TestALoadThatFindsNoPlaceSaysSo(t *testing.T) {
+	t.Parallel()
+	h := appliedThrough(t, 1)
+	if err := h.estate.Tx(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `UPDATE statelog_cursor SET generation = 'g' || generation`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	failsToLoad(t, h)
+	if halt, _ := h.runner.Halted(time.Now()); halt.Cause != statelog.StopUnplaced || h.runner.Lost() == nil || !h.runner.StaysUnplaced() {
+		t.Errorf("the log stands at %q, lost: %v", halt.Cause, h.runner.Lost())
+	}
+}
+
 // ONE FAILED READ IS NO DAMAGE: nothing is answered meanwhile, no alarm stands over it, and the
 // loop's own load ends it. One that fails there too is what the alarm is for, and ends the same way.
 //
@@ -358,5 +378,163 @@ func TestAPlaceNeverKnownIsNotTheBeginning(t *testing.T) {
 	}
 	if at, keyed := fresh.runner.ReachedOn(); !keyed.IsZero() || !at.IsZero() {
 		t.Errorf("it had got to %s of the log made at %s, want unknown", at, keyed)
+	}
+}
+
+// unidentified is the other log as one whose rows name no record.
+type unidentified struct{ otherLog }
+
+func (unidentified) ClaimsIdentity() bool { return false }
+
+// A ROW THAT CAN'T BE READ IS NO EMPTY ONE: the guard says why, claims no place by it, and gives the
+// newest record that the rows still name beside it. Only what could ask nothing is an error.
+//
+// Mutation: answer the damaged row as not found, or as an error; or ask a log for names it never keeps.
+func TestARowThatCannotBeReadIsToldFromNone(t *testing.T) {
+	t.Parallel()
+	h := newApplyHarness(t, otherLog{})
+	read := func(ctx context.Context, d statelog.Domain) (statelog.RowsPlace, error) {
+		return statelog.PlaceOf(ctx, h.estate.Reader(), d)
+	}
+	none, err := read(t.Context(), otherLog{})
+	if err != nil || none.Found || none.Unread != nil || !none.Checkpoint.At.IsZero() {
+		t.Fatalf("a log with no row = %+v, %v, want nothing found and nothing wrong", none, err)
+	}
+	for seq := uint64(1); seq <= 3; seq++ {
+		h.fetch.offer(seq, env(seq, "edit", "a", "op-"+string(rune('0'+seq)), nil))
+	}
+	if err := h.run(3); err != nil {
+		t.Fatal(err)
+	}
+	sound, err := read(t.Context(), otherLog{})
+	if err != nil || !sound.Found || sound.Unread != nil || sound.Checkpoint.At != h.runner.Committed() {
+		t.Fatalf("a sound row = %+v, %v, want %s", sound, err, h.runner.Committed())
+	}
+
+	placeOther(t, h, "unreadable")
+	damaged, err := read(t.Context(), otherLog{})
+	if err != nil || damaged.Unread == nil || damaged.Found || damaged.Checkpoint != (statelog.Checkpoint{}) {
+		t.Fatalf("a damaged row = %+v, %v, want why, and no place", damaged, err)
+	}
+	if !strings.Contains(damaged.Unread.Error(), "OTHER_LOG") {
+		t.Errorf("it is told as %q, which names no log", damaged.Unread)
+	}
+	want, found, err := statelog.NewestConsumed(t.Context(), h.estate.Reader(), otherLog{})
+	if err != nil || !found {
+		t.Fatalf("the rows name no newest record: %v, %v", found, err)
+	}
+	if !damaged.Named || damaged.Newest != want {
+		t.Errorf("beside it the rows name %+v (%v), want %+v", damaged.Newest, damaged.Named, want)
+	}
+	if nameless, err := read(t.Context(), unidentified{}); err != nil || nameless.Unread == nil || nameless.Named {
+		t.Errorf("a log whose rows name no record = %+v, %v, want why alone", nameless, err)
+	}
+
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, d := range []statelog.Domain{otherLog{}, unidentified{}} {
+		if got, err := read(ended, d); err == nil || got.Unread != nil {
+			t.Errorf("a context that ended = %+v, %v, want an error and no damage", got, err)
+		}
+	}
+}
+
+// THE LOOP AND THE JOIN GO BY ONE READING OF A PLACE: whatever keeps a loop from its rows is what [statelog.PlaceOf] can't
+// read either, or a node asks for a snapshot at every beat and is told each time that it needs none. And where the
+// checkpoint's own row reads, it is said how far the rows go: the record of the node's own reanchor above it too.
+//
+// Mutations: leave any of them out of what a place is; say nothing of the checkpoint beside them; or not that record.
+func TestALoopAndAJoinCannotReadTheSamePlaces(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		do     string
+		stands bool
+		gone   bool // no value is wrong there: the store gives neither of them an answer
+	}{
+		"its checkpoint":             {do: `UPDATE statelog_cursor SET generation = 'g1' WHERE stream = 'OTHER_LOG'`},
+		"its reanchors":              {do: `UPDATE statelog_reanchored SET held = '{' WHERE stream = 'OTHER_LOG'`, stands: true},
+		"what it left out":           {do: `INSERT INTO statelog_left_out (stream, seq, generation, kind, subject, writer, op_id, stored_at) VALUES ('OTHER_LOG', 'g1', 0, '', '', '', '', 0)`, stands: true},
+		"a record held back":         {do: `DROP TABLE probe_log_deferred`, gone: true},
+		"what a held-back one is of": {do: `DROP TABLE probe_deferred_scope`, gone: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newApplyHarness(t, otherLog{})
+			for seq := uint64(1); seq <= 3; seq++ {
+				h.fetch.offer(seq, env(seq, "edit", "a", "op-"+string(rune('0'+seq)), nil))
+			}
+			if err := h.run(3); err != nil {
+				t.Fatal(err)
+			}
+			stood := h.runner.Committed()
+			newest, _, err := statelog.NewestConsumed(t.Context(), h.estate.Reader(), otherLog{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := h.estate.Tx(t.Context(), func(tx *sql.Tx) error {
+				for _, one := range []string{
+					// A reanchor whose own record the rows name, above their checkpoint.
+					`UPDATE statelog_cursor SET seq = 2 WHERE stream = 'OTHER_LOG'`,
+					`INSERT INTO statelog_reanchored (stream, generation, from_generation, stale_after, opener_seq, opener_stored_at)
+						SELECT stream, generation, 0, 0, 3, 7 FROM statelog_cursor WHERE stream = 'OTHER_LOG'`,
+					`INSERT INTO probe_log_deferred (position, subject, subject_kind, subject_id, payload, stored_at)
+						VALUES (2, '', '', '', x'00', 0)`,
+					c.do,
+				} {
+					if _, err := tx.ExecContext(t.Context(), one); err != nil {
+						return err
+					}
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			place, err := statelog.PlaceOf(t.Context(), h.estate.Reader(), otherLog{})
+			if c.gone {
+				loop := statelog.TakePlaces(t.Context(), h.estate.Reader(), []*statelog.Runner{h.runner})
+				if !store.Unanswered(err) || !store.Unanswered(loop) {
+					t.Errorf("the join reads %+v, %v and the loop %v; want no answer for either", place, err, loop)
+				}
+				return
+			}
+			if err != nil || place.Unread == nil || !strings.Contains(place.Unread.Error(), "OTHER_LOG") {
+				t.Fatalf("the join reads %+v, %v; want why the place can't be read, and of which log", place, err)
+			}
+			if err := statelog.TakePlaces(t.Context(), h.estate.Reader(), []*statelog.Runner{h.runner}); err == nil {
+				t.Error("the loop can go on from what the join can't read")
+			}
+			if place.Stands != c.stands || place.Found != c.stands {
+				t.Errorf("how far the rows go is said: %v, found %v; want %v", place.Stands, place.Found, c.stands)
+			}
+			if at := place.Checkpoint.Judged().At; c.stands && (at.Seq != stood.Seq || at.Generation != newest.Generation) {
+				t.Errorf("the rows go to %s, want the record at %s", at, stood)
+			}
+		})
+	}
+}
+
+// A LOG THAT STARTS WITHOUT A PLACE ANSWERS NOTHING UNTIL ITS ROW READS, AND THEN GOES ON FROM THERE.
+//
+// Mutation: leave the runner standing at the log's beginning as though its rows were empty.
+func TestARunnerStartedWithoutAPlaceTakesItOnceTheRowReads(t *testing.T) {
+	t.Parallel()
+	h := newApplyHarness(t, otherLog{})
+	for seq := uint64(1); seq <= 3; seq++ {
+		h.fetch.offer(seq, env(seq, "edit", "a", "op-"+string(rune('0'+seq)), nil))
+	}
+	if err := h.run(3); err != nil {
+		t.Fatal(err)
+	}
+	stood := h.runner.Committed()
+	why := errors.New("damaged")
+	h.runner.Unplaced(t.Context(), why)
+	if stance := h.runner.Stance(); !errors.Is(h.runner.Lost(), why) || !errors.Is(stance.Unread, why) ||
+		!stance.At.IsZero() || h.runner.StreamIdentity() == nil {
+		t.Errorf("without a place it stands at %s, lost %v, identity %v; want nowhere, and why",
+			stance.At, h.runner.Lost(), h.runner.StreamIdentity())
+	}
+	h.fetch.offer(4, env(4, "edit", "a", "op-4", nil))
+	if err := h.run(4); err != nil || h.runner.Lost() != nil || h.runner.Committed().Seq != stood.Seq+1 {
+		t.Errorf("once its row reads = %v, lost %v, at %s, want one past %s", err, h.runner.Lost(), h.runner.Committed(), stood)
 	}
 }

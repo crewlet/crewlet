@@ -136,10 +136,10 @@ func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 				t.Errorf("%s's scope %q is a part of no shared file, or without a format: a part is what of one file is the "+
 					"seat's, by its entries", name, s.Dir)
 			}
-			if s.File && s.Shared && s.Part == nil && s.Kind != executorkeep.FileInstructions &&
-				!within(s.Dir, sandbox.WorkspaceSubdir) && s.Dir != claudeHomeServersStored {
+			if _, parted := row.Layered[s.stored()]; s.File && s.Shared && s.Part == nil && !parted &&
+				s.Kind != executorkeep.FileInstructions && !within(s.Dir, sandbox.WorkspaceSubdir) {
 				t.Errorf("%s's scope %q is a file shared whole outside the workspace: what its harness keeps in one beside "+
-					"the seat's is told apart by a part alone, and only in instructions and an .mcp.json it keeps nothing", name, s.Dir)
+					"the seat's is told apart by its entries or by a part, and only in instructions it keeps nothing", name, s.Dir)
 			}
 		}
 	}

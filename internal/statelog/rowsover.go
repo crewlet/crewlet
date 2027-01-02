@@ -472,11 +472,18 @@ type VoidBehind struct {
 	// Evicted are of writers whom these rows hold evicted, and nothing shows that they were when they wrote them
 	// ([evictedWriters.drops]).
 	Evicted SkippedRecords
+
+	// Lacked are those at or below where these rows stand that they don't hold, in the REPEATED case, which goes on after
+	// that place ([lackedUpTo]): their own history went another way below it. Unsure is the instant before which their
+	// ledger may have lost names, where one of those is as old, zero for none: they may hold it after all.
+	Lacked SkippedRecords
+	Unsure time.Time
 }
 
 // Newest is the newest record the operator is asked about, nil for none.
 func (v VoidBehind) Newest() *TailRecord {
-	return newerOf(newerOf(v.Before.Newest, v.Since.Newest), newerOf(v.GivenUp.Newest, v.Evicted.Newest))
+	return newerOf(newerOf(newerOf(v.Before.Newest, v.Since.Newest), newerOf(v.GivenUp.Newest, v.Evicted.Newest)),
+		v.Lacked.Newest)
 }
 
 // RefusedWrites is what [VoidBehind.Refused] says in the answer.
@@ -505,7 +512,7 @@ func (v VoidBehind) refused() *RefusedWrites {
 // one can have kept such a record, and nothing here says so.
 //
 // WHAT ITS WRITER IS SHOWN TO HAVE WRITTEN ONCE IT WAS EVICTED ([evictedWriters]) nobody accepted, so none of it is named.
-func Behind(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log StandingLog,
+func Behind(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, db ReadEstate, log StandingLog,
 	in ReanchorInputs) (VoidBehind, error) {
 
 	which, _, err := in.Case()
@@ -536,10 +543,41 @@ func Behind(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncode
 		}
 	}
 	wrote, err := evictedWritersOf(ctx, d, spec, log, in, own)
-	if err != nil || len(trimmed)+len(over) == 0 && len(wrote.since) == 0 {
+	if err != nil {
 		return VoidBehind{}, err
 	}
+	// ONE THAT IS REPEATED ASKS TOO: the log can hold more by now than when it was asked first.
+	reads := which != ReanchorRestored && len(wrote.since) > 0
+	missed := own.missed()
+	// unasked is whether nobody is asked about a record at all, and otherAsks whether another sentence than the one on
+	// what these rows lack does, or [Regained] on what these went on without: what a reanchor of theirs made void besides is
+	// of those that are over or trimmed.
+	unasked := func(env Envelope, seq uint64, subject string) bool {
+		opener, _ := enc.GenerationSubject(env.Gen)
+		if frameworkRecord(env.Subject.Kind) || d.NodeGate(env) || subject == wireSubject(spec.SubjectPrefix, opener) ||
+			wrote.refused(env, seq) {
+			return true
+		}
+		_, decided := stands.voids(env.Gen, seq, false)
+		return decided
+	}
+	otherAsks := func(env Envelope, seq uint64) bool {
+		_, trims := trimmed.voids(env.Gen, seq, false)
+		return trims || over.gaveUp(env.Gen, seq) > 0 || reads && env.Gen <= in.Generation && wrote.drops(env, seq) ||
+			missed.lacks(env.Gen, seq)
+	}
 	var out VoidBehind
+	lacked := uint64(0)
+	if which == ReanchorRepeated {
+		if lacked, out.Unsure, err = lackedUpTo(ctx, d, spec, db, log, in, func(env Envelope, seq uint64, subject string) bool {
+			return !unasked(env, seq, subject) && !otherAsks(env, seq)
+		}); err != nil {
+			return VoidBehind{}, err
+		}
+	}
+	if len(trimmed)+len(over) == 0 && len(wrote.since) == 0 && lacked == 0 {
+		return VoidBehind{}, nil
+	}
 	var kinds []*SkippedRecords
 	shown := false
 	if len(over) > 0 {
@@ -556,24 +594,21 @@ func Behind(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncode
 			kinds = append(kinds, &out.Before, &out.Since)
 		}
 	}
-	// ONE THAT IS REPEATED ASKS TOO: the log can hold more by now than when it was asked first.
-	reads := which != ReanchorRestored && len(wrote.since) > 0
 	if reads {
 		kinds = append(kinds, &out.Evicted)
 	}
 	last, after := behindWithin(over, trimmed, reads, ends)
+	if lacked > 0 {
+		kinds = append(kinds, &out.Lacked)
+		last, after = max(last, min(in.Position, ends.Last)), min(after, lacked-1)
+	}
 	// ONE WALK FOR ALL OF THEM: each reads every record back, and a status has no time for more.
 	err = walkBack(ctx, log, last, after, func(seq uint64, read loggedRecord) (bool, error) {
 		env, readErr := read.envelope(d, spec, seq, "whether it writes rows")
 		if readErr != nil {
 			return true, readErr
 		}
-		opener, _ := enc.GenerationSubject(env.Gen)
-		if frameworkRecord(env.Subject.Kind) || d.NodeGate(env) || read.subject == wireSubject(spec.SubjectPrefix, opener) ||
-			wrote.refused(env, seq) {
-			return false, nil
-		}
-		if _, decided := stands.voids(env.Gen, seq, false); decided {
+		if unasked(env, seq, read.subject) {
 			return false, nil
 		}
 		var of *SkippedRecords
@@ -590,6 +625,8 @@ func Behind(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncode
 			of, out.GivenUpBy, out.GivenUpFrom = &out.GivenUp, max(out.GivenUpBy, by), min(cmp.Or(out.GivenUpFrom, by), by)
 		} else if reads && env.Gen <= in.Generation && wrote.drops(env, seq) {
 			of = &out.Evicted
+		} else if lacked > 0 && seq >= lacked && seq <= in.Position && !otherAsks(env, seq) {
+			of = &out.Lacked
 		}
 		if of != nil {
 			of.adds(tailRecordOf(env, seq, read))
@@ -600,6 +637,49 @@ func Behind(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncode
 		k.AtLeast = k.AtLeast || err != nil
 	}
 	return out, err
+}
+
+// lackedUpTo is the lowest record of the log, up to where the rows of in stand, that asks names and that they don't hold, 0
+// for none, and the instant before which their ledger may have lost names, where one from there on is as old. BACK TO THE
+// FIRST THEY ARE SHOWN TO HOLD: whoever goes on after a place that a reanchor set, and read nothing there, can have gone
+// another way below it. Doubt asks here, unlike in [lackedFrom], since the answer applies nothing.
+//
+// OR TO THE PLACE WHERE A COUNT OF THEM IS THROUGH ([skippedCounted]), which it answers then: each costs reads of the rows,
+// and a walk that outlasts its caller would refuse the reanchor at every try.
+func lackedUpTo(ctx context.Context, d Domain, spec StreamSpec, db ReadEstate, log VerifiedReader, in ReanchorInputs,
+	asks func(env Envelope, seq uint64, subject string) bool) (lacked uint64, unsure time.Time, err error) {
+
+	t, err := newTables(d, spec)
+	if err != nil {
+		return 0, time.Time{}, err
+	}
+	newest := uint64(0)
+	err = walkBack(ctx, log, min(in.Position, in.LastSeq), max(in.FirstSeq, 1)-1, func(seq uint64, read loggedRecord) (bool, error) {
+		env, readErr := read.envelope(d, spec, seq, "whether it writes rows")
+		if readErr != nil {
+			return true, readErr
+		}
+		if newest > 0 && newest-seq > skippedCounted {
+			lacked = seq
+			return true, nil
+		}
+		if !asks(env, seq, read.subject) {
+			return false, nil
+		}
+		held, lostBefore, readErr := t.holdsLogged(ctx, db, env, logRecord{opID: env.OpID, seq: seq, storedAt: read.storedAt},
+			in.Generation)
+		if readErr == nil && !held {
+			held, readErr = t.hasConsumed(ctx, db, in.Generation, seq, read.storedAt)
+		}
+		if readErr != nil || held {
+			return true, readErr
+		}
+		if lacked, newest = seq, max(newest, seq); !lostBefore.IsZero() {
+			unsure = lostBefore
+		}
+		return false, nil
+	})
+	return lacked, unsure, err
 }
 
 // behindWithin is from where down to right above where [Behind] reads a log that ends as ends say: all of it where a trim took
@@ -651,7 +731,7 @@ func OpenedOn(ctx context.Context, db ReadEstate, log LogReader, stream string) 
 
 // behindSaid is refusal, which may be nil, and what of in.Behind the operator is asked about.
 func (in ReanchorInputs) behindSaid(refusal error) error {
-	refusal = in.evictedSaid(in.givenUpSaid(refusal))
+	refusal = in.lackedSaid(in.evictedSaid(in.givenUpSaid(refusal)))
 	before, since := in.Behind.Before, in.Behind.Since
 	newest := newerOf(before.Newest, since.Newest)
 	if newest == nil {
@@ -706,6 +786,23 @@ func (in ReanchorInputs) evictedSaid(refusal error) error {
 		"evicted by then, so they may have been accepted: before that eviction, after a readmission that "+
 		"a trim took, or on a log that never held the eviction. The newest is %s, stored at %s. %s", in.Stream, back.count(),
 		words.And(writers), they, *back.Newest, back.Newest.StoredAt.UTC().Format(time.RFC3339Nano),
+		in.orKeep("a backup")))
+}
+
+// lackedSaid is refusal, which may be nil, and what the log holds at or below where these rows stand that they don't.
+func (in ReanchorInputs) lackedSaid(refusal error) error {
+	lacked := in.Behind.Lacked
+	if lacked.Newest == nil {
+		return refusal
+	}
+	unsure := ""
+	if at := in.Behind.Unsure; !at.IsZero() {
+		unsure = fmt.Sprintf(" This node's operation ledger may have lost names from before %s, and some of these are as old, "+
+			"so its rows may hold those after all.", at.UTC().Format(time.RFC3339Nano))
+	}
+	return joined(refusal, fmt.Sprintf("%s holds %s by %s that this node's rows lack, up to record %d, after which this "+
+		"reanchor goes on. So these rows never read them. The newest is %s, stored at %s.%s %s", in.Stream, lacked.count(),
+		words.And(lacked.Writers), in.Position, *lacked.Newest, lacked.Newest.StoredAt.UTC().Format(time.RFC3339Nano), unsure,
 		in.orKeep("a backup")))
 }
 

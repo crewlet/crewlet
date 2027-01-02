@@ -173,7 +173,7 @@ func TestANodeWithNobodyElseGoesBackToItsOwnSnapshot(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		outcome, err := e.goesBackAlone(t.Context(), s, joinNoDonor, need)
+		outcome, err := e.goesBackAlone(t.Context(), s, joinNoDonor, need, func(context.Context) error { return nil })
 		s.launchAppliers(s.run)
 		s.recovering.Unlock()
 		c.after()
@@ -274,8 +274,8 @@ func TestANodeWithNobodyElseGoesBackToItsOwnSnapshot(t *testing.T) {
 	// ONCE, however often it asks or a beat looks while its logs wait. With nothing missing the snapshot isn't even weighed.
 	weighed := len(said("statelog_own_snapshot_not_put_back"))
 	for range 2 {
-		if err := e.rejoin(t.Context(), s); err != nil {
-			t.Fatalf("asked again, it answers %v", err)
+		if err := e.rejoin(t.Context(), s); !errors.Is(err, errNothingTaken) {
+			t.Fatalf("asked again, it answers %v, want %v", err, errNothingTaken)
 		}
 	}
 	if got := len(said("statelog_own_snapshot_not_put_back")); got != weighed {

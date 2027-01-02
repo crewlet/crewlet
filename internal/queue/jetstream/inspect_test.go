@@ -2,6 +2,7 @@ package jetstream
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -254,10 +255,10 @@ func TestMailIsReadGivenWhatTheLargestLetterTakesToArrive(t *testing.T) {
 
 // MAIL THIS BUILD CANNOT READ IS AN ERROR, NEVER AN EMPTY MAILBOX, whichever way
 // it was read: whoever asks what a mailbox holds takes "nothing" for an answer.
-// A read whose limit ends before it never comes to it.
+// A read whose limit ends before it never comes to it, and it hides none behind it.
 //
-// Mutation: pass over one that does not decode, and the read answers the other
-// alone; read on past the limit, and a read of the first one fails.
+// Mutations, each red: pass over one that does not decode and say nothing; read on past the limit;
+// answer the error alone; keep the place before it.
 func TestMailThatDoesNotDecodeIsReportedNotPassedOver(t *testing.T) {
 	t.Parallel()
 	q := newQueue(t)
@@ -271,15 +272,55 @@ func TestMailThatDoesNotDecodeIsReportedNotPassedOver(t *testing.T) {
 	if _, err := q.js.Publish(ctx, topic, []byte("no event")); err != nil {
 		t.Fatalf("publish the garbled one: %v", err)
 	}
+	if err := q.Publish(ctx, topic, ev(2)); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	garbled := func(err error) bool {
+		var undecoded *queue.UndecodedError
+		return errors.As(err, &undecoded) && len(undecoded.Letters) == 1 && undecoded.Letters[0].Subject == topic
+	}
 	for _, leaf := range []bool{false, true} {
 		q.link.leaf = leaf
 		if evs, err := q.Backlog(ctx, topic, group, 1); err != nil || !slices.Equal(probesOf(evs), []int{1}) {
 			t.Errorf("across a leaf's link %t: Backlog with limit 1 = %v, %v, want [1]", leaf, probesOf(evs), err)
 		}
-		if evs, err := q.Backlog(ctx, topic, group, 16); err == nil {
-			t.Errorf("across a leaf's link %t: Backlog = %v and no error, want the one that does not decode reported",
-				leaf, probesOf(evs))
+		if evs, err := q.Backlog(ctx, topic, group, 16); !garbled(err) || !slices.Equal(probesOf(evs), []int{1, 2}) {
+			t.Errorf("across a leaf's link %t: Backlog = %v, %v, want [1 2] and the one between that does not decode",
+				leaf, probesOf(evs), err)
 		}
+		evs, at, err := q.BacklogFrom(ctx, topic, group, queue.MailPlace{}, 2)
+		if !garbled(err) || !slices.Equal(probesOf(evs), []int{1}) {
+			t.Errorf("across a leaf's link %t: BacklogFrom with limit 2 = %v, %v, want [1] and the one behind it",
+				leaf, probesOf(evs), err)
+		}
+		if evs, _, err = q.BacklogFrom(ctx, topic, group, at, 2); err != nil || !slices.Equal(probesOf(evs), []int{2}) {
+			t.Errorf("across a leaf's link %t: BacklogFrom its place = %v, %v, want [2]", leaf, probesOf(evs), err)
+		}
+	}
+}
+
+// A PLACE PAST ALL A STREAM HOLDS IS OF THE STREAM IT WAS BEFORE A RESTORE, which counts from
+// lower again: the mail is read from its front, or the letters up to there would be read by nobody.
+//
+// Mutation: hold a read to the place whatever the stream's last sequence is.
+func TestAPlacePastTheStreamsEndReadsFromTheFront(t *testing.T) {
+	t.Parallel()
+	q := newQueue(t)
+	ctx, topic, group := t.Context(), seatInbox("restored"), seatGroup("restored")
+	if _, err := q.EnsureSubscription(ctx, topic, group); err != nil {
+		t.Fatalf("EnsureSubscription: %v", err)
+	}
+	for n := range 2 {
+		if err := q.Publish(ctx, topic, ev(n+1)); err != nil {
+			t.Fatalf("Publish: %v", err)
+		}
+	}
+	evs, at, err := q.BacklogFrom(ctx, topic, group, queue.MailPlace{Lane: 900, Own: 900}, 16)
+	if err != nil || !slices.Equal(probesOf(evs), []int{1, 2}) {
+		t.Fatalf("BacklogFrom a place past the end = %v, %v; want both letters", probesOf(evs), err)
+	}
+	if evs, _, err := q.BacklogFrom(ctx, topic, group, at, 16); err != nil || len(evs) != 0 {
+		t.Errorf("BacklogFrom the place it answered = %v, %v; want nothing more", probesOf(evs), err)
 	}
 }
 

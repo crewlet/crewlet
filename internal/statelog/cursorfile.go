@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -70,6 +71,10 @@ func CursorsInFile(ctx context.Context, path string) (map[string]FileCursor, err
 // already holds (a backup pins the live estate's positions before copying it).
 // Only logs with a row appear: a log's first apply writes it, so a caller
 // naming every log places an absent one at the zero position itself.
+//
+// A COPY NO LOOP CAN GO ON FROM IS NONE: whatever an opening couldn't read of a log is [ErrNoPlace] here too, by the
+// same read ([tables.placeIn]). But for the records held back, whose table a log's name alone doesn't give: no value
+// there can be wrong, only a page, and no copy gets its name before every page of it is checked ([store.VerifyCopy]).
 func Cursors(ctx context.Context, db ReadEstate) (map[string]FileCursor, error) {
 	out := map[string]FileCursor{}
 	if err := db.Read(ctx, func(tx *sql.Tx) error {
@@ -106,13 +111,20 @@ func Cursors(ctx context.Context, db ReadEstate) (map[string]FileCursor, error) 
 			return err
 		}
 		for stream, at := range out {
-			if at.Holds, _, err = (tables{stream: stream}).newestConsumed(ctx, tx); err != nil {
+			t := tables{stream: stream}
+			if _, err = t.placeIn(ctx, tx); err != nil {
+				return err
+			}
+			if at.Holds, _, err = t.newestConsumed(ctx, tx); err != nil {
 				return err
 			}
 			out[stream] = at
 		}
 		return nil
 	}); err != nil {
+		if !store.Unanswered(err) {
+			err = fmt.Errorf("%w: %w", ErrNoPlace, err)
+		}
 		return nil, err
 	}
 	return out, nil
@@ -191,6 +203,18 @@ type Checkpoint struct {
 	// Opener is the generation record the reanchor that placed this checkpoint
 	// appended, while the rows have not consumed it; zero for none.
 	Opener Opener
+
+	// LastRead is that At is only the last record the rows are known to have read, as where their own row can't be read
+	// ([LastReadAt]): a read's barrier has its checkpoint stand past that, and leaves no name behind.
+	LastRead bool
+}
+
+// LastReadAt is the checkpoint, for judging alone, of rows that can't say where they are and had read stream up to at.
+func LastReadAt(stream string, at coord.StoodIn) Checkpoint {
+	return Checkpoint{
+		At:      Position{Stream: stream, Generation: at.Generation, Seq: at.Seq},
+		KeyedTo: at.StreamCreatedAt, StoredAt: at.StoredAt, NewestAt: at.StoredAt, LastRead: true,
+	}
 }
 
 // Opener names the generation record of a reanchor whose checkpoint stands below it.

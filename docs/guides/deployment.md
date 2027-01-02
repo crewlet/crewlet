@@ -1752,6 +1752,10 @@ traffic:
 | A node with `ingress` | `200` while the process is alive, from the moment the node has recovered what it holds (through the rest of its boot, serving life and a drain); `503` before | Should traffic come here: `503` until the node serves, then `503` while draining, unconfigured, on a `shed` or `stuck` posture, or while its own copy of the estate is out of service and it cannot name a data node to route to (`estate_behind`) |
 | A node without it | The same, with the node's half of the health envelope | Is it doing its work: also `503` while its broker link is down, it does not hold its presence lease, or (running seats) it has not been admitted to claim them |
 
+**A node with `ingress` doesn't answer for one log.** Where its database [can't say what it has of one
+of its logs](retention.md#the-join-runbook), only that log is out of service and `/ready` stays `200`, so
+watch `log_stopped`. One without it says `admission_withheld` while the log keeps it from taking on agents.
+
 A node without `ingress` serves the network **nothing else** on that port:
 no API, dashboard, webhook or tool bridge. A box off
 its host reaches its tools through an ingress node, which relays each call to
@@ -1948,11 +1952,12 @@ recovery can wait before the kubelet sees it.
 **Measure your own.** `api_bound` is the moment the port began answering. A
 recovery longer than ten seconds logs `embedded_broker_starting` every ten
 seconds with its `elapsed_seconds`. A boot that joins logs
-`statelog_below_the_floor` (or `statelog_behind_a_reanchor`) when it decides
-to, `statelog_join_fetching` when it starts the transfer (naming the donor,
-the artefact's size and the projected join), then `statelog_join_progress`
-every ten seconds with the bytes received, the total, the elapsed seconds and
-the rate, and `statelog_adopted` once the snapshot is installed. The time from
+`statelog_below_the_floor` (or `statelog_behind_a_reanchor`, or
+`statelog_unplaced_needs_snapshot`) when it decides to, `statelog_join_fetching`
+when it starts the transfer (naming the donor, the artefact's size and the
+projected join), then `statelog_join_progress` every ten seconds with the bytes
+received, the total, the elapsed seconds and the rate, and `statelog_adopted`
+once the snapshot is installed. The time from
 the process's first log line to `engine_recovered` is the recovery the startup
 probe must cover, a join included; from there to `api_listening`
 (`api_probes_listening` on a node without `ingress`) is the company's part,

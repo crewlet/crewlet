@@ -822,7 +822,7 @@ func TestAnAnsweredOrARefusedRunsSessionIsContinuedToldWhatCarriesItOn(t *testin
 			}
 			replaced := again.Session.Replaced
 			if !strings.Contains(replaced, "## This run is in a new box") ||
-				(tc.branch != "" && !strings.Contains(replaced, "`"+tc.branch+"`")) {
+				(tc.branch != "" && !strings.Contains(replaced, `Check out the branch "`+tc.branch+`" it pushed`)) {
 				t.Errorf("the new-box continuation does not say what a replaced box changes:\n%s", replaced)
 			}
 		})

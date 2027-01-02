@@ -20,9 +20,10 @@ import (
 // (a container runtime on one host, a writable box root on another).
 //
 // It probes at boot, at every apply (a revision can declare or drop the
-// catalogue, or change its image or runtime) and every [runnerProbeInterval],
-// never on a read: a page polled by every open tab must not multiply daemon
-// round trips. Who agrees on it: this node alone, in memory, re-probed at boot.
+// catalogue, or change its image or runtime) and every [runnerProbeInterval], or
+// [lacksInterval] while an agent waits for what it finds, never on a read: a page
+// polled by every open tab must not multiply daemon round trips. This node alone
+// has it, in memory, beside what else the agents need of it (seatlacks.go).
 
 // runnerProbeInterval is how often a node re-probes its cells between applies:
 // [sandbox.ConnectGiveUp], so a container daemon that stops between applies
@@ -49,7 +50,9 @@ type runnerProbe struct {
 	once sync.Once
 }
 
-// startRunnerProbe probes once and keeps probing, until stopRunnerProbe.
+// startRunnerProbe probes once and keeps probing, until stopRunnerProbe, and reads
+// what this node lacks of what the company's seats need after each probe and
+// between them ([Engine.readLacks]).
 func (e *Engine) startRunnerProbe(ctx context.Context) {
 	p := &e.runners
 	kick := p.kicks()
@@ -61,15 +64,24 @@ func (e *Engine) startRunnerProbe(ctx context.Context) {
 	p.cancel, p.done = cancel, make(chan struct{})
 	go func() {
 		defer close(p.done)
-		ticker := time.NewTicker(runnerProbeInterval)
+		ticker := time.NewTicker(lacksInterval)
 		defer ticker.Stop()
-		for {
-			p.latest.Store(probe(loopCtx))
+		var of *Company // who the last probe was for
+		for ticks := 0; ; ticks++ {
+			// NEVER ONE COMPANY'S NEEDS BY ANOTHER'S CELLS, where an apply's kick
+			// is not heard yet.
+			if c := e.Company(); ticks%int(runnerProbeInterval/lacksInterval) == 0 || c != of || e.lacksProbed() {
+				of = c
+				p.latest.Store(probe(loopCtx))
+				e.lacks.path = nil
+			}
+			e.readLacks(loopCtx, of)
 			select {
 			case <-loopCtx.Done():
 				return
 			case <-ticker.C:
 			case <-kick:
+				ticks = -1
 			}
 		}
 	}()
@@ -109,19 +121,20 @@ func (e *Engine) probeRunners(ctx context.Context) *coord.RunnerStatus {
 	if c := e.Company(); c != nil && c.Config != nil {
 		spec = c.Config.Providers.Sandbox
 	}
-	var kube sandbox.Provider
+	var container, kube sandbox.Provider
 	if m := e.sandboxManager(); m != nil {
+		container, _ = m.Provider(sandbox.Container)
 		kube, _ = m.Provider(sandbox.Kubernetes)
 	}
-	return probeCells(ctx, spec, e.resolver(), kube, e.boxOwner.host.id, time.Now().UTC())
+	return probeCells(ctx, spec, e.resolver(), container, kube, e.boxOwner.host.id, time.Now().UTC())
 }
 
 // probeCells probes each cell when spec configures boxes, and says every cell
-// is unconfigured when it does not. env resolves what spec declares, kube is the
-// kubernetes cell's backend, nil where none is built, and engine this engine's id
-// on its host.
-func probeCells(ctx context.Context, spec *config.SandboxProvider, env *config.Resolver, kube sandbox.Provider,
-	engine sandbox.EngineID, now time.Time) *coord.RunnerStatus {
+// is unconfigured when it does not. env resolves what spec declares, container and
+// kube are those cells' backends, nil where none is built, and engine this engine's
+// id on its host.
+func probeCells(ctx context.Context, spec *config.SandboxProvider, env *config.Resolver,
+	container, kube sandbox.Provider, engine sandbox.EngineID, now time.Time) *coord.RunnerStatus {
 	cell := func(p config.Placement, probe func() sandbox.CellProbe) coord.RunnerCell {
 		if !slices.Contains(spec.Cells(), p) {
 			block := "local"
@@ -156,7 +169,8 @@ func probeCells(ctx context.Context, spec *config.SandboxProvider, env *config.R
 				return sandbox.CellProbe{Detail: "providers.sandbox.local.image is not set",
 					Fix: "Set providers.sandbox.local.image to an image with the harness installed"}
 			}
-			return sandbox.ProbeContainer(ctx, string(local.Runtime), resolveMap(env, local.RuntimeEnv), engine)
+			return sandbox.ProbeContainer(ctx, container, string(local.Runtime), resolveMap(env, local.RuntimeEnv),
+				engine)
 		}),
 		Kubernetes: cell(config.PlacementKubernetes, func() sandbox.CellProbe {
 			return sandbox.ProbeKubernetes(ctx, kube)

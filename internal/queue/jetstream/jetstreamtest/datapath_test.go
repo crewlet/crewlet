@@ -71,8 +71,9 @@ func TestTheDataPathOfALeafOnACutOffMemberIsRefused(t *testing.T) {
 	}
 }
 
-// clusterNotAvailable is nats-server's JSClusterNotAvailErr, which a member
-// with no meta leader answers ("JetStream system temporarily unavailable").
+// clusterNotAvailable is nats-server's JSClusterNotAvailErr ("JetStream system
+// temporarily unavailable"), which a member answers that knows no leader of the
+// metadata, or none of the stream or reader it is asked about.
 const clusterNotAvailable jetstream.ErrorCode = 10008
 
 // A LEASE LINK ON A CUT-OFF MEMBER IS MOVED, the data link left where it is: a

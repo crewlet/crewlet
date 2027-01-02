@@ -1690,7 +1690,6 @@ func (c *Coordinator) onlySavesNow(ctx context.Context, run PendingRun) {
 		freedKey{key: RunKey(run.TurnID), turn: run.TurnID, resumed: true})
 	c.mu.Unlock()
 	c.readmitFreed(ctx, run.AgentHandle)
-	c.reconcileHold(ctx, run.AgentHandle) // a hold for a full list goes with what was on it
 }
 
 // OnlySaves reports whether the end of turnID's run waits on this node for nothing but its turn's session

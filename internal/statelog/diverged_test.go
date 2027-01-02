@@ -783,6 +783,98 @@ func TestADivergenceSurvivesARestartAfterTheLogLosesItsRecord(t *testing.T) {
 	}
 }
 
+// ROWS THAT CAN'T SAY ANY MORE WHERE THEY ARE KEEP THE DIVERGENCE FOUND OF THEM, though the log has lost the record it was found by
+// and the node was started since. Known by the last record they read, they may have stood on a barrier past it, and a verdict about
+// rows that others replaced isn't about them. Nothing removes what is recorded until they say where they are.
+//
+// Mutations: recall, or remove, by the beginning that such rows name; ask for the very record that they last read.
+func TestRowsWithoutAPlaceKeepTheirDivergence(t *testing.T) {
+	t.Parallel()
+	for name, barrier := range map[string]bool{"on a record": false, "on a barrier past it": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := appliedThrough(t, 3)
+			if barrier {
+				h.fetch.offer(4, barrierEnv())
+				if err := h.run(4); err != nil {
+					t.Fatal(err)
+				}
+			}
+			at := h.runner.Committed()
+			newest, found, err := statelog.NewestConsumed(t.Context(), h.estate, probeDomain{})
+			if err != nil || !found || newest.Seq != 3 || (at.Seq == newest.Seq) == barrier {
+				t.Fatalf("the rows are at %s and last read %+v (%v, %v): the premise fails", at, newest, found, err)
+			}
+			h.fetch.rewrite(at.Seq, otherHistory)
+			if established, err := h.runner.VerifyCheckpoint(t.Context()); err != nil || !errors.Is(established, statelog.ErrLogDiverged) {
+				t.Fatalf("VerifyCheckpoint = (%v, %v), want the divergence", established, err)
+			}
+
+			h.rebuild(probeDomain{}, time.Time{})
+			for seq := at.Seq + 1; seq <= at.Seq+2; seq++ {
+				h.fetch.offerStored(seq, otherHistory.Add(time.Duration(seq)*time.Second), env(seq, "edit", "9", fmt.Sprintf("op-other-%d", seq), nil))
+			}
+			h.runner.Unplaced(t.Context(), errors.New("damaged"))
+			recorded := func() (rows int) {
+				if err := h.db.Read(t.Context(), func(tx *sql.Tx) error {
+					return tx.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM statelog_diverged`).Scan(&rows)
+				}); err != nil {
+					t.Fatal(err)
+				}
+				return rows
+			}
+			ends := statelog.LogEnds{First: at.Seq + 1, Last: at.Seq + 2}
+			for who, verify := range map[string]func() (error, error){
+				"the heartbeat": func() (error, error) { return h.runner.VerifyCheckpoint(t.Context()) },
+				"a write":       func() (error, error) { return h.runner.VerifyCheckpointWithin(t.Context(), ends) },
+			} {
+				if established, err := verify(); established != nil || err != nil || h.runner.Diverged() || recorded() != 1 {
+					t.Errorf("%s over such rows = (%v, %v), diverged %v, %d recorded; want it left as it is",
+						who, established, err, h.runner.Diverged(), recorded())
+				}
+			}
+
+			stood := coord.StoodIn{StreamCreatedAt: otherHistory.AddDate(0, -1, 0), Generation: newest.Generation, Seq: newest.Seq, StoredAt: newest.StoredAt}
+			for what, c := range map[string]struct {
+				to   func(*coord.StoodIn)
+				want bool
+			}{
+				"the rows it was found of":           {func(*coord.StoodIn) {}, true},
+				"rows that a reanchor put elsewhere": {func(s *coord.StoodIn) { s.Generation, s.StoredAt = s.Generation+1, otherHistory }, false},
+				"a peer's, which read further":       {func(s *coord.StoodIn) { s.Seq, s.StoredAt = at.Seq+2, otherHistory }, false},
+				"a peer's, of the other history":     {func(s *coord.StoodIn) { s.StoredAt = otherHistory }, false},
+				"rows that nobody knows the last of": {func(s *coord.StoodIn) { *s = coord.StoodIn{} }, false},
+			} {
+				read := stood
+				c.to(&read)
+				if got, err := h.runner.DivergedSince(t.Context(), read); err != nil || got != c.want {
+					t.Errorf("of %s it says diverged %v (%v), want %v", what, got, err, c.want)
+				}
+			}
+			// A JOIN ASKS THE SAME before it replaces them.
+			lost, err := statelog.RowsTheLogLost(t.Context(), h.fetch, h.db, stood.StreamCreatedAt, ends,
+				statelog.LastReadAt(probeStream, stood), statelog.TrimWord{})
+			if err != nil || lost == nil {
+				t.Errorf("a join finds that the log lost %+v of them (%v), want what they read", lost, err)
+			}
+
+			if err := h.run(at.Seq + 2); !errors.Is(err, statelog.ErrLogDiverged) || !h.runner.Diverged() {
+				t.Errorf("once they say where they are the loop ends with %v, want the divergence", err)
+			}
+			if err := h.db.Tx(t.Context(), func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(t.Context(), `DROP TABLE statelog_diverged`)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			h.rebuild(probeDomain{}, time.Time{})
+			if _, err := h.runner.DivergedSince(t.Context(), stood); err == nil {
+				t.Error("a database that can't be read says that the log didn't diverge")
+			}
+		})
+	}
+}
+
 // A CHECKPOINT MOVED BY A REANCHOR OR AN ADOPTION ENDS A RECORDED DIVERGENCE.
 //
 // Those two replace the rows it was found against (a reanchor moves the

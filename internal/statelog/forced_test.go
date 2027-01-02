@@ -2,6 +2,7 @@ package statelog_test
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -16,7 +17,8 @@ import (
 //
 // Mutations: leave out any one of them beside another; answer with the first; word the status by a list of its own; leave what a log
 // lost at its beginning to the question that the flag skips, or the eviction of this node that it holds; name what the snapshot gives
-// up nowhere, or where the node asks first, or where a trim took it.
+// up nowhere, or where the node asks first, or where every node that counts holds it; call it gone or kept where nobody can tell;
+// print the flag that stops the others.
 func TestOneRefusalNamesAllThatTheForceFlagGoesPast(t *testing.T) {
 	t.Parallel()
 	type part struct {
@@ -40,7 +42,13 @@ func TestOneRefusalNamesAllThatTheForceFlagGoesPast(t *testing.T) {
 			in.FirstSeq, in.Trimmed, in.Node, in.Unplaced, in.ReanchoredPeers = 50, true, "node-a", []string{"node-a"}, []string{"node-2"}
 			in.Readmits = map[string]error{"node-a": ownReadmission(0, 1, 50)}
 		}, says: "This node is readmitted there then (`crewlet retention readmit node-a -confirm node-a -force`, which needs the flag only " +
-			"until this node has that snapshot). "},
+			"while this node's rows are of another generation of a log than the one it is at). "},
+		"the same, and a restore took this node's generation, so forcing that stops the others": {is: func(in *statelog.ReanchorInputs) {
+			in.FirstSeq, in.Trimmed, in.Node, in.Unplaced = 50, true, "node-a", []string{"node-a"}
+			in.Readmits = map[string]error{"node-a": lostReadmission()}
+		}, says: "This node is readmitted there then (`crewlet retention readmit node-a -confirm node-a`, whose answer says whether that still " +
+			"takes `-force`). Don't force it before this node has that snapshot: that stops every node that follows the probe log, with all " +
+			"its work, until node-a has re-anchored it. "},
 		"the same, and no flag readmits this node before the snapshot": {is: func(in *statelog.ReanchorInputs) {
 			in.FirstSeq, in.Trimmed, in.Node, in.Unplaced = 50, true, "node-a", []string{"node-a"}
 			in.Readmits = map[string]error{"node-a": ownReadmission(0, 0, 50)}
@@ -52,15 +60,44 @@ func TestOneRefusalNamesAllThatTheForceFlagGoesPast(t *testing.T) {
 		}, says: "This node is readmitted there then (`crewlet retention readmit node-a -confirm node-a`). "},
 		"an older copy, whose eviction nobody can place, and what only it holds was given up": {is: func(in *statelog.ReanchorInputs) {
 			olderCopyEvicted(in, 9_250)
-			in.TailGivenUp = statelog.RowsGivenUp{Evicted: true}
+			in.TailGivenUp, in.Others = statelog.RowsGivenUp{Evicted: true}, []statelog.RegisterRow{{Node: "node-b"}}
 		}, says: "let this one take its snapshot. That gives up 3 records up to record 9250 of generation 1, as was decided when this " +
-			"node was evicted, unless that node's rows hold it too. This node is readmitted there then"},
+			"node was evicted. This node is readmitted there then"},
+		"the same, and nobody has a row of a node that counts": {is: func(in *statelog.ReanchorInputs) {
+			olderCopyEvicted(in, 9_250)
+			in.TailGivenUp = statelog.RowsGivenUp{Evicted: true}
+		}, says: "let this one take its snapshot. That may give up 3 records up to record 9250 of generation 1 for good, as was decided"},
+		"the same, and one of two that count may hold it": {is: func(in *statelog.ReanchorInputs) {
+			olderCopyEvicted(in, 9_250)
+			in.TailGivenUp = statelog.RowsGivenUp{Evicted: true}
+			in.Others = []statelog.RegisterRow{{Node: "node-b"}, {Node: "node-c"}}
+			in.OwnTail.Holders = []statelog.LostHolder{{RegisterRow: in.Others[1]}}
+		}, says: "let this one take its snapshot. That may give up 3 records up to record 9250 of generation 1 for good, as was decided"},
 		"the same, and nobody gave that up, so the node asks before it takes one": {is: func(in *statelog.ReanchorInputs) {
 			olderCopyEvicted(in, 9_250)
 		}, says: "let this one take its snapshot. This node is readmitted there then"},
-		"the same, and a trim took it, so every node that counts had it": {is: func(in *statelog.ReanchorInputs) {
+		"the same, and the log begins after it, by a trim alone or after a restore": {is: func(in *statelog.ReanchorInputs) {
 			olderCopyEvicted(in, 40)
 			in.TailGivenUp = statelog.RowsGivenUp{Evicted: true}
+			in.Others = []statelog.RegisterRow{{Node: "node-b"}, {Node: "node-c"}}
+			in.OwnTail.Holders = []statelog.LostHolder{{RegisterRow: in.Others[0], Proven: true}, {RegisterRow: in.Others[1]}}
+		}, says: "let this one take its snapshot. That may give up 3 records up to record 40 of generation 1 for good, as was decided when " +
+			"this node was evicted: nobody can tell whether the rows that come instead hold that. This node is readmitted there then"},
+		"the same, and the log begins after it, and nothing says of the node that counts what it read before": {is: func(in *statelog.ReanchorInputs) {
+			olderCopyEvicted(in, 40)
+			in.TailGivenUp, in.Others = statelog.RowsGivenUp{Evicted: true}, []statelog.RegisterRow{{Node: "node-b"}}
+		}, says: "let this one take its snapshot. That may give up 3 records up to record 40 of generation 1 for good, as was decided"},
+		"the same, and the log holds later ones, and only an evicted node is shown to hold it": {is: func(in *statelog.ReanchorInputs) {
+			olderCopyEvicted(in, 9_250)
+			in.TailGivenUp = statelog.RowsGivenUp{Evicted: true}
+			in.Others = []statelog.RegisterRow{{Node: "node-b"}, {Node: "node-c", Evicted: true}}
+			in.OwnTail.Holders = []statelog.LostHolder{{RegisterRow: in.Others[1], Proven: true}}
+		}, says: "let this one take its snapshot. That gives up 3 records up to record 9250 of generation 1, as was decided"},
+		"the same, and every node that counts is shown to hold it": {is: func(in *statelog.ReanchorInputs) {
+			olderCopyEvicted(in, 9_250)
+			in.TailGivenUp = statelog.RowsGivenUp{Evicted: true}
+			in.Others = []statelog.RegisterRow{{Node: "node-b"}, {Node: "node-c", Evicted: true}}
+			in.OwnTail.Holders = []statelog.LostHolder{{RegisterRow: in.Others[0], Proven: true}}
 		}, says: "let this one take its snapshot. This node is readmitted there then"},
 		"another log without its beginning, which two peers follow and one came up empty on": {is: func(in *statelog.ReanchorInputs) {
 			in.FirstSeq, in.Trimmed = 50, true
@@ -160,6 +197,53 @@ func ownReadmission(at, gen uint32, first uint64) error {
 	return err
 }
 
+// lostReadmission is how node-a's readmission is judged where a restore took from the log the generation that its rows are of.
+func lostReadmission(also ...string) error {
+	at, bounds := map[string]coord.DomainPosition{}, []statelog.ReadmissionBound{}
+	for _, log := range append([]string{"probe"}, also...) {
+		at[log] = coord.DomainPosition{Generation: 2, Seq: 4}
+		bounds = append(bounds, statelog.ReadmissionBound{Domain: log, Generation: 1, First: 1, Lost: true})
+	}
+	_, err := statelog.PermitReadmission("node-a", []coord.NodePositions{{NodeID: "node-a", Domains: at}}, bounds, false)
+	return err
+}
+
+// EVERY ANSWER THAT PRINTS A READMISSION WITH THE FLAG says beside it which logs that stops for everybody, and until when: who copies the
+// command never sees the refusal, which says it too.
+//
+// Mutations: leave it out of any one of them; name one log of two; say it of a readmission that stops nobody.
+func TestAForcedReadmissionIsNeverPrintedWithoutWhatItStops(t *testing.T) {
+	t.Parallel()
+	const one = "stops every node that follows the probe log, with all its work, until node-a has re-anchored it"
+	const two = "stops every node that follows the logs probe and other, with all its work, until node-a has re-anchored them"
+	const command = "`crewlet retention readmit node-a -confirm node-a -force`"
+	for name, tc := range map[string]struct {
+		judged error
+		stops  string
+	}{
+		"a restore took its generation":                 {lostReadmission(), one},
+		"that of two logs":                              {lostReadmission("other"), two},
+		"the log went on, and the flag stops nobody":    {ownReadmission(0, 1, 50), ""},
+		"the readmission takes no flag, and stops none": {nil, ""},
+	} {
+		in := reanchorInputs()
+		in.Node, in.Others = "node-b", []statelog.RegisterRow{{Node: "node-a", Evicted: true}, {Node: "node-c", Evicted: true}}
+		in.Readmits = map[string]error{"node-a": tc.judged, "node-c": nil}
+		both, _ := in.ReadmitVerb("node-a", "node-c")
+		alone, _ := in.ReadmitVerb("node-a")
+		for where, said := range map[string]string{"one node": alone, "two nodes": both,
+			"after a reanchor": statelog.ReadmissionSaid("node-a", in.Readmits)} {
+			if has := strings.Contains(said, "stops every node"); has != (tc.stops != "") || !strings.Contains(said, tc.stops) {
+				t.Errorf("%s, %s: %q, want it to say %q", name, where, said, tc.stops)
+			}
+		}
+		if refusal, is := errors.AsType[*statelog.ReadmissionRefusal](tc.judged); is != strings.HasPrefix(alone, command) ||
+			is && refusal.Lost() != (tc.stops != "") {
+			t.Errorf("%s: the premise: %q over %v", name, alone, tc.judged)
+		}
+	}
+}
+
 // AN EVICTION THAT NOBODY CAN PLACE IS ONE OF THIS NODE ALL THE SAME: its rows say nothing of it, and the answer names its readmission.
 //
 // Mutations: go by the rows alone; take every other node for evicted.
@@ -189,7 +273,7 @@ func TestTheReadmissionOfANodeWhoseEvictionNobodyPlacesIsJudged(t *testing.T) {
 //
 // Mutations: take the force flag for one that helps wherever one is asked for; leave out who runs; leave out what the first answer
 // says; ask for a flag because somebody runs; leave out that one is evicted, or say it of each whose row can't be read; ask about a
-// floor where no number is given out; name somebody in the record of whom nobody was told.
+// floor where no number is given out; name somebody in the record of whom nobody was told; say twice whose database is damaged.
 func TestAnOperatorIsToldWhereNoFlagHelps(t *testing.T) {
 	t.Parallel()
 	running := func(node string) []statelog.SeenPeer {
@@ -224,6 +308,13 @@ func TestAnOperatorIsToldWhereNoFlagHelps(t *testing.T) {
 		}, []string{`"node-e" had read more of them`, "To take its snapshot then, stop this node, " + statelog.MoveAside, "gives up what only this node's rows hold of any of them", `stop "node-e" first`}},
 		"a peer whose eviction counts": {func(in *statelog.ReanchorInputs) { in.ReanchoredPeers = []string{"node-2"} },
 			[]string{"evict it here (`crewlet retention evict <peer> -confirm <peer>`)"}},
+		"the same beside one whose database is damaged, and both run": {func(in *statelog.ReanchorInputs) {
+			further(in)
+			in.ReanchoredPeers, in.Running = []string{"node-2"}, append(running("node-2"), running("node-b")...)
+			in.Peers = []statelog.PeerStanding{{Live: true, Serves: true, GivenUp: statelog.GivenUp{Node: "node-2", Generation: 2, Seq: 9_600}},
+				{Live: true, Unplaced: true, GivenUp: statelog.GivenUp{Node: "node-b", Generation: 1, Seq: 9_500}}}
+		}, []string{"evict it here (`crewlet retention evict <peer> -confirm <peer>`)", `the database of "node-b" can't say where its rows are`,
+			`To go on without them instead, stop "node-b" first and re-run`}},
 		"the last generation there is": {func(in *statelog.ReanchorInputs) {
 			further(in)
 			in.Generation = statelog.MaxGeneration
@@ -252,6 +343,9 @@ func TestAnOperatorIsToldWhereNoFlagHelps(t *testing.T) {
 			if !strings.Contains(barred.Error(), says) {
 				t.Errorf("%s: no %q in\n%v", name, says, barred)
 			}
+		}
+		if n := strings.Count(fmt.Sprint(barred), "can't say where its rows are"); n > 1 {
+			t.Errorf("%s: an operator is told %d times whose database is damaged:\n%v", name, n, barred)
 		}
 		guard := confirmed()
 		guard.Discard, guard.Force = true, tc.says != nil

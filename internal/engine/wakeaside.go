@@ -49,13 +49,15 @@ type besideAnswer struct {
 	// BoxWaits says that it waits on a run whose turn is over and whose box is still to be
 	// kept ([sandbox.PendingRun.KeepingBox]).
 	BoxWaits bool
+	// Unheard says that it is the wake of an email the inbox has no room aside for, and that
+	// the book could not be told it is let go: it is deferred ([Engine.standingEmails]).
+	Unheard bool
 }
 
 // waitBeside is the dispatcher's step past the answer offer: what [Dispatcher.Beside]
 // answers of evs, carried out, and of one that waits on nothing, whether a model
 // was asked first. A delivery waiting aside whose every wake a run read as it was
-// routed is acknowledged as the ledger says; one
-// past what the inbox keeps aside holds the inbox and defers.
+// routed is acknowledged as the ledger says.
 func (d *Dispatcher) waitBeside(ctx context.Context, handle string, evs []*events.Event,
 	held *holding) (result queue.Result, waits, asked bool) {
 
@@ -99,19 +101,13 @@ func (d *Dispatcher) askBeside(ctx context.Context, handle string,
 		"runs work this delivery could not be read: %s", handle, err)), true
 }
 
-// waitAside sets evs aside on handle's inbox under at, for reason, or holds the
-// inbox and defers them where it keeps no more aside.
+// waitAside sets evs aside on handle's inbox under at, for reason. PAST WHAT THE INBOX
+// KEEPS ASIDE TOO: it then takes no new mail until enough of it has run
+// ([queue.MaxAside]), and a run of the seat is handed what is about its work all the same,
+// by the router ([Engine.followSeat]).
 func (d *Dispatcher) waitAside(ctx context.Context, handle string, evs []*events.Event, at besideAnswer,
 	reason string) queue.Result {
 
-	full := func() bool {
-		room, known := queue.AsideRoom(ctx)
-		return known && room < len(evs)
-	}
-	if full() && (d.HoldAside == nil || d.HoldAside(ctx, handle, at.Key, full)) {
-		return queue.Defer(queue.DeferExecutorHolds,
-			"the seat's inbox holds as many deliveries aside as it keeps")
-	}
 	if d.SetAside != nil {
 		if err := d.SetAside(ctx, handle, at, evs); err != nil {
 			log.WarnContext(ctx, "seat_wake_aside_unrecorded", "seat", handle, "turn_id", at.Run,
@@ -278,8 +274,17 @@ func (e *Engine) besideRuns(ctx context.Context, rt *sandboxRuntime, handle stri
 		}
 	}
 	// MAIL ENDS A WAIT IN A MEET, and waits aside for the job it carries on.
-	if run, carried := e.mailCarriesOn(ctx, handle, listed, conversation, evs, work); carried {
-		behind = append(behind, run)
+	if len(listed) > 0 {
+		route := e.seatRoute(handle)
+		route.mu.Lock()
+		run, carried, err := e.mailCarriesOn(ctx, handle, listed, conversation, evs, work)
+		route.mu.Unlock()
+		if err != nil {
+			return besideAnswer{}, fmt.Errorf("engine: carrying %s's run on with its mail: %w", handle, err)
+		}
+		if carried {
+			behind = append(behind, run)
+		}
 	}
 	// UNDER THE KEY OF THE RUN IT IS FOR, though another keeps the conversation
 	// busy: that one may wait for this very run, and would hand it back too late.

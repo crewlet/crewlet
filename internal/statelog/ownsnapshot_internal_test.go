@@ -38,12 +38,17 @@ func TestAnOwnSnapshotFitsOnlyWhereNoLogLoses(t *testing.T) {
 		moved   bool   // that is so
 		edge    int    // when the record that the trim took last was stored, 0 for the one that was there
 		silent  bool   // the trim's row doesn't say
+		dark    bool   // the rows' own checkpoint can't be read
+		told    bool   // and something else says where they stand
 		refused bool
 	}{
 		"no rows, on the log":                  {at: 4, taken: 4},
 		"rows past it, on the log":             {rows: 6, stored: 6, at: 4, taken: 4},
 		"rows past it, not on the log":         {rows: 9, stored: 9, at: 4, taken: 4, refused: true},
 		"rows past it, of another record":      {rows: 6, stored: 7, at: 4, taken: 4, refused: true},
+		"rows nobody can place":                {rows: 6, stored: 6, at: 4, taken: 4, dark: true, refused: true},
+		"rows placed by another word":          {rows: 6, stored: 6, at: 4, taken: 4, dark: true, told: true},
+		"and so not on the log":                {rows: 9, stored: 9, at: 4, taken: 4, dark: true, told: true, refused: true},
 		"trimmed past it":                      {rows: 6, stored: 6, at: 1, taken: 1, refused: true},
 		"trimmed up to it":                     {rows: 6, stored: 6, at: 2, taken: 2},
 		"trimmed up to another record there":   {rows: 6, stored: 6, at: 2, taken: 2, edge: 9, refused: true},
@@ -90,6 +95,17 @@ func TestAnOwnSnapshotFitsOnlyWhereNoLogLoses(t *testing.T) {
 		m := Manifest{TakenAt: live, Domains: map[string]DomainPosition{"probe": {Stream: name, Generation: c.of, Seq: c.at,
 			StreamCreatedAt: c.created, CheckpointStoredAt: atHour(c.taken), Holds: holds}}}
 		own := OwnLog{Log: log, Created: live, First: 3, Last: 6, Generation: c.open, Asks: c.asks, EachOwn: c.each}
+		if c.told {
+			own.Rows = &Checkpoint{At: Position{Stream: name, Seq: c.rows}, KeyedTo: live, StoredAt: atHour(c.stored)}
+		}
+		if c.dark {
+			if err := estate.Tx(t.Context(), func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(t.Context(), `UPDATE statelog_cursor SET generation = 'g' WHERE stream = ?`, name)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if c.edge == 0 {
 			c.edge = 2
 		}

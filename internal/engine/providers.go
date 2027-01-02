@@ -255,7 +255,15 @@
 // token's expiry from its snapshot ([Engine.storedAt]). A failed read keeps
 // the last good one, and a live node its last record at its presence epoch
 // ([coord.LiveNodeStatusesKept]): a blip neither clears nor raises. This node
-// reads its own memory; the listing feeds [mcpConditions].
+// reads its own memory; the listing feeds [mcpConditions]. Which node an agent runs
+// on, and whether any can, is [placement.Over] of the live profiles.
+//
+// # What a node lacks of what its agents need
+//
+// seatneeds.go works out from the company what each agent's work is certain to need,
+// and seatlacks.go reads which of it this machine has, in the runner probe's loop.
+// The presence row says the rest, by which [placement.NodeProfile.Fit] answers
+// everybody who asks where an agent may run.
 //
 // # Whose alarm a status record carries
 //
@@ -346,7 +354,8 @@
 // permissions the run holds ([Engine.stamped]), and the agent keeps it or hands
 // it back to its writer. Else the record's caps and a held inbox
 // ([Engine.mailHeld]) keep one from it, and the counter names which. One router
-// per busy seat ([Engine.seatRunsMoved]), nudged by each letter stored
+// per busy seat ([Engine.seatRunsMoved]), and per seat whose only runs wait in a meet,
+// for what carries those on ([Engine.carryParked]), nudged by each letter stored
 // in the inbox or its lane, an idle dispatch, a lifted pause and a backstop ([routeBackstop]);
 // each wake decided once per job, filed to one run at a time. A claimed wake's
 // delivery is skipped `joined`, naming its turn, its seen-through mark moved
@@ -387,9 +396,9 @@ import (
 // Every entry shares the node's one [harness.Plans], which outlives the
 // revision, so a rebuilt entry finds the windows its predecessor sat out; nil
 // (validation only) gives each its own. The LLM fleets balance on ledger, the
-// node's memory, likewise; nil gives the epoch its own.
-func buildProviders(c *config.Company, r *config.Resolver, plans *harness.Plans,
-	ledger *fleet.Ledger) (*phase.Registry, error) {
+// node's memory, likewise, and pass over what elsewhere names ([Company.elsewhere]).
+func buildProviders(c *config.Company, r *config.Resolver, plans *harness.Plans, ledger *fleet.Ledger,
+	elsewhere func(job fleet.Job, key string) string) (*phase.Registry, error) {
 	order := c.Providers.ProviderOrder()
 	if len(order) == 0 {
 		return nil, nil
@@ -414,8 +423,9 @@ func buildProviders(c *config.Company, r *config.Resolver, plans *harness.Plans,
 		ledger = fleet.NewLedger(nil)
 	}
 	return phase.NewFleetRegistry(entries, c.Providers.PhaseModels().Fleets, phase.Balance{
-		Ledger:  ledger,
-		Signals: func(key string) fleet.Signals { return members[key].signals() },
+		Ledger:    ledger,
+		Signals:   func(key string) fleet.Signals { return members[key].signals() },
+		Elsewhere: elsewhere,
 	})
 }
 

@@ -33,6 +33,7 @@ import (
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tools"
 )
@@ -390,7 +391,7 @@ func TestTheHealthToolsReportOnlyTheTablesVerdicts(t *testing.T) {
 		row := n.(map[string]any)
 		byID[row["id"].(string)] = row
 		for _, key := range keysOf(t, row) {
-			if !slices.Contains([]string{"broker", "expires_in", "id", "labels", "roles", "seats",
+			if !slices.Contains([]string{"broker", "expires_in", "id", "labels", "lacks", "roles", "seats",
 				"status"}, key) {
 				t.Errorf("node %s carries %q, which the tool does not declare", row["id"], key)
 			}
@@ -579,6 +580,29 @@ func TestFleetHealthSaysWhatEachNodesMachineIsDoing(t *testing.T) {
 	}
 	if reading.CPU.IOWait == nil || reading.Volumes[0].Read == nil {
 		t.Error("a listing cut the record it read")
+	}
+}
+
+// FLEET_HEALTH SAYS WHAT A NODE'S MACHINE IS WITHOUT OF WHAT AGENTS NEED, as its presence says it: whoever
+// asks why an agent runs nowhere, or not here, has it beside what the node does. One that lacks nothing says
+// so, since what the answer leaves out is unknown to its reader.
+//
+// Mutations: leave it off the row; leave it out where it is empty.
+func TestFleetHealthSaysWhatEachNodeLacks(t *testing.T) {
+	t.Parallel()
+	backend := heldBackend()
+	lacks := []placement.Thing{placement.ProgramThing.Named("codex"), placement.SignInThing.Named("opus")}
+	node(t, backend, "node-a", placement.NodeProfile{ID: "node-a", Lacks: lacks}.Meta(), nil)
+	node(t, backend, "node-b", placement.NodeProfile{ID: "node-b"}.Meta(), nil)
+	_, chart := healthChart(t)
+	said := map[string]any{}
+	for _, n := range healthAnswer(t, callTool(asAdmin(), t,
+		healthTools(healthFleet(backend, chart), chart)[builtin.FleetHealthTool], nil))["nodes"].([]any) {
+		row := n.(map[string]any)
+		said[row["id"].(string)] = fmt.Sprint(row["lacks"])
+	}
+	if want := map[string]any{"node-a": "[program:codex sign-in:opus]", "node-b": "[]"}; !maps.Equal(said, want) {
+		t.Errorf("the nodes say they lack %v, want %v", said, want)
 	}
 }
 

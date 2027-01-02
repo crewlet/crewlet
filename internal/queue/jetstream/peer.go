@@ -52,29 +52,61 @@ func (q *Queue) Backlog(ctx context.Context, topic, group string, limit int) ([]
 // client under test read beside it.
 func (q *Queue) backlogFor(ctx context.Context, topic, group string, limit int, aside asideHeld) (
 	[]*events.Event, error) {
+	evs, _, err := q.backlogFrom(ctx, topic, group, queue.MailPlace{}, limit, aside)
+	return evs, err
+}
+
+// BacklogFrom reads on from a place ([queue.EventQueue.BacklogFrom]): each mailbox's is the
+// stream sequence of the last letter answered, which a letter keeps however often it is handed back.
+func (q *Queue) BacklogFrom(ctx context.Context, topic, group string, from queue.MailPlace, limit int) (
+	[]*events.Event, queue.MailPlace, error) {
+	if err := queue.CheckBacklogLimit(limit); err != nil {
+		return nil, from, err
+	}
+	return q.backlogFrom(ctx, topic, group, from, limit, q.heldOf(attachKey{topic, group}))
+}
+
+// backlogFrom is [Queue.BacklogFrom] for the client whose hand aside describes.
+func (q *Queue) backlogFrom(ctx context.Context, topic, group string, from queue.MailPlace, limit int,
+	aside asideHeld) ([]*events.Event, queue.MailPlace, error) {
 
 	stream, err := q.streamFor(ctx, topic)
 	if err != nil {
-		return nil, err
+		return nil, from, err
 	}
 	var out []*events.Event
-	if queue.HasLane(topic) {
-		lane := queue.LaneOf(topic)
-		held, laneErr := q.backlogOf(ctx, stream, lane, consumerName(lane, group), limit, aside, aside.lane)
-		if laneErr != nil {
-			return nil, q.brokerFailed(ctx, laneErr)
+	var undecoded []queue.UndecodedLetter
+	next := from
+	read := func(mailbox string, place *uint64, inHand int) error {
+		room := limit - len(out) - len(undecoded)
+		if room <= 0 {
+			return nil
 		}
-		out = append(out, held...)
+		held, err := q.backlogOf(ctx, stream, mailbox, consumerName(mailbox, group), *place, room, aside, inHand)
+		if err != nil {
+			return q.brokerFailed(ctx, err)
+		}
+		for _, l := range held {
+			if *place = l.seq; l.undecoded != nil {
+				undecoded = append(undecoded, queue.UndecodedLetter{Subject: mailbox, Place: l.seq, Err: l.undecoded})
+				continue
+			}
+			out = append(out, l.ev)
+		}
+		return nil
 	}
-	if len(out) >= limit {
-		return out, nil
+	if queue.HasLane(topic) {
+		if err := read(queue.LaneOf(topic), &next.Lane, aside.lane); err != nil {
+			return nil, from, err
+		}
 	}
-	held, err := q.backlogOf(ctx, stream, topic, consumerName(topic, group), limit-len(out), aside,
-		aside.background)
-	if err != nil {
-		return nil, q.brokerFailed(ctx, err)
+	if err := read(topic, &next.Own, aside.background); err != nil {
+		return nil, from, err
 	}
-	return append(out, held...), nil
+	if len(undecoded) > 0 {
+		return out, next, &queue.UndecodedError{Letters: undecoded}
+	}
+	return out, next, nil
 }
 
 // Waiting reports what a subscription holds that no handler of this client is
@@ -157,12 +189,19 @@ func (q *Queue) runningOn(key attachKey) (priority, background int) {
 	return priority, background
 }
 
+// letter is an event as its mailbox's stream holds it, at seq, or why what it holds there is none.
+type letter struct {
+	ev        *events.Event
+	seq       uint64
+	undecoded error
+}
+
 // backlogOf is [Queue.Backlog] for one durable consumer reading one subject,
-// at most most events, none of aside's ids; inHand is how many of the
-// consumer's unacknowledged messages this client holds aside, -1 where it holds
-// others too.
-func (q *Queue) backlogOf(ctx context.Context, stream, topic, name string, most int, aside asideHeld,
-	inHand int) ([]*events.Event, error) {
+// at most most events past the sequence after, none of aside's ids; inHand is how
+// many of the consumer's unacknowledged messages this client holds aside, -1 where
+// it holds others too.
+func (q *Queue) backlogOf(ctx context.Context, stream, topic, name string, after uint64, most int, aside asideHeld,
+	inHand int) ([]letter, error) {
 	info, err := q.consumerInfo(ctx, stream, name)
 	if err != nil {
 		if errors.Is(err, jetstream.ErrConsumerNotFound) {
@@ -187,20 +226,26 @@ func (q *Queue) backlogOf(ctx context.Context, stream, topic, name string, most 
 		// yet is waiting.
 		from = info.Delivered.Stream + 1
 	}
+	if after <= lastSeq { // Else a stream restored since, which counts from lower again: read from its front.
+		from = max(from, after+1)
+	}
 	above := int(lastSeq) - int(from) + 1
 	limit := min(stored, above, most+len(aside.ids))
 	if limit <= 0 {
 		return nil, nil
 	}
-	evs, err := q.mailFrom(ctx, stream, topic, from, limit)
+	mail, err := q.mailFrom(ctx, stream, topic, from, limit)
 	if err != nil {
 		return nil, err
 	}
-	evs = slices.DeleteFunc(evs, func(ev *events.Event) bool {
-		_, held := aside.ids[ev.ID]
+	mail = slices.DeleteFunc(mail, func(l letter) bool {
+		if l.undecoded != nil {
+			return false
+		}
+		_, held := aside.ids[l.ev.ID]
 		return held
 	})
-	return evs[:min(len(evs), most)], nil
+	return mail[:min(len(mail), most)], nil
 }
 
 // mailFrom reads the first most events stream holds on subject at or after the
@@ -210,13 +255,14 @@ func (q *Queue) backlogOf(ctx context.Context, stream, topic, name string, most 
 // less mail than was accepted, and says nothing of it. Nor does this leave
 // anything behind: no write to the metadata group, and nobody who wants the mail
 // that its seat is done with, and a work queue refuses such a consumer. Across a
-// leaf's link too: no letter is too large for it ([queue.LargestMessage]).
-func (q *Queue) mailFrom(ctx context.Context, stream, subject string, from uint64, most int) ([]*events.Event, error) {
+// leaf's link too: no letter is too large for it ([queue.LargestMessage]). One
+// that doesn't decode is in it, as that: it hides none behind it.
+func (q *Queue) mailFrom(ctx context.Context, stream, subject string, from uint64, most int) ([]letter, error) {
 	leader, err := q.mailLeader(stream, queue.LargestMessage(subject))
 	if err != nil {
 		return nil, fmt.Errorf("read the mail on %s: %w", subject, err)
 	}
-	var out []*events.Event
+	var out []letter
 	for len(out) < most {
 		msg, readErr := leader.Next(ctx, subject, from)
 		if errors.Is(readErr, jsapi.ErrNoMessage) {
@@ -226,10 +272,7 @@ func (q *Queue) mailFrom(ctx context.Context, stream, subject string, from uint6
 			return nil, fmt.Errorf("read the mail on %s: %w", subject, readErr)
 		}
 		ev, decodeErr := decoded(msg.Data)
-		if decodeErr != nil {
-			return nil, fmt.Errorf("read the mail on %s at %d: %w", subject, msg.Sequence, decodeErr)
-		}
-		out, from = append(out, ev), msg.Sequence+1
+		out, from = append(out, letter{ev, msg.Sequence, decodeErr}), msg.Sequence+1
 	}
 	return out, nil
 }

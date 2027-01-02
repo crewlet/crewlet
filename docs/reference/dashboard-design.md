@@ -4971,7 +4971,7 @@ An answer a delegate gave carries **Decided under delegation, rule N**, off the 
 
 Add checks the whole company with the server in it (the create-only `PUT /config/mcp-servers/{name}` with `If-None-Match: *` and `dry_run`), says any warning the add introduces (not one the company already carried), places a refusal beside its field, then stores the revision and opens the new server's page.
 
-**Models & Fleets** is every model the company runs, the LLM fleets that group them, who runs on which, and every task an operator does on them, read from `llm_entries` and `llm_fleets`, which every member may ask: a member's reading names no credential, account or vendor sentence, and every action is an admin's. It polls every fifteen seconds while open, and refreshes when this node applies a new configuration and when a seat's provider limit moves on the live state. The page has no lenses and no lede. Above the figures: the model alarms (`llm_credential_expiring`, `llm_credential_expires_soon`, `llm_sign_in_refused`, `llm_limit`, `llm_limit_waiting`). Each names its cause and what it stops, groups the models one credential or plan holds, keeps its vendor's sentence behind **Details**, links the Advisor's finding of each of its models as the tool servers' rows do, and offers the one gesture that fixes it. A limit that holds seats also offers **Use a different model for these seats** (a menu of the models that answer now, never one on the limited plan, for coding only a harness that runs it; or a line saying none can) and **Add a model**. Each opens the wizard on Review with every seat's category on the limited models added (`?add=`), for Review to show before anything is written. The address only preselects: a seat the company no longer has, or coding on a harness that runs none, is dropped. Then four stat tiles, each its label and value alone: the models; how many are ready, of how many; an admin's week of tokens; the fleets.
+**Models & Fleets** is every model the company runs, the LLM fleets that group them, who runs on which, and every task an operator does on them, read from `llm_entries` and `llm_fleets`, which every member may ask: a member's reading names no credential, account or vendor sentence, and every action is an admin's. It polls every fifteen seconds while open, and refreshes when this node applies a new configuration and when a seat's provider limit moves on the live state. The page has no lenses and no lede. Above the figures: the model alarms (`llm_credential_expiring`, `llm_credential_expires_soon`, `llm_sign_in_refused`, `llm_limit`, `llm_limit_waiting`, `llm_no_server`). Each names its cause and what it stops, groups the models one credential or plan holds, keeps its vendor's sentence behind **Details**, links the Advisor's finding of each of its models as the tool servers' rows do, and offers the one gesture that fixes it. A limit that holds seats also offers **Use a different model for these seats** (a menu of the models that answer now, never one on the limited plan, for coding only a harness that runs it; or a line saying none can) and **Add a model**. Each opens the wizard on Review with every seat's category on the limited models added (`?add=`), for Review to show before anything is written. The address only preselects: a seat the company no longer has, or coding on a harness that runs none, is dropped. Then four stat tiles, each its label and value alone: the models; how many are ready, of how many; an admin's week of tokens; the fleets.
 
 **Models** is a card headed by its glyph, title and one line (*A model and its sign-in: a plan, an API key or a gateway.*), a row per model: its harness's mark, key and model; status, its word and dot on one line with when it changes in the tooltip ("Sitting out, back in 52 minutes"); its usage limits; how it signs in, the method alone; when it last answered; its menu. The model's page names the secret it reads.
 
@@ -5053,6 +5053,18 @@ holds no lease, so it is on no other list while it restarts. Its page and its pe
 the same and who asked, for one that is down too. While a node is on its way the fleet
 is read every two seconds, and otherwise at the screen's own pace. One that somebody
 stopped wears a neutral tag, being as it was meant.
+
+**Not running anywhere** lists the agents that no live node takes: a row for each reason,
+not for each agent, since one thing put on one node has them all run. It says what is
+missing where (*Because no container starts on core-1 and core-2.*, each node a link), or
+whom the agents wait for: the node they were last on, where no live one is signed in for
+them, or those that could run them and take none right now. The count of agents that no node
+can run leaves the last out.
+**Missing here**, on a node's page and in its peek, is the same
+from the node's side: each thing its machine is without that agents need, who needs it and
+what to do, which for a [cell](../concepts/code-sandbox.md#whether-a-cell-is-ready) is the
+node's own word, asked only then. It wears no tone, since a node without something isn't
+broken: those agents run on the nodes that have it.
 
 **Restart**, **Drain** and **Stop** are on a live node's page and in its peek, each held
 with the reason while the node can't follow it. Each opens a confirmation that says what

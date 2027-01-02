@@ -47,18 +47,24 @@ func (s linkedStore) person(t *testing.T) string {
 }
 
 // takes is a take of box's last launch, which must change the stored files changed alone,
-// remove none, and name the scope why.
-func (s linkedStore) takes(t *testing.T, box sandbox.Sandbox, when string, why executorkeep.LeftOutReason, changed ...string) {
+// remove none, and name the scope why, or count it among those past the most a take names.
+func (s linkedStore) takes(t *testing.T, box sandbox.Sandbox, when string, why executorkeep.LeftOutReason,
+	changed ...string) sandbox.MemoryTake {
+
 	t.Helper()
 	take, err := s.runner.TakeMemory(t.Context(), box, nil, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := slices.Sorted(maps.Keys(changesByPath(take)))
-	if left := leftByPath(take)[s.scope.stored()]; left != why || !slices.Equal(got, changed) ||
-		slices.ContainsFunc(take.Changes, executorkeep.FileChange.Removed) {
+	left, named := leftByPath(take)[s.scope.stored()]
+	if !named && take.LeftOut.More > 0 {
+		left = why
+	}
+	if left != why || !slices.Equal(got, changed) || slices.ContainsFunc(take.Changes, executorkeep.FileChange.Removed) {
 		t.Errorf("%s: the take changes %v and names the scope %q, want %v, no removal, and %q", when, got, left, changed, why)
 	}
+	return take
 }
 
 // leads fails the test unless dir is a link to target still.
@@ -859,7 +865,7 @@ func TestASetupFileNoRecordCanNameLeavesItsDirectoryAlone(t *testing.T) {
 // A RECORD WITHOUT A DIRECTORY'S LISTING SAYS NOTHING OF IT, NEVER THAT ITS SETUP LEFT IT
 // EMPTY: a record of a build that kept one listing for all, or one that holds none for a
 // single directory, has a launch empty and restore nothing there and a take change
-// nothing there, and the box is not taken.
+// nothing there, each such directory named or counted, and the box is not taken.
 //
 // Mutation, red: read a missing listing as an empty one.
 func TestARecordWithoutADirectorysListingDoesNoHarm(t *testing.T) {
@@ -894,7 +900,14 @@ func TestARecordWithoutADirectorysListingDoesNoHarm(t *testing.T) {
 				}
 				put(t, "/", paths.memoryLaunchRecord(), string(raw))
 				before, last := treeOf(t, dir), memoryLaunchDigest(raw)
-				s.takes(t, box, "by that record", executorkeep.LeftSetupUnknown)
+				unknown := 1
+				if shape == "another build's" {
+					unknown = len(slices.DeleteFunc(slices.Clone(s.row.Scopes), func(s memoryScope) bool { return !s.Shared }))
+				}
+				left := s.takes(t, box, "by that record", executorkeep.LeftSetupUnknown).LeftOut
+				if n := len(left.Files) + left.More; n != unknown {
+					t.Errorf("the take leaves out %d (%v), want %d", n, left.Files, unknown)
+				}
 				if _, err := s.runner.RevertSetup(t.Context(), box, last); !errors.Is(err, sandbox.ErrSetupUnknown) {
 					t.Errorf("the revert answered %v, want the box not taken", err)
 				}

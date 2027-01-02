@@ -605,16 +605,18 @@ func Step(plan wire.PlanCard, id string) (wire.PlanStep, bool) {
 // a change's proposal, how the step is verified and its last check, never a
 // value to copy. A goal plan's titles, its steps' where and verify are its
 // author's words, so a plan written after outside text labels the turn it is
-// told to; what a module's file words is fenced under b ([Authored]).
+// told to; what a module's file words is fenced under b ([Authored]). EACH
+// TITLE AND EACH VERIFY STANDS IN QUOTES ([quoted]), so none writes a step or a
+// state of its own.
 func Said(plan wire.PlanCard, b provenance.Boundary) string {
 	var out strings.Builder
-	out.WriteString(plan.Title)
+	out.WriteString(quoted(b, plan.Title))
 	if plan.Revision > 1 {
 		out.WriteString(", revision " + strconv.Itoa(plan.Revision))
 	}
 	out.WriteString(":")
 	for i, s := range plan.Steps {
-		out.WriteString("\n" + strconv.Itoa(i+1) + ". [" + s.ID + "] " + s.Title + " (" + s.Where + ", " +
+		out.WriteString("\n" + strconv.Itoa(i+1) + ". [" + s.ID + "] " + quoted(b, s.Title) + " (" + s.Where + ", " +
 			string(s.Kind) + "): " + string(s.State))
 		if s.Change != nil && s.Change.ProposalState != "" {
 			out.WriteString("; its proposal is " + string(s.Change.ProposalState))
@@ -623,7 +625,7 @@ func Said(plan wire.PlanCard, b provenance.Boundary) string {
 			out.WriteString("; its browser run found it already so")
 		}
 		if s.Verify != "" {
-			out.WriteString("; verified when: " + s.Verify)
+			out.WriteString("; verified when: " + quoted(b, s.Verify))
 		}
 		if s.Check != nil && s.Check.Said != "" && !s.Check.Authored {
 			out.WriteString("; last check: " + s.Check.Said)
@@ -651,6 +653,10 @@ func Said(plan wire.PlanCard, b provenance.Boundary) string {
 	}
 	return out.String()
 }
+
+// quoted is a title or a sentence of a plan's author in a line of the engine's: whole,
+// in quotes that nothing in it ends ([provenance.Quoted]).
+func quoted(b provenance.Boundary, s string) string { return provenance.Quoted(b, s, len(s)) }
 
 // Current is the step of plan the person is on: the first next, failed or
 // checking one; false where none is (stopped, or every step done).
@@ -701,22 +707,19 @@ func Next(plan wire.PlanCard, at Asked) string {
 		return s.Browser != nil
 	})
 	if browsable && !plan.Mode.Valid() {
-		return fmt.Sprintf("The person is on step “%s” (%s), and has not started the plan yet: "+
+		return fmt.Sprintf("The person is on step %s (%s), and has not started the plan yet: "+
 			"the card asks first how to work it, %s or %s, and their choice of one starts it, "+
-			"showing no step's button until then.", s.Title, s.Where, quote(wire.PlanLabelAuto),
+			"showing no step's button until then.", quoted("", s.Title), s.Where, quote(wire.PlanLabelAuto),
 			quote(wire.PlanLabelGuide)) + movesSaid(at)
 	}
 	if browsable && plan.Mode == wire.PlanAuto {
 		if act, ok := running(plan, s, at); ok {
 			return fmt.Sprintf("The plan is running: the person chose %s, so the dashboard "+
-				"works each step in turn by itself. Now on step “%s” (%s): %s.",
-				quote(wire.PlanLabelAuto), s.Title, s.Where, act) + movesSaid(at)
+				"works each step in turn by itself. Now on step %s (%s): %s.",
+				quote(wire.PlanLabelAuto), quoted("", s.Title), s.Where, act) + movesSaid(at)
 		}
 	}
-	open, page := "", " from the page the step links"
-	if s.Open != nil {
-		open = quote(wire.PlanLabelOpen + " " + s.Open.Label)
-	}
+	open, page := openLabel(s), " from the page the step links"
 	if s.Outside == nil {
 		page = ""
 		if open != "" {
@@ -786,7 +789,7 @@ func Next(plan wire.PlanCard, at Asked) string {
 	default:
 		act = "do it, then press " + quote(wire.PlanLabelDone)
 	}
-	said := fmt.Sprintf("The person is on step “%s” (%s): %s.", s.Title, s.Where, act)
+	said := fmt.Sprintf("The person is on step %s (%s): %s.", quoted("", s.Title), s.Where, act)
 	return said + movesSaid(at)
 }
 
@@ -823,7 +826,7 @@ func takesFile(plan wire.PlanCard, s wire.PlanStep) bool {
 func fileSaid(s wire.PlanStep) string {
 	const never = ". You never see or handle that file: asked to save it for them, name that press " +
 		"and say so in one sentence, and still help with the rest"
-	said := "press “" + wire.PlanLabelOpen + " " + s.Open.Label + "”, check the file the browser step " +
+	said := "press " + openLabel(s) + ", check the file the browser step " +
 		"downloaded there, or choose it from their Downloads where the form does not hold it, and save " +
 		"the form"
 	if s.Watch.Valid() || s.CheckSpec != nil || s.Field != "" {
@@ -974,12 +977,13 @@ func firstNonEmptyText(text, otherwise string) string {
 	return otherwise
 }
 
-// openLabel is a step's Open as the card labels it, "" for none.
+// openLabel is a step's Open as the card labels it, "" for none: [quoted], since it may
+// hold a record's own name.
 func openLabel(s wire.PlanStep) string {
 	if s.Open == nil {
 		return ""
 	}
-	return "“" + wire.PlanLabelOpen + " " + s.Open.Label + "”"
+	return quoted("", wire.PlanLabelOpen+" "+s.Open.Label)
 }
 
 // stateKey carries a plan's state into a step's preview.

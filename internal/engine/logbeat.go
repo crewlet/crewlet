@@ -75,6 +75,7 @@ func (s *stateLog) beatOn(ctx context.Context, running *runningLog, look logLook
 		// keeps the trim from what these rows may lack ([statelog.Stance.Unread]). WORK IS OWED,
 		// so the lag grows as over a frozen checkpoint: the last one read would say caught up.
 		of.pos, of.behind = positionOf(running, look.stance), true
+		of.below = running.runner.StaysUnplaced() // the join weighs what a snapshot may replace ([stateLog.rowsOf])
 		return of
 	}
 	if by.rowsErr == nil {
@@ -200,6 +201,11 @@ func (s *stateLog) observePassed(ctx context.Context, running *runningLog, at st
 // is on ([coord.DomainPosition.StreamCreatedAt]); the record the checkpoint stands on lets a peer tell a node on
 // the log from one whose history the log lost ([coord.DomainPosition.CheckpointStoredAt]).
 func positionOf(running *runningLog, stance statelog.Stance) coord.DomainPosition {
+	if stance.Unread != nil {
+		// NOT THE LIVE STREAM either, on which a 0 would be its beginning. What the node had read, and that the log diverged from its
+		// rows, the beat adds: neither is taken back by its damage.
+		return coord.DomainPosition{Unplaced: true}
+	}
 	pos := coord.DomainPosition{
 		Seq: stance.At.Seq, Generation: stance.At.Generation, AppliedThrough: stance.At.Seq,
 		StreamCreatedAt: stance.KeyedTo, CheckpointStoredAt: stance.StoredAt,

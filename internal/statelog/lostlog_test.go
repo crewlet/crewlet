@@ -87,6 +87,19 @@ func TestTheReportSaysHowFarEachNodeReachesOnALogThatLostRecords(t *testing.T) {
 			func(d *statelog.DomainInputs) { d.Rewound = rewound("node-1", 107, false) },
 			map[string]coord.DomainPosition{"node-1": at(107), "node-2": had(at(99), 112)},
 			[]string{"node-1 107 past_end", "node-2 99 within read 112"}},
+		"nor where one that can't say how far its rows go had": {
+			func(d *statelog.DomainInputs) { d.Rewound = rewound("node-1", 107, false) },
+			map[string]coord.DomainPosition{"node-1": at(107), "node-2": {Unplaced: true, Stood: had(at(99), 112).Stood}},
+			[]string{"node-1 107 past_end"}},
+		"whose own rows are no choice": {
+			func(d *statelog.DomainInputs) { d.Rewound = rewound("node-1", 107, false) },
+			map[string]coord.DomainPosition{"node-1": at(107), "node-2": {Unplaced: true, Stood: had(at(99), 99).Stood}},
+			[]string{"node-1 107 past_end furthest"}},
+		"nor on a log that nobody re-anchored, where its 0 is a generation": {
+			func(d *statelog.DomainInputs) { d.Generation, d.Rewound = 0, rewound("node-1", 107, false) },
+			map[string]coord.DomainPosition{"node-1": otherwise(at(107), func(p *coord.DomainPosition) { p.Generation = 0 }),
+				"node-2": {Unplaced: true, LogDiverged: true}},
+			[]string{"node-1 107 past_end furthest"}},
 		"one whose rows reach as far is": {func(d *statelog.DomainInputs) { d.Rewound = rewound("node-1", 107, false) },
 			map[string]coord.DomainPosition{"node-1": at(107), "node-2": had(at(99), 107), "node-3": had(at(104), 104)},
 			[]string{"node-1 107 past_end furthest", "node-2 99 within read 107", "node-3 104 past_end"}},

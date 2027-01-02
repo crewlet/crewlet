@@ -63,10 +63,7 @@ func earlierRead(r EarlierRun, read string, fence provenance.Boundary) string {
 func endedAs(r EarlierRun, fence provenance.Boundary) string {
 	switch r.Outcome {
 	case executorkeep.OutcomeStopped:
-		if r.StoppedBy != "" {
-			return provenance.Neutralise(fence, r.StoppedBy) + " stopped it."
-		}
-		return "Somebody stopped it."
+		return wakeName(fence, r.StoppedBy, "Somebody") + " stopped it."
 	case executorkeep.OutcomeLost:
 		return "Its run was lost."
 	case executorkeep.OutcomeFailed:

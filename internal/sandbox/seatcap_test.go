@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -184,13 +186,10 @@ func TestAConversationARunWorksStartsNoSecondRun(t *testing.T) {
 }
 
 // THE INBOX IS HELD AT THE CAP AND RELEASED BELOW IT. At a cap of two one run
-// leaves the inbox open and two hold it; one leaving opens it again. Below the
-// cap an inbox holding as many aside as it keeps is held
-// ([Coordinator.HoldForAside]) until a readmit hands some back, not until a run
-// leaves with nothing aside. At the default cap of one, one run holds it.
+// leaves the inbox open and two hold it; one leaving opens it again. At the
+// default cap of one, one run holds it.
 //
-// Mutation: hold at the first run and one run holds it; lift the aside hold on
-// any run leaving and "b" leaving opens it.
+// Mutation: hold at the first run and one run holds it.
 func TestTheInboxIsHeldAtTheCapAndReleasedBelowIt(t *testing.T) {
 	t.Parallel()
 	rig := newCoordRig(t)
@@ -215,22 +214,6 @@ func TestTheInboxIsHeldAtTheCapAndReleasedBelowIt(t *testing.T) {
 		t.Fatal("the inbox stayed held after a run left a seat at its cap")
 	}
 
-	holds.setAside("swe", "a", 1)
-	if !c.HoldForAside(t.Context(), "swe", "a", func() bool { return true }) || !holds.holding("swe") {
-		t.Fatal("an inbox holding as many aside as it keeps was left open")
-	}
-	if err := enter(c, "t3", "b"); err != nil {
-		t.Fatal(err)
-	}
-	leave(c, "t3", "b")
-	if !holds.holding("swe") {
-		t.Fatal("a run leaving with nothing aside lifted the hold on a full inbox")
-	}
-	leave(c, "t1", "a")
-	if holds.holding("swe") {
-		t.Fatal("the inbox stayed held after a readmit handed back what waited aside")
-	}
-
 	one := newCoordRig(t)
 	oneHolds := one.withHold()
 	if err := enter(one.coordinator, "x", "a"); err != nil {
@@ -238,46 +221,6 @@ func TestTheInboxIsHeldAtTheCapAndReleasedBelowIt(t *testing.T) {
 	}
 	if !oneHolds.holding("swe") {
 		t.Fatal("at the default cap of one a run left its seat's inbox open")
-	}
-}
-
-// A FULL LIST HOLDS THE INBOX ONLY WHILE IT IS FULL. One with room again as it would
-// be held is left open, and a seat handing back what waits by its choice
-// ([Coordinator.HandBack]) lifts the hold, whether or not the list held any of it:
-// what found the list full may have waited by that choice.
-//
-// Mutation: hold without asking whether the list is still full, or lift the hold
-// only for what was handed back, and the inbox stays held for mail free to start.
-func TestAFullListHoldsTheInboxOnlyWhileItIsFull(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	rig := newCoordRig(t)
-	rig.withCap(2)
-	holds := rig.withHold()
-	c := rig.coordinator
-	if err := enter(c, "t1", "a"); err != nil {
-		t.Fatal(err)
-	}
-	if c.HoldForAside(ctx, "swe", AnyRunKey, func() bool { return false }) || holds.holding("swe") {
-		t.Fatal("an inbox with room again was held for a full list")
-	}
-
-	holds.setAside("swe", AnyRunKey, 2)
-	if !c.HoldForAside(ctx, "swe", AnyRunKey, func() bool { return true }) || !holds.holding("swe") {
-		t.Fatal("an inbox whose list is full was left open")
-	}
-	if n, err := c.HandBack(ctx, "swe", AnyRunKey); n != 2 || err != nil || holds.holding("swe") {
-		t.Fatalf("handing back what the seat put off = %d, %v, held %v; want both and an open inbox", n, err,
-			holds.holding("swe"))
-	}
-
-	holds.setAside("swe", "a", 2)
-	if !c.HoldForAside(ctx, "swe", AnyRunKey, func() bool { return true }) || !holds.holding("swe") {
-		t.Fatal("an inbox full of what waits on a run was left open")
-	}
-	if n, err := c.HandBack(ctx, "swe", AnyRunKey); n != 0 || err != nil || holds.holding("swe") {
-		t.Fatalf("ending the seat's choice = %d, %v, held %v; want nothing handed back and an open inbox", n, err,
-			holds.holding("swe"))
 	}
 }
 
@@ -591,6 +534,291 @@ func TestARunsNextJobHandsBackWhatWaitedOnTheLast(t *testing.T) {
 	land(c, c.writingCount(run, StatusLaunching, StatusRunning))
 	if got := holds.readmitted(); len(got) != 0 {
 		t.Errorf("the job starting readmitted %v again", got)
+	}
+}
+
+// A RUN THAT WAITS KEEPS ITS KEYS WITH ITS SEAT'S NEXT HOLDER, which never held it: mail of its
+// conversation or about its work waits for it there as well, and a turn beside it is refused. One
+// parked on a person holds none, the next message being the answer, and one gone by the time the
+// holder reads it holds none any more. One whose turn is over while its passes run is taken over as
+// that: what is about its work alone waits for it no more.
+//
+// Mutations, each red: hold a run taken over only where this node held it before; take one that is
+// finishing for one that waits, as it is listed or at the takeover's answer.
+func TestARunThatWaitsKeepsItsKeysWithItsSeatsNextHolder(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		ask                      Ask // none of one that is finishing
+		keeps, inMeet, finishing bool
+	}{
+		"finishing": {keeps: true, finishing: true},
+		"in a meet": {ask: Ask{Question: MeetWaitQuestion, Meet: &MeetWait{Meet: uuid.New()}}, keeps: true, inMeet: true},
+		"on another run": {ask: Ask{Question: "waits for another run", Wait: &RunWait{Turn: "t3", Seat: "swe",
+			Reason: "its branch first"}}, keeps: true},
+		"on a person": {ask: Ask{Question: "which region?", To: AskToRequester, Decision: choosing("which region?")}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			rig := newCoordRig(t)
+			rig.withCap(2)
+			mine := func(run *PendingRun) { run.ConversationKey = "a" }
+			if tc.finishing {
+				answeredAndFinishing(t, rig, Result{Text: "done"}, mine)
+			} else {
+				job := rig.launchWith("t1", mine).LaunchID
+				if got, err := rig.pending.RecordAsk(ctx, "t1", job, tc.ask); err != nil || got != AskRecorded {
+					t.Fatalf("RecordAsk = %v, %v", got, err)
+				}
+				if err := rig.pending.MarkAwaiting(ctx, "t1", Clarification{AskedAt: time.Now().UTC()}); err != nil {
+					t.Fatalf("MarkAwaiting: %v", err)
+				}
+			}
+			next := rig.withResumer(t, &resumeSpy{})
+			takenOver := func(c *Coordinator, when string) {
+				t.Helper()
+				c.mu.Lock()
+				run, keeps := c.waitingRuns["t1"]
+				c.mu.Unlock()
+				if keeps != tc.keeps || run.inMeet != tc.inMeet || run.finishing != tc.finishing {
+					t.Errorf("%s the run keeps its keys %v, in a meet %v, finishing %v; want %v, %v, %v", when,
+						keeps, run.inMeet, run.finishing, tc.keeps, tc.inMeet, tc.finishing)
+				}
+			}
+			listing, err := rig.pending.ListActiveForSeat(ctx, "swe")
+			if err != nil || len(listing) != 1 {
+				t.Fatalf("the seat lists %d runs, %v; want the one", len(listing), err)
+			}
+			unanswered := rig.withResumer(t, &resumeSpy{})
+			unanswered.takingOver(ctx, "swe", listing)
+			takenOver(unanswered, "as listed,")
+			if err := next.RecoverSeat(ctx, "swe", "node-b:1", 2, rigInbox, nil); err != nil {
+				t.Fatalf("RecoverSeat: %v", err)
+			}
+			takenOver(next, "taken over,")
+			for _, key := range []string{RunKey("t1"), "a"} {
+				if busy, err := next.KeyBusy(ctx, "swe", key); err != nil || busy != tc.keeps {
+					t.Errorf("KeyBusy(%s) = %v, %v; want %v", key, busy, err, tc.keeps)
+				}
+			}
+			if got := next.SeatCount("swe"); (got.Waiting == 1) != tc.keeps || got.Holding != 0 {
+				t.Errorf("the seat counts %+v, want the run waiting %v and holding no slot", got, tc.keeps)
+			}
+			if got := next.WaitsInMeet("swe"); got != tc.inMeet {
+				t.Errorf("WaitsInMeet = %v, want %v", got, tc.inMeet)
+			}
+			leave(next, "t1", "a")
+			if got := next.SeatCount("swe"); got.Waiting != 0 || next.WaitsInMeet("swe") {
+				t.Errorf("the run over, the seat counts %+v", got)
+			}
+		})
+	}
+}
+
+// NO KEY OUTLIVES A RUN THAT CHANGED AS ITS SEAT WAS TAKEN OVER, after the new holder listed it
+// waiting and before it took the run over: ended, its mail waits behind nothing, and asking a
+// person by then, its next message is the answer. Nor where the store did not answer that
+// holder, which takes the run over as listed: the seat's runs are counted again until it does.
+//
+// Mutations, each red: keep a run taken over as it was listed; take over one the fence did not
+// land on without reading it; or owe no recount where the fence, or a read after it, failed.
+func TestNoKeyOutlivesARunThatChangedAsItsSeatWasTakenOver(t *testing.T) {
+	t.Parallel()
+	ends := func(t *testing.T, rig *coordRig) {
+		run, decided, err := rig.pending.DecideEnding(t.Context(), "t1", Decision{
+			License: License{WhileIn: Active, Launch: EveryLaunch}})
+		if err != nil || !decided {
+			t.Fatalf("DecideEnding = %v, %v", decided, err)
+		}
+		if _, finished, err := rig.pending.Finish(t.Context(), "t1", run.Ending.ID); err != nil || !finished {
+			t.Fatalf("Finish = %v, %v", finished, err)
+		}
+	}
+	for name, tc := range map[string]struct {
+		changes   func(t *testing.T, rig *coordRig)
+		unfenced  bool // the fence is not answered
+		unread    bool // it lands, or finds no row, and the read after it is not answered
+		asksFirst bool // the run is found asking a person
+	}{
+		"it ended": {changes: ends},
+		"it went on, and asks a person": {asksFirst: true, changes: func(t *testing.T, rig *coordRig) {
+			ctx := t.Context()
+			run, _, err := rig.pending.Get(ctx, "t1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := rig.pending.HearInMeet(ctx, "t1", Hearing{Launch: run.LaunchID, Meet: run.MeetWait.Meet}); err != nil {
+				t.Fatalf("HearInMeet = %v, %v", got, err)
+			}
+			if _, ok, err := rig.pending.ClaimWaitOver(ctx, "t1", run.LaunchID, rigLease); err != nil || !ok {
+				t.Fatalf("ClaimWaitOver = %v, %v", ok, err)
+			}
+			run.LaunchID = ""
+			next, err := rig.pending.BeginLaunch(ctx, run, rigLease)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := rig.pending.SetStatus(ctx, "t1", StatusRunning, rigLease); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := rig.pending.RecordAsk(ctx, "t1", next.LaunchID, Ask{Question: "which region?",
+				To: AskToRequester, Decision: choosing("which region?")}); err != nil || got != AskRecorded {
+				t.Fatalf("RecordAsk = %v, %v", got, err)
+			}
+			if err := rig.pending.MarkAwaiting(ctx, "t1", Clarification{AskedAt: time.Now().UTC()}); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"it ended, the fence unanswered":   {changes: ends, unfenced: true},
+		"it ended, the read after unheard": {changes: ends, unread: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			rig := newCoordRig(t)
+			job := rig.launchWith("t1", func(run *PendingRun) { run.ConversationKey = "a" }).LaunchID
+			if got, err := rig.pending.RecordAsk(ctx, "t1", job, Ask{Question: MeetWaitQuestion,
+				Meet: &MeetWait{Meet: uuid.New()}}); err != nil || got != AskRecorded {
+				t.Fatalf("RecordAsk = %v, %v", got, err)
+			}
+			if err := rig.pending.MarkAwaiting(ctx, "t1", Clarification{AskedAt: time.Now().UTC()}); err != nil {
+				t.Fatal(err)
+			}
+			store := &listsThen{PendingStore: rig.pending}
+			silent := &silentFence{PendingStore: store}
+			store.arm(func() {
+				tc.changes(t, rig)
+				silent.fence.Store(tc.unfenced)
+				silent.read.Store(tc.unread)
+			})
+			next := reaper(ctx, t, rig, silent, 2, nil)
+			c := next.coordinator
+			if tc.unfenced || tc.unread {
+				// AS LISTED while the store says nothing, and no longer.
+				if got := c.SeatCount("swe"); got.Waiting != 1 {
+					t.Errorf("taken over as listed, the seat counts %+v, want the run waiting", got)
+				}
+				silent.fence.Store(false)
+				silent.read.Store(false)
+				next.fireRetries()
+			}
+			if got := c.SeatCount("swe"); got.Waiting != 0 || got.Holding != 0 || (got.Awaiting == 1) != tc.asksFirst {
+				t.Errorf("the seat counts %+v, want no run waiting with its keys, one asking a person: %v", got, tc.asksFirst)
+			}
+			for _, key := range []string{RunKey("t1"), "a"} {
+				if busy, err := c.KeyBusy(ctx, "swe", key); err != nil || busy {
+					t.Errorf("KeyBusy(%s) = %v, %v; want it free", key, busy, err)
+				}
+			}
+			if c.WaitsInMeet("swe") {
+				t.Error("the seat has a run waiting in a meet")
+			}
+		})
+	}
+}
+
+// silentFence is a store that does not answer a run's fence, or a read of a run, while told to.
+type silentFence struct {
+	PendingStore
+	fence, read atomic.Bool
+}
+
+func (s *silentFence) ClaimOwnership(ctx context.Context, turn, owner string, epoch int64) (bool, error) {
+	if s.fence.Load() {
+		return false, errors.New("the store did not answer")
+	}
+	return s.PendingStore.ClaimOwnership(ctx, turn, owner, epoch)
+}
+
+func (s *silentFence) Get(ctx context.Context, turn string) (PendingRun, bool, error) {
+	if s.read.Load() {
+		return PendingRun{}, false, errors.New("the store did not answer")
+	}
+	return s.PendingStore.Get(ctx, turn)
+}
+
+// A RUN THAT PARKS IN A MEET HANDS BACK WHAT WAITS UNDER ITS KEYS, which it keeps: mail for
+// the run carries it on, and what does not waits aside again. Once the park is on the row, and
+// once: what waits on any of the seat's runs goes with it, and a recount that finds it parked
+// does the same where no write of this node's said so. Parked on another run, or on its own
+// calls, it hands back no more than what waits on any run: no mail ends those waits.
+//
+// Mutations, each red: hand nothing back; hand it back before the write lands; or for every
+// wait the engine ends.
+func TestARunParkingInAMeetHandsBackWhatWaitsOnIt(t *testing.T) {
+	t.Parallel()
+	every := []string{"swe/a", "swe/" + AnyRunKey, "swe/" + MeetWordKey("t1"), "swe/" + RunKey("t1")}
+	for name, tc := range map[string]struct {
+		ask    Ask
+		want   []string
+		inMeet bool
+	}{
+		"in a meet": {ask: Ask{Question: MeetWaitQuestion, Meet: &MeetWait{Meet: uuid.New()}}, want: every,
+			inMeet: true},
+		"on another run": {ask: Ask{Question: "waits for another run", Wait: &RunWait{Turn: "t3", Seat: "swe",
+			Reason: "its branch first"}}, want: []string{"swe/" + AnyRunKey}},
+		"on its own calls": {ask: Ask{Call: &CallWait{Tool: "run_tests", Seq: 1}},
+			want: []string{"swe/" + AnyRunKey}},
+	} {
+		handed := func(t *testing.T, holds *holdSpy) {
+			t.Helper()
+			got := holds.readmitted()
+			slices.Sort(got)
+			if !slices.Equal(got, slices.Sorted(slices.Values(tc.want))) { // a copy: the rows share it
+				t.Errorf("the run parking readmitted %v, want %v", got, tc.want)
+			}
+		}
+		t.Run(name+", as this node writes it", func(t *testing.T) {
+			t.Parallel()
+			rig := newCoordRig(t)
+			rig.withCap(2)
+			holds := rig.withHold()
+			c := rig.coordinator
+			if err := enter(c, "t1", "a"); err != nil {
+				t.Fatal(err)
+			}
+			run := PendingRun{TurnID: "t1", AgentHandle: "swe", ConversationKey: "a", MeetWait: tc.ask.Meet,
+				WaitsFor: tc.ask.Wait}
+			if tc.ask.Call != nil {
+				run.ParkedCalls = []CallWait{{Tool: "run_tests", Seq: 1, Ask: true}}
+			}
+			w := c.writingCount(run, StatusRunning, StatusAwaiting)
+			if got := holds.readmitted(); len(got) != 0 || c.WaitsInMeet("swe") {
+				t.Fatalf("before the park is on the row, %v was readmitted", got)
+			}
+			land(c, w)
+			handed(t, holds)
+			if got := c.WaitsInMeet("swe"); got != tc.inMeet {
+				t.Errorf("WaitsInMeet = %v, want %v", got, tc.inMeet)
+			}
+			leave(c, "t1", "a")
+			if c.WaitsInMeet("swe") {
+				t.Error("a run that is over waits in a meet")
+			}
+		})
+		t.Run(name+", as a recount finds it", func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			rig := newCoordRig(t)
+			rig.withCap(2)
+			holds := rig.withHold()
+			c := rig.coordinator
+			job := rig.launchWith("t1", func(run *PendingRun) { run.ConversationKey = "a" }).LaunchID
+			c.syncSeat(ctx, "swe")
+			holds.readmitted()
+			if got, err := rig.pending.RecordAsk(ctx, "t1", job, tc.ask); err != nil || got != AskRecorded {
+				t.Fatalf("RecordAsk = %v, %v", got, err)
+			}
+			if err := rig.pending.MarkAwaiting(ctx, "t1", Clarification{AskedAt: time.Now().UTC()}); err != nil {
+				t.Fatalf("MarkAwaiting: %v", err)
+			}
+			c.syncSeat(ctx, "swe")
+			handed(t, holds)
+			c.syncSeat(ctx, "swe")
+			if got := holds.readmitted(); len(got) != 0 {
+				t.Errorf("a recount that moved no run readmitted %v", got)
+			}
+		})
 	}
 }
 

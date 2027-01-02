@@ -116,7 +116,7 @@ func widestFleetRecords(t *testing.T) []widestRecord {
 // EVERY SMALL RECORD'S WIDEST FITS ITS CLASS, as this backend encodes it under
 // the key it is written to: each field at the bound its writer holds it to,
 // every byte of text one JSON writes as six. A lease names three names at
-// their bound beside a Meta at its own and is 11,242 bytes; an apply status's
+// their bound beside a Meta at its own and is 13,290 bytes; an apply status's
 // error is cut to 2,000 bytes JSON may write as 12,000. Each class is a small
 // value read at the term.
 //

@@ -247,7 +247,7 @@ func (w *Writer) createTask(ctx context.Context, opID string, task Task,
 	}
 	// Before any read: a cap is a property of the value, refused the same on
 	// every node, so a transaction would buy nothing.
-	if err := checkTextCaps(&task.Title, &task.Body, nil); err != nil {
+	if err := CheckTexts(&task.Title, &task.Body); err != nil {
 		return WriteResult{}, err
 	}
 	// The instants too, for the same reason ([Task.CheckInstants]).

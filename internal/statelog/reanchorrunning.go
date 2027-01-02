@@ -44,6 +44,11 @@ type PeerStanding struct {
 	Diverged bool
 	Stood    coord.StoodIn
 
+	// Unplaced is whether its row says that it can't tell how far its rows go ([coord.DomainPosition.Unplaced]). It counts where it last
+	// stood, for what may be given up of them. IT HAS SOME, so it's no node that holds nothing, and it serves no log, gives no
+	// snapshot and writes no gate.
+	Unplaced bool
+
 	// onLog is whether its rows are the log's own and all that it had read is there, and parted whether they are from
 	// before a restore: the log holds another record at their end, or none ([PeerStanding.reads]).
 	onLog, parted bool
@@ -126,7 +131,7 @@ func serving(peers []PeerStanding, ends LogEnds, at Position) (nodes []string) {
 // all there is of a log that was built anew.
 func unheld(peers []PeerStanding, ends LogEnds, at Position) bool {
 	return ends.Last == 0 && at.Seq == 0 && at.Generation == 0 &&
-		!slices.ContainsFunc(peers, func(p PeerStanding) bool { return p.Seq > 0 || p.Generation > 0 })
+		!slices.ContainsFunc(peers, func(p PeerStanding) bool { return p.Unplaced || p.Seq > 0 || p.Generation > 0 })
 }
 
 // readNothing is whether p's row says neither that its node had read any of the log nor that the log diverged.
@@ -250,6 +255,39 @@ func (in ReanchorInputs) mayServeFirst() string {
 	return strings.Join(said, ". Besides, ")
 }
 
+// saidOfDamaged is refusal, which may be nil, with what comes first on each node it goes past or asks to start whose database can't say
+// where its rows are: no reanchor goes on from those, and it has no snapshot to give. ONE THAT RUNS IS STOPPED to go on without it, which
+// a refusal that sends the operator there ([ReanchorInputs.apart]) doesn't always say.
+func (in ReanchorInputs) saidOfDamaged(refusal error) error {
+	told, tells := Tell(refusal)
+	if refusal == nil || !tells {
+		return refusal
+	}
+	may := in.mayServe()
+	named := slices.Concat(in.Passes(), may.away, may.parted, may.silent)
+	var nodes, run []string
+	for _, peer := range in.Peers {
+		if peer.Unplaced && slices.Contains(named, peer.Node) {
+			nodes = append(nodes, peer.Node)
+			if slices.ContainsFunc(in.Running, func(p SeenPeer) bool { return p.Node == peer.Node }) {
+				run = append(run, peer.Node)
+			}
+		}
+	}
+	if len(nodes) == 0 {
+		return refusal
+	}
+	slices.Sort(nodes)
+	slices.Sort(run)
+	stop := ""
+	if len(run) > 0 && !strings.Contains(told, "stop it first") && !strings.Contains(told, "stop them first") &&
+		!strings.Contains(told, "stop "+words.And(run)) {
+		stop = fmt.Sprintf(". To go on without them instead, stop %s first and re-run", words.And(run))
+	}
+	return joined(refusal, fmt.Sprintf("the database of %s can't say where its rows are, so nothing goes on from them until that is put "+
+		"right: `crewlet retention reanchor -stream %s` there says how%s", words.And(nodes), in.Stream, stop))
+}
+
 // waits is whether its rows are stopped below generation opened with nothing to re-anchor: the log holds all that they
 // lack, and they can't write the eviction that would let them past.
 func (p PeerStanding) waits(opened uint32) bool {
@@ -285,7 +323,7 @@ func (in *ReanchorInputs) Weigh(ctx context.Context, log LogReader, peers []Peer
 	for i := range peers {
 		peer := &peers[i]
 		if !peer.Live {
-			peer.Evicts = !peer.Evicted && in.FirstSeq <= 1
+			peer.Evicts = !peer.Evicted && !peer.Unplaced && in.FirstSeq <= 1
 			continue
 		}
 		if err := peer.reads(ctx, log, in.ends()); err != nil {
@@ -300,8 +338,8 @@ func (in *ReanchorInputs) Weigh(ctx context.Context, log LogReader, peers []Peer
 				in.waitsOn = append(in.waitsOn, peer.Node)
 			}
 		}
-		peer.Evicts = !peer.Evicted && peer.Reads && in.Trim.Evicts(peer.Generation, peer.Seq, in.FirstSeq)
-		peer.Serves = peer.Reads && peer.Generation >= newest && !peer.Asks
+		peer.Evicts = !peer.Evicted && !peer.Unplaced && peer.Reads && in.Trim.Evicts(peer.Generation, peer.Seq, in.FirstSeq)
+		peer.Serves = peer.Reads && peer.Generation >= newest && !peer.Asks && !peer.Unplaced
 	}
 	in.Peers = peers
 	slices.Sort(in.waitsOn)
@@ -447,11 +485,21 @@ func (in ReanchorInputs) tailLostTo(node string) (own *LostRecord, sure bool) {
 	if at != nil && (deleted && !at.Live || !deleted && at.Generation <= in.Generation) {
 		return nil, false
 	}
+	return in.tailWithout(node)
+}
+
+// tailWithout is this node's own tail where nothing shows that node's rows hold it, WHATEVER GENERATION THEY ARE OF, nil where that is
+// shown. Sure is that they lack it: it isn't among the holders, it has a row to go by, and the log lost the record.
+func (in ReanchorInputs) tailWithout(node string) (own *LostRecord, sure bool) {
+	t := in.OwnTail
+	if t == nil {
+		return nil, false
+	}
 	holds := slices.IndexFunc(t.Holders, func(h LostHolder) bool { return h.Node == node })
 	if holds >= 0 && t.Holders[holds].Proven {
 		return nil, false
 	}
-	return t, holds < 0 && at != nil && in.tailLost()
+	return t, holds < 0 && in.standing(node) != nil && in.tailLost()
 }
 
 // tailLost is whether the log lost this node's own tail, not a trim that removed it: every record of a deleted log is lost, and its
@@ -470,13 +518,13 @@ func (in ReanchorInputs) apartFrom(others []string, themselves bool, none, stale
 	if _, _, err := in.Case(); err != nil && slices.Contains(in.ReanchoredPeers, others[0]) {
 		return refuseReanchor("%s. This node is stopped at the generation that %s opened, and no flag takes its rows past "+
 			"it. So go on with the other's: run the verb on %s. Its answer says when to stop this node, which then takes its "+
-			"snapshot. That gives up what only this node's rows hold, so keep a copy of its database. %s", none,
+			"snapshot. That gives up what only this node's rows hold, so keep "+copyOfRows+". %s", none,
 			words.And(others), words.And(others), stale)
 	}
 	if in.OwnOpened > in.Generation && in.standing(others[0]).waits(in.OwnOpened) {
 		return refuseReanchor("%s. %s is stopped at generation %d, which this node opened, and no flag takes its rows past "+
 			"it. Go on with this node's, so stop %s, re-run here with the force flag, and start %s again. It then takes this "+
-			"node's snapshot. That gives up what only its rows hold, so keep a copy of its database. %s", none,
+			"node's snapshot. That gives up what only its rows hold, so keep "+copyOfRows+". %s", none,
 			words.And(others), in.OwnOpened, words.And(others), words.And(others), stale)
 	}
 	return nil
@@ -668,12 +716,12 @@ func (in ReanchorInputs) pastRunning() error {
 	if len(gives) > 0 {
 		way = fmt.Sprintf("This node takes a snapshot of %s by itself, so there's nothing to re-anchor here",
 			words.And(gives))
-		if own := in.tailBeside(gives); own != nil && !in.TailGivenUp.Made() {
+		if own, sure := in.tailBeside(gives); own != nil && !in.TailGivenUp.Made() {
 			way = fmt.Sprintf("This node's rows hold %s, which %s may lack, so it takes no snapshot of theirs by itself. Run the verb "+
 				"without a flag: its answer says how each is kept", own, words.And(gives))
 		} else if own != nil {
-			way = fmt.Sprintf("This node takes a snapshot of %s by itself, so there's nothing to re-anchor here. That gives up %s, as "+
-				"was decided %s", words.And(gives), own, in.TailGivenUp.said())
+			way = fmt.Sprintf("This node takes a snapshot of %s by itself, so there's nothing to re-anchor here. That %s",
+				words.And(gives), in.givesTailUp(own, sure))
 		}
 	}
 	if len(gives) == 0 && len(aside) > 0 {

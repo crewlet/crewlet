@@ -494,6 +494,10 @@ var coordinatorEntries = map[string][]entryDrive{
 		name: "the screening's two answers",
 		call: func(_ *testing.T, rig *coordRig) { rig.coordinator.SeatRuns("swe") },
 	}},
+	"WaitsInMeet": {{
+		name: "whether the router reads on with no run at work",
+		call: func(_ *testing.T, rig *coordRig) { rig.coordinator.WaitsInMeet("swe") },
+	}},
 	"SeatHeldBySandbox": {{
 		name: "the busy half of it",
 		call: func(_ *testing.T, rig *coordRig) { rig.coordinator.SeatHeldBySandbox("swe") },
@@ -542,12 +546,6 @@ var coordinatorEntries = map[string][]entryDrive{
 	"HoldSeat": {{
 		name: "a delivery that reached a seat this node counts as held",
 		call: func(t *testing.T, rig *coordRig) { rig.coordinator.HoldSeat(t.Context(), "swe") },
-	}},
-	"HoldForAside": {{
-		name: "a delivery that would wait aside on an inbox holding as many as it keeps",
-		call: func(t *testing.T, rig *coordRig) {
-			rig.coordinator.HoldForAside(t.Context(), "swe", AnyRunKey, func() bool { return true })
-		},
 	}},
 	"HandBack": {{
 		// IT ENDS NOTHING: it hands mail back on the seat's inbox, and reads

@@ -38,6 +38,7 @@
   - `internal/sandbox.TestABaseIsContinuedOnlyInABoxOfItsOwn`
   - `internal/mcp.TestAnImageOutsideTheRulesIsRefused`
   - `internal/agent/toolloop.TestAPayloadThatIsNotASmallImageIsRefusedAndNeverSent`
+  - `internal/engine.TestEveryWakeSurfaceQuotesWhatSomebodyChose`
 - **Cost-when-tried:** before this record, a page body, a work item's comments, a project file and the chat thread handed to a turn all reached the model as plain text in a tool answer or a prompt block, with no boundary the text could not also write and nothing saying who wrote it or that it was data. Anybody who could write a page, comment on an item or speak in a thread a seat reads could address the seat in the voice of its instructions.
 - **Tag-status:** unreleased
 
@@ -262,3 +263,7 @@ image's type and size, never the picture.
 ## Amendment: a colleague's words arrive in a meet
 
 There is no agent-to-agent channel any more ([ADR-0216](0216-agents-meet-live.md)). A colleague's words reach a model as a meet's message, fenced as that colleague's, and Crewlet's own messages in a meet as the engine's.
+
+## Amendment: a name stands in quotes beside the fence
+
+A wake says what it is about by a name somebody chose: a title, the part of a page a comment is on, a link, a branch, a file, what an account goes by. Each stands on one line and in quotes, with a mark where a character shows nothing and where a long name is cut. One rule writes it (`provenance.Quoted`), in what a run is told and in what Ask Crewlet's model reads again too. The two escapes are enough in a tool's answer, whose envelope says whose its names are and whose encoding says where each ends. A prompt has neither, so without the quotes nothing says where a title ends and the engine's own words go on. Words whose every character the engine checks, such as a handle or a key, need no quotes, nor does an id an app makes. A gate plants such a name in every surface a wake comes from, and each surface says how many names its prompt holds, or why none.

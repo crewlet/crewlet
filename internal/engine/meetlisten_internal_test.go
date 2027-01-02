@@ -202,8 +202,8 @@ func TestOtherMailCarriesOnARunParkedInAMeet(t *testing.T) {
 	other := w.launchOn(t, "run-o", "swe", "ana", "", "chatlet:c2")
 	w.parkInMeet(t, "run-o", other, meet)
 
-	behind, carried := w.e.mailCarriesOn(ctx, "swe", w.listed(t), "chatlet:c1", nil, nil)
-	if !carried || behind.TurnID != "run-m" {
+	behind, carried, err := w.e.mailCarriesOn(ctx, "swe", w.listed(t), "chatlet:c1", nil, nil)
+	if err != nil || !carried || behind.TurnID != "run-m" {
 		t.Fatalf("mail of run-m's conversation waits behind %q, %v; want run-m, carried on", behind.TurnID,
 			carried)
 	}
@@ -245,11 +245,12 @@ func TestMailAboutAnotherRunsWorkLeavesAMeetsWaitAlone(t *testing.T) {
 	if err != nil || len(listed) != 2 {
 		t.Fatalf("the seat lists %d runs (%v), want both", len(listed), err)
 	}
-	if behind, carried := r.e.mailCarriesOn(ctx, "swe", listed, "", mail, nil); carried {
-		t.Errorf("mail about run-1's work carried %s on", behind.TurnID)
+	if behind, carried, err := r.e.mailCarriesOn(ctx, "swe", listed, "", mail, nil); err != nil || carried {
+		t.Errorf("mail about run-1's work carried %q on (%v)", behind.TurnID, err)
 	}
 	alone := slices.DeleteFunc(listed, func(run sandbox.PendingRun) bool { return run.TurnID != "run-2" })
-	if behind, carried := r.e.mailCarriesOn(ctx, "swe", alone, "", mail, nil); !carried || behind.TurnID != "run-2" {
+	if behind, carried, err := r.e.mailCarriesOn(ctx, "swe", alone, "", mail, nil); err != nil || !carried ||
+		behind.TurnID != "run-2" {
 		t.Errorf("a lead's message to the seat's only run waits behind %q, %v, want it carried on", behind.TurnID, carried)
 	}
 }

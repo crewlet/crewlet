@@ -30,6 +30,11 @@ type DomainPosition struct {
 	Generation     uint32 `json:"generation"`
 	AppliedThrough uint64 `json:"applied_through"`
 
+	// Unplaced reports that this node can't say how far its rows have the log, as its database's own word of that is
+	// damaged. THE PLACE ON THIS ROW IS THEN NONE, on no stream, never the log's beginning; Stood still says what the node
+	// had read, and [DomainPosition.LastPlace] is for who asks where it stood.
+	Unplaced bool `json:"unplaced,omitempty"` //wiregate:absent-is-false a node that knows where its rows are
+
 	// StreamCreatedAt is the creation instant of the stream this node's
 	// checkpoint is KEYED TO, which is not the one the broker serves while
 	// this node knows its log was rebuilt under it. A generation cannot stand
@@ -37,7 +42,7 @@ type DomainPosition struct {
 	// from 1, and a reanchor's guards ask whether a peer went further on the
 	// stream this node's rows came from; without it every peer on the lost
 	// stream reads as caught up on the live one, and no node could re-anchor.
-	// ZERO IS UNKNOWN, never "no stream" (this build always publishes it,
+	// ZERO IS UNKNOWN, never "no stream" (this build publishes it of every place,
 	// [statelog.Runner.KeyedTo]): a reader never counts such a row as on its own.
 	StreamCreatedAt time.Time `json:"stream_created_at,omitzero"`
 
@@ -98,6 +103,17 @@ type DomainPosition struct {
 func (p DomainPosition) Judged() DomainPosition {
 	if p.OpenerSeq > p.Seq {
 		p.Seq, p.CheckpointStoredAt = p.OpenerSeq, p.OpenerStoredAt
+	}
+	return p
+}
+
+// LastPlace is p, and of a node that can't say where its rows are the place it had read to: for WHICH GENERATION A NODE STOOD IN, and
+// whether an eviction still names it. Its damage takes neither back. NEVER FOR WHAT ITS ROWS HOLD, or what it can give, but where a reanchor
+// asks what it MAY GIVE UP of them: nobody can show that they hold less.
+func (p DomainPosition) LastPlace() DomainPosition {
+	if p.Unplaced {
+		p.Generation, p.Seq = p.Stood.Generation, p.Stood.Seq
+		p.StreamCreatedAt, p.CheckpointStoredAt = p.Stood.StreamCreatedAt, p.Stood.StoredAt
 	}
 	return p
 }

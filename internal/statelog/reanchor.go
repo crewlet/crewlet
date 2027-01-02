@@ -748,13 +748,13 @@ func (in ReanchorInputs) splittingPassed(which ReanchorCase) error {
 				"other node is left that can, re-run with the force flag, which gives up nothing."
 		}
 		adopt := fmt.Sprintf("Adopt %s, which holds all of it: this node does so by itself while one is there to give", snapshot)
-		if own := in.tailBeside(in.ReanchoredPeers); own != nil && !in.TailGivenUp.Made() {
+		if own, sure := in.tailBeside(in.ReanchoredPeers); own != nil && !in.TailGivenUp.Made() {
 			adopt = in.tailKeepsOut(own, snapshot, in.ReanchoredPeers) + ". " + in.Followed.putsBack(in) +
 				" To take the snapshot all the same, stop this node. Then " +
 				EvictOrMoveAside + ". " + AsksOnce
 		} else if own != nil {
-			adopt = fmt.Sprintf("Adopt %s: this node does so by itself while one is there to give. That gives up %s, as was decided "+
-				"%s", snapshot, own, in.TailGivenUp.said())
+			adopt = fmt.Sprintf("Adopt %s: this node does so by itself while one is there to give. That %s", snapshot,
+				in.givesTailUp(own, sure))
 		}
 		return refuseReanchor("%s rows of generation %d of %s or a later one, and %s since that was opened. %s. A peer that's gone "+
 			"for good is evicted (%s) before you re-run.%s", have, in.Followed.Generation, in.Stream, in.Followed.behind(), adopt,
@@ -763,7 +763,7 @@ func (in ReanchorInputs) splittingPassed(which ReanchorCase) error {
 	if which == ReanchorRecreated && !in.KeyedTo.IsZero() {
 		adopt := fmt.Sprintf("Adopt %s instead. A node at a lower generation than that peer's does so by itself. Any other does "+
 			"once you stop it, ", snapshot)
-		if own := in.tailBeside(in.ReanchoredPeers); own != nil && !in.TailGivenUp.Made() {
+		if own, _ := in.tailBeside(in.ReanchoredPeers); own != nil && !in.TailGivenUp.Made() {
 			adopt = in.tailKeepsOut(own, snapshot, in.ReanchoredPeers) + ". It does once you stop it, "
 		}
 		return refuseReanchor("%s already re-anchored %s, and this node's rows are "+
@@ -1783,7 +1783,7 @@ func PermitReanchor(in ReanchorInputs, guard ReanchorGuard) (ReanchorPlan, error
 	if err != nil && !guard.Force {
 		err = in.unlooked(err)
 	}
-	return plan, err
+	return plan, in.saidOfDamaged(err)
 }
 
 func (in ReanchorInputs) permit(guard ReanchorGuard) (ReanchorPlan, error) {
@@ -1979,8 +1979,8 @@ func (in ReanchorInputs) Asked() (forcing, barred error) {
 	guard.Force = true
 	stopped := in
 	stopped.Running = nil
-	if _, err := PermitReanchor(stopped, guard); err != nil {
-		return nil, err
+	if _, err := stopped.permit(guard); err != nil {
+		return nil, in.saidOfDamaged(err) // BY WHO RUNS: one that does is stopped first, whatever else it takes
 	}
 	if _, err := PermitReanchor(in, guard); err != nil {
 		nodes, run, it, its := make([]string, len(in.Running)), "runs", "it is", "its"

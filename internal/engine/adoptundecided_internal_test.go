@@ -913,12 +913,16 @@ func TestANodeAdoptsWhicheverOfTheTwoReanchoredItsUsageDays(t *testing.T) {
 				}
 			}
 			// WHATEVER NUMBER B HAD OF A STREAM THAT WAS DELETED, and by none past a B on
-			// this one that is further. Mutation: compare the numbers alone.
+			// this one that is further. Mutations: compare the numbers alone; take a damaged row's 0 for B's.
 			for on, past := range map[time.Time]bool{live.Add(-time.Hour): true, live: false} {
 				row := coord.NodePositions{NodeID: d.b.Node.ID, Domains: map[string]coord.DomainPosition{
 					tracker: {Generation: 9, StreamCreatedAt: on}}}
 				if got := a.aheadOf([]coord.NodePositions{row}, d.b.Node.ID, created); got != past {
 					t.Errorf("A reads as past B at 9 of the stream created %s: %v, want %v", on, got, past)
+				}
+				row.Domains[tracker] = coord.DomainPosition{Unplaced: true, Stood: coord.StoodIn{StreamCreatedAt: on, Generation: 9, Seq: 1, StoredAt: on}}
+				if got := a.aheadOf([]coord.NodePositions{row}, d.b.Node.ID, created); got != past {
+					t.Errorf("A reads as past B, whose database can't say where its rows are and which stood there: %v, want %v", got, past)
 				}
 			}
 			a.publishPositions(t.Context())
