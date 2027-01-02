@@ -96,11 +96,14 @@ type Watch struct {
 	record *record
 
 	// noting orders the writes of what the next start is told of ([known]), noted is what
-	// it was told last, notedAt when, and unnoted whether the last write failed.
+	// it was told last, notedAt when, and unnoted whether the last write failed. Once sealed
+	// nothing more is written: [Watch.Close] doesn't wait for an answer that is being judged, and a
+	// server that is shut down tells of no copy, without an error.
 	noting  sync.Mutex
 	noted   map[string]known
 	notedAt time.Time
 	unnoted bool
+	sealed  bool
 
 	stop    context.CancelFunc
 	looking sync.WaitGroup
@@ -169,6 +172,9 @@ func (w *Watch) Close() {
 		w.stopMending()
 	}
 	w.mending.Wait()
+	w.noting.Lock()
+	w.sealed = true
+	w.noting.Unlock()
 	w.marksLast()
 	w.closeConns()
 }
@@ -211,6 +217,9 @@ func (w *Watch) remember() {
 	}
 	w.noting.Lock()
 	defer w.noting.Unlock()
+	if w.sealed {
+		return
+	}
 	w.mu.Lock()
 	short := w.record.remembers()
 	w.mu.Unlock()
