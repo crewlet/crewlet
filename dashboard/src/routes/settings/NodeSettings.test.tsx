@@ -229,6 +229,26 @@ describe("what can be changed", () => {
     expect(pencil("Turns at once").getAttribute("aria-disabled")).toBe("true");
     expect(screen.queryByText(/writes out what goes in the file/)).toBeNull();
   });
+
+  // Mutations: hand the rows no reason from around them, and each repeats the note's; or hand it to
+  // them whenever there is one, and nobody reads it where a change being tried takes the note away.
+  test("is held for one reason said once: by the page's note, or by each row without one", async () => {
+    const refusal = {
+      error: "node_settings_unreadable",
+      message: "That node's settings file can't be read.",
+      detail: "The file isn't YAML.",
+      hint: "Put that right.",
+      by_hand: false,
+    };
+    const inRow = () => within(row("Turns at once")).getByRole("rowheader").textContent;
+    await open(core1({ refusal, settings: null }));
+    expect(screen.getByText(/^The file isn't YAML\. Put that right\.$/)).toBeDefined();
+    expect(inRow()).not.toContain("YAML");
+    cleanup();
+    await open(core1({ refusal, settings: null, change: lastChange({ state: "trying" }) }));
+    expect(screen.queryByText(/Put that right/)).toBeNull();
+    expect(inRow()).toContain("The file isn't YAML.");
+  });
 });
 
 /** The bar of the changes not made yet. */

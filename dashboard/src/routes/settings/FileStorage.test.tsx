@@ -52,6 +52,7 @@ function reported(name: string): ReportedObjects {
 describe("file storage", () => {
   afterEach(() => {
     cleanup();
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   });
   const now = Date.parse("2026-09-01T12:05:00Z");

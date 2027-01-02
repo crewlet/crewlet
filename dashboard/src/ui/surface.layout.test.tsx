@@ -7,7 +7,7 @@ import { screen, within } from "@testing-library/react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { Router } from "~/app/router.tsx";
 import { laidOut } from "~/test/laidOut.ts";
 import { overflowing } from "~/test/layout.tsx";
@@ -131,6 +131,24 @@ test.each([1168, 390])(
     expect(long!.textContent).toContain(LONG + " PLATFORM" + LONG);
   },
 );
+
+// THE LINK COVERS THE WORDS, so what a pointer finds there is the card's. Mutations: put the title on
+// the words; or give a card one whose lines are whole.
+test("a card says the whole of a line it cut, and nothing where both are whole", async () => {
+  await mount(1168);
+  const [long, short] = boxes(".surface-card");
+  const pointed = async (card: HTMLElement) => {
+    await userEvent.hover(card);
+    await laidOut();
+    const { left, top } = card.getBoundingClientRect();
+    return document
+      .elementFromPoint(left + 40, top + 30)
+      ?.closest("[title]")
+      ?.getAttribute("title");
+  };
+  expect(await pointed(long!)).toBe(`${LONG}\n${LONG}`);
+  expect(await pointed(short!)).toBeUndefined();
+});
 
 test("a card is as tall as its row", async () => {
   await mount(1168);

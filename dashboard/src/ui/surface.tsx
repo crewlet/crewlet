@@ -177,8 +177,15 @@ export function SubjectCard({
   /** What tells this one from the others, under its name. */
   children?: ReactNode;
 } & Second) {
+  const [cut, setCut] = useState<string>();
   return (
-    <div className="surface-card">
+    // THE WHOLE OF A LINE THAT WAS CUT, in the card's own title: its link covers the words, so a title
+    // of theirs would never show.
+    <div
+      className="surface-card"
+      title={cut}
+      onPointerEnter={(e) => setCut(cutLines(e.currentTarget))}
+    >
       <div className="surface-card-head">
         {face && <Face>{face}</Face>}
         <div className="surface-words">
@@ -189,6 +196,15 @@ export function SubjectCard({
       {children}
     </div>
   );
+}
+
+/** The name and the second line of a card, each whole, where the card has no room for it. */
+function cutLines(card: HTMLElement): string | undefined {
+  const lines = card.querySelectorAll<HTMLElement>(
+    ".surface-card-head :is(.surface-cut, .surface-quiet, .surface-waits)",
+  );
+  const cut = [...lines].filter((line) => line.scrollWidth > line.clientWidth);
+  return cut.map((line) => line.textContent).join("\n") || undefined;
 }
 
 /** Why what a control stands in can't be changed by this reader, undefined where it can. */

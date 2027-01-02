@@ -115,12 +115,6 @@ export function progressWords(counts: WorkTaskCounts): string {
 const RING_R = 21;
 const RING_TURN = 2 / 3;
 
-/**
- * The share of a project's work that is done, as a ring in a face's place.
- *
- * DONE ALONE, in the meter's tone: a ring this size holds one reading, and the words beside it
- * (`progressWords`) say it exactly. ROUNDED DOWN, so nothing reads 100% with a task still open.
- */
 /** A project's sign: a stack of what is filed in it. */
 function ProjectSign() {
   return (
@@ -130,6 +124,12 @@ function ProjectSign() {
   );
 }
 
+/**
+ * The share of a project's work that is done, as a ring in a face's place.
+ *
+ * DONE ALONE: a ring this size holds one reading, and the words beside it
+ * (`progressWords`) say it exactly. ROUNDED DOWN, so nothing reads 100% with a task still open.
+ */
 export function ProjectRing({ counts }: { counts: WorkTaskCounts }) {
   const whole = progressWhole(counts);
   const share = whole > 0 ? counts.done / whole : 0;

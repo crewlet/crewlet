@@ -1045,7 +1045,7 @@ Cards, rows and settings are the parts of `ui/surface.tsx`, with `Column` and `P
 - **Nothing appears only on pointing.** What a row offers is drawn, and the whole row is its link, with the button at its end pressed on its own.
 - **A control that this reader may not use is drawn held**, with the reason in the second line's place. `SetRow` hands it to the control (`useHeld`), so the two never differ.
 - **A reason that holds a whole part is said once**, under its heading (`<Part held>`), or by the page's own notice (`HeldAll`). A row in it keeps its quiet line, and says a reason only where its own is a different one.
-- **A card's name and second line are one line each**, cut with an ellipsis, so the cards of a grid are equally high. Its key (`code`) is never cut.
+- **A card's name and second line are one line each**, cut with an ellipsis, so the cards of a grid are equally high; a pointer on the card reads what was cut in its title. Its key (`code`) is never cut.
 - **A list answers `j`, `k` and Enter** as a grid does (`app/frame/listKeys.ts`).
 - **A page that is read down is a `Column`**, centred at `--page-column`. A page that is compared across (a table, a board, a chart) takes the window.
 - **A part's heading stands on the page**, above its surface, with one link or button at its end.

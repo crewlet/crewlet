@@ -231,6 +231,7 @@ function Settings({
   // WHAT LETS NOBODY CHANGE ANYTHING, where what is asked for isn't even written out.
   const closed = refusal && !refusal.by_hand ? refusal.detail : "";
   const held = closed || notNow("restart", away) || undefined;
+  const noted = refusal && !isTried(says.change) && !(closed && away) ? refusal : undefined;
   const wentBack = says.change?.state === ("put_back" satisfies ChangeState);
   useBecameKept(says);
   useAssistantDraft(
@@ -259,7 +260,7 @@ function Settings({
           </span>
         </Callout>
       )}
-      {refusal && !isTried(says.change) && !(closed && away) && <CantNote refusal={refusal} />}
+      {noted && <CantNote refusal={noted} />}
       {unread && !away && (
         <Callout variant="warning" role="status">
           <span>{unread} These are the settings as the node last gave them.</span>
@@ -292,7 +293,8 @@ function Settings({
         />
       </PageToolbar>
 
-      <HeldAll why={closed || undefined}>
+      {/* SAID ONCE: by the note above, and in each row where that note isn't drawn. */}
+      <HeldAll why={noted && closed ? closed : undefined}>
         {drawn.map((card) => (
           <Card key={card.key} padding="none">
             <Card.Header count={card.paths.length}>
