@@ -54,7 +54,7 @@ async function mount(width: number) {
           </Part>
           <CardGrid as="ul">
             <li>
-              <SubjectCard name={LONG} code="PLATFORM" quiet={LONG} href="#/card">
+              <SubjectCard name={LONG} code="PLATFORM" quiet={`${LONG}. ${LONG}`} href="#/card">
                 <p>
                   <button type="button">Open</button>
                 </p>
@@ -146,7 +146,7 @@ test("a card says the whole of a line it cut, and nothing where both are whole",
       ?.closest("[title]")
       ?.getAttribute("title");
   };
-  expect(await pointed(long!)).toBe(`${LONG}\n${LONG}`);
+  expect(await pointed(long!)).toBe(`${LONG}\n${LONG}. ${LONG}`);
   expect(await pointed(short!)).toBeUndefined();
 });
 
