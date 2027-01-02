@@ -23,6 +23,7 @@ export const RUNTIME_AUDIT_TYPES = [
   "backup_requested",
   "code_repair_requested",
   "node_ordered",
+  "node_join_acted",
   "fleet_settings_changed",
   "object_store_given_up",
   "fleet_key_acted",
