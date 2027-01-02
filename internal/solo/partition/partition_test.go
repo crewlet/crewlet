@@ -1207,7 +1207,8 @@ func TestSizeGivesEverySuiteShardsOfOneLength(t *testing.T) {
 // THE PLAN IS WHAT EACH SHARD DEALS FOR ITSELF: a shard runs its own deal of
 // the weights the plan hands on, and the aggregates hold what it ran against
 // the plan's units, so the two may not differ by a unit. Both halves, each over
-// the shards it was sized to, and the parallel one with the slots it runs at.
+// the shards it was sized to, the parallel one with the slots it runs at, and
+// neither by a test the package's files no longer declare.
 func TestThePlanHoldsWhatEachShardDeals(t *testing.T) {
 	t.Parallel()
 
@@ -1221,16 +1222,18 @@ func TestThePlanHoldsWhatEachShardDeals(t *testing.T) {
 			fmt.Fprintf(&weights, "%s\tTest%d\t%d\n", p, j, 5+i*i/8)
 		}
 	}
-	weights.WriteString("x/s\t700\t70\nx/s\tTestOne\t300\nx/s\tTestTwo\t300\nx/t\t400\t40\nx/gone\t3\t3\n-parallel\t1000\t3200\n-dashboard\t900\t900\n")
+	weights.WriteString("x/s\t700\t70\nx/s\tTestZero\t300\nx/s\tTestTwo\t300\nx/t\t400\t40\nx/gone\t3\t3\n-parallel\t1000\t3200\n-dashboard\t900\t900\n")
 	dir := t.TempDir()
-	from := writeTree(t, t.TempDir(), map[string]string{"w.tsv": weights.String()}) + "/w.tsv"
+	tree := writeTree(t, t.TempDir(), map[string]string{"w.tsv": weights.String(),
+		"s_test.go": "package s\n\nfunc TestTwo(t *testing.T) {}\n\nfunc TestThree(t *testing.T) {}\n"})
+	from, files := tree+"/w.tsv", map[string][]string{"x/s": {tree + "/s_test.go"}}
 
 	var log strings.Builder
-	counts, err := planTo(dir, from, halves, 4, &log)
+	counts, err := planTo(dir, from, halves, files, 4, &log)
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := loadWeights(from)
+	m, err := loadWeights(from, files, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1240,6 +1243,17 @@ func TestThePlanHoldsWhatEachShardDeals(t *testing.T) {
 	d, err := readPlan(dir)
 	if err != nil {
 		t.Fatal(err)
+	}
+	split := false
+	for i, units := range d.shards["solo"] {
+		for _, u := range units {
+			if split = split || strings.Contains(u.pattern, "TestThree") || strings.Contains(u.pattern, "TestTwo"); strings.Contains(u.pattern, "TestZero") {
+				t.Errorf("shard %d of the solo half is dealt TestZero, which x/s no longer declares: %v", i+1, u.args())
+			}
+		}
+	}
+	if !split {
+		t.Error("the premise: no shard of the solo half is dealt x/s by test")
 	}
 	for half, at := range map[string]int{"parallel": 4, "solo": 1} {
 		shards, err := dealHalf(half, halves[half], m, counts[half], at, io.Discard)
@@ -1270,6 +1284,67 @@ func TestThePlanHoldsWhatEachShardDeals(t *testing.T) {
 	}
 }
 
+// A SHARD IS NEVER DEALT A TEST THAT IS GONE, or one dealt nothing else has nothing to run, which fails
+// it: the measurement is main's, and the branch has renamed, split or removed the test. Its seconds go
+// with the tests the package has gained, or with it.
+//
+// Mutations, each red: deal by the measurement as it was read; take TestMain, a helper or an example for
+// a test gained; leave the package its seconds where it gained none.
+func TestATestThatIsGoneIsDealtToNoShard(t *testing.T) {
+	t.Parallel()
+
+	const p = "x/broker"
+	m := measurement{packages: map[string]weight{p: {wall: 1000, cpu: 500}},
+		tests: map[string]map[string]float64{p: {"TestLong": 600, "TestMid": 200, "ExampleShort": 150}}}
+	const around = "package broker\n\nfunc TestMain(m *testing.M) {}\n\nfunc Testdata() {}\n\nfunc (r rig) TestRig() {}\n\nfunc ExampleNew() {}\n\n"
+	test := func(names ...string) string {
+		var b strings.Builder
+		for _, n := range names {
+			fmt.Fprintf(&b, "func %s(t *testing.T) {\n}\n\n", n)
+		}
+		return b.String()
+	}
+	for name, c := range map[string]struct {
+		source string
+		tests  map[string]float64
+		left   weight
+	}{
+		"split in three": {test("TestLongA", "TestLongB", "FuzzLong"),
+			map[string]float64{"TestLongA": 200, "TestLongB": 200, "FuzzLong": 200, "TestMid": 200, "ExampleShort": 150}, weight{1000, 500}},
+		"removed": {"", map[string]float64{"TestMid": 200, "ExampleShort": 150}, weight{400, 200}},
+		"kept beside new ones": {test("TestLong", "TestNew"),
+			map[string]float64{"TestLong": 600, "TestMid": 200, "ExampleShort": 150}, weight{1000, 500}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := writeTree(t, t.TempDir(), map[string]string{"a_test.go": around + c.source, "b_test.go": test("TestMid", "ExampleShort")})
+			now, err := m.current(map[string][]string{p: {dir + "/a_test.go", dir + "/b_test.go"}}, io.Discard)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !maps.Equal(now.tests[p], c.tests) || now.packages[p] != c.left {
+				t.Errorf("the package weighs %v by %v, want %v by %v", now.packages[p], now.tests[p], c.left, c.tests)
+			}
+			if m.tests[p]["TestLong"] != 600 || len(m.tests[p]) != 3 {
+				t.Errorf("the measurement read is changed: %v", m.tests[p])
+			}
+			shards, err := dealHalf("solo", []string{p}, now, 2, 1, io.Discard)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, units := range shards {
+				for _, u := range units {
+					for _, n := range u.tests {
+						if _, stands := c.tests[n]; !stands {
+							t.Errorf("shard %d is dealt %s, which is gone", i+1, n)
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
 // A PLAN WITH NO MEASUREMENT IS STILL WHOLE: an empty file, which ci.yml hands
 // on where main published none, deals by package count.
 func TestAPlanWithoutAMeasurementDealsByPackageCount(t *testing.T) {
@@ -1277,7 +1352,7 @@ func TestAPlanWithoutAMeasurementDealsByPackageCount(t *testing.T) {
 
 	dir := t.TempDir()
 	halves := map[string][]string{"parallel": {"x/c", "x/a", "x/b"}, "solo": {"x/s"}}
-	counts, err := planTo(dir, writeTree(t, t.TempDir(), map[string]string{"w.tsv": ""})+"/w.tsv", halves, 4, io.Discard)
+	counts, err := planTo(dir, writeTree(t, t.TempDir(), map[string]string{"w.tsv": ""})+"/w.tsv", halves, nil, 4, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}

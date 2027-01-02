@@ -111,6 +111,13 @@
 // per `go test` and test names repeat across packages, so each piece is a
 // `go test` of its own, and a pattern stays within [maxPattern].
 //
+// A TEST THAT IS GONE IS DEALT NOWHERE ([measurement.current]). The measurement
+// is main's, and a branch renames and splits tests: a piece of nothing but
+// names that are gone has nothing to run, which fails its shard. So each
+// package's test files are read for the tests they declare, and the seconds of
+// one that is gone go in even parts to those the package has gained, most
+// likely the same test by another name.
+//
 // ONE PACKAGE'S COMPILE IS WEIGHED TOO ([engine]). A shard compiles what its
 // tests need before the first of them, and no weight counts that. Most of it
 // every shard pays alike, but internal/engine's tests are one compile nothing
@@ -196,7 +203,7 @@
 // timings on.
 // Every unit's package ran in its shard and nothing else did, every test a
 // piece ran is one its pattern admits, and no test ran in two shards. It names
-// each test the weights did not, which ran once, in its package's catch-all.
+// each test the weights did not, which ran once like the rest.
 package main
 
 import (
@@ -219,6 +226,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // goCommand is the toolchain to discover packages with.
@@ -258,10 +267,16 @@ const maxPattern = 64 << 10
 // TestImports. A query reading only TestImports would put two of the heavy
 // packages back in the shared runner, which is the bug this command was
 // written to fix.
+//
+// TestGoFiles and XTestGoFiles, in Dir, are where its tests are declared
+// ([declaredTests]).
 type pkg struct {
 	ImportPath   string
 	TestImports  []string
 	XTestImports []string
+	Dir          string
+	TestGoFiles  []string
+	XTestGoFiles []string
 }
 
 // declares reports whether p's tests import marker.
@@ -269,8 +284,12 @@ func declares(p pkg, marker string) bool {
 	return slices.Contains(p.TestImports, marker) || slices.Contains(p.XTestImports, marker)
 }
 
-// parts is the suite's three: the two halves and the gates over the tree.
-type parts struct{ parallel, solo, gates []string }
+// parts is the suite's three, the two halves and the gates over the tree, and
+// each package's test files.
+type parts struct {
+	parallel, solo, gates []string
+	files                 map[string][]string
+}
 
 // partition splits listed packages into the three sets, preserving go list's
 // order so the printed lists are stable between runs, and refuses a package
@@ -281,8 +300,13 @@ type parts struct{ parallel, solo, gates []string }
 // that can only be exercised by shelling out to the toolchain is a rule nobody
 // re-reads.
 func partition(pkgs []pkg) (parts, error) {
-	var out parts
+	out := parts{files: map[string][]string{}}
 	for _, p := range pkgs {
+		files := []string{}
+		for _, f := range slices.Concat(p.TestGoFiles, p.XTestGoFiles) {
+			files = append(files, filepath.Join(p.Dir, f))
+		}
+		out.files[p.ImportPath] = files
 		switch solo, gate := declares(p, marker), declares(p, gateMarker); {
 		case solo && gate:
 			return parts{}, fmt.Errorf("%s imports both %s and %s: a package is in one part of the suite", p.ImportPath, marker, gateMarker)
@@ -329,18 +353,89 @@ func (m measurement) of(kind string) map[string]float64 {
 
 // topLevelTest reports whether name is one `go test -json` gives a top-level
 // test, fuzz target or example: the three kinds a package's binary runs and
-// times. A subtest's name carries a slash, and a name with a space is not one
-// cmd/go prints.
+// times. A subtest's name carries a slash, a name with a space is not one
+// cmd/go prints, and one going on in lower case (Testdata) is a helper's.
 func topLevelTest(name string) bool {
 	if strings.ContainsAny(name, " /") {
 		return false
 	}
 	for _, kind := range []string{"Test", "Fuzz", "Example"} {
-		if strings.HasPrefix(name, kind) {
-			return true
+		if rest, ok := strings.CutPrefix(name, kind); ok {
+			next, _ := utf8.DecodeRuneInString(rest)
+			return !unicode.IsLower(next)
 		}
 	}
 	return false
+}
+
+// declaredTests is the top-level tests files declare, each by the line gofmt
+// has it begin on. One in a raw string passes for a test too, which costs a
+// name in a pattern and nothing else.
+func declaredTests(files []string) (map[string]bool, error) {
+	declared := map[string]bool{}
+	for _, path := range files {
+		text, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		for line := range bytes.Lines(text) {
+			if rest, ok := bytes.CutPrefix(line, []byte("func ")); ok {
+				name, _, _ := bytes.Cut(rest, []byte("("))
+				if t := string(name); topLevelTest(t) && t != "TestMain" {
+					declared[t] = true
+				}
+			}
+		}
+	}
+	return declared, nil
+}
+
+// current is the measurement over the tests as files, each package's own,
+// declare them now, telling log of each package it changes; see the package
+// doc. A package that lost tests and gained none is lighter by them. A package
+// files does not name keeps its lines. An example is no gain: one without
+// output is never run.
+func (m measurement) current(files map[string][]string, log io.Writer) (measurement, error) {
+	now := measurement{packages: maps.Clone(m.packages), tests: maps.Clone(m.tests), runs: m.runs}
+	for _, p := range slices.Sorted(maps.Keys(m.tests)) {
+		own, listed := files[p]
+		if !listed {
+			continue
+		}
+		declared, err := declaredTests(own)
+		if err != nil {
+			return measurement{}, err
+		}
+		gone, tests := map[string]float64{}, map[string]float64{}
+		for t, s := range m.tests[p] {
+			if declared[t] {
+				tests[t] = s
+			} else {
+				gone[t] = s
+			}
+		}
+		if len(gone) == 0 {
+			continue
+		}
+		var gained []string
+		for t := range declared {
+			if _, measured := m.tests[p][t]; !measured && !strings.HasPrefix(t, "Example") {
+				gained = append(gained, t)
+			}
+		}
+		lost := sumOf(gone)
+		for _, t := range gained {
+			tests[t] = lost / float64(len(gained))
+		}
+		if all := max(m.packages[p].wall, sumOf(m.tests[p])); len(gained) == 0 && all > 0 {
+			left := 1 - lost/all
+			now.packages[p] = weight{wall: m.packages[p].wall * left, cpu: m.packages[p].cpu * left}
+		}
+		now.tests[p] = tests
+		fmt.Fprintf(log, "partition: %s no longer has %d of the tests the measurement times, %.0f s in all, and has gained %d\n",
+			p, len(gone), lost, len(gained))
+	}
+	return now, nil
 }
 
 // runName is the name a measurement gives a sharded run's line: the half, or
@@ -1090,12 +1185,12 @@ func readPlan(dir string) (dealt, error) {
 }
 
 // planTo sizes every suite by the measurement at weightsPath (none where it is
-// empty), deals each half over its shards and writes dir as [readPlan] reads
-// it. slots is how many units a shard of the parallel half runs at once; one of
+// empty) and the packages' test files, deals each half over its shards and
+// writes dir as [readPlan] reads it. slots is how many units a shard of the parallel half runs at once; one of
 // the solo half runs one. It answers each suite's shards, and tells log how each
 // was sized and what every shard runs.
-func planTo(dir, weightsPath string, halves map[string][]string, slots int, log io.Writer) (map[string]int, error) {
-	m, err := loadWeights(weightsPath)
+func planTo(dir, weightsPath string, halves, files map[string][]string, slots int, log io.Writer) (map[string]int, error) {
+	m, err := loadWeights(weightsPath, files, log)
 	if err != nil {
 		return nil, err
 	}
@@ -1495,7 +1590,7 @@ func list(ctx context.Context) ([]pkg, error) {
 	// cold module cache downloads the module graph, and a budget sized for a
 	// warm CI checkout would fail a fresh clone for no reason.
 	cmd := exec.CommandContext(ctx, goCommand(), "list",
-		"-json=ImportPath,TestImports,XTestImports", "./...")
+		"-json=ImportPath,TestImports,XTestImports,Dir,TestGoFiles,XTestGoFiles", "./...")
 	cmd.Stderr = os.Stderr
 	out, err := cmd.Output()
 	if err != nil {
@@ -1546,9 +1641,9 @@ func listParts(ctx context.Context) (parts, error) {
 	return out, nil
 }
 
-// loadWeights reads the -weights file, or answers an empty measurement when
-// none was named.
-func loadWeights(path string) (measurement, error) {
+// loadWeights reads the -weights file, over the tests as files declare them now
+// ([measurement.current]), or answers an empty measurement when none was named.
+func loadWeights(path string, files map[string][]string, log io.Writer) (measurement, error) {
 	if path == "" {
 		return measurement{}, nil
 	}
@@ -1557,7 +1652,11 @@ func loadWeights(path string) (measurement, error) {
 		return measurement{}, fmt.Errorf("-weights: %w (it is the TEST_WEIGHTS make variable; leave it empty to run without one)", err)
 	}
 	defer func() { _ = f.Close() }() // read-only: nothing a close could lose
-	return readWeights(f, path)
+	m, err := readWeights(f, path)
+	if err != nil {
+		return measurement{}, err
+	}
+	return m.current(files, log)
 }
 
 // runCheck is `partition check FILE`: the strict reader's verdict on a
@@ -1704,7 +1803,7 @@ func main() {
 	halves := map[string][]string{"parallel": suite.parallel, "solo": suite.solo, gatesPart: suite.gates}
 	if planning {
 		var counts map[string]int
-		if counts, err = planTo(fs.Arg(1), *weightsPath, halves, *slots, os.Stderr); err != nil {
+		if counts, err = planTo(fs.Arg(1), *weightsPath, halves, suite.files, *slots, os.Stderr); err != nil {
 			fmt.Fprintf(os.Stderr, "partition plan: %v\n", err)
 			os.Exit(1)
 		}
@@ -1714,7 +1813,7 @@ func main() {
 		return
 	}
 
-	measured, err := loadWeights(*weightsPath)
+	measured, err := loadWeights(*weightsPath, suite.files, os.Stderr)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
