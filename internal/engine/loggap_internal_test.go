@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/usage"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -492,6 +493,11 @@ func TestOnlyALogThatCountsKeepsANodeFromARemoval(t *testing.T) {
 			warns := n.foreseen(map[string]bool{goes: true}, nil, time.Now()).Warnings
 			if says := slices.ContainsFunc(warns, func(w string) bool { return strings.Contains(w, "can't get past") }); says != counts {
 				t.Errorf("whoever asks for a removal is told %q, want a word of the record there: %t", warns, counts)
+			}
+			n.self.Roles = placement.Roles(placement.RoleData) // and never sees to any
+			warns = n.foreseen(map[string]bool{goes: true}, nil, time.Now()).Warnings
+			if slices.ContainsFunc(warns, func(w string) bool { return strings.Contains(w, "can't get past") }) {
+				t.Errorf("asked of a node that sees to no removals the warnings are %q, want none that it does", warns)
 			}
 		})
 	}

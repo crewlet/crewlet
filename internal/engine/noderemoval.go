@@ -557,7 +557,7 @@ func (n *nodeSight) foreseen(goes map[string]bool, seats []placement.Seat, now t
 				"position register can't be read: whatever that is is lost with it.")
 		}
 	}
-	if n.declines.lastResort && n.keepsData() {
+	if n.declines.lastResort && n.keepsData() && mayHoldRemovals(n.self) {
 		out.Warnings = append(out.Warnings, fmt.Sprintf("%s. Where no other one takes it, %s does within a few minutes, and may have to ask "+
 			"somebody to look at that record: `crewlet fleet removals` then shows the command.", leavesRemovals(n.self.ID, n.declines), n.self.ID))
 	}
