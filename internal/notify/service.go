@@ -647,7 +647,8 @@ func (s *Service) handle(ctx context.Context, ev *events.Event, replaying bool) 
 		// that it reached nobody.
 		log.InfoContext(ctx, "inbound_deferred", "source", ev.Source,
 			"event", ev.ID, "reason", string(d.Reason), "error", d.Err)
-		// ASIDE ONLY WHERE THERE IS ROOM: one past it would come back at once, over and over.
+		// ASIDE ONLY WHERE THERE IS ROOM: past it this node would take in nothing until the time
+		// named, its other sources' deliveries too, which a peer may be able to handle.
 		if room, known := queue.AsideRoom(ctx); !d.Until.IsZero() && known && room > 0 {
 			key := string(d.Reason) + ":" + ev.Source
 			s.readmitAt(ctx, key, d.Until)

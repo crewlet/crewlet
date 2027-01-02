@@ -123,8 +123,8 @@ func (in ReanchorInputs) evictionCosts() (gives, may string) {
 	return gives, may
 }
 
-// givingUp is what a way gives up, as it reads after who goes it: "gives up", "may give up", or both. NEVER THE FIRST OF WHAT NOBODY CAN
-// TELL. "" for neither.
+// givingUp is what a way gives up, as it reads after who goes it: "gives up", "may give up", or both, A SENTENCE EACH, since the first
+// can be a list with an "and" of its own. Never the first of what nobody can tell. "" for neither.
 func givingUp(gives, may string) string {
 	switch {
 	case gives == "" && may == "":
@@ -134,5 +134,5 @@ func givingUp(gives, may string) string {
 	case gives == "":
 		return "may give up " + may
 	}
-	return fmt.Sprintf("gives up %s, and may give up %s", gives, may)
+	return fmt.Sprintf("gives up %s. It may give up %s too", gives, may)
 }

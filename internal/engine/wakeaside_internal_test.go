@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -27,11 +28,11 @@ import (
 
 // besideDispatcher is a dispatcher whose seat's runs answer every delivery
 // what beside says, counting the turns it starts, the deliveries it sets
-// aside and the inbox holds it asks for.
+// aside and the inbox holds at the cap it asks for.
 type besideDispatcher struct {
 	*Dispatcher
-	asked, ran, holds, sandboxHolds int
-	aside                           [][]*events.Event
+	asked, ran, sandboxHolds int
+	aside                    [][]*events.Event
 
 	// asideErr is what SetAside answers.
 	asideErr error
@@ -57,10 +58,6 @@ func newBesideDispatcher(conds inbox.Conditions,
 			b.aside = append(b.aside, evs)
 			return b.asideErr
 		},
-		HoldAside: func(_ context.Context, _, _ string, full func() bool) bool {
-			b.holds++
-			return full()
-		},
 		HoldSandbox: func(context.Context, string) { b.sandboxHolds++ },
 		Now:         time.Now,
 	}
@@ -80,12 +77,12 @@ func personsMessage(conversation string) *events.Event {
 // TURN BESIDE THE SEAT'S RUNS (ADR-0169). What the seat's runs answer is
 // carried out: a key sets the delivery aside under it and starts nothing; none
 // starts a turn; a store that cannot say defers it; one past what the inbox
-// keeps aside holds the inbox; one whose every wake the routing settled is
+// keeps aside waits aside as the others do; one whose every wake the routing settled is
 // acknowledged as worked; one whose wait could not be recorded is offered again,
 // never left behind passes nobody told of it. At the cap the inbox hold stays
 // and the runs are not asked.
 //
-// Mutation: start a turn on a keyed answer, set aside past the room, or set
+// Mutation: start a turn on a keyed answer, defer one past the room, or set
 // aside whatever SetAside answered, and this goes red.
 func TestADeliveryBelowTheCapWaitsAsideOnTheRunItRelatesToOrStartsBeside(t *testing.T) {
 	t.Parallel()
@@ -96,15 +93,13 @@ func TestADeliveryBelowTheCapWaitsAsideOnTheRunItRelatesToOrStartsBeside(t *test
 	for name, tc := range map[string]struct {
 		conds  inbox.Conditions
 		beside func(context.Context, []*events.Event) (besideAnswer, error)
-		// room is how many more the inbox keeps aside, and again how many by the
-		// time it would be held for being full.
-		room, again int
+		// room is how many more the inbox keeps aside.
+		room int
 		// err is what recording the wait answers.
 		err     error
 		outcome queue.Outcome
 		ran     int
 		aside   int
-		holds   int
 	}{
 		"waiting on a run, it is set aside": {conds: free, beside: waits, room: queue.MaxAside,
 			outcome: queue.OutcomeAside, aside: 1},
@@ -116,22 +111,20 @@ func TestADeliveryBelowTheCapWaitsAsideOnTheRunItRelatesToOrStartsBeside(t *test
 				return besideAnswer{}, errors.New("the store did not answer")
 			},
 			outcome: queue.OutcomeDefer},
-		"past what the inbox keeps aside, the inbox is held": {conds: free, beside: waits, room: 0,
-			outcome: queue.OutcomeDefer, holds: 1},
+		"past what the inbox keeps aside, it is set aside": {conds: free, beside: waits, room: 0,
+			outcome: queue.OutcomeAside, aside: 1},
 		"a wait that could not be recorded defers it": {conds: free, beside: waits, room: queue.MaxAside,
 			err: errors.New("the store did not answer"), outcome: queue.OutcomeDefer, aside: 1},
-		"with room again by the time it would be held, it is set aside": {conds: free, beside: waits, room: 0,
-			again: 1, outcome: queue.OutcomeAside, aside: 1, holds: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			b := newBesideDispatcher(tc.conds, tc.beside)
 			b.asideErr = tc.err
-			ctx := queue.WithAsideRoom(t.Context(), func() int { return max(tc.room, tc.again*b.holds) })
+			ctx := queue.WithAsideRoom(t.Context(), func() int { return tc.room })
 			got := b.Dispatch(ctx, "swe", []*events.Event{personsMessage("chat:C1")})
-			if got.Outcome != tc.outcome || b.ran != tc.ran || len(b.aside) != tc.aside || b.holds != tc.holds {
-				t.Fatalf("outcome %v, %d turns, %d aside, %d holds; want %v, %d, %d, %d",
-					got.Outcome, b.ran, len(b.aside), b.holds, tc.outcome, tc.ran, tc.aside, tc.holds)
+			if got.Outcome != tc.outcome || b.ran != tc.ran || len(b.aside) != tc.aside {
+				t.Fatalf("outcome %v, %d turns, %d aside; want %v, %d, %d",
+					got.Outcome, b.ran, len(b.aside), tc.outcome, tc.ran, tc.aside)
 			}
 			if got.Outcome == queue.OutcomeAside && got.Key != "chat:C1" {
 				t.Fatalf("set aside under %q, want the run's conversation", got.Key)
@@ -476,7 +469,7 @@ func subscribeBeside(t *testing.T, r *routerRig, with ...func(*routerRig, *Dispa
 		},
 		Beside: r.e.beside, AwaitRuns: r.e.awaitRuns, RunsRead: r.e.runsRead, Intake: r.e.intake,
 		Started: r.e.noteStarted, SetAside: r.e.setAside,
-		HoldAside: r.e.holdAside, HoldSandbox: r.e.holdSandboxSeat, Settled: r.e.settleWaiting,
+		HoldSandbox: r.e.holdSandboxSeat, Settled: r.e.settleWaiting,
 		Gone: r.e.deliveryGone,
 	}
 	for _, set := range with {
@@ -823,5 +816,93 @@ func TestOnlyUnreadMailHastensAFinishingRunsPasses(t *testing.T) {
 				t.Errorf("the passes read %+v, want them hastened %v", p, !read)
 			}
 		})
+	}
+}
+
+// A RUN IS HANDED A MESSAGE ABOUT ITS WORK THOUGH THE INBOX TAKES NO NEW MAIL: with more aside
+// than it keeps, one of them handed back and run, the router still reads what arrives on the
+// lane, and files it on the run's record. The inbox takes it up once enough has run.
+//
+// Mutations, each red: read the inbox only while it is held; take new mail past the bound.
+func TestARunIsHandedItsMailWhileTheInboxTakesNone(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r, _ := besideRigCapped(t, 3)
+	r.e.followSeat("swe", true)
+	t.Cleanup(r.e.stopRouters)
+	const waiting = queue.MaxAside + 6
+	seqs := map[string]bool{}
+	for i := range waiting {
+		conversation := "chat:W" + strconv.Itoa(i)
+		seqs[conversation] = true
+		r.post(t, "ceo", conversation, "and this", uint64(100+i))
+	}
+	var mu sync.Mutex
+	aside, free := 0, map[string]bool{}
+	ran := subscribeBeside(t, r, func(r *routerRig, d *Dispatcher) {
+		beside, setAside := d.Beside, d.SetAside
+		d.Beside = func(ctx context.Context, handle string, evs []*events.Event) (besideAnswer, error) {
+			conversation, _ := evs[0].Payload[notify.ConversationField].(string)
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case !seqs[conversation]:
+				return beside(ctx, handle, evs)
+			case free[conversation]:
+				return besideAnswer{}, nil
+			}
+			return besideAnswer{Key: conversation}, nil
+		}
+		d.SetAside = func(ctx context.Context, handle string, at besideAnswer, evs []*events.Event) error {
+			if !seqs[at.Key] {
+				return setAside(ctx, handle, at, evs)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			aside += len(evs)
+			return nil
+		}
+	})
+	if aside != waiting {
+		t.Fatalf("%d messages wait aside, want all %d", aside, waiting)
+	}
+	// runs hands back what waits under the i-th conversation, which then starts its turn.
+	runs := func(i int) {
+		conversation := "chat:W" + strconv.Itoa(i)
+		mu.Lock()
+		free[conversation] = true
+		mu.Unlock()
+		if n, err := r.q.Readmit(ctx, r.subject, r.group, conversation); err != nil || n != 1 {
+			t.Fatalf("Readmit = %d, %v, want the one that waits", n, err)
+		}
+	}
+	runs(0)
+	if got := len(ran()); got != 1 {
+		t.Fatalf("%d turns ran, want the one handed back", got)
+	}
+	about := messageIn("ceo", "chat:C1", "use staging, not production", 7, true)
+	queue.Prioritize(about)
+	if err := r.q.Publish(ctx, r.subject, about); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the message to be on the run's record", func() bool {
+		return slices.Equal(r.filed(t), []string{about.ID.String()})
+	})
+	left := func() int {
+		t.Helper()
+		page, err := r.q.Backlog(ctx, r.subject, r.group, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(page)
+	}
+	if got := left(); got != 1 {
+		t.Fatalf("%d messages lie on the inbox, want the run's, untaken with more aside than the bound", got)
+	}
+	for i := 1; i < waiting-queue.MaxAside; i++ {
+		runs(i)
+	}
+	if got := left(); got != 0 {
+		t.Errorf("%d messages lie on the inbox with room again, want none", got)
 	}
 }

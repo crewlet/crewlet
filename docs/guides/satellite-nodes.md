@@ -354,9 +354,11 @@ satellite can't start](fleet.md#a-node-that-should-run-and-doesnt).
 Two failures to know by sight:
 
 - **`seats_unplaceable`** — no live node matches the selector, or the only one
-  that does cannot serve its seats and has withdrawn (`seats_shed_unserviceable`
-  on that node says why). Usually a typo (`zone: EU` does not match
-  `zone: eu`; comparison is exact) or a satellite that has not started. The
+  that does is without [something the agent needs](fleet.md#what-an-agent-needs-of-its-node)
+  (`missing` names it), or cannot serve its seats and has withdrawn
+  (`seats_shed_unserviceable` on that node says why). Usually a typo (`zone: EU` does not match
+  `zone: eu`; comparison is exact), a satellite that has not started, or a harness that
+  is not installed there. The
   seat is unserved while every other node's sweep looks healthy, which is why
   this is logged.
 - **The label change did not take.** Labels are advertised on the presence
@@ -575,7 +577,7 @@ It is a full engine process with roles subtracted. Before choosing a host:
 
 ## What it costs
 
-**A pinned seat is unserved whenever nothing matches it.** The engine will not
+**A pinned seat is unserved whenever no node that matches it can run it.** The engine will not
 widen a selector to keep a seat running. When the satellite is down, that
 agent is down, and the fleet says so (`seats_unplaceable`) rather than running
 it somewhere it does not belong. If that is not acceptable, run **two**

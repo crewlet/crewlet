@@ -107,18 +107,55 @@ timestamp=2027-01-01T00:00:00.870Z level=WARN run=c7e73d2e message="failed to lo
 	}
 }
 
+// WHICH ENTRIES OF `plugins` HAVE A PACKAGE FETCHED, as OpenCode tells them apart (2.3.2 and 2.7.0): a text, or an object's
+// `package`, that is no path and names none of the plugins already there. AN OBJECT TAKES NONE OUT, whatever its `package`
+// begins with; and a blank name is a package's that never comes, not that of a plugin the list gives no package for.
+//
+// Mutations, each red: take an object's `-x` for a removal; take a path, a removal, a pattern or an id of OpenCode's own for a
+// package; drop a blank one, or find it in the list.
+func TestWhichPluginEntriesHaveAPackageFetched(t *testing.T) {
+	t.Parallel()
+	for entry, fetched := range map[string][]string{`"good@1"`: {"good@1"}, `{"package":"@scope/good"}`: {"@scope/good"},
+		`{"package":"-x"}`: {"-x"}, `""`: {""}, `" "`: {" "}, `"-x"`: nil, `"-"`: nil, `"*"`: nil, `"mine.*"`: nil, `"there"`: nil,
+		`"opencode.plan"`: nil, `"/a"`: nil, `"./a"`: nil, `"../a"`: nil, `"~/a"`: nil, `"file:///a"`: nil, `{"package":"./a"}`: nil} {
+		var docs []openCodePolicyDoc
+		if err := json.Unmarshal([]byte(`[{"path":"/c/opencode.json","info":{"plugins":[`+entry+`]}}]`), &docs); err != nil {
+			t.Fatal(err)
+		}
+		var waits []string
+		for _, lacks := range openCodeLacks(docs, []openCodePlugin{{ID: "there"}}) {
+			waits = append(waits, lacks.plugin)
+		}
+		if !slices.Equal(waits, fetched) {
+			t.Errorf("of the plugins entry %s a launch waits for %q, want %q", entry, waits, fetched)
+		}
+	}
+}
+
+// AN ENTRY THAT NAMES NO PLUGIN IS TOLD AS IT STANDS THERE. Mutation: tell its name as any other's, and the note names
+// nothing.
+func TestAPluginOfNoNameIsToldAsItsEntryStands(t *testing.T) {
+	t.Parallel()
+	for name, said := range map[string]string{"": `""`, " ": `" "`, "-x": `-x`} {
+		notes := openCodeMissingNotes([]openCodeMissing{{plugin: name, by: "/c/opencode.json", why: "404"}})
+		if want := []string{"the plugin " + said + ", which /c/opencode.json switches on, did not load: 404"}; !slices.Equal(notes, want) {
+			t.Errorf("of the plugin %q a transcript says %q, want %q", name, notes, want)
+		}
+	}
+}
+
 // A PACKAGE THAT NEVER COMES COSTS A RUN ITSELF AND THOSE AFTER IT, NOT THOSE BEFORE: npm's own bounds end no fetch from git,
 // nor from an address that drops what it is sent, and OpenCode fetches one after another. A launch waits a minute for them
 // all, goes by what the question's own server has logged of each, and asks once more without those that failed, the one still
 // fetched and those it had not come to, each named with why. Where every one had come, one of them holds OpenCode as it
-// starts, or ends it, and they all go; so do all a box's documents name where it is one the box has, but for an entry that
-// names another plugin by its id. WHERE THEY ARE NOT WHAT STOPS IT the run is refused, and where the last question is not
-// answered the refusal before it stands. A take's question, of the seat's own files, waits for none: it asks without them.
+// starts, or ends it, and they all go, as what may stop it; so do all a box's documents name where it is one the box has, but
+// for an entry that names another plugin by its id. WHERE THEY ARE NOT WHAT STOPS IT the run is refused, and where the last
+// question is not answered the refusal before it stands. A take's question waits for none: it asks without them.
 //
 // Mutations, each red: refuse at the first stop; go without all of them, or with the one still fetched, or one after it; name
 // none, or not which one it was; go by what an earlier server logged; keep them where all had come; deny a plugin that is
 // there; fetch again for what is left; take the last question's failure for the answer; fetch for a take, or take its
-// answer from a box that still fetches.
+// answer from a box that still fetches; say of one that did not come that it stops OpenCode, or of one that does nothing.
 func TestAnOpenCodeRunGoesWithoutPackagesThatNeverCome(t *testing.T) {
 	t.Parallel()
 	const brings = `docs='[{"type":"document","path":"/c/opencode.json","info":{"plugins":["mine","first@1","no-such@1","github:owner/slow#main","after@1"]}}]'
@@ -132,11 +169,12 @@ plugins=$mine; asks=$OPENCODE_CONFIG_CONTENT; fetches=1000
 	const at = "timestamp=2027-01-01T00:00:00.1Z level="
 	const loading, failed = at + `INFO run=1 msg="loading plugin" id=`, at + `WARN run=1 message="failed to load plugin" target=`
 	const late, still = "OpenCode was still fetching github:owner/slow#main after 1m0s", "OpenCode was still starting the box's packages after 1m0s"
+	const ended = `with the box's packages OpenCode ended by itself as it started (exit 7: "gone")`
 	without := func(why ...string) []openCodeMissing {
 		names := []string{"first@1", "no-such@1", "github:owner/slow#main", "after@1"}[4-len(why):]
 		var gone []openCodeMissing
 		for i, name := range names {
-			gone = append(gone, openCodeMissing{name, "/c/opencode.json", why[i]})
+			gone = append(gone, openCodeMissing{plugin: name, by: "/c/opencode.json", why: why[i], stops: why[i] == still || why[i] == ended})
 		}
 		return gone
 	}
@@ -156,7 +194,7 @@ plugins=$mine; asks=$OPENCODE_CONFIG_CONTENT; fetches=1000
 			gone: without(still, still, still, still)},
 		"one ends OpenCode": {standIn: `case $asks in ` + all + `;; *file:/crewlet/none*) ends=7 said=gone ;; esac`, servers: 3,
 			log:  failed + "first@1 cause=offline\n" + failed + "after@1 cause=offline\n", // the first question's server's
-			gone: without(slices.Repeat([]string{`with the box's packages OpenCode ended by itself as it started (exit 7: "gone")`}, 4)...)},
+			gone: without(ended, ended, ended, ended)},
 		"one the box has never starts": {standIn: `case $asks in ` + all + `;; *) looks=1000 ;; esac`, servers: 2,
 			gone: without(still, still, still, still)},
 		"one that came never starts": {standIn: `case $asks in *'"resource":"no-such@1"'*'"resource":"first@1"'*) ;; ` + three + `looks=1000 ;; esac`,
@@ -194,10 +232,10 @@ plugins=$mine; asks=$OPENCODE_CONFIG_CONTENT; fetches=1000
 				t.Fatal(err)
 			}
 			if !slices.Equal(home.missing, c.gone) {
-				t.Errorf("the run goes without %q, want %q", home.missing, c.gone)
+				t.Errorf("the run goes without %+v, want %+v", home.missing, c.gone)
 			}
 			if !slices.Equal(home.denied, c.gone) {
-				t.Errorf("its configuration denies %q, want %q", home.denied, c.gone)
+				t.Errorf("its configuration denies %+v, want %+v", home.denied, c.gone)
 			}
 			if len(home.docs) != 1 || len(home.docs[0].Info.Policies) != 0 {
 				t.Errorf("the box brings the documents %+v, want its one, without the question's", home.docs)
@@ -272,7 +310,7 @@ func TestAnOpenCodeQuestionWaitsForAPackageItsPoliciesAllow(t *testing.T) {
 				t.Fatal(err)
 			}
 			if len(home.missing) > 0 || !slices.ContainsFunc(home.plugins, func(p openCodePlugin) bool { return p.Source.Target == c.plugin }) {
-				t.Errorf("the box brings the plugins %+v and goes without %q, want %s among the first", home.plugins, home.missing, c.plugin)
+				t.Errorf("the box brings the plugins %+v and goes without %+v, want %s among the first", home.plugins, home.missing, c.plugin)
 			}
 			if servers := strings.Count(readAt(box.Home()+"/calls"), "serve "); servers != 2 {
 				t.Errorf("the box was asked %d times, want twice", servers)

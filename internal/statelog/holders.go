@@ -500,7 +500,7 @@ func (row RegisterRow) keeps(ctx context.Context, r ReanchoredRows, lines opened
 		return max(before, after), err
 	}
 	switch {
-	case row.Unread || row.Rowless:
+	case row.Unread || row.Rowless || row.Unplaced && row.Held.nothing():
 		return mayKeep, nil
 	case row.Held.nothing():
 		return keepsNot, nil
@@ -519,7 +519,7 @@ func (row RegisterRow) keeps(ctx context.Context, r ReanchoredRows, lines opened
 	case row.Held.Generation < r.Held.Generation:
 		return keepsNot, nil
 	case row.Held.Generation == r.Held.Generation:
-		return r.within(ctx, row.Held, standsOnLog)
+		return r.within(ctx, row.Held, row.Unplaced, standsOnLog)
 	}
 	line, known := lines.of[row.Held.Generation]
 	if !known || len(line.rows) == 0 || row.Opener.Seq > 0 && (row.Opener.Seq != line.opener.Seq ||
@@ -532,7 +532,7 @@ func (row RegisterRow) keeps(ctx context.Context, r ReanchoredRows, lines opened
 		if !slices.Contains(went, before.Opened) {
 			continue
 		}
-		over, err := r.within(ctx, before.Held, standsOnLog)
+		over, err := r.within(ctx, before.Held, false, standsOnLog)
 		if err != nil {
 			return 0, err
 		}
@@ -544,12 +544,17 @@ func (row RegisterRow) keeps(ctx context.Context, r ReanchoredRows, lines opened
 // within is whether rows that had read up to held hold what s was opened over: they do where that is the very record, and
 // may where they had read as far as s's loss begins and the log holds no such record, so they had read a tail that it lost. NOT
 // where they end at another one in its very place and nothing before it was lost.
-func (s ReanchoredRows) within(ctx context.Context, held HeldRecord,
+//
+// unplaced is that they can't say where they end, and held is the newest record that they consumed: a read's barrier may have
+// moved them on from there, up to s's own, and only where s's loss begins says that they lack it.
+func (s ReanchoredRows) within(ctx context.Context, held HeldRecord, unplaced bool,
 	standsOnLog func(context.Context, HeldRecord) (bool, error)) (keeping, error) {
 
 	from := s.Held.Seq
 	if s.Lacked > 0 {
 		from = min(from, s.Lacked)
+	} else if unplaced {
+		from = 0
 	}
 	switch {
 	case held.is(s.Held):

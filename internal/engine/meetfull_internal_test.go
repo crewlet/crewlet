@@ -841,9 +841,9 @@ func TestAWaitInAMeetHearsWhatComesAsItsJobEnds(t *testing.T) {
 }
 
 // A COMMENT A FULL RUN REFUSED IS STILL HANDED OVER ONCE THAT RUN ENDS, whether or
-// not the run waited in a meet meanwhile: the wait hands back the meet's words
-// alone, so the comment stays aside for the run, carries no wait on, and runs as a
-// turn of its own at the run's end.
+// not the run waited in a meet meanwhile: parked there it is carried on by the comment,
+// as by any mail for it, and where no job took it the comment runs as a turn of its own
+// at the run's end.
 //
 // Mutation: hand back as a run ends only its meet's words, and a case goes red.
 func TestACommentAFullRunRefusedIsHandedOverOnceItEnds(t *testing.T) {
@@ -876,10 +876,10 @@ func TestACommentAFullRunRefusedIsHandedOverOnceItEnds(t *testing.T) {
 				r.collects(t, "run-1")
 				r.parked(t, "run-1")
 				r.recount(t, "run-1")
-				if got := mustRow(t, r.store, "run-1"); got.Status != sandbox.StatusAwaiting || got.MeetWait == nil ||
-					got.MeetWait.Over() {
-					t.Fatalf("the run left its wait in the meet: %s, %+v", got.Status, got.MeetWait)
-				}
+				eventually(t, "the comment to carry the parked run on", func() bool {
+					wait := mustRow(t, r.store, "run-1").MeetWait
+					return wait != nil && wait.Mail
+				})
 			}
 			if got := ran(); len(got) != 0 {
 				t.Fatalf("turns ran on %v while the run the comment is about still stood", got)

@@ -857,10 +857,11 @@ relation to it, and writes the caller's own record alone.
 ### The deployment's health
 
 Two read-only tools, `fleet_health` and `code_status`, read the deployment as
-an administrator does: every live node with the alarms firing on it and
-[what its machine is doing](fleet.md#what-each-machine-is-doing), the nodes that
-take no work and why, the models, tool servers and nodes an alarm is about, and the
-Gitlet nodes' caches and hottest repositories. One list on both
+an administrator does: every live node with the alarms firing on it,
+[what its machine is doing](fleet.md#what-each-machine-is-doing) and
+[what it lacks that agents need](fleet.md#what-an-agent-needs-of-its-node), the
+nodes that take no work and why, the models, tool servers and nodes an alarm is
+about, and the Gitlet nodes' caches and hottest repositories. One list on both
 surfaces: a person's assistant holds them on the `admin` permission, and an
 agent seat is offered them only where its role carries the grant
 (`health_tools: true`); every other seat's surfaces leave them out. Neither

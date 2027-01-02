@@ -81,7 +81,7 @@ func TestMain(m *testing.M) {
 	// here ([boxStandIns]).
 	os.Exit(helperbuild.WithHelpers(func() int {
 		defer removeBoxStandIns()
-		return sandboxtest.WithBoxRoot(func() int { return solo.Run(m) })
+		return sandboxtest.WithHost(func() int { return solo.Run(m) })
 	}))
 }
 

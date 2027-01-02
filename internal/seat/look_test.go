@@ -306,29 +306,32 @@ func TestANodeSaysWhichSeatsItFailedToStart(t *testing.T) {
 	says("a quarter of an hour later", map[uuid.UUID]int{testSeatID("ceo"): 0, testSeatID("eng"): 0})
 }
 
-// A SEAT THIS NODE MAY RUN NO MORE IS NO FAILURE OF ITS: gone, or placed elsewhere, it would hold
-// the place in the row of one that counts. One it may run stays, though the node takes no part for
-// now.
+// A SEAT THIS NODE MAY RUN NO MORE IS NO FAILURE OF ITS: gone, placed elsewhere, or in need of what
+// its machine lost, it would hold the place in the row of one that counts. One it may run stays,
+// though the node takes no part for now, or is signed out of what the seat's model uses.
 //
 // Mutations: forget none; forget by what the node may take now, which is nothing while it serves
-// no seat.
+// no seat; by its placement alone; what it is not signed in for too.
 func TestANodeForgetsItsFailuresOfSeatsItMayRunNoMore(t *testing.T) {
 	t.Parallel()
 	f := newFleet(t)
-	seats, unfit := seatsNamed("ceo", "eng", "qa")(), false
+	seats, unfit := seatsNamed("ceo", "eng", "qa", "box", "talks")(), false
+	seats[3].Needs, seats[4].Needs = inCell(aContainer), signedBy(aSignIn)
+	var here machine
 	hooks := &hookLog{acquireErr: func(string, int) error { return errors.New("no such MCP command") }}
-	a := f.newHost("node-a", Config{Hooks: hooks, Seats: func() []placement.Seat { return seats },
-		Serviceable: func(context.Context) (bool, string) { return !unfit, "tracker" }})
+	a := f.newHost("node-a", Config{Hooks: hooks, Seats: func() []placement.Seat { return seats }, Lacks: here.read,
+		ClaimLimit: 5, Serviceable: func(context.Context) (bool, string) { return !unfit, "tracker" }})
 	a.renewNodePresence(f.ctx)
 	a.Sweep(f.ctx)
-	if got := a.self().Failed; len(got) != 3 {
-		t.Fatalf("the premise: node-a failed %v, want its three seats", got)
+	if got := a.self().Failed; len(got) != 5 {
+		t.Fatalf("the premise: node-a failed %v, want its five seats", got)
 	}
-	unfit, seats = true, seats[:2] // qa is gone
+	here.without(aContainer, aSignIn)
+	unfit, seats = true, slices.Delete(slices.Clone(seats), 2, 3) // qa is gone
 	seats[0].Placement = placement.SeatPlacement{Node: "node-b"}
 	a.Sweep(f.ctx)
-	if got, want := a.self().Failed, map[uuid.UUID]int{testSeatID("eng"): 1}; !maps.Equal(got, want) {
-		t.Errorf("node-a's row says it failed %v, want %v, the one it may still run", got, want)
+	if got, want := a.self().Failed, map[uuid.UUID]int{testSeatID("eng"): 1, testSeatID("talks"): 1}; !maps.Equal(got, want) {
+		t.Errorf("node-a's row says it failed %v, want %v, the two it may still run", got, want)
 	}
 }
 
@@ -516,7 +519,7 @@ func (r *rowLog) TryAcquire(ctx context.Context, resource string,
 // start is held by one, and none is moved any more. internal/seat/placement holds the
 // rule alone to that, with starts that take their time; this holds what the hosts read
 // and say to the rule, through nodes that die, come back under a new name, take none
-// for a while, stop serving, or start nothing.
+// for a while, stop serving, start nothing, or lose what some agents need.
 func TestAFleetOfHostsComesToRest(t *testing.T) {
 	t.Parallel()
 	for seed := range uint64(10) {
@@ -546,6 +549,12 @@ type member struct {
 	name                  string
 	lives                 int
 	up, shut, unfit, down bool
+	lacks                 []placement.Thing
+}
+
+// serves is how well the node's machine serves a seat.
+func (m *member) serves(seat placement.Seat) placement.Fit {
+	return placement.NodeProfile{ID: m.name, Lacks: m.lacks}.Fit(seat)
 }
 
 func newCompany(t *testing.T, seed uint64) *company {
@@ -554,7 +563,7 @@ func newCompany(t *testing.T, seed uint64) *company {
 	for i := range 2 + w.rng.IntN(4) {
 		w.nodes = append(w.nodes, &member{name: fmt.Sprintf("node-%d", i)})
 	}
-	pins, handles := map[string]placement.SeatPlacement{}, []string{}
+	pins, handles, needs := map[string]placement.SeatPlacement{}, []string{}, map[string]placement.Needs{}
 	for i := range 4 + w.rng.IntN(16) {
 		handle := fmt.Sprintf("s%02d", i)
 		handles = append(handles, handle)
@@ -567,8 +576,21 @@ func newCompany(t *testing.T, seed uint64) *company {
 		if w.rng.IntN(8) == 0 {
 			w.broken[handle+" "+w.any().name] = true
 		}
+		switch w.rng.IntN(4) {
+		case 0:
+			needs[handle] = inCell(aContainer)
+		case 1:
+			needs[handle] = signedBy(aSignIn)
+		}
 	}
-	w.seats = placed(pins, handles...)
+	where := placed(pins, handles...)
+	w.seats = func() []placement.Seat {
+		seats := where()
+		for i := range seats {
+			seats[i].Needs = needs[seats[i].Handle]
+		}
+		return seats
+	}
 	for _, m := range w.nodes {
 		w.start(m)
 	}
@@ -585,6 +607,7 @@ func (w *company) start(m *member) {
 		Owner: fmt.Sprintf("%s:%d", m.name, m.lives), Seats: w.seats,
 		Loads: func(context.Context) (map[uuid.UUID]placement.Load, error) { return maps.Clone(w.loads), nil },
 		Room:  func() placement.Load { return room },
+		Lacks: func() []placement.Thing { return m.lacks },
 		Ready: func(context.Context) bool { return !m.shut },
 		Serviceable: func(context.Context) (bool, string) {
 			return !m.unfit, "its copy is wrong"
@@ -602,7 +625,15 @@ func (w *company) start(m *member) {
 // happens changes one thing about the fleet and says what.
 func (w *company) happens() string {
 	m := w.any()
-	switch w.rng.IntN(6) {
+	switch w.rng.IntN(8) {
+	case 5, 6:
+		thing := []placement.Thing{aContainer, aSignIn}[w.rng.IntN(2)]
+		if i := slices.Index(m.lacks, thing); i >= 0 {
+			m.lacks = slices.Delete(slices.Clone(m.lacks), i, i+1)
+			return fmt.Sprintf("%s has %s again", m.name, thing)
+		}
+		m.lacks = append(slices.Clone(m.lacks), thing)
+		return fmt.Sprintf("%s has no %s any more", m.name, thing)
 	case 0, 1:
 		if m.up {
 			m.up = false // it renews nothing any more, and its leases lapse
@@ -669,19 +700,32 @@ func (w *company) settle(after string) {
 	}
 }
 
-// unserved is a seat some live node could start and none of them holds.
+// unserved is a seat some live node could start and none of them holds, or that one holds which
+// cannot run it. Where nobody is signed in for it, it may be waiting for the node it was on.
 func (w *company) unserved() string {
 	for _, seat := range w.seats() {
-		var can, holds bool
+		var can, holds, lost bool
+		last, upTo := w.lastNode(seat.Handle), placement.Unsigned
+		waits := last != "" && seat.Placement.Node == ""
 		for _, m := range w.nodes {
 			if !m.up {
 				continue
 			}
-			holds = holds || slices.Contains(m.Held(), seat.Handle)
-			can = can || !m.shut && !m.unfit && !m.down && !w.broken[seat.Handle+" "+m.name] &&
-				seat.Placement.Matches(m.name, nil)
+			if slices.Contains(m.Held(), seat.Handle) {
+				holds, lost = true, lost || m.serves(seat) == placement.Unfit
+			}
+			if m.unfit {
+				continue // it places no seats
+			}
+			if m.serves(seat) < placement.Unsigned {
+				upTo = placement.Short
+			}
+			waits = waits && (m.name != last || m.serves(seat) == placement.Unfit)
 		}
-		if can && !holds {
+		for _, m := range w.nodes {
+			can = can || m.up && !m.shut && !m.unfit && !m.down && !w.broken[seat.Handle+" "+m.name] && m.serves(seat) <= upTo
+		}
+		if lost || can && !holds && (upTo < placement.Unsigned || !waits) {
 			return seat.Handle
 		}
 	}

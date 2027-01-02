@@ -165,7 +165,7 @@ func TestAHarnessThatNeverSaysWhereItCompactsEndsInTheBox(t *testing.T) {
 		"opencode": {NewOpenCode(), func(ctx context.Context, box sandbox.Sandbox, ask sandbox.PointAsk,
 			wait time.Duration) (sandbox.BoxPoint, error) {
 			ask.Model = "stub/m" // a model of no provider is no question to the box
-			return openCodePointWithin(ctx, box, ask, wait)
+			return openCodePointWithin(ctx, box, ask, nil, wait)
 		}},
 	} {
 		t.Run(program, func(t *testing.T) {

@@ -229,6 +229,12 @@
   - `internal/sandbox/executor.TestWhatOpenCodeReadsInARepositoryIsTheRepositorys`
   - `internal/sandbox/executor.TestAPluginOrAgentFileThatWouldStopLaterRunsIsNotKept`
   - `internal/sandbox/executor.TestAnOpenCodeLaunchIsJudgedWithTheSeatsFilesInItsBox`
+  - `internal/executorkeep.TestTwoRunsOpenCodeSettingsEachLand`
+  - `internal/sandbox/executor.TestWhatAnOpenCodeRunSetsIsSetInTheSeatsLaterRuns`
+  - `internal/sandbox/executor.TestWhatALaunchGivesItsOpenCodeRunNoSettingDecides`
+  - `internal/sandbox/executor.TestOpenCodeIsAskedOfWhatTheSeatsSettingsStart`
+  - `internal/sandbox/executor.TestAnOpenCodeSettingThatWouldStopARunIsWithheldFromItAndStands`
+  - `internal/sandbox/executor.TestAnOpenCodeSettingsFileIsReadAsOpenCodeReadsIt`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -838,7 +844,10 @@ entry's, or without its tools. Each launch judges the stored ones again, since w
 a launch gives is its own to change: one it decides itself is withheld and stays.
 Which those are is measured, each setting alone in a run of the oldest release and the
 newest, and one is judged under every name its harness still takes it by. One that changes
-only the harness's own tools is the seat's to make, as a person's is theirs.
+only the harness's own tools is the seat's to make, as a person's is theirs. And where a
+launch refuses a box whose own settings take from a run what it works by, as OpenCode's does,
+the seat's are held to the same judgement: a person mends such a box, and nobody would mend
+the seat's, which are in every one.
 
 **Of a plugin the settings are kept, and its files are fetched again.** On a person's
 machine both last, and a new box has neither. The settings say which plugins there are
@@ -869,7 +878,9 @@ alone and in a home of their own. So it is with a file the harness drops others 
 one rules file Codex can't read costs a run every command rule, its company's too.
 Codex and Qwen Code start nothing at all for one setting they can't read. So there a
 launch asks as well: once a release stops reading what an earlier one read, no later run
-of the seat would start, and none could take the setting out.
+of the seat would start, and none could take the setting out. OpenCode drops such a setting
+alone, but answers nothing before it has started each plugin and looked in each place for
+skills that its settings name. So of those a take and a launch ask it.
 
 **Codex's `~/.codex` is the second such folder**, with the skills it reads in
 `~/.agents`. Its vendor publishes no list of what a session's folder is seeded with, so
@@ -882,14 +893,15 @@ the review writes them nowhere else, and they keep their curator: without its re
 each was last used, or with files that look new in every box, a skill no run uses would be
 offered for good, where a person's machine has it archived after 90 days.
 
-**OpenCode's `~/.config/opencode` is the fourth**, with `~/.opencode` and the `.opencode` a
-run starts beside, its program's own names read in its source. A plugin there is code that
-OpenCode runs as it starts, and OpenCode answers nothing before every plugin is ready. So
-one that never is, or that takes the place of something the launch gives, would cost the seat
-every later run, where any other bad file costs itself. Only the OpenCode in the box can say
-that of a plugin. So a take has it load what the run left and judges the answer as a launch
-would, and a launch lays the seat's files before it asks the same: a stored one that stands in
-a run's way is refused by name, never met as a run that says nothing.
+**OpenCode's `~/.config/opencode` is the fourth**, with `~/.opencode`, the `.opencode` a run
+starts beside and what OpenCode reads next to the three, its program's own names read in its
+source. A plugin there is code that OpenCode runs as it starts, and OpenCode answers nothing
+before every plugin is ready. So one that never is, or that takes the place of something the
+launch gives, would cost the seat every later run, where any other bad file costs itself. Only
+the OpenCode in the box can say that of a plugin. So a take has it load what the run left and
+judges the answer as a launch would, and a launch lays the seat's files before it asks the same:
+a stored one that stands in a run's way is refused by name, never met as a run that says
+nothing.
 
 **A skill's name is one across the folders its harness reads.** A harness that reads
 several starts the first skill it lists by a name, so a seat's in one could stand in for

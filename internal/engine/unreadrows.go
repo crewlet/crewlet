@@ -511,8 +511,8 @@ func stoodAs(stats jetstream.LogStats) logStood {
 }
 
 // openedBy is where nodes stand on domain's log by the generations past above that they opened, for nodes whose row can't
-// be read, and where any node does with anyone, for a trim's row that can't. ASKED OF THE LOG FOR THOSE ALONE: a register
-// that reads costs a start nothing here.
+// be read or can't say where their rows are, and where any node does with anyone, for a trim's row that can't be read. ASKED
+// OF THE LOG FOR THOSE ALONE: a register where every row tells costs a start nothing here.
 //
 // AND AGAIN ONLY ONCE THE LOG CHANGED, by stats: such a row may stay unreadable for good, and each heartbeat goes by it, on
 // every node.
@@ -534,7 +534,7 @@ func (s *stateLog) openedBy(ctx context.Context, domain statelog.Domain, on stat
 		if err != nil {
 			why := "the trim's row for it is damaged"
 			if len(nodes) > 0 {
-				why = fmt.Sprintf("the positions row of %s can't be read", words.And(nodes))
+				why = fmt.Sprintf("the positions register gives no place for %s", words.And(nodes))
 			}
 			return nil, fmt.Errorf("engine: read who opened the generations of %s, since %s: %w", domain.Name(), why, err)
 		}

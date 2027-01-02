@@ -211,20 +211,18 @@ const codexConfigWait = 30 * time.Second
 // reaching nothing (measured, 0.180.0). It names none, or not by its place, so they are looked for
 // ([unreadable]).
 func codexConfigFaultsOf(command func(paths Paths, switches string) string) func(ctx context.Context, box sandbox.Sandbox,
-	paths Paths, switches string, setups, seats []executorkeep.Entry) ([]string, error) {
+	ask layeredAsk) ([]string, error) {
 
-	return func(ctx context.Context, box sandbox.Sandbox, paths Paths, switches string,
-		setups, seats []executorkeep.Entry) ([]string, error) {
-
+	return func(ctx context.Context, box sandbox.Sandbox, ask layeredAsk) ([]string, error) {
 		ctx, cancel := context.WithTimeout(ctx, codexConfigWait)
 		defer cancel()
-		ask := command(paths, switches)
-		return unreadable(seats, func(some []executorkeep.Entry) (bool, error) {
-			file := paths.laid(executorkeep.CodexConfig.Join(laidOver(setups, some)))
+		paths, reads := ask.paths, command(ask.paths, ask.switches)
+		return unreadable(ask.seats, func(some []executorkeep.Entry) (bool, error) {
+			file := paths.laid(executorkeep.CodexConfig.Join(laidOver(ask.setups, some)))
 			if err := box.WriteFile(ctx, paths.codexAskedConfig(), []byte(file)); err != nil {
 				return false, fmt.Errorf("executor: writing the seat's settings to ask Codex about: %w", err)
 			}
-			res, err := box.Exec(ctx, ask, sandbox.ExecOptions{})
+			res, err := box.Exec(ctx, reads, sandbox.ExecOptions{})
 			if err != nil {
 				return false, fmt.Errorf("executor: asking Codex about the seat's settings: %w", err)
 			}

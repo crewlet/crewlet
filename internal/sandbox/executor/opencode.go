@@ -1292,7 +1292,7 @@ func openCodeOwnServer(name, status string) string {
 
 // openCodeOwnServerLost ends a run whose own server OpenCode did not connect
 // ([openCodeOwnServer]), before its brief; empty for a run that has none. AFTER
-// [openCodeBridgeDeclared], which knows better where a document took the server's place.
+// [openCodeBridgeDeclared], which knows better where OpenCode took nothing of the run's.
 func openCodeOwnServerLost(servers map[string]sandbox.MCPServer) string {
 	for _, s := range servers {
 		if s.AlwaysLoaded {
@@ -1334,33 +1334,30 @@ func openCodeShadowCheck(servers map[string]sandbox.MCPServer) string {
 	return b.String()
 }
 
-// openCodeBridgeDeclared ends a run before its brief where a configuration
-// document other than the run's declares the bridge's name ([sandbox.MCPServer.
-// AlwaysLoaded]): OpenCode 2.3.2 replaces a server WHOLE by the last document
-// naming it, and loads /etc/opencode after OPENCODE_CONFIG_CONTENT, so its
-// `crewlet` stood in for the bridge with `mcp.list` reading as ever (measured).
-// `config.get` lists every document, the run's own among them, so the name
-// is declared exactly once or the run does not start. Matched as literal
-// text, since a box may have no JSON parser. A plugin is code inside OpenCode
-// and can still rewrite a server or a tool later; no name guard reaches it.
+// openCodeBridgeDeclared ends a run before its brief where OpenCode did not take the run's own
+// configuration ([OpenCode.WriteConfig]): no document of `config.get`'s answer, which lists every one,
+// declares the bridge ([sandbox.MCPServer.AlwaysLoaded]), and `mcp.list` never names it, which a server
+// still starting does not either. Another document's server of that name the launch refused
+// ([openCodePolicy]). Matched as literal text, since a box may have no JSON parser.
 func openCodeBridgeDeclared(servers map[string]sandbox.MCPServer, ans string, wait int) string {
 	var b strings.Builder
 	for _, name := range slices.Sorted(maps.Keys(servers)) {
 		if !servers[name].AlwaysLoaded {
 			continue
 		}
-		key := shellword.Quote(jsonStringify(name) + ":{")
-		fmt.Fprintf(&b, "if [ -z \"$endasked\" ]; then bounded mcp %d e opencode api --server \"$url\" config.get > %s 2> /dev/null; dc=$?\n", wait, ans)
-		fmt.Fprintf(&b, "  c=$(cat %s 2> /dev/null); rm -f %s; r=$c dn=0\n", ans, ans)
-		fmt.Fprintf(&b, "  if [ \"$dc\" != 0 ] && [ -z \"$endasked\" ]; then serverended || echo \"crewlet: this box's OpenCode gave no "+
-			"configuration documents (opencode api config.get, exit $dc), which say whether one takes the place of Crewlet's own "+
-			"server %s; fix that opencode or its configuration\" >&2; exit 1; fi\n", shellword.Quote(name))
-		fmt.Fprintf(&b, "  while :; do case \"$r\" in *%s*) r=${r#*%s}; dn=$((dn + 1));; *) break;; esac; done\n", key, key)
-		fmt.Fprintf(&b, "  if [ \"$dn\" != 1 ] && [ -z \"$endasked\" ]; then echo \"crewlet: OpenCode's configuration documents "+
-			"declare the MCP server %s $dn times, not once in the run's own: a repository's or home's MCP server may not "+
-			"take Crewlet's own server's place. Look in /etc/opencode, the repository's opencode.json and .opencode/, "+
-			"and the account's documents (opencode api config.get); rename or remove it\" >&2; exit 1; fi\nfi\n",
-			shellword.Quote(name))
+		fmt.Fprintf(&b, "bdn=%s bdk=%s bda=%s bdw=%d\n", shellword.Quote(name), shellword.Quote(jsonStringify(name)+":{"), ans, wait)
+		b.WriteString(`if [ -z "$endasked" ]; then bounded mcp "$bdw" e opencode api --server "$url" config.get > "$bda" 2> /dev/null; dc=$?
+  c=$(cat "$bda" 2> /dev/null); rm -f "$bda"
+  if [ -n "$endasked" ]; then :
+  elif [ "$dc" != 0 ]; then
+    serverended || echo "crewlet: this box's OpenCode gave no configuration documents (opencode api config.get, exit $dc), which say whether it took the run's own, with Crewlet's MCP server $bdn; fix that opencode or its configuration" >&2
+    exit 1
+  else case "$c" in *"$bdk"*) ;; *)
+    echo "crewlet: this box's OpenCode did not take the run's own configuration: none of its documents (opencode api config.get) declares Crewlet's MCP server $bdn, which the run's tools go through; fix that opencode" >&2
+    exit 1 ;; esac
+  fi
+fi
+`)
 	}
 	return b.String()
 }

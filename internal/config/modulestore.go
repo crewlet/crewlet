@@ -9,12 +9,12 @@ import (
 // NodeModules is where this node looks for modules nobody installed yet. What a
 // company installed is in its own document ([Company.Modules]).
 type NodeModules struct {
-	Store string `yaml:"store,omitempty" json:"store,omitempty" js:"maxlen=512" desc:"Container registry address of the signed list of modules the Integrations page offers. Empty = ghcr.io/crewlet/integrations/store. Name your own copy of the list for a node with no route to it, or none to offer none: modules are then added by address or as files. An installed module never needs the list."`
+	Store string `yaml:"store,omitempty" json:"store,omitempty" js:"maxlen=512" desc:"Container registry address of the signed list of modules the Integrations page offers. Empty = ghcr.io/crewlet/hublet/store. Name your own copy of the list for a node with no route to it, or none to offer none: modules are then added by address or as files. An installed module never needs the list."`
 }
 
 const (
 	// DefaultModuleStore is the project's own list.
-	DefaultModuleStore = "ghcr.io/crewlet/integrations/store"
+	DefaultModuleStore = "ghcr.io/crewlet/hublet/store"
 
 	// NoModuleStore is the value that switches the list off.
 	NoModuleStore = "none"

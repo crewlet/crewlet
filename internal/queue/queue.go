@@ -35,7 +35,14 @@
 //     Readmit landing while the handler runs readmits what it then sets aside,
 //     so none is lost to that race; a release or a stop hands aside mail back
 //     as fetched-and-undispatched mail is, one delivery spent; a crash
-//     redelivers it once its ack window lapses. At most [MaxAside] at once.
+//     redelivers it once its ack window lapses. Past [MaxAside] of them the
+//     attachment takes no new mail. Most held, then, is that, the drain in hand as
+//     it is passed, and a drain's worth a late answer brings in each of its two
+//     mailboxes: 124 where a drain is 20, the default, and 364 at 100, the most.
+//   - NOTHING WAITS ASIDE FOR WHAT ONLY THE SAME MAILBOX CAN BRING: with its list
+//     full it brings nothing. What carries on a run parked in a meet is the one
+//     thing a seat's inbox brings for what waits there, and the engine reads that off
+//     the inbox (Backlog) whatever the list holds.
 //   - A handler is told how many deliveries are LEFT before the backend
 //     dead-letters a message, because every outcome that puts one back spends
 //     one and the count rides on the message rather than on the process
@@ -403,8 +410,9 @@ const (
 	// out while it waits. [EventQueue.Readmit] of its key hands it back at the
 	// head of the next drain, partitioned there as any drain's mail; a release
 	// or a stop hands it back at one delivery, a crash after the ack window.
-	// One past [MaxAside], or naming no key, is handed back at the head as a
-	// deferral is, one delivery spent, the attachment not quiesced.
+	// Past [MaxAside] of them it takes no new mail. One naming no key is
+	// handed back at the head as a deferral is, one delivery spent, the
+	// attachment not quiesced.
 	OutcomeAside
 )
 
@@ -594,6 +602,31 @@ var ErrNobodyServes = errors.New("queue: nobody serves the subject, so the reque
 // is refused again, and asking under the current one would hold an attachment
 // the caller's decision was never about.
 var ErrAttachmentGone = errors.New("queue: the attachment the hold was taken for has ended")
+
+// MailPlace is how far a caller has read a subscription's mail ([EventQueue.BacklogFrom]), its
+// lane and the topic's own each by itself, since either goes on behind the other's back. The zero
+// place is before all of it; any other is the backend's word, for that subscription alone.
+type MailPlace struct{ Lane, Own uint64 }
+
+// UndecodedError is the letters a read of a subscription's mail ([EventQueue.Backlog]) came to
+// that hold no event this build can read, beside the events it answers: "can't be read" and "isn't
+// there" are two facts. Each stays in its mailbox until its subscription takes it.
+type UndecodedError struct{ Letters []UndecodedLetter }
+
+// UndecodedLetter is one of them: the mailbox's subject, its place there, and why.
+type UndecodedLetter struct {
+	Subject string
+	Place   uint64
+	Err     error
+}
+
+func (e *UndecodedError) Error() string {
+	said := make([]string, 0, len(e.Letters))
+	for _, l := range e.Letters {
+		said = append(said, fmt.Sprintf("read the mail on %s at %d: %v", l.Subject, l.Place, l.Err))
+	}
+	return strings.Join(said, "; ")
+}
 
 // CheckBacklogLimit refuses an [EventQueue.Backlog] limit below one: a read of
 // nothing is a caller's bug, never an empty mailbox.
@@ -1184,8 +1217,16 @@ type EventQueue interface {
 	// mail THIS client holds aside ([OutcomeAside]) is never in it, decided
 	// already. READ-YOUR-OWN-WRITE: a publish that has returned is in it.
 	// What a seat's router reads a held inbox by (internal/engine); a
-	// subscription that does not exist holds nothing.
+	// subscription that does not exist holds nothing. Letters that don't decode
+	// are an [UndecodedError] BESIDE the events, each counting towards limit.
 	Backlog(ctx context.Context, topic, group string, limit int) ([]*events.Event, error)
+
+	// BacklogFrom is Backlog read on from a place, in the order the mail arrived, and the place
+	// behind what it answers: from the zero place on, read after read, each letter that waits is
+	// answered once, one published since the last read included. So a caller that has decided what
+	// it read reads no more than what it hasn't, however much waits before that. Fewer than limit
+	// is all there is for now. The place is behind the letters of an [UndecodedError] too.
+	BacklogFrom(ctx context.Context, topic, group string, from MailPlace, limit int) ([]*events.Event, MailPlace, error)
 
 	// SubscribeStream creates an ephemeral per-caller broadcast
 	// subscription — every subscriber receives every matching event.

@@ -1001,15 +1001,19 @@ func (n *fleetNode) readmitsEmptied(asker *fleetNode) error {
 	if asker.beat(true, map[string]bool{n.id: true}); !asker.up() {
 		return fmt.Errorf("%s put its rows aside as it was told and doesn't take %s's snapshot", asker.id, n.id)
 	}
-	if res, err := n.gates(asker.id, true, n.w.op()); err != nil || res.Outcome != statelog.OutcomeApplied {
-		return fmt.Errorf("%s put its rows aside as it was told and its readmission is %q: %v", asker.id, res.Outcome, err)
+	if res, err := n.gates(asker.id, true, n.w.op()); err != nil {
+		return fmt.Errorf("%s put its rows aside as it was told and its readmission failed: %w", asker.id, err)
+	} else if res.Outcome != statelog.OutcomeApplied {
+		return fmt.Errorf("%s put its rows aside as it was told and its readmission is %q", asker.id, res.Outcome)
 	}
 	n.sync()
 	asker.sync()
 	for _, m := range []*fleetNode{n, asker} {
-		if out, err := m.evictedOn(n.w.t.Context(), asker.id); err != nil || out[asker.id] || !m.up() {
-			return fmt.Errorf("%s was readmitted as it was told, and on %s it counts: %v, which follows the log: %v (%v)", asker.id, m.id,
-				!out[asker.id], m.up(), err)
+		if out, err := m.evictedOn(n.w.t.Context(), asker.id); err != nil {
+			return fmt.Errorf("%s was readmitted as it was told, and %s can't say whether it counts: %w", asker.id, m.id, err)
+		} else if out[asker.id] || !m.up() {
+			return fmt.Errorf("%s was readmitted as it was told, and on %s it counts: %v, which follows the log: %v", asker.id, m.id,
+				!out[asker.id], m.up())
 		}
 	}
 	for _, room := range n.rooms() {
