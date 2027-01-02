@@ -1027,8 +1027,11 @@ func TestTheLastLooksDecideWhetherACopyGoes(t *testing.T) {
 				}
 			}
 			var asked atomic.Bool
+			var watched atomic.Pointer[Watch]
 			w := (&groupOfThree{asked: func(_ int, _ bool, m *nats.Msg) {
-				asked.Store(true)
+				if says := watched.Load().Short(); !asked.Swap(true) && (len(says) != 1 || !strings.Contains(says[0].Refill, "is asked to let this node's copy go")) {
+					t.Errorf("while the group is asked the alarm says %+v", says)
+				}
 				drop()
 				answer(t, m, server.JSApiStreamRemovePeerResponse{Success: true})
 			}}).watch(t)
@@ -1042,6 +1045,7 @@ func TestTheLastLooksDecideWhetherACopyGoes(t *testing.T) {
 				copies["S"] = with(copies["S"], func(c *streamCopy) { c.bytes = 1 << 60 })
 			}
 			w.ns, w.record, w.storeDir, w.wake = counts, r, storeDir, make(chan struct{}, 1)
+			watched.Store(w)
 			ctx, stop := context.WithCancel(t.Context())
 			defer stop()
 			call := -1 // The one that let the copy be set aside is before the last two looks, of two each.
