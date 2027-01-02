@@ -164,7 +164,7 @@ func TestAnEndingOwedToAnUnreadRecordIsCounted(t *testing.T) {
 	rig.launchedBy("t1", "")
 	first := rig.now
 	rig.coordinator.pending = &refusingStore{inner: rig.pending, refuse: []string{"Get"}}
-	if ours, err := rig.coordinator.FailRun(t.Context(), "swe", "t1", "", Fence{},
+	if ours, err := rig.coordinator.FailRun(t.Context(), "swe", "t1", "", Fence{}, time.Time{},
 		types.ExecutorFailureSuspensionUnrecorded, "not written"); err != nil || !ours {
 		t.Fatalf("FailRun = %v, %v; want the ending owed", ours, err)
 	}
@@ -904,7 +904,7 @@ func TestEveryStepOfAnEndingRefusedForGoodIsSaid(t *testing.T) {
 			rig := newCoordRig(t)
 			run := rig.launching("t1")
 			rig.refuses("DecideEnding")
-			if ours, err := rig.coordinator.FailRun(t.Context(), "swe", "t1", run.LaunchID, Fence{},
+			if ours, err := rig.coordinator.FailRun(t.Context(), "swe", "t1", run.LaunchID, Fence{}, time.Time{},
 				types.ExecutorFailureSuspensionUnrecorded, "not written"); err != nil || !ours {
 				t.Fatalf("FailRun = %v, %v; want the ending owed", ours, err)
 			}

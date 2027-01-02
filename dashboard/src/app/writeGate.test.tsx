@@ -117,10 +117,14 @@ const WRITE_MODULES: Readonly<Record<string, { why: string; suite: string | null
       "reader can act, and the same control disabled with its reason where they cannot",
     suite: "routes/inbox/Inbox.test.tsx",
   },
-  "routes/inbox/InboxPane.tsx": {
+  "routes/inbox/kinds/decision.tsx": {
+    why: "a parked run's answer, made in the pane",
+    suite: "routes/inbox/Inbox.test.tsx",
+  },
+  "routes/inbox/kinds/question.tsx": {
     why:
-      "a parked run's answer, made in the pane, and the read that marks an answered " +
-      "question's notices (an ask is answered through components/answers.tsx)",
+      "the read that marks an answered question's notices (an ask is answered through " +
+      "components/answers.tsx)",
     suite: "routes/inbox/Inbox.test.tsx",
   },
   "routes/agents/seat/HarnessMemoryDelete.tsx": {

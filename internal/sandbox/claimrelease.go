@@ -50,7 +50,7 @@ type claimRelease struct {
 // set, holds the run's resume back ([Release.Hold]).
 func releaseFor(run PendingRun, failed failure, hold *Refusal) Release {
 	return Release{
-		Launch: run.LaunchID, To: claimedFrom(run), Charge: run.Charge,
+		Launch: run.LaunchID, To: claimedFrom(run), Charge: run.Charge, ParkDated: run.ParkDated,
 		Published: run.Launch.Published, CollectFailedAt: failed.collectFailed, ResumeFailedAt: failed.resumeFailed,
 		SeenOver: !failed.collectFailed.IsZero() && !run.ClaimedUnreached,
 		Clock:    failed.clock, ResumeBackedOff: failed.backedOff, MeetLetGo: failed.meetLetGo,

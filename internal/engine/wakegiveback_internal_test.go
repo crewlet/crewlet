@@ -894,6 +894,39 @@ func TestAnEndingWaitsForAMessagesKeyAndNotForEver(t *testing.T) {
 	}
 }
 
+// THE KEY'S FIFTEEN MINUTES ARE COUNTED ON THE NODE'S OWN CLOCK, from when it decided
+// the ending and never from the instant the ending's records are dated at, which is
+// the fleet's time: on a node twenty minutes fast that lies twenty minutes back and
+// would give the message up at once, and on a slow one the seat's mail would wait as
+// much longer.
+//
+// Mutation: count them from the records' instant → red on both.
+func TestAMessagesKeyIsWaitedForOnTheNodesOwnClock(t *testing.T) {
+	t.Parallel()
+	for name, skew := range map[string]time.Duration{"a fast node": 20 * time.Minute, "a slow node": -20 * time.Minute} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			r := newRouterRig(t)
+			r.post(t, "lead", "chat:C1", "and also bump the version", 7)
+			r.readWakes(t, 1)
+			keyless, _ := steersOver(t, recordseal.OneKey("k-other", "another fleet's key material"), r.store)
+			keyless.claimingIn(r.ledger)
+			row := r.endingRow(t, `{"outcome":"completed"}`, nil)
+			decided := row.Ending.At
+			keyless.now = func() time.Time { return decided.Add(lostKeyWait - time.Minute) }
+			row.Ending = &sandbox.RecordedEnding{ID: "e-1", At: decided, Dated: decided.Add(-skew)}
+			if err := keyless.ended(ctx, row); !errors.Is(err, errWakeKeyUnknown) {
+				t.Errorf("ended a minute before the wait is over = %v, want it to wait for the key", err)
+			}
+			keyless.now = func() time.Time { return decided.Add(lostKeyWait + time.Minute) }
+			if err := keyless.ended(ctx, row); err != nil {
+				t.Errorf("ended a minute after the wait = %v, want it done without the message", err)
+			}
+		})
+	}
+}
+
 // THE KEY'S FIFTEEN MINUTES RUN FROM THE PASSES' END where the ending waited for
 // the run's harness to finish its own: it asked for no key before.
 //

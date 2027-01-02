@@ -752,7 +752,7 @@ func TestARunThatNeverParkedIsEndedOnceTheStoreAnswers(t *testing.T) {
 				job = ""
 			}
 			rig.coordinator.provable = func(string) bool { return !c.late }
-			ours, err := rig.coordinator.FailRun(t.Context(), "swe", "t1", job, Fence{},
+			ours, err := rig.coordinator.FailRun(t.Context(), "swe", "t1", job, Fence{}, time.Time{},
 				types.ExecutorFailureSuspensionUnrecorded, "the state could not be written")
 			if ours == c.late || errors.Is(err, ErrSeatNotHeld) != c.late {
 				t.Fatalf("FailRun = %v, %v; want the seat lost %v", ours, err, c.late)
@@ -798,7 +798,7 @@ func TestAFailedParkEndsNoLaunchButItsOwn(t *testing.T) {
 			} else {
 				rig.launchedAgain()
 			}
-			if _, err := rig.coordinator.FailRun(t.Context(), "swe", "t1", run.LaunchID, Fence{},
+			if _, err := rig.coordinator.FailRun(t.Context(), "swe", "t1", run.LaunchID, Fence{}, time.Time{},
 				types.ExecutorFailureSuspensionUnrecorded, "the state could not be written"); err != nil {
 				t.Fatalf("FailRun: %v", err)
 			}
