@@ -23,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/shortcopy"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/usage"
+	"github.com/crewlet/crewlet/internal/worklet"
 )
 
 // A REMOVED NODE ENDS AS IT STARTS, and asks twice: before its broker joins the others, and once it has reached them, since there may
@@ -219,6 +220,84 @@ func TestANodeThatGoesCountsOnNoneThatWent(t *testing.T) {
 		if keeps, held := errors.AsType[*stillKeeps](e.keepsNothing(t.Context())); !held || keeps.what != alone {
 			t.Errorf("beside one that went, and is %s, it is held by %v, want that %s", step, keeps, alone)
 		}
+	}
+}
+
+// A NODE THAT RE-ANCHORED A LOG STAYS UNTIL ANOTHER HAS ITS ROWS: who stands in the generation before has read none of what that one went on
+// with, however much of the log it has. So whoever asks for its removal reads that it waits, and the node doesn't go. It does once one of them
+// took its snapshot.
+//
+// Mutations: take who stands in an earlier generation for one that has all; hold it for good.
+func TestANodeThatReanchoredStaysUntilAnotherHasItsRows(t *testing.T) {
+	t.Parallel()
+	q, err := jetstream.Open(t.Context(), jetstream.Config{ServerName: "member", StoreDir: brokertest.TempDir(t), StoreMaxBytes: brokertest.StoreMaxBytes})
+	if err != nil {
+		t.Fatalf("open the broker: %v", err)
+	}
+	t.Cleanup(func() { _ = q.Stop(context.WithoutCancel(t.Context())) })
+	tracker := worklet.Domain{}
+	spec := tracker.Stream()
+	if err := q.EnsureDomainStream(t.Context(), jetstream.DomainStream{Name: spec.Name, Subjects: []string{spec.SubjectPrefix + ".>"},
+		MaxBytes: 16 << 20, Duplicates: time.Minute}); err != nil {
+		t.Fatalf("create the log: %v", err)
+	}
+	log, err := q.DomainLog(t.Context(), spec.Name)
+	if err != nil {
+		t.Fatalf("open the log: %v", err)
+	}
+	e, records := askedFleet(t)
+	entry, _ := registrationFor(tracker.Name())
+	own := &stateLog{nodeID: e.id, db: e.backends.Store, ring: recordseal.OneKey("k1", "a-node-that-goes")}
+	signer, err := recordseal.NewSigner(tracker.Name(), own.ring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier, err := own.verifierFor(tracker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stats, err := log.Stats(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	opener, _, err := worklet.GenerationRecord{}.GenerationRecord(statelog.GenerationFacts{Generation: 1, Case: statelog.ReanchorRecreated, By: "ada",
+		Writer: e.id, At: time.Now().UTC(), Inputs: statelog.ReanchorInputs{Stream: spec.Name, StreamCreatedAt: stats.CreatedAt}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := log.Append(t.Context(), spec.SubjectPrefix+"."+opener.Subject.String(), opener.OpID, nil, signer.Seal(opener.Payload)); err != nil {
+		t.Fatalf("open the generation: %v", err)
+	}
+	e.core.Load().log.db = e.backends.Store
+	e.core.Load().log.logs = newLogSet([]*runningLog{{domain: tracker, spec: spec, log: log, verifier: verifier,
+		runner: runnerAt(t, own, entry, statelog.Position{Generation: 1, Seq: 1}, stats.CreatedAt)}})
+	stands := func(node string, generation uint32) {
+		t.Helper()
+		if err := records.PutPositions(t.Context(), coord.NodePositions{NodeID: node, Domains: map[string]coord.DomainPosition{
+			tracker.Name(): {Generation: generation, Seq: 1, AppliedThrough: 1, StreamCreatedAt: stats.CreatedAt}}}); err != nil {
+			t.Fatalf("publish %s's position: %v", node, err)
+		}
+	}
+	stands("node-a", 1)
+	stands("node-b", 0)
+	stands("node-c", 0)
+	const alone = "no other node that runs has all of the company's data"
+	for _, waits := range []bool{true, false} {
+		said, err := e.NodeRemovals().Remove(t.Context(), NodeRemovalAsk{Node: e.id, Check: true, By: ada})
+		if err != nil || strings.Contains(strings.Join(said.Warnings, " "), alone) != waits {
+			t.Errorf("asked for, its removal says %q (%v), want that %s: %v", said.Warnings, err, alone, waits)
+		}
+		if waits {
+			stands("node-b", 1) // as it does on the snapshot of the one that goes
+		}
+	}
+	asksFor(t, records, nil, e.id)
+	if err := e.keepsNothing(t.Context()); err != nil {
+		t.Errorf("beside another with its rows it is held by %v", err)
+	}
+	stands("node-b", 0)
+	if keeps, held := errors.AsType[*stillKeeps](e.keepsNothing(t.Context())); !held || keeps.what != alone {
+		t.Errorf("with nobody else in its generation it is held by %v, want that %s", keeps, alone)
 	}
 }
 
