@@ -26,7 +26,7 @@ components/IssueDraft.tsx 1
 components/NamedRef.tsx 1
 components/PhaseCard.tsx 4
 components/RepoConfigTrusts.tsx 2
-components/UnboundRemedy.tsx 7
+components/UnboundRemedy.tsx 6
 components/WithheldNotice.tsx 5
 components/answers.tsx 1
 components/brand.tsx 1
@@ -193,8 +193,8 @@ routes/home/board/widgets.tsx 2
 routes/home/model.ts 7
 routes/home/sections.tsx 1
 routes/inbox/Inbox.tsx 1
-routes/inbox/InboxPane.tsx 1
 routes/inbox/NoticeActions.tsx 1
+routes/inbox/kinds/stopped.tsx 1
 routes/inbox/model.ts 1
 routes/live/Event.tsx 2
 routes/live/Executors.tsx 14

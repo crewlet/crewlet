@@ -114,8 +114,9 @@ test("Chatlet's shipped prose never calls Crewlet the engine", () => {
  * (a seat, a unit, a box, the company), each also in the plural. What stands in
  * an element is always read by somebody. Any other text is judged where it is
  * prose, with a space (" seats" after a number has one) or a capital, and not a
- * class name. An identifier in it is none: a path, a file, a flag, a
- * stylesheet's property.
+ * class name, which goes through `cx` or a `className`. An identifier in it is
+ * none: a path, a file, a flag, a selector, a stylesheet's property, and what
+ * stands in a `<code>`.
  *
  * WHAT THERE WAS IS COUNTED, AND THE COUNT ONLY SHRINKS: `copy.words.txt` beside
  * this has a line for each file with such a word, and how many it has. More is
@@ -168,11 +169,11 @@ const plural = (word: string) =>
 
 /**
  * Whether a run of characters without a space is a name and no words: a path
- * (`/seats`, `~/lib/seat.ts`, `config/seats/new`), a file (`company.yaml`), an
- * address or a flag (`-seat`). "Seat/agent" is two words.
+ * (`/seats`, `~/lib/seat.ts`), a file (`company.yaml`), an address, a flag
+ * (`-seat`) or a selector (`.seat-row`, `[data-seat]`). "Seat/agent" is two words.
  */
 const isName = (run: string) =>
-  /^[("'`]*(?:[~.]*\/|-)/.test(run) || /\w\.\w/.test(run) || run.split("/").length > 2;
+  /^[("'`]*(?:[~.]*\/|-|[.#]\w|\[[\w-]+[\]=])/.test(run) || /\w\.\w/.test(run);
 
 /** Every older word a text says, each as what to say instead. */
 function oldWords(
@@ -180,7 +181,7 @@ function oldWords(
   held: Map<string, string[]>,
   place: ShippedText["place"] = "other",
 ): string[] {
-  if (place === "class") return [];
+  if (place === "class" || place === "code") return [];
   if (place !== "page" && !/\s/.test(text) && !/^[A-Z]/.test(text)) return [];
   let prose = text;
   for (const { said } of KEPT) prose = prose.replace(said, "");
@@ -190,8 +191,13 @@ function oldWords(
     .join("");
   const found: string[] = [];
   for (const [old, now] of held) {
-    for (const [hit] of prose.matchAll(new RegExp(`\\b(?:${old}|${plural(old)})\\b`, "gi")))
-      found.push(`say ${now.join(" or ")}, not ${hit}`);
+    for (const { 0: hit, index } of prose.matchAll(
+      new RegExp(`\\b(?:${old}|${plural(old)})\\b`, "gi"),
+    )) {
+      const joined = prose[index - 1] === "-" || prose[index + hit.length] === "-";
+      const hint = joined && place === "other" ? " (a class name goes through cx)" : "";
+      found.push(`say ${now.join(" or ")}, not ${hit}${hint}`);
+    }
   }
   return found;
 }
@@ -263,11 +269,15 @@ test("an older word counts in prose, and in no identifier", () => {
     ["the company-wide default", 1],
     ["open the seat/agent page", 1],
     ["Edit /config/company, then ~/lib/seat.ts", 0],
-    ["Write it to config/seats/new", 0],
+    ["a seat/agent/person list", 1],
+    [".seat-row .chip", 0],
+    ["[data-seat] button", 0],
   ] as const) {
     expect(oldWords(text, held).length, text).toBe(want);
   }
   expect(oldWords("boxes", held, "page"), "a word alone in an element").toHaveLength(1);
+  expect(oldWords("unit", held, "code"), "a key shown as it is written").toHaveLength(0);
   expect(oldWords("row seat-chip", held, "class"), "a class name").toHaveLength(0);
+  expect(oldWords("row seat-chip", held).join(), "one in a constant").toContain("through cx");
   expect(oldWords("Pause this seat", held)).toEqual(["say agent or person, not seat"]);
 });

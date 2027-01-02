@@ -277,10 +277,17 @@ export interface ShippedText {
   whole: boolean;
   /**
    * What the text is for, where its place says so: `page` is JSX text, which a
-   * person always reads, and `class` is a class name, which nobody does (in a
+   * person always reads, `code` is such text in a `<code>`, a name as it is
+   * written somewhere, and `class` is a class name, which nobody reads (in a
    * `className`, a prop that ends so, or a call of `cx`).
    */
-  place: "page" | "class" | "other";
+  place: "page" | "code" | "class" | "other";
+}
+
+/** Whether a node is an element that shows a name as it is written. */
+function isCode(node: Node | null): boolean {
+  const tag = (node?.openingElement as Node | undefined)?.name as Node | undefined;
+  return tag?.name === "code" || tag?.name === "InlineCode";
 }
 
 /** Whether what stands inside a node is class names. */
@@ -319,7 +326,8 @@ export function shippedText(module: Module): ShippedText[] {
             : "";
     if (text === "") return;
     const inClasses = classes.some((held) => held.start <= node.start && node.end <= held.end);
-    const place = node.type === "JSXText" ? "page" : inClasses ? "class" : "other";
+    const place =
+      node.type === "JSXText" ? (isCode(parent) ? "code" : "page") : inClasses ? "class" : "other";
     out.push({ text, line: line(node.start), whole: isWhole(node, parent), place });
   });
   return out;

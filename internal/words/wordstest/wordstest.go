@@ -121,7 +121,8 @@ func Hold(t testing.TB, names []Name, least map[Kind]int) {
 	}
 	for _, kind := range slices.Sorted(maps.Keys(least)) {
 		if read[kind] < least[kind] {
-			t.Fatalf("read %d names of the kind %q, want at least %d: their reader no longer reads them",
+			t.Fatalf("read %d names of the kind %q, want at least %d: their reader no longer reads them, or so many "+
+				"were removed that the number here has to go down",
 				read[kind], kind, least[kind])
 		}
 	}
