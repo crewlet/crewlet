@@ -1,0 +1,66 @@
+name: coreutils
+on:
+  push:
+    branches:
+    - tmp/ci-gnu
+permissions:
+  contents: read
+jobs:
+  gnu:
+    name: gnu
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: b5befbd1ae6283cfec322a6d2d8ddeea5a36b34b
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        path: rig
+        persist-credentials: false
+    - name: the rig apart from the tree
+      run: mv rig "$RUNNER_TEMP/rig"
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version-file: go.mod
+        cache: false
+    - name: locate the Go caches, and mark when this job began using them
+      run: 'touch "$RUNNER_TEMP/gocache-epoch"
+
+        aged="$(TZ=UTC0 date -v-2H +%Y%m%d%H%M.%S 2>/dev/null || TZ=UTC0 date -d ''-2 hours'' +%Y%m%d%H%M.%S)"
+
+        echo "GOCACHE_AGED=$aged" >> "$GITHUB_ENV"
+
+        gocache="$(go env GOCACHE)"
+
+        gomodcache="$(go env GOMODCACHE)"
+
+        echo "GOCACHE=$gocache" >> "$GITHUB_ENV"
+
+        echo "GOMODCACHE=$gomodcache" >> "$GITHUB_ENV"
+
+        '
+    - name: restore the module cache
+      id: gomod
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ env.GOMODCACHE }}
+        key: gomod-${{ runner.os }}-${{ hashFiles('go.sum') }}
+    - name: restore the suite's build cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ env.GOCACHE }}
+        key: gobuild-${{ runner.os }}-suitebuild-0-none
+        restore-keys: 'gobuild-${{ runner.os }}-suitebuild-0-
+
+          '
+    - name: point apt at Ubuntu's own archive alone
+      run: "src=\"$RUNNER_TEMP/apt-ubuntu\"\nmkdir -p \"$src\"\nfor f in /etc/apt/sources.list /etc/apt/sources.list.d/*; do\n  if [ -f \"$f\" ] && grep -qE 'apt-mirrors\\.txt|archive\\.ubuntu\\.com|security\\.ubuntu\\.com' \"$f\"; then\n    cp \"$f\" \"$src/\"\n  fi\ndone\nif [ -z \"$(ls -A \"$src\")\" ]; then\n  echo \"::error::no apt source names Ubuntu's archive\"; exit 1\nfi\nprintf 'Dir::Etc::sourcelist \"/dev/null\";\\nDir::Etc::sourceparts \"%s\";\\nAcquire::Retries \"5\";\\n' \"$src\" |\n  sudo tee /etc/apt/apt.conf.d/zzz-ubuntu-archive-alone >/dev/null\ncat > \"$RUNNER_TEMP/apt-update\" <<'EOF'\n#!/bin/sh\nfor try in 1 2 3; do\n  sudo timeout -k 10 180 apt-get update && exit 0\n  status=$?\n  case $status in\n    124|137) why=\"stalled past 180 s\" ;;\n    *) why=\"failed with status $status\" ;;\n  esac\n  echo \"::warning::apt-get update, try $try of 3, $why\"\ndone\necho \"::error::apt-get update $why on its third try: Ubuntu's mirror stalled or refused this runner; rerun the job\"\nexit 1\nEOF\nchmod +x \"$RUNNER_TEMP/apt-update\"\necho \"APT_UPDATE=$RUNNER_TEMP/apt-update\" >> \"$GITHUB_ENV\"\n"
+    - name: install every awk and shell a box may run
+      timeout-minutes: 15
+      run: "missing=\"\"\nfor p in gawk:gawk busybox:busybox original-awk:original-awk mawk:mawk dash:dash bash:bash mksh:mksh; do\n  command -v \"${p%%:*}\" >/dev/null || missing=\"$missing ${p#*:}\"\ndone\nif [ -n \"$missing\" ]; then\n  \"$APT_UPDATE\"\n  sudo apt-get install -y --no-install-recommends $missing\nfi\n"
+    - name: measure
+      run: |
+        make -s static/dashboard/index.html || true
+        bash "$RUNNER_TEMP/rig/gnu.sh"
