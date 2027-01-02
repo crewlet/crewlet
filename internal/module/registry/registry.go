@@ -313,27 +313,33 @@ func final(tag string) ([3]uint64, bool) {
 // Fetch answers the archive digest names, from r's repository. The version
 // plays no part: what is pinned is the digest.
 func (c *Client) Fetch(ctx context.Context, r Reference, digest string) ([]byte, error) {
-	archive, err := c.fetch(ctx, r, digest)
+	return c.FetchWithin(ctx, r, digest, pack.MaxArchive)
+}
+
+// FetchWithin is [Client.Fetch] of a file whose size is known, and reads no more than most
+// bytes of whatever the registry sends instead.
+func (c *Client) FetchWithin(ctx context.Context, r Reference, digest string, most int64) ([]byte, error) {
+	file, err := c.fetch(ctx, r, digest, most)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", r, err)
 	}
-	return archive, nil
+	return file, nil
 }
 
-func (c *Client) fetch(ctx context.Context, r Reference, digest string) ([]byte, error) {
+func (c *Client) fetch(ctx context.Context, r Reference, digest string, most int64) ([]byte, error) {
 	if !digestShape().MatchString(digest) {
 		return nil, fmt.Errorf("the digest %.80q must be sha256: and 64 hex digits", digest)
 	}
 	ctx, cancel := context.WithTimeoutCause(ctx, fetchWithin, errSlow)
 	defer cancel()
-	archive, err := c.read(ctx, http.MethodGet, r, "blobs/"+digest, pack.MaxArchive)
+	file, err := c.read(ctx, http.MethodGet, r, "blobs/"+digest, min(most, pack.MaxArchive))
 	if err != nil {
 		return nil, err
 	}
-	if got := pack.Digest(archive); got != digest {
+	if got := pack.Digest(file); got != digest {
 		return nil, fmt.Errorf("%w: asked for %s, got %s", ErrOtherBytes, digest, got)
 	}
-	return archive, nil
+	return file, nil
 }
 
 // Find asks whether r's repository has the archive digest names, without fetching it: nil

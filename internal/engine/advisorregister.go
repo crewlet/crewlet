@@ -59,13 +59,13 @@ func advisorRegistrations() []registration {
 				return nil, err
 			}
 			return func(ctx context.Context, by iam.Principal, opID, node string,
-				readmit bool) (statelog.Result, error) {
+				readmit bool, past []statelog.Position) (statelog.Result, error) {
 
 				actor := iam.ActorFor(by)
 				if readmit {
-					return w.ReadmitNode(ctx, actor, opID, node)
+					return w.ReadmitNode(ctx, actor, opID, node, past...)
 				}
-				return w.EvictNode(ctx, actor, opID, node)
+				return w.EvictNode(ctx, actor, opID, node, past...)
 			}, nil
 		},
 		// The framework's one horizon: a person's decision is re-asked by the

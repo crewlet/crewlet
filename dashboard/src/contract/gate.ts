@@ -28,6 +28,7 @@ export const GATE_ACTIONS = [
   "more_room",
   "restore",
   "wait",
+  "name_record",
 ] as const;
 
 /**
@@ -47,6 +48,7 @@ export const GATE_ACTIONS_KEEPING_OPERATION = [
   "other_node",
   "reanchor",
   "more_room",
+  "name_record",
 ] as const;
 
 /**

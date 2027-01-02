@@ -88,7 +88,7 @@ func (r *Runner) openMore(ctx context.Context, w *store.Writer, beside *checkpoi
 func (r *Runner) forged(ctx context.Context, framed []byte, at Position) error {
 	r.witness(ctx, recordseal.Tampered, framed, at)
 	r.countWith(metrics.StatelogRecordsTampered, metrics.Attrs{"domain": r.domain.Name()})
-	return stopFor(StopForged, fmt.Errorf("%w: %s's record at sequence %d is not "+
+	return stopAt(StopForged, at, fmt.Errorf("%w: %s's record at sequence %d is not "+
 		"signed by this fleet — its frame fails under the keys this node "+
 		"holds (%s), so something that can reach the broker wrote it and "+
 		"this node will not apply it or anything after it",

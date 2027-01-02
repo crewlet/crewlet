@@ -246,6 +246,7 @@ var reasonDecisions = map[statelog.Reason]reasonDecision{
 	statelog.ReasonWrongStream:     {},
 	statelog.ReasonStoreUnreadable: {},
 	statelog.ReasonSuperseded:      {write: true},
+	statelog.ReasonNameRecord:      {},
 }
 
 // ONLY A REFUSAL OF THE WRITE ITSELF IS THE WORK'S. A record too large, an

@@ -54,6 +54,10 @@ const (
 	// GateWait — wait for what the detail names to clear on its own — a
 	// lease to lapse, a node to catch up — and then run the gesture again.
 	GateWait GateAction = "wait"
+
+	// GateNameRecord — name each record the answer lists, to have the gate decided without it ([ReasonNameRecord]), and run
+	// the same gesture, under the same operation id.
+	GateNameRecord GateAction = "name_record"
 )
 
 // GateActions is every [GateAction] this build names, in declaration order.
@@ -62,7 +66,7 @@ const (
 func GateActions() []GateAction {
 	return []GateAction{
 		GateRetrySameOp, GateNewGesture, GateForce, GateOtherNode,
-		GateReanchor, GateMoreRoom, GateRestore, GateWait,
+		GateReanchor, GateMoreRoom, GateRestore, GateWait, GateNameRecord,
 	}
 }
 
@@ -81,7 +85,7 @@ func (a GateAction) Valid() bool { return slices.Contains(GateActions(), a) }
 // gesture's own answer says what next.
 func (a GateAction) KeepsOperation() bool {
 	switch a {
-	case GateRetrySameOp, GateOtherNode, GateReanchor, GateMoreRoom:
+	case GateRetrySameOp, GateOtherNode, GateReanchor, GateMoreRoom, GateNameRecord:
 		return true
 	}
 	return false

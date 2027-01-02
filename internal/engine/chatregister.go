@@ -57,7 +57,7 @@ func chatRegistrations() []registration {
 				return nil, err
 			}
 			return func(ctx context.Context, by iam.Principal, opID, node string,
-				readmit bool) (statelog.Result, error) {
+				readmit bool, past []statelog.Position) (statelog.Result, error) {
 
 				// The principal as every log records it ([iam.ActorFor]):
 				// chat's author kinds are the identity directory's, so
@@ -67,9 +67,9 @@ func chatRegistrations() []registration {
 				actor := chatlet.Actor{Handle: a.Name, Kind: chatlet.AuthorKind(a.Kind),
 					OperatorID: a.OperatorID}
 				if readmit {
-					return w.ReadmitNode(ctx, actor, opID, node)
+					return w.ReadmitNode(ctx, actor, opID, node, past...)
 				}
-				return w.EvictNode(ctx, actor, opID, node)
+				return w.EvictNode(ctx, actor, opID, node, past...)
 			}, nil
 		},
 		// The wake a committed message sends is derived from the log on

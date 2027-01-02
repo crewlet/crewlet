@@ -366,8 +366,7 @@ func (s *suite) runAside(t *testing.T) {
 					return "k"
 				}), nil)
 				s.holdTakenIn(ctx, t, q, "aside.t", "g", holdReason)
-				publish(ctx, t, q, "aside.t", a)
-				publish(ctx, t, q, "aside.t", b)
+				publishCounted(ctx, t, q, "aside.t", "g", a, b)
 				if err := q.ResumeTopic(ctx, "aside.t", "g", attachmentOf(ctx, t, q, "aside.t", "g"), holdReason); err != nil {
 					t.Fatalf("ResumeTopic: %v", err)
 				}
@@ -818,15 +817,12 @@ func (s *suite) readmitDuringATurn(ctx context.Context, t *testing.T, person boo
 	}), queue.NewBatchOptions(0, 20))
 	j.await(t, "a1 to be set aside", func(all [][]string) bool { return len(all) == 1 })
 	s.holdTakenIn(ctx, t, q, topic, "g", holdReason)
-	for _, ev := range []*events.Event{newConvEvent("b", "b"), newConvEvent("a2", "a")} {
-		if person {
-			queue.Prioritize(ev)
-		}
-		publish(ctx, t, q, topic, ev)
-	}
+	b, a2 := newConvEvent("b", "b"), newConvEvent("a2", "a")
 	if person {
-		s.awaitLane(ctx, t, q, topic, 2)
+		queue.Prioritize(b)
+		queue.Prioritize(a2)
 	}
+	publishCounted(ctx, t, q, topic, "g", b, a2)
 	s.awaitParked(ctx, t, q, topic, "g")
 	if err := q.ResumeTopic(ctx, topic, "g", attachmentOf(ctx, t, q, topic, "g"), holdReason); err != nil {
 		t.Fatalf("ResumeTopic: %v", err)

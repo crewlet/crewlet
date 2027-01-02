@@ -493,7 +493,7 @@ func FollowOf(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 	var gates foldedGates
 	subject := ""
 	if g, gated := gateReaderOf(d, spec, log); gated {
-		if gates, err = g.fold(ctx, nil); err != nil {
+		if gates, err = g.fold(ctx); err != nil {
 			return nil, err
 		}
 		subject = g.subject(in.Node)
@@ -1328,7 +1328,7 @@ func (d ReanchorDeps) followedRows(ctx context.Context, spec StreamSpec, f *Foll
 	if !gated {
 		return rows, nil, nil
 	}
-	gates, err := g.fold(ctx, nil)
+	gates, err := g.fold(ctx)
 	if err != nil {
 		return nil, nil, unreadStanding(err, d, spec.Name)
 	}

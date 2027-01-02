@@ -23,7 +23,8 @@
 // run answers before it ends (measured on 1.0.129). THIS EXTENSION CONFIRMS
 // NOTHING: a note counts as read only once the runner finds that line and a
 // later usage record in the session's own record (copilottranscript.go), so it
-// never posts the route's /read.
+// never posts the route's /read. One a hook of the box's refuses never arrives,
+// which the run's stream is told (sayRefused).
 //
 // WHILE THE MAIN AGENT WORKS, OR THE RUN IS HELD OPEN. The route is polled from
 // the main agent's `assistant.turn_start` until its `assistant.idle`, or until
@@ -131,7 +132,7 @@
 // its first prompt, for the events Copilot holds: with no message and no
 // compaction among them the prompt is refused, so no request is made, and the
 // run's script says it from the mark left here (`unheld`). A Copilot that does
-// not answer in heldAskMs is let be.
+// not answer in rpcMs is let be.
 //
 // THE MIRROR'S CONFIGURATION SEEN. A run whose first checkout is mirrored on
 // GitHub hands Copilot alone a variable naming a git configuration
@@ -198,10 +199,12 @@ const ownPrompt = "<system_notification>"
 const shortMessage = "crewlet: this run's turn cap leaves no turn to tell its agent of work that ended"
 
 // unheldMessage is the reason the first prompt is refused with where Copilot
-// holds nothing of the session the run continues, and heldAskMs what it has to
-// say so: Copilot holds the prompt for the hook, so the ask needs a bound.
+// holds nothing of the session the run continues.
 const unheldMessage = "crewlet: Copilot holds no message of the session this run continues"
-const heldAskMs = 5_000
+
+// rpcMs bounds one call of Copilot's own API that a hook waits for, answered in
+// milliseconds: Copilot waits for the hook, without a limit (copilot_hooks.mjs).
+const rpcMs = 5_000
 
 // unkeptMessage is the log line written as a capped run is stopped because
 // its count cannot be kept or read back: the abort, without the cap's line, is
@@ -236,6 +239,14 @@ const reloadMessage =
 // blockedWarning is the warningType of Copilot's refusal of a launch, or of a
 // request, past its static budget (measured on 1.0.129).
 const blockedWarning = "compaction_static_context_blocked"
+
+// promptHook is the hookType of the event whose hooks may refuse a prompt.
+const promptHook = "userPromptSubmitted"
+
+// keptMessage opens the log line that says which prompt a hook of the box's refused
+// (copilotsteer.go, copilotKeptMessage), ownMessage the reasons this extension refuses one with.
+const keptMessage = "crewlet: a hook kept "
+const ownMessage = "crewlet: "
 
 // keptFailedMessage opens the log line written where the launch sets an
 // attempt kept could not be stored in its session: a resume then hands none.
@@ -358,18 +369,67 @@ async function arm({
   const asking = new Set()
   const stepsLeft = () => (!unkept && turns === cap && asking.size > 0 ? 1 : left())
 
+  // sends is the text of each prompt this extension sent that its agent has yet to have, by
+  // its clientTurnId, and send sends one.
+  const sends = new Map()
+  const send = async (id, prompt) => {
+    sends.set(id, prompt)
+    try {
+      await session.send({ prompt, mode: "immediate", clientTurnId: id })
+    } catch (error) {
+      sends.delete(id)
+      throw error
+    }
+  }
+
   // hold holds the run open for the work its agent leaves running, null for a run
   // that asks nothing; end aborts the run, through it where there is one.
   const hold = holds
     ? holding({
         hold: holdConfig,
         session: () => session,
+        send,
         stepsLeft,
         warn: (line) => quietly(session.log(line, { level: "warning" })),
         ending: close,
       })
     : null
   const end = () => (hold === null ? session.abort() : hold.leave({ abort: true }))
+
+  // sayRefused says which of the main agent's prompts a hook of the box's refused, from the
+  // text the hooks were given and what they answered: COPILOT'S OWN LINE NAMES NONE, and gives
+  // the brief's id for a note that comes as the agent stops (measured on 1.0.129). It exits 1
+  // for one, whatever its agent answered. One before the run's first turn is the brief, which
+  // the run's failure says (copilotevents.go). A person's note is then waited for no more; the
+  // engine says its own again (copilot_hold.mjs).
+  const sayRefused = async (prompt, output) => {
+    const reason = String(output?.reason ?? "")
+    // WITHOUT A REASON NOTHING IS REFUSED (measured).
+    if (output?.decision !== "block" || reason === "" || reason.startsWith(ownMessage)) return
+    const id = [...sends].find(([, text]) => text === prompt)?.[0]
+    if (id === undefined && turns === 0) return
+    sends.delete(id)
+    const note = id?.startsWith(turnPrefix) === true
+    if (note) hold?.unsent(id)
+    const what = note ? "a person's note" : id === undefined ? "a prompt" : "the engine's note"
+    try {
+      await session.log(`${keptMessage}${what} from the model: it said ${JSON.stringify(reason)}`, { level: "warning" })
+    } catch {}
+  }
+
+  // judged follows the hooks of each prompt of the main agent's by the events around them, and
+  // said settles once the newest one is judged and its refusal said.
+  const judging = new Map()
+  let said = Promise.resolve()
+  const judged = (type, { hookInvocationId, input, output }) => {
+    if (type === "hook.start") {
+      said = new Promise((done) => judging.set(hookInvocationId, { prompt: input?.prompt, done }))
+      return
+    }
+    const hooks = judging.get(hookInvocationId)
+    judging.delete(hookInvocationId)
+    hooks?.done(sayRefused(hooks.prompt, output))
+  }
 
   // ask asks the route once for the notes past the cursor, bounded by ms, and
   // sends those it answers: true where it answered, false otherwise.
@@ -438,7 +498,7 @@ async function arm({
         }
         const id = turnPrefix + note.inbox
         hold?.sending(id)
-        sending = session.send({ prompt: note.message, mode: "immediate", clientTurnId: id }).then(
+        sending = send(id, note.message).then(
           () => true,
           () => {
             hold?.unsent(id)
@@ -633,7 +693,7 @@ async function arm({
     if (asked) return false
     asked = true
     try {
-      const events = await Promise.race([session.getEvents(), new Promise((resolve) => setTimeout(resolve, heldAskMs))])
+      const events = await Promise.race([session.getEvents(), new Promise((resolve) => setTimeout(resolve, rpcMs))])
       if (!Array.isArray(events) || events.some((event) => heldKinds.includes(event?.type))) return false
       writeFileSync(unheld, "")
       return true
@@ -720,9 +780,14 @@ async function arm({
         await capAfterTool(input)
         await servers?.settled()
       },
-      // AWAITED BEFORE THE MAIN AGENT RESTS (measured on 1.0.129: 0.6 s held it).
+      // AWAITED BEFORE THE MAIN AGENT RESTS (measured on 1.0.129: 0.6 s held it), and after a
+      // prompt refused as it stopped, when a run with nothing left is over: the line on that
+      // one is out first. Copilot calls this up to 10 ms before it tells how the prompt's
+      // hooks ended (measured).
       onSessionEnd: async (input) => {
-        if (mainAgent(input) !== false) await servers?.rest()
+        if (mainAgent(input) === false) return
+        await Promise.race([said, sleep(rpcMs)])
+        await servers?.rest()
       },
       onAgentStop: async (input) => {
         if (mainAgent(input) === false) return
@@ -749,6 +814,10 @@ async function arm({
       quietly(removeRefused())
       return
     }
+    if (event.data?.hookType === promptHook && mainAgent(event) !== false) {
+      judged(event.type, event.data)
+      return
+    }
     if (
       event.type === "session.mcp_server_status_changed" &&
       typeof event.agentId === "string" &&
@@ -773,6 +842,7 @@ async function arm({
     if (mainAgent(event) === false) return
     switch (event.type) {
       case "user.message":
+        sends.delete(event.data?.clientTurnId)
         hold?.seen(event.data?.clientTurnId)
         return
       case "abort":

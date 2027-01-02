@@ -32,8 +32,8 @@ import (
 // inputs to, and it is asked ONCE, before the first log is written, by the
 // engine's node gate: judged per log, two logs could reach two answers about
 // one node.
-func (s *Store) EvictNode(ctx context.Context, actor Actor, opID, nodeID string) (statelog.Result, error) {
-	return s.gateNode(ctx, actor, opID, nodeID, false)
+func (s *Store) EvictNode(ctx context.Context, actor Actor, opID, nodeID string, past ...statelog.Position) (statelog.Result, error) {
+	return s.gateNode(ctx, actor, opID, nodeID, false, past)
 }
 
 // ReadmitNode is the INVERSE COMMIT rather than a delete, so an eviction's
@@ -43,8 +43,8 @@ func (s *Store) EvictNode(ctx context.Context, actor Actor, opID, nodeID string)
 // Unjudged here for [Store.EvictNode]'s reason: a node below a trim floor is
 // refused a readmission by the engine's node gate, which reads the positions
 // register, the published floors and every identity-claiming log at once.
-func (s *Store) ReadmitNode(ctx context.Context, actor Actor, opID, nodeID string) (statelog.Result, error) {
-	return s.gateNode(ctx, actor, opID, nodeID, true)
+func (s *Store) ReadmitNode(ctx context.Context, actor Actor, opID, nodeID string, past ...statelog.Position) (statelog.Result, error) {
+	return s.gateNode(ctx, actor, opID, nodeID, true, past)
 }
 
 // gateNode publishes one eviction record, arbitrated on the node's own
@@ -59,7 +59,7 @@ func (s *Store) ReadmitNode(ctx context.Context, actor Actor, opID, nodeID strin
 // ITS REFUSALS COME BACK IN THE FRAMEWORK'S OWN WORDS: [refusal] translates
 // only on a subject a person edits, and a node's gate is not one.
 func (s *Store) gateNode(ctx context.Context, actor Actor, opID, nodeID string,
-	readmit bool) (statelog.Result, error) {
+	readmit bool, past []statelog.Position) (statelog.Result, error) {
 
 	switch {
 	case nodeID == "":
@@ -80,7 +80,7 @@ func (s *Store) gateNode(ctx context.Context, actor Actor, opID, nodeID string,
 		Scope:    scope.Resolve(subject),
 		OpID:     opID,
 		Pattern:  statelog.PatternArbitrated,
-		NodeGate: true,
+		NodeGate: true, Past: past,
 		Standing: func(tx *sql.Tx, held statelog.Position) error {
 			row, found, err := standingIn(ctx, tx, nodeID)
 			if err != nil {
@@ -91,7 +91,7 @@ func (s *Store) gateNode(ctx context.Context, actor Actor, opID, nodeID string,
 		Decide: func(_ *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
 			return s.decide(stamp, actor, subject, OpEviction, scope, opID, Eviction{
 				NodeID:    nodeID,
-				EvictedBy: actor.Name(), EvictedAt: at, Readmitted: readmit, Stands: stamp.Stands(readmit),
+				EvictedBy: actor.Name(), EvictedAt: at, Readmitted: readmit, Stands: stamp.Stands(readmit), Past: stamp.Past(),
 			}, nil, at)
 		},
 	})

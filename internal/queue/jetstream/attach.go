@@ -337,15 +337,38 @@ func (a *attachment) settled(seq uint64) (mark uint64) {
 func (a *attachment) setQuiesced(v bool) { a.quiesced.Store(v) }
 func (a *attachment) setPaused(v bool)   { a.paused.Store(v) }
 
-// blocked reports whether this consumer may take no new work.
+// gate is why this consumer may take no new work, "" where it may: the reason its own hand-back of a
+// delivery it would not hand over is logged with, should that spend the delivery's budget, and by
+// which one in hand waits for a hold to lift or goes back ([attachment.setBack]).
 //
-// THE HOLDS FIRST. A detach and a stop drop the pair's holds, and shut this gate
-// under the same lock before they do ([Queue.shutLocked]): read ahead of the
-// holds, detached can be false and the hold gone a moment later, and a held inbox
-// starts a turn (#2874).
-func (a *attachment) blocked() bool {
-	return a.q.held(a.key) || a.detached.Load() || a.quiesced.Load() || a.paused.Load()
+// ONE READING ANSWERS BOTH: asked for apart, a hold lifted between the two read as no hold at all,
+// and mail in hand went back at a delivery (#4745). A caller decides by the answer it got.
+//
+// THE HOLDS ARE READ FIRST. A detach and a stop drop the pair's holds, and shut this gate under the
+// same lock before they do ([Queue.shutLocked]): read ahead of the holds, detached can be false and
+// the hold gone a moment later, and a held inbox starts a turn (#2874). BUT A DETACH IS NAMED FIRST:
+// an attachment that is going away keeps nothing for a hold to lift.
+func (a *attachment) gate() (shut string) {
+	held, detached := a.q.held(a.key), a.detached.Load()
+	quiesced, paused := a.quiesced.Load(), a.paused.Load()
+	if hook := a.q.cfg.afterGate; hook != nil {
+		hook(a)
+	}
+	switch {
+	case detached:
+		return "detached"
+	case paused:
+		return "paused"
+	case held:
+		return blockedByHold
+	case quiesced:
+		return "quiesced"
+	}
+	return ""
 }
+
+// blocked reports whether this consumer may take no new work ([attachment.gate]).
+func (a *attachment) blocked() bool { return a.gate() != "" }
 
 // wake is a signal of one place: raised while nobody waits, it is there for the
 // next wait. Its zero value is ready, as an attachment's own is.
@@ -383,33 +406,16 @@ func (a *attachment) waitOpen(ctx context.Context) error {
 	return nil
 }
 
-// readGate is [attachment.blocked] read at a loop top, after the case's
+// readGate is [attachment.gate] read at a loop top, after the case's
 // [Config.beforeGate].
-func (a *attachment) readGate() bool {
+func (a *attachment) readGate() (shut string) {
 	if hook := a.q.cfg.beforeGate; hook != nil {
 		hook()
 	}
-	return a.blocked()
+	return a.gate()
 }
 
-// blockedBy names what blocks this consumer ([attachment.blocked]): the reason
-// its own hand-back of a delivery it would not hand over is logged with, should
-// that hand-back spend the delivery's budget.
-func (a *attachment) blockedBy() string {
-	switch {
-	case a.detached.Load():
-		return "detached"
-	case a.paused.Load():
-		return "paused"
-	case a.q.held(a.key):
-		return blockedByHold
-	case a.quiesced.Load():
-		return "quiesced"
-	}
-	return "blocked"
-}
-
-// blockedByHold is [attachment.blockedBy] where a hold blocks the consumer, one
+// blockedByHold is [attachment.gate] where a hold blocks the consumer, one
 // a deferral stopped too included, as a turn that parks its seat leaves it: the
 // one block what it had in hand waits out here ([attachment.setBack]).
 const blockedByHold = "held"
@@ -418,17 +424,21 @@ const blockedByHold = "held"
 // attachment stops with it in hand: teardown, its context ended.
 const handBackStopping = "stopping"
 
+// handBackNoReader is the reason a delivery is handed back with that came to a mailbox no take
+// reads it from any more, the gate open.
+const handBackNoReader = "unread"
+
 // atTop is a consume loop's top past its gate's read: it records the top
 // ([attachment.reachedTop]), then keeps what late answers left in the mailboxes
 // behind a deferral still owed its place ([attachment.keepBehind]), or else
 // hands it back when the gate is shut ([attachment.setBackLate]).
-func (a *attachment) atTop(ctx context.Context, blocked bool) {
-	a.reachedTop(blocked)
+func (a *attachment) atTop(ctx context.Context, shut string) {
+	a.reachedTop(shut != "")
 	switch {
 	case a.owesHead():
 		a.keepBehind(a.lateMail())
-	case blocked:
-		a.setBackLate(ctx)
+	case shut != "":
+		a.setBackLate(ctx, shut)
 	}
 }
 
@@ -999,9 +1009,9 @@ func (q *Queue) Subscribe(ctx context.Context, topic, group string, h queue.Hand
 			}
 			// THE LOOP TOP that [Queue.Loops] reports: the gate is read
 			// once, and what it said is what the loop then does.
-			blocked := a.readGate()
-			a.atTop(ctx, blocked)
-			if blocked {
+			shut := a.readGate()
+			a.atTop(ctx, shut)
+			if shut != "" {
 				// Nothing is fetched while blocked, so nothing is held
 				// hostage — the pull model's quiet advantage over a
 				// pushed prefetch.
@@ -1166,8 +1176,8 @@ func (a *attachment) dispatchOne(ctx context.Context, msg mail, readmitted bool,
 	// that spends the message's budget keeps its dead letter, a write that
 	// crosses a link at its bytes' pace, and a drain that did not count it
 	// stopped the queue under the keep ([queue.EventQueue.WaitForHandlers]).
-	if a.blocked() {
-		a.setBack(ctx, []delivery{held}, a.blockedBy())
+	if shut := a.gate(); shut != "" {
+		a.setBack(ctx, []delivery{held}, shut)
 		return
 	}
 	a.q.beginHandler()

@@ -220,7 +220,14 @@ func (l *fleetLog) At(_ context.Context, seq uint64) (string, []byte, time.Time,
 		return "", nil, time.Time{}, false, nil
 	}
 	r := l.recs[seq-1]
-	return r.subject, r.frame, r.at, true, nil
+	return r.subject, r.frame, r.at, r.subject != "", nil
+}
+
+// lost is whether the log holds nothing at seq although that lies between its two ends.
+func (l *fleetLog) lost(seq uint64) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return seq >= max(l.first, 1) && seq <= uint64(len(l.recs)) && l.recs[seq-1].subject == ""
 }
 
 func (l *fleetLog) Since(_ context.Context, at time.Time) (uint64, time.Time, bool, error) {
@@ -238,6 +245,8 @@ type fleetFetch struct {
 	l    *fleetLog
 	mu   sync.Mutex
 	next uint64
+	// empty is called by a fetch that found nothing more on the log.
+	empty func()
 }
 
 func (f *fleetFetch) Fetch(ctx context.Context, most, _ int, _ time.Duration) ([]statelog.Message, error) {
@@ -247,10 +256,14 @@ func (f *fleetFetch) Fetch(ctx context.Context, most, _ int, _ time.Duration) ([
 	var out []statelog.Message
 	for f.next = max(f.next, f.l.first, 1); f.next <= uint64(len(f.l.recs)) && len(out) < most; f.next++ {
 		r := f.l.recs[f.next-1]
+		if r.subject == "" {
+			continue // the broker lost it
+		}
 		out = append(out, statelog.Message{Seq: f.next, StoredAt: r.at, Payload: r.frame, Ack: func() error { return nil }})
 	}
 	f.l.mu.Unlock()
 	if len(out) == 0 {
+		f.empty()
 		return nil, ctx.Err()
 	}
 	return out, nil
@@ -311,12 +324,21 @@ type fleetNode struct {
 	// faulty makes a step of n's re-anchors fail, nil for none.
 	faulty func(*statelog.ReanchorDeps)
 	runner *statelog.Runner
-	// drained is told as the applier has read the log to its end.
+	// drained is told as the applier has read the log to its end, or to a record the log lost
+	// ([fleetNode.atHole]).
 	drained chan struct{}
 	// failing is told as the applier only fails ([fleetApplier]).
 	failing chan error
-	gate    *chatlet.GateWriter
-	pub     *statelog.Publisher
+	// haltedBy is the record it can't get past, in a world that lets one stand ([fleetWorld.letStand]).
+	haltedBy error
+	// fails is what each record fails on here, nil for none: a disk.
+	fails error
+	// failed is how often in a row the applier failed on the record at failedAt since it was started. OF ONE RECORD, since a good one
+	// fetched with it is applied again before each try.
+	failed   int
+	failedAt uint64
+	gate     *chatlet.GateWriter
+	pub      *statelog.Publisher
 	// astray is whether the rows hold what a restored log lost ([fleetWorld.shorten]), and shared
 	// the last sequence up to which they are still this log's.
 	astray bool
@@ -385,6 +407,11 @@ type fleetUnsaid struct {
 }
 
 type fleetWorld struct {
+	// letStand is whether a node whose applier only fails is left there, and the case goes on.
+	letStand bool
+	// lastSaid is when each node whose row in the register can't be read any more wrote it.
+	lastSaid map[string]time.Time
+
 	t        *testing.T
 	log      *fleetLog
 	nodes    []*fleetNode
@@ -525,7 +552,7 @@ func (n *fleetNode) build() {
 	created, _ := w.log.CreatedAt(ctx)
 	n.runner, err = statelog.NewRunner(statelog.RunnerDeps{
 		Domain: chatlet.Domain{}, Spec: spec, Verifier: w.verifier, Applier: &fleetApplier{Applier: chatlet.NewApplier(n.id, nil), n: n},
-		Fetch: &fleetFetch{l: w.log}, Log: w.log, Node: n.db, DB: n.estate, Checkpoint: cp.At,
+		Fetch: &fleetFetch{l: w.log, empty: n.atHole}, Log: w.log, Node: n.db, DB: n.estate, Checkpoint: cp.At,
 		CheckpointKeyedTo: cp.KeyedTo, CheckpointStoredAt: cp.StoredAt, NewestStoredAt: cp.NewestAt,
 		CheckpointOpener: cp.Opener, StreamCreatedAt: created, NodeID: n.id,
 		Removed: w.removed,
@@ -639,7 +666,7 @@ func (n *fleetNode) sync() {
 	fleet := uint32(0)
 	ids := slices.Sorted(maps.Keys(w.register))
 	evicted, err := n.goneOn(ctx, false, ids...)
-	w.must(err)
+	w.mustJudge(err)
 	for id, r := range w.register {
 		if id != n.id && !evicted[id] && sameLog(r.created, created) && n.keyed(created) {
 			fleet = max(fleet, r.gen)
@@ -660,17 +687,18 @@ func (n *fleetNode) sync() {
 			return statelog.GenerationOpeners(ctx, chatlet.Domain{}, chatlet.Domain{}.Stream(), chatlet.GenerationRecord{},
 				w.standing(), above)
 		}})
-	w.must(err)
+	w.mustJudge(err)
 	if n.runner.StopLifted() {
 		n.build()
 	}
 	n.runner.ObserveEnd(n.runner.Stance(), last)
 	for n.runner.Stopped() == nil && !n.pastEnd() {
 		n.follow(ctx)
-		if at = n.runner.Committed(); at.Seq >= last {
+		if at = n.runner.Committed(); at.Seq >= last || w.log.lost(at.Seq+1) || n.haltedBy != nil {
 			break
 		}
 	}
+	n.runner.ObserveGap(n.gap())
 	n.dropsUnsaid(created)
 	for _, room := range w.rooms {
 		room.applied = room.applied || room.by == n.id && n.holdsOp(room.op)
@@ -701,7 +729,7 @@ func (n *fleetNode) wentWithout(created time.Time) {
 		}
 	}
 	evicted, err := n.evictedOn(w.t.Context(), writers...)
-	w.must(err)
+	w.mustJudge(err)
 	rooms, rows := n.rooms(), n.rows()
 	for _, room := range w.rooms {
 		if !room.applied || room.given || n.holdsOp(room.op) || slices.Contains(rooms, room.name) {
@@ -765,6 +793,37 @@ func (n *fleetNode) pastEnd() bool {
 	return n.keyed(created) && max(cp.At.Seq, cp.Opener.Seq) > last
 }
 
+// atHole ends the applier's run where the log lost the record after its rows. It asks for that one
+// for ever, neither level nor stopped, and internal/engine's heartbeat is what says so
+// (statelog_records_lost): this world has none.
+func (n *fleetNode) atHole() {
+	if n.runner.Stopped() == nil && n.w.log.lost(n.runner.Committed().Seq+1) {
+		select {
+		case n.drained <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// gap is internal/engine's observeGap: what the log lost right after n's rows, and whether another node's rows had it.
+func (n *fleetNode) gap() (gap statelog.LogGap) {
+	at := n.runner.Committed()
+	for seq := at.Seq + 1; n.w.log.lost(seq); seq++ {
+		if gap.Through = seq; gap.From == 0 {
+			gap.From = seq
+		}
+	}
+	for id, r := range n.w.register {
+		if gap.From > 0 && id != n.id && r.gen == at.Generation && r.seq >= gap.Through {
+			gap.By = append(gap.By, id)
+		}
+	}
+	evicted, err := n.evictedOn(n.w.t.Context(), gap.By...)
+	n.w.must(err)
+	gap.By = slices.DeleteFunc(gap.By, func(id string) bool { return evicted[id] })
+	return gap
+}
+
 // stuckAfter is how many times in a row a node's applier fails before the case does: not at once, since the store
 // runs a transaction again that met another.
 const stuckAfter = 5
@@ -773,17 +832,24 @@ const stuckAfter = 5
 // case would end in a time-out that names nothing.
 type fleetApplier struct {
 	*chatlet.Applier
-	n      *fleetNode
-	failed int
+	n *fleetNode
 }
 
 func (a *fleetApplier) Apply(ctx context.Context, tx *sql.Tx, rec statelog.Record, opts statelog.ApplyOptions) (int, error) {
 	wrote, err := a.Applier.Apply(ctx, tx, rec, opts)
+	if err == nil {
+		err = a.n.fails
+	}
 	if err == nil || ctx.Err() != nil {
-		a.failed = 0
+		if rec.Position.Seq >= a.n.failedAt {
+			a.n.failed = 0
+		}
 		return wrote, err
 	}
-	if a.failed++; a.failed == stuckAfter {
+	if rec.Position.Seq != a.n.failedAt {
+		a.n.failedAt, a.n.failed = rec.Position.Seq, 0
+	}
+	if a.n.failed++; a.n.failed >= stuckAfter || a.n.w.letStand && a.n.failed > 1 {
 		select {
 		case a.n.failing <- fmt.Errorf("%s at %s: %w", rec.Kind, rec.Position, err):
 		default:
@@ -792,8 +858,8 @@ func (a *fleetApplier) Apply(ctx context.Context, tx *sql.Tx, rec statelog.Recor
 	return wrote, err
 }
 
-// follow runs the applier until it has read the log to its end, or stops. One that can't get past a record fails
-// the case.
+// follow runs the applier until it has read the log to its end or to a lost record, or stops. One that can't get past a record
+// fails the case.
 func (n *fleetNode) follow(ctx context.Context) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -801,6 +867,11 @@ func (n *fleetNode) follow(ctx context.Context) {
 	case <-n.drained:
 	default:
 	}
+	select {
+	case <-n.failing:
+	default:
+	}
+	n.haltedBy, n.failed = nil, 0
 	done := make(chan error, 1)
 	go func() { done <- n.runner.Run(ctx) }()
 	select {
@@ -810,6 +881,10 @@ func (n *fleetNode) follow(ctx context.Context) {
 	case err := <-n.failing:
 		cancel()
 		<-done
+		if n.w.letStand {
+			n.haltedBy = err
+			return
+		}
 		n.w.fails("%s's log stands still, since its applier can't get past %v", n.id, err)
 	case <-done:
 	}
@@ -883,6 +958,18 @@ func (n *fleetNode) evictedOn(ctx context.Context, nodes ...string) (map[string]
 	return out, nil
 }
 
+// uncounted is whether the trim leaves node out on n, as internal/engine's logTombstones says it.
+func (n *fleetNode) uncounted(ctx context.Context, node string) (bool, error) {
+	rows, err := chatlet.Domain{}.Evictions(ctx, n.estate.Reader())
+	if err == nil && statelog.RowsFallShort(n.runner) {
+		var s *statelog.Standings
+		if s, err = statelog.NewStandings(ctx, chatlet.Domain{}, chatlet.Domain{}.Stream(), n.standing(), n.estate.Reader()); err == nil {
+			rows, _, err = s.InForce(ctx, rows)
+		}
+	}
+	return slices.ContainsFunc(rows, func(row statelog.EvictionRow) bool { return row.NodeID == node && !row.Back }), err
+}
+
 // registerRows is internal/engine's stateLog.registerRows, over what of the model's register can be read.
 func (n *fleetNode) registerRows(ctx context.Context, register map[string]fleetStands) (out []statelog.RegisterRow, evicted map[string]bool, err error) {
 	w := n.w
@@ -929,7 +1016,7 @@ func (w *fleetWorld) standsOn(_ context.Context, node string) (statelog.PeerStan
 		return statelog.PeerStands{}, nil
 	}
 	return statelog.PeerStands{StreamCreatedAt: at.created, Generation: at.gen, Seq: at.seq, StoredAt: at.stored,
-		OpenerSeq: at.opener.Seq, OpenerStoredAt: at.opener.StoredAt, LastRead: at.unplaced}, nil
+		OpenerSeq: at.opener.Seq, OpenerStoredAt: at.opener.StoredAt, LastRead: at.unplaced, SaidAt: w.lastSaid[node]}, nil
 }
 
 // rows is who the node's rows alone hold evicted.
@@ -955,8 +1042,8 @@ func (n *fleetNode) holdsOp(op string) bool {
 
 var fleetOperator = chatlet.Actor{Handle: "founder", Kind: chatlet.AuthorOperator, OperatorID: "founder"}
 
-func (n *fleetNode) gates(node string, readmit bool, op string) (statelog.Result, error) {
-	return n.gatesForced(node, readmit, false, op)
+func (n *fleetNode) gates(node string, readmit bool, op string, past ...statelog.Position) (statelog.Result, error) {
+	return n.gatesForced(node, readmit, false, op, past...)
 }
 
 // readmitsAnyhow is n's readmission of node, with the flag once it is refused without: by an operator who keeps what node holds.
@@ -1025,7 +1112,7 @@ func (n *fleetNode) readmitsEmptied(asker *fleetNode) error {
 }
 
 // gatesForced is [fleetNode.gates], a readmission with the flag where force says so.
-func (n *fleetNode) gatesForced(node string, readmit, force bool, op string) (statelog.Result, error) {
+func (n *fleetNode) gatesForced(node string, readmit, force bool, op string, named ...statelog.Position) (statelog.Result, error) {
 	if readmit {
 		created, _ := n.w.log.CreatedAt(n.w.t.Context())
 		_ = n.runner.ObserveStream(created)
@@ -1038,11 +1125,11 @@ func (n *fleetNode) gatesForced(node string, readmit, force bool, op string) (st
 			n.w.say("  %s readmits %s WITH THE FLAG", n.id, node)
 		}
 	}
-	return n.writesGate(node, readmit, op)
+	return n.writesGate(node, readmit, op, named...)
 }
 
 // writesGate is n's gate on node as it's written once it was judged.
-func (n *fleetNode) writesGate(node string, readmit bool, op string) (statelog.Result, error) {
+func (n *fleetNode) writesGate(node string, readmit bool, op string, named ...statelog.Position) (statelog.Result, error) {
 	w := n.w
 	created, _ := w.log.CreatedAt(w.t.Context())
 	_ = n.runner.ObserveStream(created)
@@ -1051,7 +1138,7 @@ func (n *fleetNode) writesGate(node string, readmit bool, op string) (statelog.R
 	if readmit {
 		what, call = "readmit", n.gate.ReadmitNode
 	}
-	res, err := call(w.t.Context(), fleetOperator, op, node)
+	res, err := call(w.t.Context(), fleetOperator, op, node, named...)
 	if !readmit && slices.ContainsFunc(w.log.recs, func(rec fleetRecord) bool { return rec.id == op }) {
 		w.evicts = append(w.evicts, fleetEviction{node, created})
 	}
@@ -1199,6 +1286,17 @@ func (n *fleetNode) readsAtTheEnd() {
 	n.sync()
 }
 
+// mustJudge is [fleetWorld.must] of who is evicted by the log. A gate nobody can read leaves a beat without a verdict, as it does
+// internal/engine's (statelog_generations_unread), in a world that lets one stand.
+func (w *fleetWorld) mustJudge(err error) {
+	w.t.Helper()
+	_, unread := errors.AsType[statelog.UnreadGates](err)
+	if _, opener := errors.AsType[*statelog.UnopenedRecord](err); w.letStand && (unread || opener) {
+		return
+	}
+	w.must(err)
+}
+
 func (w *fleetWorld) op() string {
 	w.ops++
 	return statelog.NewOpID(w.log.clock, "gate-"+strconv.Itoa(w.ops))
@@ -1294,6 +1392,9 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		RegisterReadable: !w.unread && len(w.damaged) == 0, UnreadRows: w.damaged}
 	if _, in.Diverged, err = statelog.CheckpointDiverged(ctx, w.log, cp, w.trimWord()); err != nil {
 		return in, err
+	}
+	if bad, stands := n.runner.StandsAt(); stands {
+		in.StandsAt = &bad
 	}
 	onLog := !in.Diverged
 	in.Diverged = in.Diverged || n.runner.Diverged()

@@ -82,7 +82,7 @@ export function Unlisted({ unread }: { unread: boolean }) {
   return (
     <Callout variant="warning">
       {unread
-        ? "This node can't read the store's list now, so Crewlet can't say who made it."
+        ? "This node can't read the store now, so Crewlet can't say who made it."
         : "It isn't in the store, so Crewlet can't say who made it."}{" "}
       Add it only if you know.
     </Callout>
