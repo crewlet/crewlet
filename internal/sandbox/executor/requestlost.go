@@ -53,14 +53,14 @@ type resender interface{ resent() bool }
 // lostSigns is what a run said of the requests it lost: that one was sent again,
 // in its stream or by its record's line; that one had no answer when the run
 // ended, and whether a sub-agent was cut at work then ([subagentWorker]); that its
-// reply was dropped for a newer message, or a side one was given up, or could not
-// be told on this release (requestended.go); that its record could not be read, or
-// is in no form this build knows ([lostUnwordedMark]);
-// whether its stream states each one sent again by a field, whether the run
-// said it would hear of one, or its record told of one sent again ([lostHeardMark]),
-// and whether its stream did ([resender]); and that it sent none ([noneSentMark]).
+// reply was dropped for a newer message, or a side one was given up, or was still out
+// ([sideAsker]), or could not be told on this release (requestended.go); that its record
+// could not be read, or is in no form this build knows ([lostUnwordedMark]); whether its
+// stream states each one sent again by a field, whether the run said it would hear of
+// one, or its record told of one sent again ([lostHeardMark]), and whether its stream
+// did ([resender]); and that it sent none ([noneSentMark], [noneSender]).
 type lostSigns struct {
-	streamed, recorded, unanswered, subagentCut, dropped, side, sideUnread, recallLogMissing, unread, unworded, stated, heard, resent, noneSent bool
+	streamed, recorded, unanswered, subagentCut, dropped, side, sideOut, sideUnread, recallLogMissing, unread, unworded, stated, heard, resent, noneSent bool
 }
 
 // lostSignsOf is what dec's stream and marks say of the run's lost requests.
@@ -70,6 +70,12 @@ func lostSignsOf(dec Decoder, marks recordMarks) lostSigns {
 		unworded: marks.lostUnworded, heard: marks.lostHeard && !marks.lostUnread, noneSent: marks.noneSent}
 	if ender, ok := dec.(unanswerer); ok {
 		signs.unanswered = signs.unanswered || ender.unanswered()
+	}
+	if asker, ok := dec.(sideAsker); ok {
+		signs.sideOut = asker.sideUnanswered()
+	}
+	if sender, ok := dec.(noneSender); ok {
+		signs.noneSent = signs.noneSent || sender.noneSent()
 	}
 	if worker, ok := dec.(subagentWorker); ok {
 		signs.subagentCut = signs.unanswered && worker.subagentWorked()
@@ -187,7 +193,7 @@ func lostOn(harness string, result sandbox.Result, started bool, signs lostSigns
 		return types.SpendWhySubagentCut
 	case signs.unanswered && (!unmeasured || !words.ended):
 		return types.SpendWhyInterrupted
-	case signs.side && (!unmeasured || !words.ended):
+	case (signs.side || signs.sideOut) && (!unmeasured || !words.ended):
 		return types.SpendWhySideUnanswered
 	case signs.dropped && (!unmeasured || !words.record):
 		return types.SpendWhyReplyDropped

@@ -1001,7 +1001,9 @@ var harnessMemory = map[string]memoryStore{
 		Faults: openCodeFaults,
 		Unswitched: "2.3.2 and 2.7.0 offer no memory tool (measured, testdata/opencode/2.3.2/plans/measured.txt), but behind " +
 			"2.7.0's flag `home_memory`, which nothing but a settings file of a person's or of the seat's sets",
-		Background: backgroundNone,
+		Background: backgroundCounted,
+		CountedBy: "the plugin crewlet.sessions' lines of what a session beside the run spent, that of 2.7.0's daily " +
+			"tidy-up of its memory among them (openCodeRunUsage, opencodepass.go); 2.3.2 makes no such call",
 		Loader: "AGENTS.md of the global folder, or ~/.claude/CLAUDE.md where there is none, and of the directory a run " +
 			"starts in and of the home above it, or CLAUDE.md where one has none, whole at the start; each skill by its " +
 			"name, its body on demand; agents/*.md as the subagents it may start, build.md over the agent a run is; " +

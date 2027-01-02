@@ -170,6 +170,9 @@ type script struct {
 	source string
 	// leaves is what the agent of a run of [leaveBrief] leaves at work.
 	leaves leaving
+	// aside answers what a harness asks for work of its own beside a run, before any of the rest
+	// does, and says false of a request that is not ([fact.tidiesUpAfterItsRun]); nil for none.
+	aside func(wiretest.Request) (wiretest.Reply, bool)
 
 	mu    sync.Mutex
 	tried map[string]int
@@ -198,6 +201,11 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.aside != nil {
+		if reply, ok := s.aside(r); ok {
+			return reply
+		}
+	}
 	switch {
 	case r.Prompted(limitBrief):
 		no := s.spent

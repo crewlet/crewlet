@@ -901,7 +901,9 @@ launch gives, would cost the seat every later run, where any other bad file cost
 the OpenCode in the box can say that of a plugin. So a take has it load what the run left and
 judges the answer as a launch would, and a launch lays the seat's files before it asks the same:
 a stored one that stands in a run's way is refused by name, never met as a run that says
-nothing.
+nothing. The memory OpenCode keeps of its own, where a seat has switched it on, is a folder
+beside these. The day it was last tidied up is not kept: OpenCode holds that with the
+conversations it reads for it, in its database, and a new box has neither.
 
 **A skill's name is one across the folders its harness reads.** A harness that reads
 several starts the first skill it lists by a name, so a seat's in one could stand in for

@@ -39,14 +39,14 @@ func openCodeFolderNames(t *testing.T, name string) (opencodes, settings, person
 // openCodeFolders is each of the three by the name of its list.
 var openCodeFolders = map[string]string{"global": openCodeFolder, "home": openCodeHomeFolder, "project": openCodeWorkFolder}
 
-// WHAT AN OPENCODE RUN WRITES FOR ITSELF IS IN THE SEAT'S NEXT BOX: a file of any name in any of its three folders,
-// the skills it reads beside them, and its instructions of the home and of the directory a run starts in, each by its
-// kind and with its executable bit; and one the run deletes is gone from it. NEVER WHAT OPENCODE KEEPS THERE FOR
-// ITSELF, which no take names either, a closed directory of its among them, nor a settings file without a setting; nor
-// the rest of the home and of the directory a run starts in, its work and its repositories.
+// WHAT AN OPENCODE RUN WRITES FOR ITSELF IS IN THE SEAT'S NEXT BOX: a file of any name in any of its three folders, the
+// skills it reads beside them, its instructions of the home and of the directory a run starts in, and its own memory, each
+// by its kind and with its executable bit; and one the run deletes is gone from it. NEVER WHAT OPENCODE KEEPS THERE FOR
+// ITSELF, its database beside its memory among it, which no take names either, a closed directory of its, nor a settings
+// file without a setting; nor the rest of the home and of the directory a run starts in, its work and its repositories.
 //
-// Mutations, each red: drop any one of openCodeScopes; keep the global AGENTS.md as configuration; walk a directory of
-// OpenCode's own, which the closed one fails.
+// Mutations, each red: drop any one of openCodeScopes; keep the global AGENTS.md, or its memory, as configuration; walk a
+// directory of OpenCode's own, which the closed one fails; keep its whole data directory for its memory.
 func TestWhatAnOpenCodeRunWritesForItselfIsInItsNextBox(t *testing.T) {
 	t.Parallel()
 	r, box := New(OpenCode{}), storesBox(t)
@@ -55,10 +55,13 @@ func TestWhatAnOpenCodeRunWritesForItselfIsInItsNextBox(t *testing.T) {
 	beside := []string{".agents/skills/alpha/SKILL.md", ".agents/skills/alpha/more.md", ".claude/skills/beta/SKILL.md",
 		"workspace/.agents/skills/there/SKILL.md", "workspace/.claude/skills/here/SKILL.md", "AGENTS.md", "CLAUDE.md",
 		".claude/CLAUDE.md", "workspace/AGENTS.md", "workspace/CLAUDE.md"}
+	memory := under(openCodeFiles, []string{"memory/how.md", "memory/projects/web.md", "docs/plan.html", "scripts/count.py"})
 	theirs := []string{"notes.txt", ".claude/agents/theirs.md", ".config/other/AGENTS.md", "workspace/notes.txt",
 		"workspace/repo/AGENTS.md", "workspace/repo/.opencode/skills/lint/SKILL.md", "workspace/repo/.opencode/agents/a.md",
-		".agents/skills/alpha/__pycache__/x.pyc", openCodeFolder + "/lib/__pycache__/x.pyc"}
-	wrote := slices.Clone(beside)
+		".agents/skills/alpha/__pycache__/x.pyc", openCodeFolder + "/lib/__pycache__/x.pyc",
+		path.Dir(openCodeFiles) + "/opencode.db", path.Dir(openCodeFiles) + "/log/opencode.log",
+		openCodeFiles + "/scripts/__pycache__/count.pyc", openCodeFiles + "/memory/.opencode-copy-1.tmp"}
+	wrote := slices.Concat(beside, memory)
 	for name, folder := range openCodeFolders {
 		opencodes, settings, persons := openCodeFolderNames(t, name)
 		wrote, theirs = append(wrote, under(folder, persons)...), slices.Concat(theirs, under(folder, opencodes), under(folder, settings))
@@ -71,6 +74,8 @@ func TestWhatAnOpenCodeRunWritesForItselfIsInItsNextBox(t *testing.T) {
 			seats[p] = executorkeep.FileSkill
 		case slices.Contains(instructions, p):
 			seats[p] = executorkeep.FileInstructions
+		case slices.Contains(memory, p):
+			seats[p] = executorkeep.FileMemory
 		default:
 			seats[p] = executorkeep.FileConfig
 		}
@@ -79,7 +84,7 @@ func TestWhatAnOpenCodeRunWritesForItselfIsInItsNextBox(t *testing.T) {
 	for _, p := range theirs {
 		put(t, home, p, "{}\n")
 	}
-	runs := []string{openCodeFolder + "/skills/mine/scripts/run.sh", openCodeWorkFolder + "/bin/tool.sh"}
+	runs := []string{openCodeFolder + "/skills/mine/scripts/run.sh", openCodeWorkFolder + "/bin/tool.sh", memory[3]}
 	for _, p := range runs {
 		if err := os.Chmod(filepath.Join(home, p), 0o700); err != nil {
 			t.Fatal(err)
@@ -112,7 +117,7 @@ func TestWhatAnOpenCodeRunWritesForItselfIsInItsNextBox(t *testing.T) {
 	}
 	gone := []string{".agents/skills/alpha/SKILL.md", ".agents/skills/alpha/more.md", ".claude/CLAUDE.md", "AGENTS.md",
 		openCodeFolder + "/plugins/two.ts", openCodeHomeFolder + "/agents/reviewer.md", openCodeWorkFolder + "/commands/ship.md",
-		"workspace/AGENTS.md"}
+		"workspace/AGENTS.md", memory[0]}
 	for _, p := range gone {
 		if err := os.Remove(filepath.Join(home, p)); err != nil {
 			t.Fatal(err)

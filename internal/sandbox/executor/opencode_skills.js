@@ -19,7 +19,9 @@
 // once the `skill` tool has answered, it posts the skill's id to the route,
 // where the bridge records the load as the run's own (internal/api/mcpbridge,
 // skills.go). A skill the run was not handed — the checkout's own, the
-// image's — is posted too, and the bridge knows it for none of the run's.
+// image's — is posted too, and the bridge knows it for none of the run's. A load of a
+// pass's (opencode_sessions.js) is not: the run's agent never read the skill, and a pass
+// has none of the tools it covers.
 //
 // AWAITED, AND BOUNDED. OpenCode waits for every `execute.after` hook before it
 // hands the tool's answer back to its model (core/src/tool.ts), so a
@@ -57,6 +59,7 @@ export default {
       if (refused || event?.tool !== skillTool || event.status !== "completed") return
       const id = event.input?.id
       if (typeof id !== "string" || id === "") return
+      if ((await globalThis[Symbol.for("crewlet.whose")]?.(event.sessionID)) === "pass") return
       refused = await report(url, id)
     })
     return async () => {

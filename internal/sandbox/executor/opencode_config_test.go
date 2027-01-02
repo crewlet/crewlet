@@ -410,55 +410,44 @@ func TestTheEntriesTheRunOwnsStateDisabledFalse(t *testing.T) {
 	}
 }
 
-// A PERSON'S OTHER EXPERIMENTAL OPENCODE SETTINGS COUNT IN THEIR RUN. OpenCode
-// 2.3.2 takes them all from the highest document that has any, which the run's
-// is, for automations off: so it says again what the highest of the box's says,
-// and nothing of a lower one's, which OpenCode would not have read either. The
-// stand-in lists last, as OpenCode does, the document it is asked under.
+// WHATEVER WORKS BESIDE AN OPENCODE RUN ASKS THE RUN'S MODEL, which its document names for a
+// session that OpenCode or a plugin opens without one: left to OpenCode, that goes by any model
+// it has at hand, its own free hosted ones among them. The entry's effort is not in it, since
+// OpenCode gives such a session none; and an entry that names no model leaves both to OpenCode.
 //
-// Mutations, each red: state automations alone; take the lowest document's;
-// every document's; the one asked under; let a person's turn automations on.
-func TestAPersonsExperimentalOpenCodeSettingsCountInTheirRun(t *testing.T) {
+// Mutations, each red: name none in the document; name its effort with it, or an empty one.
+func TestWhateverWorksBesideAnOpenCodeRunAsksItsModel(t *testing.T) {
 	t.Parallel()
-	doc := func(info string) string { return `{"type":"document","path":"/h/opencode.json","info":` + info + `}` }
-	for name, tc := range map[string]struct{ docs, want string }{
-		"no document has any":      {doc(`{"share":"manual"}`), `{"automations":false}`},
-		"one turns automations on": {doc(`{"experimental":{"automations":true,"todo":true}}`), `{"automations":false,"todo":true}`},
-		"the highest that has any": {doc(`{"experimental":{"todo":true}}`) + "," + doc(`{"experimental":{"subagent_depth":3}}`) +
-			"," + doc(`{}`), `{"automations":false,"subagent_depth":3}`},
-		"a bare one above": {doc(`{"experimental":{"todo":true}}`) + "," + doc(`{"experimental":{}}`), `{"automations":false}`},
+	for name, c := range map[string]struct {
+		model, effort string
+		want          any
+	}{
+		"a model":               {"openrouter/anthropic/claude-sonnet-5", "", "openrouter/anthropic/claude-sonnet-5"},
+		"a model and an effort": {"anthropic/claude-sonnet-5", "high", "anthropic/claude-sonnet-5"},
+		"none":                  {"", "high", nil},
 	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			_, box := openCodeBox(t, t.TempDir())
-			p := executor.PathsFor(box)
-			writeBoxStandIn(t, box, p.BinDir()+"/opencode", "#!/bin/sh\ndocs=$(cat \"$HOME/documents\")\n"+executor.AskedOpenCode)
-			plant(t, box, map[string]string{"documents": "[" + tc.docs + "]"})
-			at, err := (executor.OpenCode{}).WriteConfig(t.Context(), box, sandbox.RunRequest{Brief: "go"}, executor.Session{}, p)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var cfg struct {
-				Experimental map[string]any `json:"experimental"`
-			}
-			if err := json.Unmarshal([]byte(hostFile(t, at)), &cfg); err != nil {
-				t.Fatal(err)
-			}
-			if got, err := json.Marshal(cfg.Experimental); err != nil || string(got) != tc.want {
-				t.Errorf("the run's experimental settings are %s (%v), want %s", got, err, tc.want)
-			}
-		})
+		_, raw := writeOpenCodeConfig(t, sandbox.RunRequest{Brief: "x", Model: c.model, Effort: c.effort})
+		var document map[string]any
+		if err := json.Unmarshal([]byte(raw), &document); err != nil {
+			t.Fatalf("%s: the document: %v", name, err)
+		}
+		if got, named := document["model"]; got != c.want || named != (c.want != nil) {
+			t.Errorf("%s: the document names the model %v (%v), want %v", name, got, named, c.want)
+		}
 	}
 }
 
 // A RUN FIRES NO OPENCODE AUTOMATION, its model's or a person's: a prompt, a
 // script or a shell command on a timer, kept in the box's database and fired by
-// its next server, with no turn behind it. The run's document turns them off
-// under both names, the one 2.4.0 and newer read and 2.3.2's, and OpenCode ranks
-// it above a document beneath that turns them on (the box home's, a
-// repository's), so none fires (measured, code-sandbox.md's OpenCode section).
+// its next server, with no turn behind it. The run's document turns them off, and
+// OpenCode ranks it above a document beneath that turns them on (the box home's, a
+// repository's), so none fires (measured, code-sandbox.md's OpenCode section); on
+// 2.3.2 the run's flags do ([TestEveryServerOfOursStartsWithTheFlagsOfItsPart]).
 //
-// Mutations, each red: drop either setting; write either true.
+// AND A PERSON'S OTHER EXPERIMENTAL SETTINGS COUNT IN THEIR RUN: 2.3.2 takes them all
+// from the highest document that has any, so the run's has none.
+//
+// Mutations, each red: drop the setting; write it true; state one under experimental.
 func TestARunFiresNoOpenCodeAutomation(t *testing.T) {
 	t.Parallel()
 	_, box := openCodeBox(t, t.TempDir())
@@ -488,8 +477,8 @@ func TestARunFiresNoOpenCodeAutomation(t *testing.T) {
 				t.Fatal(err)
 			}
 			var cfg struct {
-				Automations  json.RawMessage            `json:"automations"`
-				Experimental map[string]json.RawMessage `json:"experimental"`
+				Automations  json.RawMessage `json:"automations"`
+				Experimental json.RawMessage `json:"experimental"`
 			}
 			if err := json.Unmarshal(raw, &cfg); err != nil {
 				t.Fatalf("unmarshal: %v\n%s", err, raw)
@@ -497,9 +486,8 @@ func TestARunFiresNoOpenCodeAutomation(t *testing.T) {
 			if string(cfg.Automations) != "false" {
 				t.Errorf("the configuration's automations is %q, want false:\n%s", cfg.Automations, raw)
 			}
-			if len(cfg.Experimental) != 1 || string(cfg.Experimental["automations"]) != "false" {
-				t.Errorf("the configuration's experimental is %s, want automations false alone:\n%s",
-					cfg.Experimental, raw)
+			if cfg.Experimental != nil {
+				t.Errorf("the configuration's experimental is %s, want none of the run's own:\n%s", cfg.Experimental, raw)
 			}
 		})
 	}
