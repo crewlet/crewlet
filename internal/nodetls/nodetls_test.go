@@ -36,10 +36,23 @@ type met struct {
 }
 
 // meet has a client and a server prove themselves to each other, and each then say a word: a client hears
-// only at its first read that the server refused its certificate.
+// only at its first read that the server refused its certificate. OVER A REAL CONNECTION, which holds what one end
+// writes while the other turns it away: over net.Pipe each waits for the other to read.
 func meet(t *testing.T, client, server *tls.Config) met {
 	t.Helper()
-	near, far := net.Pipe()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+	near, err := net.Dial("tcp", listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	far, err := listener.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
 	var m met
 	done := make(chan struct{})
 	go func() {
@@ -66,7 +79,10 @@ func greet(c *tls.Conn) (string, error) {
 	if _, err := io.ReadFull(c, make([]byte, len("hello"))); err != nil {
 		return "", err
 	}
-	return c.ConnectionState().PeerCertificates[0].Subject.CommonName, <-said
+	if shown := c.ConnectionState().PeerCertificates; len(shown) > 0 {
+		return shown[0].Subject.CommonName, <-said
+	}
+	return "", <-said
 }
 
 const protocol = "crewlet-test/1"
@@ -142,6 +158,55 @@ func TestARotationOfTheKeysKeepsEveryNodeProven(t *testing.T) {
 	first, last := identity(t, "node-0", "old"), identity(t, "node-1", "new")
 	if m := meet(t, first.Client(protocol), last.Server(protocol)); m.dialled == nil || m.answered == nil {
 		t.Errorf("a node with only the key taken out: %v and %v, want both refused", m.dialled, m.answered)
+	}
+}
+
+// A MEMBER PROVES ITSELF BY THE KEY THAT ITS CALLER NAMES, so that one which hasn't got the newest key yet, or still
+// dials by the oldest, trusts what it is shown. A caller that names a key which isn't there hears so, and the member
+// hears which key it was and where from; one that names none is no node, and is told apart from one that does.
+//
+// Mutants: the active key's certificate for every caller; a stranger shown it too; nobody told of a stranger; a name that no
+// node asks for taken for a key's.
+func TestAMemberProvesItselfByTheKeyItsCallerNames(t *testing.T) {
+	t.Parallel()
+	member := identity(t, "node-0", "new", "old")
+	for _, caller := range []*nodetls.Identity{identity(t, "agents-1", "old"), identity(t, "agents-1", "new"),
+		identity(t, "agents-1", "old", "new")} {
+		told := func(from net.Addr, tag string) {
+			t.Errorf("a node at %s with the key %s was told of as a stranger", from, tag)
+		}
+		if m := meet(t, caller.Client(protocol), member.Server(protocol)); m.dialled != nil || m.answered != nil {
+			t.Errorf("where both prove themselves: the dialling end %v, the other %v; want both proven", m.dialled, m.answered)
+		}
+		m := meet(t, caller.Link(protocol, nil), member.Link(protocol, told))
+		if m.dialled != nil || m.answered != nil || m.answerer != "node-0" || m.dialler != "" {
+			t.Errorf("where the member alone does: the dialling end %v, proven to by %q, the other %v, by %q; want no error, "+
+				"node-0 and nobody", m.dialled, m.answerer, m.answered, m.dialler)
+		}
+	}
+
+	nobody := func(name string) *tls.Config {
+		return &tls.Config{InsecureSkipVerify: true, ServerName: name, NextProtos: []string{protocol}} //nolint:gosec // a stranger's
+	}
+	tag := runtoken.KeyTag(nodetls.AuthorityDomain, "newer")
+	for name, c := range map[string]struct {
+		caller *tls.Config
+		want   string
+	}{
+		"a node with another key":    {identity(t, "node-9", "newer").Link(protocol, nil), tag},
+		"a caller that names nobody": {nobody(""), ""},
+		"one that names a host":      {nobody("crewlet.example.com"), ""},
+		"one that names no tag":      {nobody("6e6f.node.crewlet.internal"), ""},
+		"one whose tag is no tag":    {nobody("2121212121212121.node.crewlet.internal"), ""},
+	} {
+		var told []string
+		m := meet(t, c.caller, member.Link(protocol, func(_ net.Addr, tag string) { told = append(told, tag) }))
+		if m.dialled == nil || !strings.Contains(m.dialled.Error(), "unrecognized name") || m.answered == nil {
+			t.Errorf("%s: the dialling end %v, the other %v; want the first told that its name is unrecognized", name, m.dialled, m.answered)
+		}
+		if !slices.Equal(told, []string{c.want}) {
+			t.Errorf("%s: the member was told of %q, want once of %q", name, told, c.want)
+		}
 	}
 }
 
@@ -221,7 +286,7 @@ func TestEveryNodeDerivesTheSameAuthority(t *testing.T) {
 	if !one.ClientCAs.Equal(two.ClientCAs) {
 		t.Error("two nodes with the same keys trust different authorities")
 	}
-	own, err := x509.ParseCertificate(one.Certificates[0].Certificate[0])
+	own, err := x509.ParseCertificate(identity(t, "node-0", "k1").Client(protocol).Certificates[0].Certificate[0])
 	if err != nil {
 		t.Fatal(err)
 	}
